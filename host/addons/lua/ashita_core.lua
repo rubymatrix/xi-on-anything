@@ -171,7 +171,7 @@ function CFG:Save(alias, file)
     local c = config(alias)
     if not c then return false end
     local path = resolve_config_file(file)
-    local dir = xi.fs.path(path):match('^(.*)/[^/]*$')
+    local dir = xi.fs.path(path):match('^(.*)[/\\][^/\\]*$')
     if dir then xi.fs.mkdir(dir) end
     local f = io.open(path, 'wb')
     if not f then return false end

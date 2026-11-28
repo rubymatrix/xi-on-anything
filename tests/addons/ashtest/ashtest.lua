@@ -25,6 +25,14 @@ ashita.events.register('load', 'load_cb', function ()
         cfg:GetInt32('again', 'settings', 'value', 0), tostring(cfg:GetBool('again', 'settings', 'flag', false)),
         cfg:GetSections('again'));
 
+    -- a settings folder that does not exist yet, with the host's paths in backslashes (Windows')
+    local host_path = xi.fs.path;
+    xi.fs.path = function (s) return (host_path(s):gsub('/', '\\')); end
+    cfg:SetValue('nested', 'settings', 'value', '1');
+    say('saved into a new folder, backslash paths=%s', tostring(cfg:Save('nested', 'ashtest_new\\nested.ini')));
+    xi.fs.path = host_path;
+    cfg:Delete('nested');
+
     -- offsets and pointers from the ini files
     say('offset=0x%X', AshitaCore:GetOffsetManager():Get('test.section', 'value'));
     local p = AshitaCore:GetPointerManager():Get('test.pointer');

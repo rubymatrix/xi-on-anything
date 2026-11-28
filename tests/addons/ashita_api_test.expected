@@ -4,6 +4,7 @@
 [chat 1] ashtest: boot registry 0003=4096 missing=7 language=2
 [chat 1] ashtest: saved=true
 [chat 1] ashtest: loaded=true value=42 flag=true sections=settings
+[chat 1] ashtest: saved into a new folder, backslash paths=true
 [chat 1] ashtest: offset=0x7E30
 [chat 1] ashtest: pointer found=true guest=true
 [chat 1] ashtest: item 4096=Fire Crystal stack=12
