@@ -1,7 +1,8 @@
 -- The addon host's core, exercised through our own xi.* API (tests/addons/addon_core_test.sh).
 local ffi = require('ffi')
 
-xi.events.on('load', function() print('coretest loaded, build ' .. xi.build) end)
+-- the build's form, not its date (the game folder's build changes with each update)
+xi.events.on('load', function() print('coretest loaded, build ' .. xi.build:gsub('%d', 'N')) end)
 
 -- commands: a host-style //command handled by the addon, others passed on
 xi.events.on('command', function(e)
@@ -63,7 +64,7 @@ local a = xi.memory.alloc(8);  xi.memory.write_uint32(a, xi.memory.guest(b))
 local pp = ffi.cast('uint8_t***', xi.memory.guest(a))
 print('chain: ' .. string.format('%02x', pp[0][0][3]))
 local p2 = ffi.cast('uint32_t**', a)
-print('two: ' .. string.format('%08x', p2[0][0]) .. ' vs ' .. string.format('%08x', xi.memory.guest(c)))
+print('two reaches c: ' .. tostring(p2[0][0] == xi.memory.guest(c))) -- the address itself is the heap's
 local f = ffi.C.fopen(xi.paths.xi .. "addons\\coretest\\coretest.lua", 'rb')
 print('fopen mapped: ' .. tostring(f ~= nil))
 if f ~= nil then ffi.C.fclose(f) end

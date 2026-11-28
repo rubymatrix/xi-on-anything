@@ -28,6 +28,11 @@ EV gain buff 40
 EV gain buff 257
 EV status change 1 0
 EV incoming chunk 223 <40 bytes> <40 bytes> false false
+EV hp change 900 0
+EV mp change 400 0
+EV tp change 1000 0
+EV hpp change 90 0
+EV mpp change 80 0
 EV incoming chunk 223 <40 bytes> <40 bytes> false false
 EV hp change 850 900
 EV tp change 1500 1000

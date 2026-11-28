@@ -49,6 +49,6 @@ windows, text and images over the game's frame.
 | Game data (Ashita's IMemoryManager) | `host/addons/game.c`, `game_lua.c`, `lua/ashita_memory.lua` |
 | DAT resources | `host/addons/res.c`, `res_lua.c` |
 | Ashita / Windower layers | `host/addons/lua/ashita*.lua`, `lua/windower*.lua` |
-| Headless test host | `host64 --addon-harness <script>` (`host/addons/harness.c`) |
+| Headless test host | `host64 --addon-harness <script>` (`host/addons/harness.c`); its tests: `tests/addons/run_all.sh --game <FINAL FANTASY XI>` |
 | Config > Addons (on/off a row each, scrolling; `addons.cfg`) | `host/addons/manage.c` (list, autoload), `host/modern.c` (the page) |
 | Fetching the projects' libraries | `tools/addons/addons_fetch.py` (run by `tools/setup.py`) |

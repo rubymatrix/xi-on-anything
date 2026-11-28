@@ -8,17 +8,8 @@
 #   tests/addons/game_line_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$(dirname "$here")")
-game=""
-update=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --game) game="$2"; shift 2 ;;
-        --update) update=1; shift ;;
-        *) echo "usage: $0 --game <FFXI folder> [--update]"; exit 2 ;;
-    esac
-done
-[ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
+. "$here/common.sh"
+args "$@"
 
 data=$(mktemp -d "${TMPDIR:-/tmp}/gameline.XXXXXX")
 trap 'rm -rf "$data"' EXIT
@@ -51,21 +42,11 @@ script="$data/script.txt"
 } > "$script"
 
 out="$data/out.txt"
-FFXI_ADDONS_LUA="$root/host/addons/lua" "$root/build/host64" --game "$game" --data-dir "$data" \
-    --user-dir "$data/USER" --addon-harness "$script" > "$data/raw.txt" 2>&1 || true
+FFXI_ADDONS_LUA="$root/host/addons/lua" "$host64" --game "$game" --data-dir "$data" \
+    --addon-harness "$script" > "$data/raw.txt" 2>&1 || true
 # each line as its length and first and last bytes, so the expected file stays readable
 grep -aE '^\[chat |^\[game\]|^\[harness\]|error' "$data/raw.txt" | grep -av 'patch.ver' |
     LC_ALL=C awk '{ n = length($0); print n ": " (n > 40 ? substr($0, 1, 20) " .. " substr($0, n - 9) : $0) }' \
     > "$out" || true
 
-if [ $update -eq 1 ]; then
-    cp "$out" "$here/game_line_test.expected"
-    echo "updated game_line_test.expected"
-    exit 0
-fi
-if diff -u "$here/game_line_test.expected" "$out"; then
-    echo "game_line_test: PASS"
-else
-    echo "game_line_test: FAIL"
-    exit 1
-fi
+compare game_line_test "$out"

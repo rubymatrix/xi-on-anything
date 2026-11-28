@@ -31,7 +31,7 @@ echo --- buffs, status, vitals, jobs
 packet_in 37 00 10 00 01 21 21 2c ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 04 03 02 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00
 # 0x037: lose 1 and a 33, gain 40 and 257, status 0 -> 1
 packet_in 37 00 10 00 21 2c 28 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 04 03 02 01 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 44 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00
-# 0x0DF first: no events
+# 0x0DF first: every vital changes from 0, as Windower sees memory
 packet_in df 00 10 00 04 03 02 01 84 03 00 00 90 01 00 00 e8 03 00 00 00 04 5a 50 00 00 00 00 00 00 00 00 05 4b 03 25 00 00 00 00
 # 0x0DF: hp, tp, hpp change
 packet_in df 00 10 00 04 03 02 01 52 03 00 00 90 01 00 00 dc 05 00 00 00 04 55 50 00 00 00 00 00 00 00 00 05 4b 03 25 00 00 00 00
