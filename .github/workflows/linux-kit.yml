@@ -35,4 +35,6 @@ jobs:
           gh release view kit-linux >/dev/null 2>&1 || \
             gh release create kit-linux --prerelease --title "Linux kit" \
               --notes "What the launcher builds the Linux client from (platforms/linux/kit.sh). Replaced with every release."
-          gh release upload kit-linux build/xi-kit-linux-x86_64.tar.gz --clobber
+          # kit.json beside the tarball: the launcher reads the kit's runtime version from it (Linux builds
+          # the kit's commit, so main's runtime.json can be ahead of what a rebuild gets)
+          gh release upload kit-linux build/xi-kit-linux-x86_64.tar.gz build/kit/kit.json --clobber
