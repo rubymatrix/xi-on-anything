@@ -6,17 +6,8 @@
 #   tests/addons/windower_events_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$(dirname "$here")")
-game=""
-update=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --game) game="$2"; shift 2 ;;
-        --update) update=1; shift ;;
-        *) echo "usage: $0 --game <FFXI folder> [--update]"; exit 2 ;;
-    esac
-done
-[ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
+. "$here/common.sh"
+args "$@"
 
 data=$(mktemp -d "${TMPDIR:-/tmp}/wevtest.XXXXXX")
 trap 'rm -rf "$data"' EXIT
@@ -24,20 +15,10 @@ mkdir -p "$data/xi/addons"
 cp -R "$here/wevtest" "$data/xi/addons/"
 
 out="$data/out.txt"
-FFXI_ADDONS_LUA="$root/host/addons/lua" "$root/build/host64" --game "$game" --data-dir "$data" \
+FFXI_ADDONS_LUA="$root/host/addons/lua" "$host64" --game "$game" --data-dir "$data" \
     --addon-harness "$here/windower_events_test.txt" > "$data/raw.txt" 2>&1 || true
 # the lines that matter: events, getter results, section markers, packets out
 grep -E '^EV |^\[harness\] (=|lua error|packet_out|packet_in: [0-9]+ bytes in, 28 out)|^--- |error' "$data/raw.txt" \
     | sed -E 's/^\[harness\] packet_in: ([0-9]+) bytes in, 28 out.*/[harness] packet_in blocked/' > "$out"
 
-if [ $update -eq 1 ]; then
-    cp "$out" "$here/windower_events_test.expected"
-    echo "updated windower_events_test.expected"
-    exit 0
-fi
-if diff -u "$here/windower_events_test.expected" "$out"; then
-    echo "windower_events_test: PASS"
-else
-    echo "windower_events_test: FAIL"
-    exit 1
-fi
+compare windower_events_test "$out"

@@ -14,17 +14,8 @@
 #   tests/addons/name_dic_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$(dirname "$here")")
-game=""
-update=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --game) game="$2"; shift 2 ;;
-        --update) update=1; shift ;;
-        *) echo "usage: $0 --game <FFXI folder> [--update]"; exit 2 ;;
-    esac
-done
-[ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
+. "$here/common.sh"
+args "$@"
 
 data=$(mktemp -d "${TMPDIR:-/tmp}/namedic.XXXXXX")
 link="$data/FINAL FANTASY XI"
@@ -79,8 +70,8 @@ EOF
 script="$data/script.txt"
 out="$data/out.txt"
 run() {
-    FFXI_ADDONS_LUA="$root/host/addons/lua" "$root/build/host64" --game "$game" --data-dir "$data" \
-        --user-dir "$data/USER" --addon-harness "$script" > "$data/raw.txt" 2>&1 || true
+    FFXI_ADDONS_LUA="$root/host/addons/lua" "$host64" --game "$game" --data-dir "$data" \
+        --addon-harness "$script" > "$data/raw.txt" 2>&1 || true
     grep -ao 'entryz.dic: none in the install' "$data/raw.txt" || echo "no stand-in"
     grep -a '^\[harness\]' "$data/raw.txt" || true
 }
@@ -99,14 +90,4 @@ run() {
     [ -f "$data/entryz.dic" ] && echo "stand-in written" || echo "none written"
 } > "$out"
 
-if [ $update -eq 1 ]; then
-    cp "$out" "$here/name_dic_test.expected"
-    echo "updated name_dic_test.expected"
-    exit 0
-fi
-if diff -u "$here/name_dic_test.expected" "$out"; then
-    echo "name_dic_test: PASS"
-else
-    echo "name_dic_test: FAIL"
-    exit 1
-fi
+compare name_dic_test "$out"

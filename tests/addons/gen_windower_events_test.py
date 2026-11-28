@@ -177,7 +177,7 @@ L('lua wevtest ser({max = wev.get_items("inventory").max, count = wev.get_items(
 L('echo --- buffs, status, vitals, jobs')
 pin(char_update([1, 33, 33, 300], 0), '0x037 first: no events')
 pin(char_update([33, 300, 40, 257], 1), '0x037: lose 1 and a 33, gain 40 and 257, status 0 -> 1')
-pin(vitals(900, 400, 1000, 90, 80), '0x0DF first: no events')
+pin(vitals(900, 400, 1000, 90, 80), '0x0DF first: every vital changes from 0, as Windower sees memory')
 pin(vitals(850, 400, 1500, 85, 80), '0x0DF: hp, tp, hpp change')
 pin(packet(0x061, 0x70, [(0x04, 'I', 1100), (0x08, 'I', 300), (0x0C, 'B', 16), (0x0D, 'B', 75),
                          (0x0E, 'B', 3), (0x0F, 'B', 37), (0x50, 'B', 2), (0x54, 'B', 119)]),

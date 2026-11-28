@@ -8,17 +8,8 @@
 #   tests/addons/windower_layer_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$(dirname "$here")")
-game=""
-update=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --game) game="$2"; shift 2 ;;
-        --update) update=1; shift ;;
-        *) echo "usage: $0 --game <FFXI folder> [--update]"; exit 2 ;;
-    esac
-done
-[ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
+. "$here/common.sh"
+args "$@"
 
 data=$(mktemp -d "${TMPDIR:-/tmp}/wlayer.XXXXXX")
 trap 'rm -rf "$data"' EXIT
@@ -29,23 +20,17 @@ login=$(cd "$root" && python3 -c "
 import sys; sys.path.insert(0, 'tools/addons'); import windower_survey as w
 print('\n'.join('packet_in ' + p for p in w.LOGIN))")
 script="$data/script.txt"
-while IFS= read -r line; do
+# without the CR a CRLF checkout gives the lines, so "@login" matches
+tr -d '\r' < "$here/windower_layer_test.txt" | while IFS= read -r line; do
     if [ "$line" = "@login" ]; then printf '%s\n' "$login"; else printf '%s\n' "$line"; fi
-done < "$here/windower_layer_test.txt" > "$script"
+done > "$script"
 
 out="$data/out.txt"
-FFXI_ADDONS_LUA="$root/host/addons/lua" "$root/build/host64" --game "$game" --data-dir "$data" \
+FFXI_ADDONS_LUA="$root/host/addons/lua" "$host64" --game "$game" --data-dir "$data" \
     --addon-harness "$script" > "$data/raw.txt" 2>&1 || true
-grep -E '^\[chat |^\[game\]|^\[harness\]|error' "$data/raw.txt" | grep -v 'patch.ver' | sed "s|$data|<data>|g" > "$out"
+# host64 names the data folder as Windows does (C:/...) on Windows, where cygpath gives that form
+native=$(cygpath -m "$data" 2>/dev/null) || native=$data
+grep -E '^\[chat |^\[game\]|^\[harness\]|error' "$data/raw.txt" | grep -v 'patch.ver' |
+    sed -e "s|$data|<data>|g" -e "s|$native|<data>|g" > "$out"
 
-if [ $update -eq 1 ]; then
-    cp "$out" "$here/windower_layer_test.expected"
-    echo "updated windower_layer_test.expected"
-    exit 0
-fi
-if diff -u "$here/windower_layer_test.expected" "$out"; then
-    echo "windower_layer_test: PASS"
-else
-    echo "windower_layer_test: FAIL"
-    exit 1
-fi
+compare windower_layer_test "$out"

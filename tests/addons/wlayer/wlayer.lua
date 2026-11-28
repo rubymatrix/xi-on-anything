@@ -43,7 +43,8 @@ local function misc_tests()
     say('shift_jis', windower.from_shift_jis(windower.to_shift_jis('abc')) == 'abc')
     local s = windower.get_windower_settings()
     say('settings', s.ui_x_res > 0, s.ui_y_res > 0, s.x_res == s.ui_x_res, type(s.ffxi_version))
-    say('paths', windower.addon_path:sub(-8), windower.windower_path:sub(-9), windower.file_exists(windower.addon_path .. 'wlayer.lua'),
+    -- the host's separator: a backslash on Windows
+    say('paths', (windower.addon_path:sub(-8):gsub('\\', '/')), windower.windower_path:sub(-9), windower.file_exists(windower.addon_path .. 'wlayer.lua'),
         windower.dir_exists(windower.addon_path), windower.file_exists(windower.addon_path .. 'nope.lua'))
     say('create_dir', windower.create_dir(windower.addon_path .. 'data'), windower.dir_exists(windower.addon_path .. 'data'),
         (windower.create_dir(windower.addon_path .. 'x/y')))

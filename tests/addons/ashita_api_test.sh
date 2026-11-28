@@ -6,17 +6,8 @@
 #   tests/addons/ashita_api_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$(dirname "$here")")
-game=""
-update=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --game) game="$2"; shift 2 ;;
-        --update) update=1; shift ;;
-        *) echo "usage: $0 --game <FFXI folder> [--update]"; exit 2 ;;
-    esac
-done
-[ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
+. "$here/common.sh"
+args "$@"
 
 data=$(mktemp -d "${TMPDIR:-/tmp}/ashtest.XXXXXX")
 trap 'rm -rf "$data"' EXIT
@@ -29,18 +20,9 @@ printf '[test.pointer]\nmodule = FFXiMain.dll\npattern = A1????????85C05E74????8
     > "$data/ashita/config/ashita/custom.pointers.ini"
 
 out="$data/out.txt"
-FFXI_ADDONS_LUA="$root/host/addons/lua" "$root/build/host64" --game "$game" --data-dir "$data" \
+FFXI_ADDONS_LUA="$root/host/addons/lua" "$host64" --game "$game" --data-dir "$data" \
     --addon-harness "$here/ashita_api_test.txt" > "$data/raw.txt" 2>&1 || true
-grep -E '^\[chat |^\[game\]|^\[harness\]|unsupported|error' "$data/raw.txt" | grep -v 'patch.ver\|ImGui assertion' > "$out"
+grep -E '^\[chat |^\[game\]|^\[harness\]|unsupported|error' "$data/raw.txt" | grep -v 'patch.ver\|ImGui assertion' \
+    > "$out" || true
 
-if [ $update -eq 1 ]; then
-    cp "$out" "$here/ashita_api_test.expected"
-    echo "updated ashita_api_test.expected"
-    exit 0
-fi
-if diff -u "$here/ashita_api_test.expected" "$out"; then
-    echo "ashita_api_test: PASS"
-else
-    echo "ashita_api_test: FAIL"
-    exit 1
-fi
+compare ashita_api_test "$out"
