@@ -28,8 +28,10 @@ typedef struct LsbLogin
     int trust;
 } LsbLogin;
 
-/* The xiloader version current LandSandBoat servers expect (xiloader src/main.cpp g_VersionNumber,
- * LandSandBoat src/login/auth_session.h SupportedXiloaderVersion): only major.minor is checked. */
+/* The loader version sent when none is given (LandSandBoat src/login/auth_session.h
+ * SupportedXiloaderVersion: only major.minor is checked). A server that wants another one names it
+ * in its refusal and lsb_login signs in again with that: current LandSandBoat wants 3.0.x. 2.2 stays
+ * the default because it is what tools/replay/staticserver.py speaks. */
 #define LSB_LOADER_VERSION "2.2.0"
 
 /* A loader version as major.minor.patch (each 0..65535); 0 when it is not one. */
@@ -37,7 +39,8 @@ int lsb_parse_version(const char* s, int out[3]);
 
 /* Signs in on the auth port (TLS, xi_connect's JSON), opens the login data connection and
  * answers it for the rest of the run, and arranges what FFXI's lobby traffic needs: the session
- * hash in every lobby command (ws2), the gamecore session. Returns 1, or 0 with a message. */
+ * hash in every lobby command (ws2), the gamecore session, and from loader 3 on the TLS relay for
+ * the view connection. Returns 1, or 0 with a message. */
 int lsb_login(const LsbLogin* l, char* err, size_t errn);
 
 /* A server name or dotted quad as an IPv4 address (host byte order); 0 if it does not resolve. */
