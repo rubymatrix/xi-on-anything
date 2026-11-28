@@ -1873,7 +1873,8 @@
         "scene_env": "0x1065dcbc",
         "scene_light_pool": "0x106331f8",
         "particle_world_pos": "0x10044c40",
-        "particle_emit": "0x100496f0"
+        "particle_emit": "0x100496f0",
+        "d3dx_fpu_cw": "0x109b37ec"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1923,7 +1924,10 @@
         "frame_yield": "0x1023fae0",
         "frame_net": "0x100fa2d0",
         "frame_net_wait": "0x100edff0",
-        "mesh_draw": "0x1002a000"
+        "mesh_draw": "0x1002a000",
+        "dxt_encode_rgb": "0x102f42ab",
+        "dxt_encode_bc2": "0x102f4dc4",
+        "tex_normal_map": "0x1001e0a0"
       },
       "modern": {
         "mgr": "0x106229f0",
