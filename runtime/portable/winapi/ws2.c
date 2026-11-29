@@ -174,6 +174,7 @@ typedef struct Sock
     uint32_t pending;     /* network events recorded, not yet enumerated */
     uint32_t enabled;     /* which events may be recorded again */
     int errors[10];       /* iErrorCode by FD_*_BIT */
+    uint16_t lobby_port;  /* the login server's data or view port it was connected to; 0: another */
 } Sock;
 
 static Sock g_socks[MAX_SOCKS];
@@ -448,6 +449,18 @@ static void trace_bytes(const char* what, Sock* s, const struct sockaddr_in* to,
         ntohs(peer.sin_port), n, hex, n > k ? "..." : "");
 }
 
+static uint8_t g_lobby_hash[16];
+static uint16_t g_lobby_ports[2]; /* data, view; 0: no LSB sign-in */
+static uint16_t g_lobby_relay;    /* 127.0.0.1's port that carries the view connection over TLS; 0: none */
+
+void ws2_set_lobby_session(const uint8_t hash[16], uint16_t data_port, uint16_t view_port)
+{
+    memcpy(g_lobby_hash, hash, 16);
+    g_lobby_ports[0] = data_port, g_lobby_ports[1] = view_port;
+}
+
+void ws2_set_lobby_relay(uint16_t local_port) { g_lobby_relay = local_port; }
+
 static void sh_connect(Guest* g)
 {
     Sock* s = sock(ARG(0));
@@ -459,6 +472,17 @@ static void sh_connect(Guest* g)
         gt_set_error(WSAEFAULT);
         RET(GUEST_SOCKET_ERROR, 3);
     }
+    /* a TCP connection to the login server's data or view port is the lobby's; with a relay, the
+     * view connection goes to it instead, and it carries the bytes to the server over TLS */
+    uint16_t port = ntohs(a.sin_port), lobby = 0;
+    if (g_lobby_ports[0] && s->type == SOCK_STREAM && (port == g_lobby_ports[0] || port == g_lobby_ports[1]))
+        lobby = port;
+    int relayed = lobby && lobby == g_lobby_ports[1] && g_lobby_relay;
+    if (relayed)
+        a.sin_addr.s_addr = htonl(0x7F000001u), a.sin_port = htons(g_lobby_relay);
+    lock();
+    s->lobby_port = lobby;
+    unlock();
     int nb = s->nonblocking;
     if (!nb)
         gt_unlock();
@@ -469,8 +493,8 @@ static void sh_connect(Guest* g)
     if (net_trace())
     {
         uint32_t ip = ntohl(a.sin_addr.s_addr);
-        rt_log("[net] connect %u.%u.%u.%u:%u -> %d (errno %d)%s\n", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
-            ntohs(a.sin_port), r, r ? e : 0, nb ? " non-blocking" : "");
+        rt_log("[net] connect %u.%u.%u.%u:%u -> %d (errno %d)%s%s\n", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
+            ntohs(a.sin_port), r, r ? e : 0, nb ? " non-blocking" : "", relayed ? " (the lobby's TLS relay)" : "");
     }
     if (r != 0)
     {
@@ -541,33 +565,17 @@ static void io_done(Sock* s, uint32_t bit, int would_block)
 
 static int host_flags(uint32_t f) { return (f & 1 ? MSG_OOB : 0) | (f & 2 ? MSG_PEEK : 0); }
 
-static uint8_t g_lobby_hash[16];
-static uint16_t g_lobby_ports[2]; /* data, view; 0: no LSB sign-in */
-
-void ws2_set_lobby_session(const uint8_t hash[16], uint16_t data_port, uint16_t view_port)
-{
-    memcpy(g_lobby_hash, hash, 16);
-    g_lobby_ports[0] = data_port, g_lobby_ports[1] = view_port;
-}
-
-/* A lobby command: to the login server's data or view port, "IXFF" at +4, and one of
- * the commands the lobby authenticates */
+/* A lobby command: on a connection to the login server's data or view port, "IXFF" at +4, and one
+ * of the commands the lobby authenticates */
 static void lobby_session(Sock* s, uint8_t* buf, uint32_t len)
 {
-    if (!g_lobby_ports[0] || len < 28 || memcmp(buf + 4, "IXFF", 4))
+    if (!s->lobby_port || len < 28 || memcmp(buf + 4, "IXFF", 4))
         return;
     switch (buf[8])
     {
-    case 0x07: case 0x14: case 0x1F: case 0x21: case 0x22: case 0x24: case 0x26: case 0x28: case 0x2B: break;
-    default: return;
-    }
-    struct sockaddr_in peer;
-    socklen_t pl = sizeof peer;
-    if (getpeername(s->h, (struct sockaddr*)&peer, &pl) != 0)
-        return;
-    uint16_t port = ntohs(peer.sin_port);
-    if (port == g_lobby_ports[0] || port == g_lobby_ports[1])
+    case 0x07: case 0x14: case 0x1F: case 0x21: case 0x22: case 0x24: case 0x26: case 0x28: case 0x2B:
         memcpy(buf + 12, g_lobby_hash, 16);
+    }
 }
 
 static void sh_send(Guest* g)
