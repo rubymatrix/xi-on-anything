@@ -122,6 +122,7 @@
 #include "scene.h"
 #include "ps2fix.h"
 #include "texload.h"
+#include "texcache.h"
 #ifdef FFXI_MOBILE
 #include <SDL3/SDL.h>
 #include "display_fit.h"
@@ -2166,6 +2167,7 @@ int main(int argc, char** argv)
     setup_lod();
     ps2fix_setup();
     texload_setup();
+    texcache_setup(data_dir);
     scene_setup();
     frame_setup();
     setup_cull_prime();

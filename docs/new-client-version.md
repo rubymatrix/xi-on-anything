@@ -95,6 +95,10 @@ install folder. By hand:
    `d3dx_fpu_cw` address, zone a few times with `FFXI_TEXLOAD=check` and expect `0 differ` on
    every `[texload]` line. Without them the build keeps the translated texture encoder.
 
+   If `carry` mapped the `d3dx_load_surface` wrap, zone through a few zones twice, the second time
+   with `FFXI_TEXCACHE=check`, and expect `0 differ` on every `[texcache]` line. The pack starts over
+   by itself for a new FFXiMain.dll. Without the wrap the build loads every surface with D3DX.
+
 5. **Play it.** Sign in, zone in, fight, and zone again. A crash like
 
    ```

@@ -1,0 +1,9 @@
+# D3DX's surface loads through host/texcache.c (tests/addons/texcache_test.sh): each d3dx_load runs the game's
+# D3DXLoadSurfaceFromMemory through the wrap into a surface the game owns. The hashes are the surfaces' bytes:
+# the same without the pack, filling it, and from it. The last load repeats the first in the same burst.
+d3dx_load dxt3 256 256 256 256 1
+d3dx_load dxt3 128 128 256 256 2
+d3dx_load dxt1 64 64 64 64 3
+d3dx_load argb 64 32 64 32 4
+d3dx_load rgb565 32 32 64 64 5
+d3dx_load dxt3 256 256 256 256 1
