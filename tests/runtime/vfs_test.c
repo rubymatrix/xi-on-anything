@@ -1,6 +1,8 @@
 /* vfs.c's guest paths on a POSIX host: a mounted install whose files differ from the game's names
  * only in case (a private-server install's "ROM/119/50.dat" for the game's "ROM\119\50.DAT") is
- * found as Windows would find it; a path that is not there in any case keeps the game's name.
+ * found as Windows would find it; a path that is not there in any case keeps the game's name. A
+ * mounted folder is a host path and is used as it is, whatever its name (a USER folder under
+ * "Jürgen"); only the rest of the path is the game's, in code page 1252.
  *
  *   python3 tools/build_posix.py vfstest
  */
@@ -38,10 +40,10 @@ int main(void)
     char root[] = "/tmp/vfs_test.XXXXXX", path[512];
     if (!mkdtemp(root))
         return 1;
-    const char* dirs[] = { "/ROM", "/ROM/119", "/Rom2", "/Rom2/7" };
+    const char* dirs[] = { "/ROM", "/ROM/119", "/Rom2", "/Rom2/7", "/J\xC3\xBCrgen" };
     for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; ++i)
         snprintf(path, sizeof path, "%s%s", root, dirs[i]), mkdir(path, 0700);
-    const char* files[] = { "/ROM/119/50.dat", "/ROM/119/51.DAT", "/Rom2/7/12.dat" };
+    const char* files[] = { "/ROM/119/50.dat", "/ROM/119/51.DAT", "/Rom2/7/12.dat", "/J\xC3\xBCrgen/Caf\xC3\xA9.dat" };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i)
         snprintf(path, sizeof path, "%s%s", root, files[i]), touch(path);
 
@@ -51,6 +53,12 @@ int main(void)
     expect("C:\\Game\\ROM2\\7\\12.DAT", root, "/Rom2/7/12.dat");    /* a folder in another case too */
     expect("C:\\Game\\rom\\119\\NEW.DAT", root, "/ROM/119/NEW.DAT"); /* not there: the game's name */
     expect("C:\\Game\\ROM\\9\\1.DAT", root, "/ROM/9/1.DAT");        /* no such folder in any case */
+
+    /* the game's USER folder in a folder named "Jürgen" (host64 --user-dir): the folder as it was
+     * given, and the game's "Café.dat" (E9 in its code page) in UTF-8 */
+    snprintf(path, sizeof path, "%s/J\xC3\xBCrgen", root);
+    vfs_mount("C:\\Game\\USER", path);
+    expect("C:\\Game\\USER\\Caf\xE9.dat", root, "/J\xC3\xBCrgen/Caf\xC3\xA9.dat");
 
     for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i)
         snprintf(path, sizeof path, "%s%s", root, files[i]), unlink(path);

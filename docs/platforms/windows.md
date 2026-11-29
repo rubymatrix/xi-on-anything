@@ -32,6 +32,7 @@ screen and Config > Advanced pages as on the Mac. There are two ways to get it:
 - Your `FINAL FANTASY XI` folder: a retail install
   (`C:\Program Files (x86)\PlayOnline\SquareEnix\FINAL FANTASY XI`) or one from your server.
   The game writes its `USER\` folder (settings, macros) there, unless you pass `--user-dir`.
+  A `--game` or `--user-dir` folder whose path has a character outside ASCII does not work on Windows yet.
 
 ## Build
 

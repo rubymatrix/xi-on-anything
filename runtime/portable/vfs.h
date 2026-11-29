@@ -11,7 +11,8 @@
 #include <stddef.h>
 
 void vfs_init(const char* guest_cwd);
-/* Adds a mapping: guest paths under guest_prefix live under host_prefix. Longest prefix wins. */
+/* Adds a mapping: guest paths under guest_prefix live under host_prefix, a host path used as it is
+ * (only the rest of a guest path is converted). Longest prefix wins. */
 void vfs_mount(const char* guest_prefix, const char* host_prefix);
 
 /* The absolute, normalised guest form of a guest path (GetFullPathNameA). 0 if it does not fit. */

@@ -109,9 +109,10 @@ int vfs_full_path(const char* guest, char* out, size_t n)
     return join(out, n, g_cwd, guest);
 }
 
-/* Guest strings are code page 1252: bytes 0x80-0xFF become their Unicode code points in UTF-8
- * (the 0x80-0x9F block of 1252 is not special-cased yet, as in k32.c). */
-static int to_utf8(const char* in, char* out, size_t n)
+/* The guest's part of a path in the host's form: '\' the host's separator, and code page 1252's bytes
+ * 0x80-0xFF their Unicode code points in UTF-8 (the 0x80-0x9F block of 1252 is not special-cased yet,
+ * as in k32.c). */
+static int to_host(const char* in, char* out, size_t n)
 {
     size_t o = 0;
     for (const unsigned char* p = (const unsigned char*)in; *p; ++p)
@@ -120,7 +121,7 @@ static int to_utf8(const char* in, char* out, size_t n)
         {
             if (o + 1 >= n)
                 return 0;
-            out[o++] = (char)*p;
+            out[o++] = *p == '\\' ? plat_path_sep : (char)*p;
         }
         else
         {
@@ -419,7 +420,7 @@ void vfs_match_case(char* host_path)
 
 int vfs_host_path(const char* guest, char* host, size_t n)
 {
-    char full[1024], mapped[1400];
+    char full[1024];
     if (!vfs_full_path(guest, full, sizeof full))
         return 0;
     if (vfs_overlay_path(full, host, n))
@@ -435,18 +436,17 @@ int vfs_host_path(const char* guest, char* host, size_t n)
         if (match)
             best = (int)i, best_len = l;
     }
+    /* a mount's folder is a host path, as it was given; only the rest is the guest's */
+    const char* root = "";
+    const char* rest = full; /* a Windows host: the guest path is the host path */
     if (best >= 0)
-        snprintf(mapped, sizeof mapped, "%s%s", g_mounts[best].host, full + best_len);
-    else if (plat_path_sep == '\\')
-        snprintf(mapped, sizeof mapped, "%s", full); /* a Windows host: the guest path is the host path */
-    else
+        root = g_mounts[best].host, rest = full + best_len;
+    else if (plat_path_sep != '\\')
         return 0;
-    if (plat_path_sep != '\\')
-        for (char* p = mapped; *p; ++p)
-            if (*p == '\\')
-                *p = plat_path_sep;
-    if (!to_utf8(mapped, host, n))
+    size_t l = strlen(root);
+    if (l >= n || !to_host(rest, host + l, n - l))
         return 0;
+    memcpy(host, root, l);
     vfs_match_case(host);
     return 1;
 }
