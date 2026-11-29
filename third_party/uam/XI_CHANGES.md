@@ -13,5 +13,7 @@ As that licence asks, the altered files are marked here:
 - `mesa-imported/codegen/nv50_ir_emit_gm107.cpp`: a block's last instruction that sets a dependency barrier stalls two
   clocks, as one inside a block does (the next block's wait was missed, and its register read too early).
 - `generated/`: the files uam's meson build makes with bison, flex and Python (the GLSL parser and lexer, the
-  preprocessor's, `ir_expression_operation*.h`), made once so the build needs none of those tools.
+  preprocessor's, `ir_expression_operation*.h`), made once so the build needs none of those tools: bison 3.8.2,
+  flex 2.6.4 and Mako 1.3.2, with the commands and flags of `mesa-imported/glsl/meson.build` and
+  `mesa-imported/glsl/glcpp/meson.build`, run from this folder so that no `#line` names a machine's folder.
 - `manifest.json`: its sources and flags for `tools/thirdparty.py` (the meson build is kept, unused).

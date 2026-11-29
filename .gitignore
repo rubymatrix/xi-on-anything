@@ -1,5 +1,7 @@
 # Never commit anything derived from Square Enix binaries (README, "Rules").
 generated/
+# Except uam's generated sources, which bison, flex and Python make from its own files (third_party/uam/XI_CHANGES.md)
+!/third_party/uam/generated/
 build/
 out/
 *.dll
