@@ -554,8 +554,13 @@ def gfxtest_gl(env):
     """gfx_test on the OpenGL back end (offscreen, in a hidden window's context): the scene effects' checks
     are left out, as the back end has none yet."""
     sdl_inc, sdl_lib = sdl3()
-    objs = compile_stale(env, GL_SOURCES + ['tests\\gfx\\gfx_test.c'], 'build\\gfxtest-gl', sdl_inc, CFLAGS64 + GL_CFLAGS)
-    run(['link', '/nologo', '/OUT:build\\gfx_test_gl.exe', '/MACHINE:X64', sdl_lib] + objs, env)
+    # gfx_gl.c's FFXI_GL_KEYLOG writes through plat_win.c's file functions
+    sources = GL_SOURCES + ['runtime\\portable\\plat_win.c',
+                            'tests\\gfx\\gfx_test.c']
+    objs = compile_stale(env, sources, 'build\\gfxtest-gl', sdl_inc,
+                         CFLAGS64 + GL_CFLAGS)
+    run(['link', '/nologo', '/OUT:build\\gfx_test_gl.exe', '/MACHINE:X64',
+         sdl_lib, 'synchronization.lib'] + objs, env)
     shutil.copy(os.path.join(SDL3, 'lib', 'x64', 'SDL3.dll'), os.path.join(ROOT, 'build'))
     run(['build\\gfx_test_gl.exe'] + sys.argv[2:], env)
 
