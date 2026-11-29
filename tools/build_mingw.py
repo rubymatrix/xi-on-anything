@@ -83,42 +83,24 @@ def run(env, cmd, cwd=ROOT):
     subprocess.check_call([which(env, cmd[0]) or cmd[0]] + cmd[1:], cwd=cwd, env=env)
 
 
-def stale(src, obj, headers):
-    if not os.path.exists(obj):
-        return True
-    stamp = os.path.getmtime(src)
-    if not os.path.relpath(src, ROOT).startswith('generated'):
-        stamp = max(stamp, headers)
-    return os.path.getmtime(obj) < stamp
-
-
-def newest_header():
-    newest = os.path.getmtime(build.BUILD_H)
-    for d in ('runtime', 'runtime/portable', 'runtime/portable/gfx', 'runtime/portable/winapi', 'runtime/portable/gamecore', 'runtime/portable/geometry', 'host', 'host/ui', 'host/signin', 'host/addons'):
-        full = os.path.join(ROOT, d)
-        for f in os.listdir(full):
-            if f.endswith('.h'):
-                newest = max(newest, os.path.getmtime(os.path.join(full, f)))
-    return newest
-
-
 def compile_stale(env, sources, objdir, extra):
-    """Compiles, in parallel, every source whose object is missing or out of date; returns the objects."""
+    """Compiles, in parallel, every source whose object is out of date (build.gcc_out_of_date: missing, or older than
+    its source or any header clang read for it, which its -MMD depfile <object>.d lists); returns the objects."""
     full_dir = os.path.join(ROOT, objdir)
     os.makedirs(full_dir, exist_ok=True)
-    headers = newest_header()
     clang, clangxx = which(env, 'clang'), which(env, 'clang++')
     objs, jobs = [], []
     for s in sources:
         s = posix(s)
         obj = os.path.join(objdir, os.path.splitext(os.path.basename(s))[0] + '.o')
         objs.append(obj)
-        if stale(os.path.join(ROOT, s), os.path.join(ROOT, obj), headers):
+        deps = obj[:-2] + '.d'
+        if build.gcc_out_of_date(ROOT, os.path.join(ROOT, obj), os.path.join(ROOT, deps)):
             if s.endswith('.cpp'):
                 cmd = [clangxx, '-c', '-std=c++17'] + CFLAGS + extra
             else:
                 cmd = [clang, '-c', '-std=c11'] + CFLAGS + extra + (GEN_WARNINGS if s.startswith('generated/') else [])
-            jobs.append(cmd + [s, '-o', obj])
+            jobs.append(cmd + ['-MMD', '-MF', deps, s, '-o', obj])
     if jobs:
         print('compiling %d of %d' % (len(jobs), len(sources)), flush=True)
         failed = []

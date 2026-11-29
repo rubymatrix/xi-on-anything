@@ -183,47 +183,14 @@ def tls():
     return thirdparty.flags('mbedtls'), thirdparty.libs('mbedtls')
 
 
-def newest_header():
-    """The newest runtime/host header: a changed struct must rebuild everything that may include it
-    (no per-file dependency tracking; the generated code has its own headers, which it rebuilds with)."""
-    newest = 0
-    for d in ('runtime', 'runtime/portable', 'runtime/portable/gfx', 'runtime/portable/winapi', 'runtime/portable/gamecore', 'runtime/portable/geometry', 'runtime/win32',
-              'host', 'host/ui', 'host/signin'):
-        full = os.path.join(ROOT, d)
-        if os.path.isdir(full):
-            for f in os.listdir(full):
-                if f.endswith('.h'):
-                    newest = max(newest, os.path.getmtime(os.path.join(full, f)))
-    return newest
-
-
-def stale(s, obj, headers):
-    """Whether obj must be rebuilt: missing, older than its source, older than the newest runtime
-    header (our own sources), or older than build.h when the source includes it (another build's
-    addresses)."""
-    src = os.path.join(ROOT, s)
-    if not os.path.exists(obj):
-        return True
-    stamp = os.path.getmtime(src)
-    if not s.startswith('generated/'):
-        stamp = max(stamp, headers)
-    if os.path.getmtime(obj) < stamp:
-        return True
-    if not s.startswith('generated/') and os.path.getmtime(obj) < os.path.getmtime(build.BUILD_H):
-        with open(src, errors='replace') as f:
-            return '"build.h"' in f.read()
-    return False
-
-
 def compile_stale(sources, objdir, extra):
-    """Compiles every source whose object is missing or older than it (or than the newest runtime
-    header, for our own sources), in parallel; returns the objects. Every one, when objdir's were
-    compiled with other flags (its .flags): their dates alone would keep position-dependent objects in
-    a position-independent host64. They are deleted and the new flags recorded first, so a rebuild cut
-    short goes on where it stopped. A folder from before .flags is taken as compiled with these, but
+    """Compiles every source whose object is out of date (build.gcc_out_of_date: missing, or older than its source or
+    any header the compiler read for it, which its -MMD depfile <object>.d lists), in parallel; returns the objects.
+    Every one, when objdir's were compiled with other flags (its .flags): their dates alone would keep
+    position-dependent objects in a position-independent host64. They are deleted and the new flags recorded first,
+    so a rebuild cut short goes on where it stopped. A folder from before .flags is taken as compiled with these, but
     where they are position-independent (Linux, thirdparty.PIE)."""
     os.makedirs(os.path.join(ROOT, objdir), exist_ok=True)
-    headers = newest_header()
     flags_file = os.path.join(ROOT, objdir, '.flags')
     want = json.dumps(CC + CXX + CFLAGS + extra)
     try:
@@ -243,8 +210,8 @@ def compile_stale(sources, objdir, extra):
     for s in sources:
         obj = os.path.join(objdir, os.path.splitext(os.path.basename(s))[0] + '.o')
         objs.append(obj)
-        full_obj = os.path.join(ROOT, obj)
-        if stale(s, full_obj, headers):
+        deps = obj[:-2] + '.d'
+        if build.gcc_out_of_date(ROOT, os.path.join(ROOT, obj), os.path.join(ROOT, deps)):
             flags = CFLAGS + extra + (GEN_WARNINGS if s.startswith('generated/') else [])
             cc = CC
             if s.endswith('.m'):  # Objective-C: references counted by hand (gfx_metal.m)
@@ -252,7 +219,7 @@ def compile_stale(sources, objdir, extra):
             elif s.endswith('.cpp'):  # the addon host's ImGui side
                 flags = [f for f in flags if f != '-std=c11'] + ['-std=c++17']
                 cc = CXX
-            jobs.append(cc + ['-c'] + flags + [s, '-o', obj])
+            jobs.append(cc + ['-c'] + flags + ['-MMD', '-MF', deps, s, '-o', obj])
     if jobs:
         print('compiling %d of %d' % (len(jobs), len(sources)))
         failed = []
