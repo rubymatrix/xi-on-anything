@@ -121,6 +121,7 @@
 #include "watermark.h"
 #include "scene.h"
 #include "ps2fix.h"
+#include "texload.h"
 #ifdef FFXI_MOBILE
 #include <SDL3/SDL.h>
 #include "display_fit.h"
@@ -2164,6 +2165,7 @@ int main(int argc, char** argv)
     setup_water();
     setup_lod();
     ps2fix_setup();
+    texload_setup();
     scene_setup();
     frame_setup();
     setup_cull_prime();

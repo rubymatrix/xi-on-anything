@@ -91,6 +91,10 @@ install folder. By hand:
    SSE code; when it passes, set `"layout": 1` in the section and rebuild. Without a layout the
    build keeps the translated skinning.
 
+   If `carry` mapped the `dxt_encode_rgb`, `dxt_encode_bc2` and `tex_normal_map` wraps and the
+   `d3dx_fpu_cw` address, zone a few times with `FFXI_TEXLOAD=check` and expect `0 differ` on
+   every `[texload]` line. Without them the build keeps the translated texture encoder.
+
 5. **Play it.** Sign in, zone in, fight, and zone again. A crash like
 
    ```

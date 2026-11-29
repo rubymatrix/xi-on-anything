@@ -133,6 +133,7 @@ overlay (`ROM255` above) work too. Overlays are indexed once at start-up, and th
 | `FFXI_ASYNC_READBACK=1` | Small read-only surface locks take the newest finished copy instead of waiting for the GPU. |
 | `FFXI_VSYNC=0` | Never wait for the display, to measure frame rates past its refresh rate. |
 | `FFXI_NATIVE_GEOMETRY=1` | Skin characters with SSE-order kernels (NEON or SSE2, `runtime/portable/geometry/geometry_simd.c`) instead of the translated x87 code, on builds with a verified layout (2025-11-12). Same output as the original's SSE path; no measured FPS gain on desktop. |
+| `FFXI_TEXLOAD=0` | Build zone textures' DXT blocks and normal maps with the translated D3DX and game code instead of `host/texload.c`'s C. Both give the same bytes; the C cuts a zone change's frameless stretch from about 700 ms to 270 ms. `FFXI_TEXLOAD=check` runs both on every block and normal map and logs the counts per zone change and any difference. |
 | `FFXI_CACHE_DIR` | Where `fx.txt` and the pipeline cache go. Default `~/Library/Caches/FFXI` on macOS, `$XDG_CACHE_HOME/FFXI` (or `~/.cache/FFXI`) on Linux, `%LOCALAPPDATA%\FFXI` on Windows. |
 | `FFXI_RECOMP_TRACE=1` | Log every shim call, and every failed `CreateFileA` / `FindFirstFileA` path. |
 | `FFXI_RECOMP_MISSING=1` | Log imports that have no shim. |
