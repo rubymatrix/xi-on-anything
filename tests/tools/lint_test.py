@@ -2,11 +2,14 @@
 
 On Windows the pinned tools are build/lint/venv/Scripts/<name>.exe, and the
 tools print a nested file's path with either separator: a finding must still
-land on the changed lines, which git names with '/'.
+land on the changed lines, which git names with '/'. With core.autocrlf, the
+checkout has CRLF line ends that git does not commit: checkpatch must not
+report them.
 
   python tests/tools/lint_test.py [-v]
 """
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -58,6 +61,31 @@ class Scope(unittest.TestCase):
         prefixes = lint.scope_prefixes([folder])
         self.assertTrue(lint.in_scope('host/addons/core.c', prefixes))
         self.assertFalse(lint.in_scope('host/frame.c', prefixes))
+
+
+@unittest.skipUnless(
+    os.path.exists(os.path.join(lint.CHECKPATCH_DIR, 'checkpatch.pl'))
+    and shutil.which('perl'), 'needs tools/lint.py --setup and perl')
+class LineEnds(unittest.TestCase):
+    """CRLF line ends are a finding only where git commits them."""
+
+    def crlf_findings(self, autocrlf):
+        env = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.autocrlf',
+               'GIT_CONFIG_VALUE_0': autocrlf}
+        with tempfile.TemporaryDirectory(dir=lint.TOOLS_DIR) as tmp:
+            path = os.path.join(tmp, 'crlf.c')
+            with open(path, 'wb') as f:
+                f.write(b'/*\r\n * A comment.\r\n */\r\nint x;\r\n')
+            rel = os.path.relpath(path, lint.ROOT).replace(os.sep, '/')
+            with mock.patch.dict(os.environ, env):
+                found = lint.run_checkpatch({rel: None})
+        return sorted(f.line for f in found
+                      if 'DOS_LINE_ENDINGS' in f.message
+                      or 'TRAILING_WHITESPACE' in f.message)
+
+    def test_autocrlf(self):
+        self.assertEqual(self.crlf_findings('true'), [])
+        self.assertEqual(self.crlf_findings('false'), [1, 2, 3, 4])
 
 
 if __name__ == '__main__':

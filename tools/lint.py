@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import venv
@@ -256,8 +257,8 @@ def parse(tool, output, keep):
     return findings
 
 
-def run(cmd):
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+def run(cmd, cwd=ROOT):
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
                           check=False)
     return proc.stdout + proc.stderr
 
@@ -281,19 +282,42 @@ def run_clang_format(files, fix):
     return findings
 
 
+def autocrlf():
+    """Whether git turns the checkout's CRLF into LF on commit.
+
+    Git for Windows sets core.autocrlf, so its checkouts end every line in
+    CRLF.
+    """
+    value = git('config', '--default', 'false', 'core.autocrlf')
+    return value.strip().lower() not in ('false', 'no', 'off', '0')
+
+
 def run_checkpatch(files):
     script = os.path.join(CHECKPATCH_DIR, 'checkpatch.pl')
     if not os.path.exists(script):
         raise SystemExit('checkpatch.pl missing: run tools/lint.py --setup')
     findings = []
-    for path, lines in files.items():
-        out = run(['perl', script, '--no-tree', '--terse', '--show-types',
-                   '--no-summary', '--color=never',
-                   '--ignore=' + ','.join(CHECKPATCH_IGNORE),
-                   '--file', path])
-        if 'Usage:' in out:
-            raise SystemExit('checkpatch.pl failed:\n' + out)
-        findings += parse('checkpatch', out, {path: lines})
+    with tempfile.TemporaryDirectory() as lf_root:
+        # checkpatch reads a CRLF line as DOS_LINE_ENDINGS, or inside a
+        # comment as TRAILING_WHITESPACE, so it checks what git commits
+        root = ROOT
+        if autocrlf():
+            root = lf_root
+            for path in files:
+                copy = os.path.join(lf_root, path)
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                with open(os.path.join(ROOT, path), 'rb') as f:
+                    text = f.read().replace(b'\r\n', b'\n')
+                with open(copy, 'wb') as f:
+                    f.write(text)
+        for path, lines in files.items():
+            out = run(['perl', script, '--no-tree', '--terse',
+                       '--show-types', '--no-summary', '--color=never',
+                       '--ignore=' + ','.join(CHECKPATCH_IGNORE),
+                       '--file', path], cwd=root)
+            if 'Usage:' in out:
+                raise SystemExit('checkpatch.pl failed:\n' + out)
+            findings += parse('checkpatch', out, {path: lines})
     return findings
 
 
