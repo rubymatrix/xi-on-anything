@@ -148,6 +148,7 @@ code, or a server launcher's token. Start with [Building](docs/building.md) and 
 | [iPhone and iPad](docs/platforms/ios-dev.md), [Web](docs/web.md), [Xbox](platforms/xbox/README.md), [Android](docs/platforms/android-dev.md), [Switch](docs/platforms/switch-dev.md) | Developer notes for each port |
 | [Replay scenes](tools/replay/README.md) | Recorded scenes for performance testing |
 | [Repository layout](docs/layout.md) | What lives where |
+| [Code style](docs/style.md) | C and Python standards, comments, `tools/lint.py` |
 
 ## Rules
 

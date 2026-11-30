@@ -41,7 +41,8 @@ tests/               runtime/ (difftest.c: original vs translation; boot.c, boot
 tools/               the build: build.py (MSVC), build_posix.py (clang), build_mingw.py, build_ios.py,
                      build_android.py + build_android_apk.py, build_switch.py, build_web.py; buildinfo.py,
                      thirdparty.py (builds third_party/), vendor.py (refreshes it); prepare.py and unpack.py;
-                     setup.py and install.py (the installs, run by install-source.sh and setup.command)
+                     setup.py and install.py (the installs, run by install-source.sh and setup.command);
+                     lint.py (the style check, docs/style.md)
   version/           newbuild.py and discover.py (a new client version), cexi_sites.py, frame_sites.py
   replay/            recorded scenes for performance tests: replay.py, replayserver.py, replayreport.py,
                      staticserver.py (a fixed-data server), the reference set in scenes/
