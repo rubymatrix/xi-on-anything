@@ -44,7 +44,10 @@ HOST = [s for s in bp.HOST_SOURCES if s not in bp.GFX_SOURCES and s != 'host/dis
 LINK = ['-pthread', '-sPROXY_TO_PTHREAD', '-sALLOW_MEMORY_GROWTH', '-sMAXIMUM_MEMORY=4GB', '-sINITIAL_MEMORY=64MB',
         '-sSTACK_SIZE=1MB', '-sDEFAULT_PTHREAD_STACK_SIZE=1MB', '-sPTHREAD_POOL_SIZE=24', '-sEXIT_RUNTIME',
         '-Wl,--wrap=sbrk', '-sERROR_ON_UNDEFINED_SYMBOLS=1', '-lm', '--js-library', 'platforms/web/net.js',
-        '-sEXPORTED_RUNTIME_METHODS=ENV,FS,stringToNewUTF8,HEAPU8,wasmMemory', '-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_wn_deliver,_web_key,_web_text,_web_mouse_move,_web_mouse_button,_web_mouse_wheel,_web_focus,_web_close,_web_view_size,_web_gamepad,_web_audio_ring,_web_resize,_web_hud_frames,_web_hud_worst_us']
+        '-sEXPORTED_RUNTIME_METHODS=ENV,FS,stringToNewUTF8,HEAPU8,wasmMemory']
+EXPORTS = ['_main', '_malloc', '_free', '_wn_deliver', '_web_key', '_web_text', '_web_mouse_move', '_web_mouse_button',
+           '_web_mouse_wheel', '_web_focus', '_web_close', '_web_view_size', '_web_gamepad', '_web_audio_ring', '_web_resize']
+PAGE_EXPORTS = ['_web_hud_frames', '_web_hud_worst_us']  # gfx_webgpu.c's, which the Node build leaves out
 
 
 def main():
@@ -78,7 +81,9 @@ def main():
         ['-sENVIRONMENT=web,worker', '--pre-js', 'platforms/web/web_pre.js', '--js-library', 'platforms/web/gfx.js'] + port
     os.makedirs(os.path.join(ROOT, out), exist_ok=True)
     names = ['--profiling-funcs'] if a.profile else []
-    bp.run(['em++', '-O2', '-o', os.path.join(out, 'host64.js')] + objs + [thirdparty.archive('mbedtls')] + LINK + env + names)
+    exports = '-sEXPORTED_FUNCTIONS=' + ','.join(EXPORTS + ([] if a.node else PAGE_EXPORTS))
+    bp.run(['em++', '-O2', '-o', os.path.join(out, 'host64.js')] + objs + [thirdparty.archive('mbedtls')] + LINK + [exports] + env
+           + names)
     # an SDL function sdl_web.c lacks doesn't fail the link: Emscripten's SDL 1/2 JavaScript stands in, with
     # the old signatures (a Number for SDL3's 64-bit returns throws in the wasm)
     with open(os.path.join(ROOT, out, 'host64.js'), encoding='utf-8') as fh:
