@@ -24,8 +24,8 @@
 #include <stddef.h>
 
 /* key's string (or number, as text) from the bundle's Info.plist: 0 if there is none. */
-int app_default(const char* key, char* out, size_t n);
+int app_default(const char *key, char *out, size_t n);
 /* The path of a file in the bundle's Resources: 0 if there is no bundle or no such file. */
-int app_resource(const char* name, char* out, size_t n);
+int app_resource(const char *name, char *out, size_t n);
 /* Running from an app bundle with FFXI* defaults. */
 int app_bundled(void);

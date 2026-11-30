@@ -27,16 +27,17 @@ uint32_t gamecore_object(void);
 uint32_t gamecore_table(void);
 
 /* Slot implementations register here (by byte offset into the table, as the docs number them). */
-typedef struct GamecoreSlot
-{
-    uint32_t disp;
-    Shim fn;
+typedef struct GamecoreSlot {
+	uint32_t disp;
+	Shim fn;
 } GamecoreSlot;
-void gamecore_register(const GamecoreSlot* slots); /* NULL-terminated (fn == NULL) */
+void gamecore_register(
+	const GamecoreSlot *slots); /* NULL-terminated (fn == NULL) */
 
 /* The presence values slot 195 sets (-2 = keep), read back by slots 189/190/204/206/207. */
-void presence_update(int32_t chan, int32_t sub, int32_t flag, int32_t mode, int32_t word);
+void presence_update(int32_t chan, int32_t sub, int32_t flag, int32_t mode,
+		     int32_t word);
 
 /* The host's PlayOnline request channel (gamecore_set_request_host), NULL without one. */
 struct GamecoreRequestHost;
-const struct GamecoreRequestHost* gamecore_request_host(void);
+const struct GamecoreRequestHost *gamecore_request_host(void);

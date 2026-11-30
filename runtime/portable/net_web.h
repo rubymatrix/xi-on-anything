@@ -16,22 +16,24 @@
 
 int wn_socket(int domain, int type, int protocol);
 int wn_close(int s);
-int wn_bind(int s, const struct sockaddr* a, socklen_t len);
+int wn_bind(int s, const struct sockaddr *a, socklen_t len);
 int wn_listen(int s, int backlog);
-int wn_accept(int s, struct sockaddr* a, socklen_t* len);
-int wn_connect(int s, const struct sockaddr* a, socklen_t len);
-ssize_t wn_send(int s, const void* buf, size_t n, int flags);
-ssize_t wn_recv(int s, void* buf, size_t n, int flags);
-ssize_t wn_sendto(int s, const void* buf, size_t n, int flags, const struct sockaddr* a, socklen_t len);
-ssize_t wn_recvfrom(int s, void* buf, size_t n, int flags, struct sockaddr* a, socklen_t* len);
+int wn_accept(int s, struct sockaddr *a, socklen_t *len);
+int wn_connect(int s, const struct sockaddr *a, socklen_t len);
+ssize_t wn_send(int s, const void *buf, size_t n, int flags);
+ssize_t wn_recv(int s, void *buf, size_t n, int flags);
+ssize_t wn_sendto(int s, const void *buf, size_t n, int flags,
+		  const struct sockaddr *a, socklen_t len);
+ssize_t wn_recvfrom(int s, void *buf, size_t n, int flags, struct sockaddr *a,
+		    socklen_t *len);
 int wn_shutdown(int s, int how);
-int wn_select(int nfds, fd_set* rd, fd_set* wr, fd_set* ex, struct timeval* tv);
+int wn_select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv);
 int wn_fcntl(int s, int cmd, ...);
 int wn_ioctl(int s, int req, ...);
-int wn_setsockopt(int s, int level, int name, const void* v, socklen_t len);
-int wn_getsockopt(int s, int level, int name, void* v, socklen_t* len);
-int wn_getpeername(int s, struct sockaddr* a, socklen_t* len);
-int wn_getsockname(int s, struct sockaddr* a, socklen_t* len);
+int wn_setsockopt(int s, int level, int name, const void *v, socklen_t len);
+int wn_getsockopt(int s, int level, int name, void *v, socklen_t *len);
+int wn_getpeername(int s, struct sockaddr *a, socklen_t *len);
+int wn_getsockname(int s, struct sockaddr *a, socklen_t *len);
 
 #if !defined(WN_IMPL) /* net_web.c itself calls nothing by these names */
 #define socket wn_socket

@@ -4,7 +4,7 @@
 /* Opens the pack in data_dir (the cache folder without one) and installs the wrap on a build that has it;
  * FFXI_TEXCACHE=0 keeps D3DX alone, FFXI_TEXCACHE=check runs D3DX on every hit and logs each difference,
  * FFXI_TEXCACHE_MB bounds the pack (1024). */
-void texcache_setup(const char* data_dir);
+void texcache_setup(const char *data_dir);
 
 #include <stdint.h>
 

@@ -4,11 +4,10 @@
 
 #include <stddef.h>
 
-typedef struct UiArt
-{
-    const char* name; /* "button", "button_on" */
-    const unsigned char* png;
-    size_t size;
+typedef struct UiArt {
+	const char *name; /* "button", "button_on" */
+	const unsigned char *png;
+	size_t size;
 } UiArt;
 
 /* Ends with a NULL name. */

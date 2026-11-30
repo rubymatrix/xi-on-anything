@@ -11,16 +11,15 @@
 
 #include <stdint.h>
 
-typedef struct SeWave
-{
-    int16_t* pcm; /* interleaved */
-    uint32_t frames, rate;
-    int channels;
+typedef struct SeWave {
+	int16_t *pcm; /* interleaved */
+	uint32_t frames, rate;
+	int channels;
 } SeWave;
 
 /* Effect id's file under the install's folder, decoded. 0 when it cannot be read. */
-int sewave_load(const char* game_dir, uint32_t id, SeWave* out);
-void sewave_free(SeWave* w);
+int sewave_load(const char *game_dir, uint32_t id, SeWave *out);
+void sewave_free(SeWave *w);
 
 /* The gain the game gives a menu's sound at sound-effect volume setting (0..100): its index
  * setting * 127 / 100 into the volume table, at centre pan, to DirectSound's hundredths of a
@@ -29,8 +28,8 @@ float se_menu_gain(int setting);
 
 /* Playing: a voice an effect, each restarting when played again. */
 typedef struct SePlayer SePlayer;
-SePlayer* se_open(void); /* NULL when there is no audio device */
+SePlayer *se_open(void); /* NULL when there is no audio device */
 /* Plays w (kept by the caller while the player is open) on voice slot (0..7) at gain (1 = as
  * recorded). */
-void se_play(SePlayer* p, int slot, const SeWave* w, float gain);
-void se_close(SePlayer* p);
+void se_play(SePlayer *p, int slot, const SeWave *w, float gain);
+void se_close(SePlayer *p);

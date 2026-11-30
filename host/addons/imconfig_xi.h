@@ -6,8 +6,7 @@
 #ifdef __cplusplus
 extern "C"
 #endif
-    void
-    xi_imgui_assert(const char* expr, const char* file, int line);
+	void xi_imgui_assert(const char *expr, const char *file, int line);
 
 #define IM_ASSERT(e) ((e) ? (void)0 : xi_imgui_assert(#e, __FILE__, __LINE__))
 #define IMGUI_DISABLE_OBSOLETE_KEYIO

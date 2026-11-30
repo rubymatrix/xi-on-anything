@@ -39,82 +39,92 @@ extern "C" {
 static int g_in_frame;
 static int g_asserts;
 
-extern "C" int xi_gui_in_frame(void) { return g_in_frame; }
-
-extern "C" void xi_imgui_assert(const char* expr, const char* file, int line)
+extern "C" int xi_gui_in_frame(void)
 {
-    if (++g_asserts <= 40)
-        fprintf(stderr, "  imgui assert: %s (%s:%d)\n", expr, strrchr(file, '/') ? strrchr(file, '/') + 1 : file, line);
+	return g_in_frame;
+}
+
+extern "C" void xi_imgui_assert(const char *expr, const char *file, int line)
+{
+	if (++g_asserts <= 40)
+		fprintf(stderr, "  imgui assert: %s (%s:%d)\n", expr,
+			strrchr(file, '/') ? strrchr(file, '/') + 1 : file,
+			line);
 }
 
 static ImGuiErrorRecoveryState g_recover;
 
 static void begin_frame()
 {
-    ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(1920, 1080);
-    io.DeltaTime = 1.0f / 60.0f;
-    ImGui::NewFrame();
-    ImGui::ErrorRecoveryStoreState(&g_recover);
-    g_in_frame = 1;
+	ImGuiIO &io = ImGui::GetIO();
+	io.DisplaySize = ImVec2(1920, 1080);
+	io.DeltaTime = 1.0f / 60.0f;
+	ImGui::NewFrame();
+	ImGui::ErrorRecoveryStoreState(&g_recover);
+	g_in_frame = 1;
 }
 
 static void end_frame()
 {
-    ImGui::ErrorRecoveryTryToRecoverState(&g_recover);
-    g_in_frame = 0;
-    ImGui::Render();
-    // Play a renderer backend that has textures: accept every create/update/destroy request.
-    ImDrawData* dd = ImGui::GetDrawData();
-    if (dd && dd->Textures)
-        for (ImTextureData* td : *dd->Textures)
-        {
-            if (td->Status == ImTextureStatus_WantCreate)
-                td->SetTexID((ImTextureID)(uintptr_t)td->UniqueID + 1), td->SetStatus(ImTextureStatus_OK);
-            else if (td->Status == ImTextureStatus_WantUpdates)
-                td->SetStatus(ImTextureStatus_OK);
-            else if (td->Status == ImTextureStatus_WantDestroy)
-                td->SetTexID(ImTextureID_Invalid), td->SetStatus(ImTextureStatus_Destroyed);
-        }
+	ImGui::ErrorRecoveryTryToRecoverState(&g_recover);
+	g_in_frame = 0;
+	ImGui::Render();
+	// Play a renderer backend that has textures: accept every create/update/destroy request.
+	ImDrawData *dd = ImGui::GetDrawData();
+	if (dd && dd->Textures)
+		for (ImTextureData *td : *dd->Textures) {
+			if (td->Status == ImTextureStatus_WantCreate)
+				td->SetTexID(
+					(ImTextureID)(uintptr_t)td->UniqueID +
+					1),
+					td->SetStatus(ImTextureStatus_OK);
+			else if (td->Status == ImTextureStatus_WantUpdates)
+				td->SetStatus(ImTextureStatus_OK);
+			else if (td->Status == ImTextureStatus_WantDestroy)
+				td->SetTexID(ImTextureID_Invalid),
+					td->SetStatus(
+						ImTextureStatus_Destroyed);
+		}
 }
 
-static int l_manager(lua_State* L)
+static int l_manager(lua_State *L)
 {
-    xi_gui_lua_push_manager(L);
-    return 1;
+	xi_gui_lua_push_manager(L);
+	return 1;
 }
 
-static int l_frame_begin(lua_State*)
+static int l_frame_begin(lua_State *)
 {
-    begin_frame();
-    return 0;
+	begin_frame();
+	return 0;
 }
 
-static int l_frame_end(lua_State*)
+static int l_frame_end(lua_State *)
 {
-    end_frame();
-    return 0;
+	end_frame();
+	return 0;
 }
 
-static int l_mouse(lua_State* L)
+static int l_mouse(lua_State *L)
 {
-    ImGuiIO& io = ImGui::GetIO();
-    io.AddMousePosEvent((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2));
-    if (!lua_isnoneornil(L, 3))
-        io.AddMouseButtonEvent(0, lua_toboolean(L, 3) != 0);
-    return 0;
+	ImGuiIO &io = ImGui::GetIO();
+	io.AddMousePosEvent((float)luaL_checknumber(L, 1),
+			    (float)luaL_checknumber(L, 2));
+	if (!lua_isnoneornil(L, 3))
+		io.AddMouseButtonEvent(0, lua_toboolean(L, 3) != 0);
+	return 0;
 }
 
-static int l_type(lua_State* L)
+static int l_type(lua_State *L)
 {
-    ImGui::GetIO().AddInputCharactersUTF8(luaL_checkstring(L, 1));
-    return 0;
+	ImGui::GetIO().AddInputCharactersUTF8(luaL_checkstring(L, 1));
+	return 0;
 }
 
 // ---------------------------------------------------------------------------------------------------
 // Lua side: the fake Ashita environment every state gets.
 
-static const char* kPrelude = R"LUA(
+static const char *kPrelude = R"LUA(
 local libs, addon_dir, scratch = XI_LIBS, XI_ADDON_DIR, XI_SCRATCH
 package.path = libs .. '/?.lua;' .. libs .. '/?/init.lua;' .. (addon_dir and (addon_dir .. '/?.lua;') or '') .. package.path
 
@@ -261,7 +271,7 @@ end
 // ---------------------------------------------------------------------------------------------------
 // 1. Semantics.
 
-static const char* kSemantics = R"LUA(
+static const char *kSemantics = R"LUA(
 local imgui = require('imgui')
 local bit = require('bit')
 local fails = 0
@@ -451,7 +461,7 @@ return fails
 // ---------------------------------------------------------------------------------------------------
 // 2. Every IGuiManager function from the annotations, once, with default-ish arguments.
 
-static const char* kEveryFunction = R"LUA(
+static const char *kEveryFunction = R"LUA(
 require('common') -- Ashita loads it for every addon; imgui.lua's DisplayPopup uses string:fmt
 local imgui = require('imgui')
 local path = XI_ANNOTATIONS
@@ -696,178 +706,188 @@ return errors
 
 static std::string g_ashita, g_scratch;
 
-static lua_State* new_state(const char* addon_dir, const char* addon_name)
+static lua_State *new_state(const char *addon_dir, const char *addon_name)
 {
-    lua_State* L = luaL_newstate();
-    luaL_openlibs(L);
-    lua_pushcfunction(L, l_manager);
-    lua_setglobal(L, "XI_MANAGER");
-    lua_pushcfunction(L, l_frame_begin);
-    lua_setglobal(L, "XI_FRAME_BEGIN");
-    lua_pushcfunction(L, l_frame_end);
-    lua_setglobal(L, "XI_FRAME_END");
-    lua_pushcfunction(L, l_mouse);
-    lua_setglobal(L, "XI_MOUSE");
-    lua_pushcfunction(L, l_type);
-    lua_setglobal(L, "XI_TYPE");
-    lua_pushstring(L, (g_ashita + "/addons/libs").c_str());
-    lua_setglobal(L, "XI_LIBS");
-    lua_pushstring(L, (g_ashita + "/addons/libs/annotations/SDK/IGuiManager.lua").c_str());
-    lua_setglobal(L, "XI_ANNOTATIONS");
-    lua_pushstring(L, g_scratch.c_str());
-    lua_setglobal(L, "XI_SCRATCH");
-    if (addon_dir)
-    {
-        lua_pushstring(L, addon_dir);
-        lua_setglobal(L, "XI_ADDON_DIR");
-        lua_pushstring(L, addon_name);
-        lua_setglobal(L, "XI_ADDON_NAME");
-    }
-    if (luaL_dostring(L, kPrelude) != 0)
-    {
-        fprintf(stderr, "prelude: %s\n", lua_tostring(L, -1));
-        exit(2);
-    }
-    return L;
+	lua_State *L = luaL_newstate();
+	luaL_openlibs(L);
+	lua_pushcfunction(L, l_manager);
+	lua_setglobal(L, "XI_MANAGER");
+	lua_pushcfunction(L, l_frame_begin);
+	lua_setglobal(L, "XI_FRAME_BEGIN");
+	lua_pushcfunction(L, l_frame_end);
+	lua_setglobal(L, "XI_FRAME_END");
+	lua_pushcfunction(L, l_mouse);
+	lua_setglobal(L, "XI_MOUSE");
+	lua_pushcfunction(L, l_type);
+	lua_setglobal(L, "XI_TYPE");
+	lua_pushstring(L, (g_ashita + "/addons/libs").c_str());
+	lua_setglobal(L, "XI_LIBS");
+	lua_pushstring(
+		L, (g_ashita + "/addons/libs/annotations/SDK/IGuiManager.lua")
+			   .c_str());
+	lua_setglobal(L, "XI_ANNOTATIONS");
+	lua_pushstring(L, g_scratch.c_str());
+	lua_setglobal(L, "XI_SCRATCH");
+	if (addon_dir) {
+		lua_pushstring(L, addon_dir);
+		lua_setglobal(L, "XI_ADDON_DIR");
+		lua_pushstring(L, addon_name);
+		lua_setglobal(L, "XI_ADDON_NAME");
+	}
+	if (luaL_dostring(L, kPrelude) != 0) {
+		fprintf(stderr, "prelude: %s\n", lua_tostring(L, -1));
+		exit(2);
+	}
+	return L;
 }
 
-static int report_errors(lua_State* L, const char* what)
+static int report_errors(lua_State *L, const char *what)
 {
-    lua_getglobal(L, "XI_ERRORS");
-    int n = (int)lua_objlen(L, -1);
-    for (int i = 1; i <= n && i <= 30; i++)
-    {
-        lua_rawgeti(L, -1, i);
-        fprintf(stderr, "  %s: %s\n", what, lua_tostring(L, -1));
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return n;
+	lua_getglobal(L, "XI_ERRORS");
+	int n = (int)lua_objlen(L, -1);
+	for (int i = 1; i <= n && i <= 30; i++) {
+		lua_rawgeti(L, -1, i);
+		fprintf(stderr, "  %s: %s\n", what, lua_tostring(L, -1));
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+	return n;
 }
 
-static int run_chunk(lua_State* L, const char* chunk, const char* name)
+static int run_chunk(lua_State *L, const char *chunk, const char *name)
 {
-    if (luaL_loadbuffer(L, chunk, strlen(chunk), name) != 0 || lua_pcall(L, 0, 1, 0) != 0)
-    {
-        fprintf(stderr, "  %s: %s\n", name, lua_tostring(L, -1));
-        if (g_in_frame)
-            end_frame();
-        return 1;
-    }
-    lua_pop(L, 1);
-    return report_errors(L, name);
+	if (luaL_loadbuffer(L, chunk, strlen(chunk), name) != 0 ||
+	    lua_pcall(L, 0, 1, 0) != 0) {
+		fprintf(stderr, "  %s: %s\n", name, lua_tostring(L, -1));
+		if (g_in_frame)
+			end_frame();
+		return 1;
+	}
+	lua_pop(L, 1);
+	return report_errors(L, name);
 }
 
-static int run_addon(const char* name)
+static int run_addon(const char *name)
 {
-    std::string dir = g_ashita + "/addons/" + name;
-    std::string file = dir + "/" + name + ".lua";
-    lua_State* L = new_state(dir.c_str(), name);
-    int errs = 0;
-    if (luaL_dofile(L, file.c_str()) != 0)
-    {
-        fprintf(stderr, "  %s: load: %s\n", name, lua_tostring(L, -1));
-        lua_close(L);
-        return 1;
-    }
-    luaL_dostring(L, "XI_FIRE('load')");
-    luaL_dostring(L, "XI_OPEN_ALL()");
-    lua_getglobal(L, "XI_EVENTS");
-    lua_getfield(L, -1, "d3d_present");
-    int handlers = 0;
-    if (lua_istable(L, -1))
-        for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
-            handlers++;
-    lua_pop(L, 2);
-    int vtx = 0, windows = 0;
-    for (int f = 0; f < 4; f++)
-    {
-        begin_frame();
-        luaL_dostring(L, "XI_FIRE('d3d_present')");
-        windows = 0;
-        for (ImGuiWindow* w : GImGui->Windows)
-            if (w->Active && !(w->Flags & ImGuiWindowFlags_ChildWindow) && strncmp(w->Name, "Debug##", 7) != 0) windows++, (getenv("XI_NAMES") ? fprintf(stderr, "    [%s]\n", w->Name) : 0);
-        end_frame();
-        vtx = ImGui::GetDrawData()->TotalVtxCount;
-    }
-    luaL_dostring(L, "XI_FIRE('unload')");
-    errs = report_errors(L, name);
-    printf("  addon %-12s %d present handler(s), %d window(s), %d vertices, %s\n", name, handlers, windows, vtx, errs ? "ERRORS" : "ok");
-    xi_gui_lua_forget_state(L);
-    lua_close(L);
-    return errs;
+	std::string dir = g_ashita + "/addons/" + name;
+	std::string file = dir + "/" + name + ".lua";
+	lua_State *L = new_state(dir.c_str(), name);
+	int errs = 0;
+	if (luaL_dofile(L, file.c_str()) != 0) {
+		fprintf(stderr, "  %s: load: %s\n", name, lua_tostring(L, -1));
+		lua_close(L);
+		return 1;
+	}
+	luaL_dostring(L, "XI_FIRE('load')");
+	luaL_dostring(L, "XI_OPEN_ALL()");
+	lua_getglobal(L, "XI_EVENTS");
+	lua_getfield(L, -1, "d3d_present");
+	int handlers = 0;
+	if (lua_istable(L, -1))
+		for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
+			handlers++;
+	lua_pop(L, 2);
+	int vtx = 0, windows = 0;
+	for (int f = 0; f < 4; f++) {
+		begin_frame();
+		luaL_dostring(L, "XI_FIRE('d3d_present')");
+		windows = 0;
+		for (ImGuiWindow *w : GImGui->Windows)
+			if (w->Active &&
+			    !(w->Flags & ImGuiWindowFlags_ChildWindow) &&
+			    strncmp(w->Name, "Debug##", 7) != 0)
+				windows++,
+					(getenv("XI_NAMES") ?
+						 fprintf(stderr, "    [%s]\n",
+							 w->Name) :
+						 0);
+		end_frame();
+		vtx = ImGui::GetDrawData()->TotalVtxCount;
+	}
+	luaL_dostring(L, "XI_FIRE('unload')");
+	errs = report_errors(L, name);
+	printf("  addon %-12s %d present handler(s), %d window(s), %d vertices, %s\n",
+	       name, handlers, windows, vtx, errs ? "ERRORS" : "ok");
+	xi_gui_lua_forget_state(L);
+	lua_close(L);
+	return errs;
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
-    setvbuf(stdout, nullptr, _IONBF, 0);
-    g_ashita = argc > 1 ? argv[1] : "../addon-deps/Ashita-v4beta";
-    const char* tmp = getenv("TMPDIR");
-    g_scratch = std::string(tmp ? tmp : "/tmp") + "/imgui_lua_test";
-    mkdir(g_scratch.c_str(), 0755);
+	setvbuf(stdout, nullptr, _IONBF, 0);
+	g_ashita = argc > 1 ? argv[1] : "../addon-deps/Ashita-v4beta";
+	const char *tmp = getenv("TMPDIR");
+	g_scratch = std::string(tmp ? tmp : "/tmp") + "/imgui_lua_test";
+	mkdir(g_scratch.c_str(), 0755);
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.ConfigErrorRecovery = true;
-    io.ConfigErrorRecoveryEnableAssert = false;
-    io.ConfigErrorRecoveryEnableDebugLog = false;
-    io.DisplaySize = ImVec2(1920, 1080);
-    io.Fonts->AddFontDefault();
-    ImGui::StyleColorsDark();
-    begin_frame(); // settle the atlas once
-    end_frame();
+	IMGUI_CHECKVERSION();
+	ImGui::CreateContext();
+	ImGuiIO &io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures |
+			   ImGuiBackendFlags_RendererHasVtxOffset;
+	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+	io.ConfigErrorRecovery = true;
+	io.ConfigErrorRecoveryEnableAssert = false;
+	io.ConfigErrorRecoveryEnableDebugLog = false;
+	io.DisplaySize = ImVec2(1920, 1080);
+	io.Fonts->AddFontDefault();
+	ImGui::StyleColorsDark();
+	begin_frame(); // settle the atlas once
+	end_frame();
 
-    int fails = 0;
+	int fails = 0;
 
-    printf("semantics\n");
-    {
-        lua_State* L = new_state(nullptr, nullptr);
-        int e = run_chunk(L, kSemantics, "semantics");
-        printf("  %s\n", e ? "FAILED" : "ok");
-        fails += e;
-        lua_close(L);
-    }
+	printf("semantics\n");
+	{
+		lua_State *L = new_state(nullptr, nullptr);
+		int e = run_chunk(L, kSemantics, "semantics");
+		printf("  %s\n", e ? "FAILED" : "ok");
+		fails += e;
+		lua_close(L);
+	}
 
-    printf("every IGuiManager function\n");
-    {
-        lua_State* L = new_state(nullptr, nullptr);
-        int asserts_before = g_asserts;
-        int e = run_chunk(L, kEveryFunction, "every");
-        lua_getglobal(L, "XI_EVERY");
-        if (lua_istable(L, -1))
-        {
-            lua_getfield(L, -1, "called");
-            printf("  %d calls, %d ImGui assertions (logged, recovered)\n", (int)lua_tonumber(L, -1), g_asserts - asserts_before);
-            lua_pop(L, 1);
-            lua_getfield(L, -1, "missing");
-            int n = (int)lua_objlen(L, -1);
-            printf("  not bound (nil): ");
-            for (int i = 1; i <= n; i++)
-            {
-                lua_rawgeti(L, -1, i);
-                printf("%s%s", i > 1 ? ", " : "", lua_tostring(L, -1));
-                lua_pop(L, 1);
-            }
-            printf("%s\n", n ? "" : "none");
-            lua_pop(L, 1);
-        }
-        lua_pop(L, 1);
-        printf("  %s\n", e ? "FAILED" : "ok");
-        fails += e;
-        lua_close(L);
-    }
+	printf("every IGuiManager function\n");
+	{
+		lua_State *L = new_state(nullptr, nullptr);
+		int asserts_before = g_asserts;
+		int e = run_chunk(L, kEveryFunction, "every");
+		lua_getglobal(L, "XI_EVERY");
+		if (lua_istable(L, -1)) {
+			lua_getfield(L, -1, "called");
+			printf("  %d calls, %d ImGui assertions (logged, recovered)\n",
+			       (int)lua_tonumber(L, -1),
+			       g_asserts - asserts_before);
+			lua_pop(L, 1);
+			lua_getfield(L, -1, "missing");
+			int n = (int)lua_objlen(L, -1);
+			printf("  not bound (nil): ");
+			for (int i = 1; i <= n; i++) {
+				lua_rawgeti(L, -1, i);
+				printf("%s%s", i > 1 ? ", " : "",
+				       lua_tostring(L, -1));
+				lua_pop(L, 1);
+			}
+			printf("%s\n", n ? "" : "none");
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+		printf("  %s\n", e ? "FAILED" : "ok");
+		fails += e;
+		lua_close(L);
+	}
 
-    printf("Ashita addons (d3d_present)\n");
-    const char* addons[] = { "imguistyle", "links", "petinfo", "crosshair", "chatmon", "itemwatch", "actionparse",
-                             "blucheck", "clearcolor", "chamcham", "renamer" };
-    for (const char* a : addons)
-        fails += run_addon(a);
+	printf("Ashita addons (d3d_present)\n");
+	const char *addons[] = { "imguistyle",	"links",    "petinfo",
+				 "crosshair",	"chatmon",  "itemwatch",
+				 "actionparse", "blucheck", "clearcolor",
+				 "chamcham",	"renamer" };
+	for (const char *a : addons)
+		fails += run_addon(a);
 
-    ImGui::DestroyContext();
-    printf("%s (%d ImGui assertions logged in total)\n", fails ? "FAIL" : "PASS", g_asserts);
-    return fails ? 1 : 0;
+	ImGui::DestroyContext();
+	printf("%s (%d ImGui assertions logged in total)\n",
+	       fails ? "FAIL" : "PASS", g_asserts);
+	return fails ? 1 : 0;
 }

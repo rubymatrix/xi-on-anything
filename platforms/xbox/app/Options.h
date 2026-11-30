@@ -14,4 +14,4 @@
 std::wstring LocalFolder();
 
 // xbox.cfg's value for key, or fallback.
-std::string Option(char const* key, std::string const& fallback = "");
+std::string Option(char const *key, std::string const &fallback = "");

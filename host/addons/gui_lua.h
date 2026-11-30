@@ -17,10 +17,10 @@ extern "C" {
 typedef struct lua_State lua_State;
 
 /* Pushes this state's GuiManager table (created on first use). */
-void xi_gui_lua_push_manager(lua_State* L);
+void xi_gui_lua_push_manager(lua_State *L);
 
 /* Call before lua_close(L): drops the state from the size-constraint callback slot. */
-void xi_gui_lua_forget_state(lua_State* L);
+void xi_gui_lua_forget_state(lua_State *L);
 
 /* IGuiManager:GetVisible()/SetVisible(): whether addons' ImGui output should be shown (starts 1). */
 int xi_gui_lua_visible(void);

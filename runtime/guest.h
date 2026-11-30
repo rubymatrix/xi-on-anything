@@ -26,13 +26,13 @@
 #if defined(RT_GUEST_WINDOW)
 /* 64-bit hosts (R3: the Windows x64 target and arm64 macOS): guest memory is a reserved 4 GB
  * window somewhere in the host address space; runtime/portable/gwin.c sets its base. */
-extern RT_HOT_GLOBAL unsigned char* rt_guest_base;
+extern RT_HOT_GLOBAL unsigned char *rt_guest_base;
 #define GUEST_PTR(a) (rt_guest_base + (uint32_t)(a))
 #else
 #ifndef GUEST_BASE
 #define GUEST_BASE 0u
 #endif
-#define GUEST_PTR(a) ((unsigned char*)(uintptr_t)(GUEST_BASE + (uint32_t)(a)))
+#define GUEST_PTR(a) ((unsigned char *)(uintptr_t)(GUEST_BASE + (uint32_t)(a)))
 #endif
 
 /* The helpers below are a few instructions each and run in the hottest translated code (an x87
@@ -53,9 +53,11 @@ extern RT_HOT_GLOBAL unsigned char* rt_guest_base;
 /* Translated code built with RT_LOCAL_BASE (build_switch.py's generated files): RT_GB is rt_gb, at file scope the
  * global itself under a second name (an asm label), which is what the inline helpers here and in runtime.h use, and
  * in a translated function the copy REGS_DECL makes, which shadows it */
-extern RT_HOT_GLOBAL unsigned char* rt_gb __asm__("rt_guest_base");
+extern RT_HOT_GLOBAL unsigned char *rt_gb __asm__("rt_guest_base");
 #define RT_GB rt_gb
-#define RT_GB_DECL unsigned char* const rt_gb = rt_guest_base; (void)rt_gb;
+#define RT_GB_DECL                                  \
+	unsigned char *const rt_gb = rt_guest_base; \
+	(void)rt_gb;
 #define GUEST_PTR_B(b, a) ((b) + (uint32_t)(a))
 #elif defined(RT_GUEST_WINDOW)
 #define RT_GB rt_guest_base
@@ -63,21 +65,67 @@ extern RT_HOT_GLOBAL unsigned char* rt_gb __asm__("rt_guest_base");
 #define GUEST_PTR_B(b, a) ((b) + (uint32_t)(a))
 #else
 #define RT_GB_DECL
-#define RT_GB ((unsigned char*)0)
+#define RT_GB ((unsigned char *)0)
 #define GUEST_PTR_B(b, a) ((void)(b), GUEST_PTR(a))
 #endif
-RT_INLINE uint8_t rd8_b(unsigned char* b, uint32_t a) { return *GUEST_PTR_B(b, a); }
-RT_INLINE uint16_t rd16_b(unsigned char* b, uint32_t a) { uint16_t v; memcpy(&v, GUEST_PTR_B(b, a), 2); return v; }
-RT_INLINE uint32_t rd32_b(unsigned char* b, uint32_t a) { uint32_t v; memcpy(&v, GUEST_PTR_B(b, a), 4); return v; }
-RT_INLINE uint64_t rd64_b(unsigned char* b, uint32_t a) { uint64_t v; memcpy(&v, GUEST_PTR_B(b, a), 8); return v; }
-RT_INLINE void wr8_b(unsigned char* b, uint32_t a, uint8_t v) { *GUEST_PTR_B(b, a) = v; }
-RT_INLINE void wr16_b(unsigned char* b, uint32_t a, uint16_t v) { memcpy(GUEST_PTR_B(b, a), &v, 2); }
-RT_INLINE void wr32_b(unsigned char* b, uint32_t a, uint32_t v) { memcpy(GUEST_PTR_B(b, a), &v, 4); }
-RT_INLINE void wr64_b(unsigned char* b, uint32_t a, uint64_t v) { memcpy(GUEST_PTR_B(b, a), &v, 8); }
-RT_INLINE float rdf32_b(unsigned char* b, uint32_t a) { float v; memcpy(&v, GUEST_PTR_B(b, a), 4); return v; }
-RT_INLINE double rdf64_b(unsigned char* b, uint32_t a) { double v; memcpy(&v, GUEST_PTR_B(b, a), 8); return v; }
-RT_INLINE void wrf32_b(unsigned char* b, uint32_t a, float v) { memcpy(GUEST_PTR_B(b, a), &v, 4); }
-RT_INLINE void wrf64_b(unsigned char* b, uint32_t a, double v) { memcpy(GUEST_PTR_B(b, a), &v, 8); }
+RT_INLINE uint8_t rd8_b(unsigned char *b, uint32_t a)
+{
+	return *GUEST_PTR_B(b, a);
+}
+RT_INLINE uint16_t rd16_b(unsigned char *b, uint32_t a)
+{
+	uint16_t v;
+	memcpy(&v, GUEST_PTR_B(b, a), 2);
+	return v;
+}
+RT_INLINE uint32_t rd32_b(unsigned char *b, uint32_t a)
+{
+	uint32_t v;
+	memcpy(&v, GUEST_PTR_B(b, a), 4);
+	return v;
+}
+RT_INLINE uint64_t rd64_b(unsigned char *b, uint32_t a)
+{
+	uint64_t v;
+	memcpy(&v, GUEST_PTR_B(b, a), 8);
+	return v;
+}
+RT_INLINE void wr8_b(unsigned char *b, uint32_t a, uint8_t v)
+{
+	*GUEST_PTR_B(b, a) = v;
+}
+RT_INLINE void wr16_b(unsigned char *b, uint32_t a, uint16_t v)
+{
+	memcpy(GUEST_PTR_B(b, a), &v, 2);
+}
+RT_INLINE void wr32_b(unsigned char *b, uint32_t a, uint32_t v)
+{
+	memcpy(GUEST_PTR_B(b, a), &v, 4);
+}
+RT_INLINE void wr64_b(unsigned char *b, uint32_t a, uint64_t v)
+{
+	memcpy(GUEST_PTR_B(b, a), &v, 8);
+}
+RT_INLINE float rdf32_b(unsigned char *b, uint32_t a)
+{
+	float v;
+	memcpy(&v, GUEST_PTR_B(b, a), 4);
+	return v;
+}
+RT_INLINE double rdf64_b(unsigned char *b, uint32_t a)
+{
+	double v;
+	memcpy(&v, GUEST_PTR_B(b, a), 8);
+	return v;
+}
+RT_INLINE void wrf32_b(unsigned char *b, uint32_t a, float v)
+{
+	memcpy(GUEST_PTR_B(b, a), &v, 4);
+}
+RT_INLINE void wrf64_b(unsigned char *b, uint32_t a, double v)
+{
+	memcpy(GUEST_PTR_B(b, a), &v, 8);
+}
 #define rd8(a) rd8_b(RT_GB, (a))
 #define rd16(a) rd16_b(RT_GB, (a))
 #define rd32(a) rd32_b(RT_GB, (a))
@@ -91,21 +139,20 @@ RT_INLINE void wrf64_b(unsigned char* b, uint32_t a, double v) { memcpy(GUEST_PT
 #define wrf32(a, v) wrf32_b(RT_GB, (a), (v))
 #define wrf64(a, v) wrf64_b(RT_GB, (a), (v))
 
-typedef struct Guest
-{
-    uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
-    uint8_t cf, pf, af, zf, sf, of, df;
-    uint32_t fs_base; /* guest TEB: fs:[0] is the guest's SEH chain, never the host's */
+typedef struct Guest {
+	uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
+	uint8_t cf, pf, af, zf, sf, of, df;
+	uint32_t fs_base; /* guest TEB: fs:[0] is the guest's SEH chain, never the host's */
 
-    /* x87: values held as double. Precision control is honoured by rounding results to float
+	/* x87: values held as double. Precision control is honoured by rounding results to float
      * when PC selects 24 bits (Direct3D 8 sets that on its thread unless FPU_PRESERVE). */
-    double st[8];
-    uint32_t top;
-    uint16_t fcw;
-    uint8_t c0, c1, c2, c3;
+	double st[8];
+	uint32_t top;
+	uint16_t fcw;
+	uint8_t c0, c1, c2, c3;
 } Guest;
 
-typedef void (*GuestFn)(Guest*);
+typedef void (*GuestFn)(Guest *);
 
 /* Where the game image really is. The translation is made at its preferred base (0x10000000),
  * but inside the retail launcher the viewer's DLLs already occupy that address and Windows relocates
@@ -119,38 +166,77 @@ extern uint32_t rt_image_lo, rt_image_hi; /* runtime range of the image */
  * was loaded again (54 times in f_1002efe0 alone); rt_rd at file scope is the global under a second name */
 extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
 #define RD rt_rd
-#define RT_RD_DECL const uint32_t rt_rd = rt_reloc_delta; (void)rt_rd;
+#define RT_RD_DECL                             \
+	const uint32_t rt_rd = rt_reloc_delta; \
+	(void)rt_rd;
 #else
 #define RD rt_reloc_delta
 #define RT_RD_DECL
 #endif
 
-#define REGS_DECL                                                                                \
-    RT_GB_DECL RT_RD_DECL                                                                        \
-    uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;                                             \
-    unsigned cf, pf, af, zf, sf, of, df;                                                         \
-    unsigned rt_sp_n = 0; /* back edges taken here while another thread waited (RT_SAFEPOINT) */ \
-    (void)af, (void)rt_sp_n
-#define REGS_LOAD                                                                                \
-    eax = g->eax; ecx = g->ecx; edx = g->edx; ebx = g->ebx;                                      \
-    esp = g->esp; ebp = g->ebp; esi = g->esi; edi = g->edi;                                      \
-    cf = g->cf; pf = g->pf; af = g->af; zf = g->zf; sf = g->sf; of = g->of; df = g->df
-#define REGS_STORE                                                                               \
-    g->eax = eax; g->ecx = ecx; g->edx = edx; g->ebx = ebx;                                      \
-    g->esp = esp; g->ebp = ebp; g->esi = esi; g->edi = edi;                                      \
-    g->cf = (uint8_t)cf; g->pf = (uint8_t)pf; g->af = (uint8_t)af; g->zf = (uint8_t)zf;          \
-    g->sf = (uint8_t)sf; g->of = (uint8_t)of; g->df = (uint8_t)df
+#define REGS_DECL                                                                         \
+	RT_GB_DECL RT_RD_DECL uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;            \
+	unsigned cf, pf, af, zf, sf, of, df;                                              \
+	unsigned rt_sp_n =                                                                \
+		0; /* back edges taken here while another thread waited (RT_SAFEPOINT) */ \
+	(void)af, (void)rt_sp_n
+#define REGS_LOAD     \
+	eax = g->eax; \
+	ecx = g->ecx; \
+	edx = g->edx; \
+	ebx = g->ebx; \
+	esp = g->esp; \
+	ebp = g->ebp; \
+	esi = g->esi; \
+	edi = g->edi; \
+	cf = g->cf;   \
+	pf = g->pf;   \
+	af = g->af;   \
+	zf = g->zf;   \
+	sf = g->sf;   \
+	of = g->of;   \
+	df = g->df
+#define REGS_STORE           \
+	g->eax = eax;        \
+	g->ecx = ecx;        \
+	g->edx = edx;        \
+	g->ebx = ebx;        \
+	g->esp = esp;        \
+	g->ebp = ebp;        \
+	g->esi = esi;        \
+	g->edi = edi;        \
+	g->cf = (uint8_t)cf; \
+	g->pf = (uint8_t)pf; \
+	g->af = (uint8_t)af; \
+	g->zf = (uint8_t)zf; \
+	g->sf = (uint8_t)sf; \
+	g->of = (uint8_t)of; \
+	g->df = (uint8_t)df
 
 /* Around a call and at a return (recomp/x86c.py): the registers and DF, not the arithmetic flags. No compiled
  * code leaves a flag live across a call (the callee may change them all) or reads one at a function's entry, so
  * they were 12 memory accesses a call for nothing (docs/switch.md, the game thread's profile). A tail jump into
  * another function, where flags can be live, still stores them all (REGS_STORE). */
-#define REGS_STORE_CALL                                                                          \
-    g->eax = eax; g->ecx = ecx; g->edx = edx; g->ebx = ebx;                                      \
-    g->esp = esp; g->ebp = ebp; g->esi = esi; g->edi = edi; g->df = (uint8_t)df
-#define REGS_LOAD_CALL                                                                           \
-    eax = g->eax; ecx = g->ecx; edx = g->edx; ebx = g->ebx;                                      \
-    esp = g->esp; ebp = g->ebp; esi = g->esi; edi = g->edi; df = g->df
+#define REGS_STORE_CALL \
+	g->eax = eax;   \
+	g->ecx = ecx;   \
+	g->edx = edx;   \
+	g->ebx = ebx;   \
+	g->esp = esp;   \
+	g->ebp = ebp;   \
+	g->esi = esi;   \
+	g->edi = edi;   \
+	g->df = (uint8_t)df
+#define REGS_LOAD_CALL \
+	eax = g->eax;  \
+	ecx = g->ecx;  \
+	edx = g->edx;  \
+	ebx = g->ebx;  \
+	esp = g->esp;  \
+	ebp = g->ebp;  \
+	esi = g->esi;  \
+	edi = g->edi;  \
+	df = g->df
 
 /* Around a direct call and at a return (recomp/regs_across_calls.py): only the registers in m (a constant: eax 1,
  * ecx 2, edx 4, ebx 8, esp 0x10, ebp 0x20, esi 0x40, edi 0x80, the arithmetic flags 0x100), and DF. A call stores what
@@ -162,67 +248,96 @@ extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
 #else
 #define REGS_PUT_M(m) (m)
 #endif
-#define REGS_PUT(m)                                                                              \
-    do {                                                                                         \
-        if (REGS_PUT_M(m) & 0x01u) g->eax = eax;                                                 \
-        if (REGS_PUT_M(m) & 0x02u) g->ecx = ecx;                                                 \
-        if (REGS_PUT_M(m) & 0x04u) g->edx = edx;                                                 \
-        if (REGS_PUT_M(m) & 0x08u) g->ebx = ebx;                                                 \
-        if (REGS_PUT_M(m) & 0x10u) g->esp = esp;                                                 \
-        if (REGS_PUT_M(m) & 0x20u) g->ebp = ebp;                                                 \
-        if (REGS_PUT_M(m) & 0x40u) g->esi = esi;                                                 \
-        if (REGS_PUT_M(m) & 0x80u) g->edi = edi;                                                 \
-        if (REGS_PUT_M(m) & 0x100u)                                                              \
-        {                                                                                        \
-            g->cf = (uint8_t)cf; g->pf = (uint8_t)pf; g->af = (uint8_t)af; g->zf = (uint8_t)zf;  \
-            g->sf = (uint8_t)sf; g->of = (uint8_t)of;                                            \
-        }                                                                                        \
-        g->df = (uint8_t)df;                                                                     \
-    } while (0)
-#define REGS_GET(m)                                                                              \
-    do {                                                                                         \
-        if ((m) & 0x01u) eax = g->eax;                                                           \
-        if ((m) & 0x02u) ecx = g->ecx;                                                           \
-        if ((m) & 0x04u) edx = g->edx;                                                           \
-        if ((m) & 0x08u) ebx = g->ebx;                                                           \
-        if ((m) & 0x10u) esp = g->esp;                                                           \
-        if ((m) & 0x20u) ebp = g->ebp;                                                           \
-        if ((m) & 0x40u) esi = g->esi;                                                           \
-        if ((m) & 0x80u) edi = g->edi;                                                           \
-        if ((m) & 0x100u)                                                                        \
-        {                                                                                        \
-            cf = g->cf; pf = g->pf; af = g->af; zf = g->zf; sf = g->sf; of = g->of;              \
-        }                                                                                        \
-        df = g->df;                                                                              \
-    } while (0)
+#define REGS_PUT(m)                           \
+	do {                                  \
+		if (REGS_PUT_M(m) & 0x01u)    \
+			g->eax = eax;         \
+		if (REGS_PUT_M(m) & 0x02u)    \
+			g->ecx = ecx;         \
+		if (REGS_PUT_M(m) & 0x04u)    \
+			g->edx = edx;         \
+		if (REGS_PUT_M(m) & 0x08u)    \
+			g->ebx = ebx;         \
+		if (REGS_PUT_M(m) & 0x10u)    \
+			g->esp = esp;         \
+		if (REGS_PUT_M(m) & 0x20u)    \
+			g->ebp = ebp;         \
+		if (REGS_PUT_M(m) & 0x40u)    \
+			g->esi = esi;         \
+		if (REGS_PUT_M(m) & 0x80u)    \
+			g->edi = edi;         \
+		if (REGS_PUT_M(m) & 0x100u) { \
+			g->cf = (uint8_t)cf;  \
+			g->pf = (uint8_t)pf;  \
+			g->af = (uint8_t)af;  \
+			g->zf = (uint8_t)zf;  \
+			g->sf = (uint8_t)sf;  \
+			g->of = (uint8_t)of;  \
+		}                             \
+		g->df = (uint8_t)df;          \
+	} while (0)
+#define REGS_GET(m)                   \
+	do {                          \
+		if ((m) & 0x01u)      \
+			eax = g->eax; \
+		if ((m) & 0x02u)      \
+			ecx = g->ecx; \
+		if ((m) & 0x04u)      \
+			edx = g->edx; \
+		if ((m) & 0x08u)      \
+			ebx = g->ebx; \
+		if ((m) & 0x10u)      \
+			esp = g->esp; \
+		if ((m) & 0x20u)      \
+			ebp = g->ebp; \
+		if ((m) & 0x40u)      \
+			esi = g->esi; \
+		if ((m) & 0x80u)      \
+			edi = g->edi; \
+		if ((m) & 0x100u) {   \
+			cf = g->cf;   \
+			pf = g->pf;   \
+			af = g->af;   \
+			zf = g->zf;   \
+			sf = g->sf;   \
+			of = g->of;   \
+		}                     \
+		df = g->df;           \
+	} while (0)
 #if defined(RT_REGS_CHECK)
 void rt_regs_off(uint32_t at, unsigned reg, uint32_t mine, uint32_t left);
-#define RT_REGS_CHECK_CALL(m, at)                                                                \
-    do {                                                                                         \
-        const uint32_t mine_[8] = { eax, ecx, edx, ebx, esp, ebp, esi, edi };                    \
-        const uint32_t left_[8] = { g->eax, g->ecx, g->edx, g->ebx, g->esp, g->ebp, g->esi, g->edi }; \
-        for (unsigned r_ = 0; r_ < 8; ++r_)                                                      \
-            if (!((m) >> r_ & 1u) && mine_[r_] != left_[r_])                                     \
-                rt_regs_off((at), r_, mine_[r_], left_[r_]);                                     \
-    } while (0)
+#define RT_REGS_CHECK_CALL(m, at)                                             \
+	do {                                                                  \
+		const uint32_t mine_[8] = { eax, ecx, edx, ebx,               \
+					    esp, ebp, esi, edi };             \
+		const uint32_t left_[8] = { g->eax, g->ecx, g->edx, g->ebx,   \
+					    g->esp, g->ebp, g->esi, g->edi }; \
+		for (unsigned r_ = 0; r_ < 8; ++r_)                           \
+			if (!((m) >> r_ & 1u) && mine_[r_] != left_[r_])      \
+				rt_regs_off((at), r_, mine_[r_], left_[r_]);  \
+	} while (0)
 #else
 #define RT_REGS_CHECK_CALL(m, at) ((void)0)
 #endif
 
 /* PF: set when the low byte has an even number of 1 bits. 0x6996 is the parity of each nibble. */
-#define PARITY(v) ((unsigned)(!((0x6996u >> ((((uint32_t)(v) & 0xFFu) ^ (((uint32_t)(v) & 0xFFu) >> 4)) & 0xFu)) & 1u)))
+#define PARITY(v)                                                     \
+	((unsigned)(!((0x6996u >> ((((uint32_t)(v) & 0xFFu) ^         \
+				    (((uint32_t)(v) & 0xFFu) >> 4)) & \
+				   0xFu)) &                           \
+		      1u)))
 
 /* --- runtime entry points (runtime.c) -------------------------------------------------------- */
 
-void rt_call_indirect(Guest* g, uint32_t target);
+void rt_call_indirect(Guest *g, uint32_t target);
 #if defined(_MSC_VER)
 __declspec(noreturn)
 #elif defined(__GNUC__)
 __attribute__((noreturn))
 #endif
-void rt_fatal(Guest* g, uint32_t addr, const char* what);
-void rt_cpuid(Guest* g);
-void rt_rdtsc(Guest* g);
+void rt_fatal(Guest *g, uint32_t addr, const char *what);
+void rt_cpuid(Guest *g);
+void rt_rdtsc(Guest *g);
 
 /* The guest-wide lock: one guest thread runs
  * translated code at a time. The platform bridge releases it around every native call and takes
@@ -235,94 +350,162 @@ void rt_rdtsc(Guest* g);
 extern RT_HOT_GLOBAL volatile uint32_t rt_lock_contended;
 void rt_safepoint(void);
 #define RT_SAFEPOINT_EVERY 64u
-#define RT_SAFEPOINT do { if (rt_lock_contended && !(++rt_sp_n & (RT_SAFEPOINT_EVERY - 1u))) rt_safepoint(); } while (0)
+#define RT_SAFEPOINT                                          \
+	do {                                                  \
+		if (rt_lock_contended &&                      \
+		    !(++rt_sp_n & (RT_SAFEPOINT_EVERY - 1u))) \
+			rt_safepoint();                       \
+	} while (0)
 
 /* The guest's setjmp (runtime.c rt_setjmp_slot): the translation of a call to the CRT's _setjmp3
  * is followed by RT_SETJMP(resume), resume being the runtime address after the call. The host
  * setjmp has to run in the translated function's own frame, hence a macro; when the guest's
  * longjmp comes back here (rt_call_indirect -> rt_longjmp_check), g holds the registers it
  * restored, and the REGS_LOAD after this reads them on both paths. */
-jmp_buf* rt_setjmp_slot(Guest* g, uint32_t resume);
-void rt_longjmp_check(Guest* g, uint32_t target);
-#define RT_SETJMP(resume) do { if (setjmp(*rt_setjmp_slot(g, (resume)))) { /* the guest's longjmp */ } } while (0)
+jmp_buf *rt_setjmp_slot(Guest *g, uint32_t resume);
+void rt_longjmp_check(Guest *g, uint32_t target);
+#define RT_SETJMP(resume)                                              \
+	do {                                                           \
+		if (setjmp(*rt_setjmp_slot(                            \
+			    g, (resume)))) { /* the guest's longjmp */ \
+		}                                                      \
+	} while (0)
 
-#define RT_UNIMPL(addr, text) do { REGS_STORE; rt_fatal(g, (addr), "unimplemented: " text); } while (0)
-#define RT_BADJUMP(addr) do { REGS_STORE; rt_fatal(g, (addr), "jump to an address with no translation"); } while (0)
-#define RT_DIVIDE(addr) do { REGS_STORE; rt_fatal(g, (addr), "divide error (#DE)"); } while (0)
-#define RT_TRAP(addr) do { REGS_STORE; rt_fatal(g, (addr), "int3 reached"); } while (0)
+#define RT_UNIMPL(addr, text)                                \
+	do {                                                 \
+		REGS_STORE;                                  \
+		rt_fatal(g, (addr), "unimplemented: " text); \
+	} while (0)
+#define RT_BADJUMP(addr)                                                       \
+	do {                                                                   \
+		REGS_STORE;                                                    \
+		rt_fatal(g, (addr), "jump to an address with no translation"); \
+	} while (0)
+#define RT_DIVIDE(addr)                                    \
+	do {                                               \
+		REGS_STORE;                                \
+		rt_fatal(g, (addr), "divide error (#DE)"); \
+	} while (0)
+#define RT_TRAP(addr)                                \
+	do {                                         \
+		REGS_STORE;                          \
+		rt_fatal(g, (addr), "int3 reached"); \
+	} while (0)
 
 /* --- x87 ------------------------------------------------------------------------------------- */
 
 #define ST(i) (g->st[(g->top + (i)) & 7u])
 
-RT_INLINE void fpush(Guest* g, double v)
+RT_INLINE void fpush(Guest *g, double v)
 {
-    g->top = (g->top - 1) & 7u;
-    g->st[g->top] = v;
+	g->top = (g->top - 1) & 7u;
+	g->st[g->top] = v;
 }
 
-RT_INLINE double fpop(Guest* g)
+RT_INLINE double fpop(Guest *g)
 {
-    double v = g->st[g->top];
-    g->top = (g->top + 1) & 7u;
-    return v;
+	double v = g->st[g->top];
+	g->top = (g->top + 1) & 7u;
+	return v;
 }
 
 /* Precision control: PC=00 (24-bit) rounds every result to single precision. */
 RT_INLINE double fr_cw(unsigned cw, double x)
 {
-    return ((cw >> 8) & 3u) == 0 ? (double)(float)x : x;
+	return ((cw >> 8) & 3u) == 0 ? (double)(float)x : x;
 }
-RT_INLINE double fr(Guest* g, double x) { return fr_cw(g->fcw, x); }
+RT_INLINE double fr(Guest *g, double x)
+{
+	return fr_cw(g->fcw, x);
+}
 
 /* FCOM/FUCOM/FTST/FICOM: C3 C2 C0 = 000 greater, 001 less, 100 equal, 111 unordered. */
-RT_INLINE void fcom(Guest* g, double a, double b)
+RT_INLINE void fcom(Guest *g, double a, double b)
 {
-    if (a != a || b != b) { g->c3 = 1; g->c2 = 1; g->c0 = 1; }
-    else if (a > b) { g->c3 = 0; g->c2 = 0; g->c0 = 0; }
-    else if (a < b) { g->c3 = 0; g->c2 = 0; g->c0 = 1; }
-    else { g->c3 = 1; g->c2 = 0; g->c0 = 0; }
-    g->c1 = 0;
+	if (a != a || b != b) {
+		g->c3 = 1;
+		g->c2 = 1;
+		g->c0 = 1;
+	} else if (a > b) {
+		g->c3 = 0;
+		g->c2 = 0;
+		g->c0 = 0;
+	} else if (a < b) {
+		g->c3 = 0;
+		g->c2 = 0;
+		g->c0 = 1;
+	} else {
+		g->c3 = 1;
+		g->c2 = 0;
+		g->c0 = 0;
+	}
+	g->c1 = 0;
 }
 
-RT_INLINE uint16_t fstsw_top(Guest* g, unsigned top)
+RT_INLINE uint16_t fstsw_top(Guest *g, unsigned top)
 {
-    return (uint16_t)((g->c3 << 14) | ((top & 7u) << 11) | (g->c2 << 10) | (g->c1 << 9) | (g->c0 << 8));
+	return (uint16_t)((g->c3 << 14) | ((top & 7u) << 11) | (g->c2 << 10) |
+			  (g->c1 << 9) | (g->c0 << 8));
 }
-RT_INLINE uint16_t fstsw(Guest* g) { return fstsw_top(g, g->top); }
+RT_INLINE uint16_t fstsw(Guest *g)
+{
+	return fstsw_top(g, g->top);
+}
 
 /* Round per the control word's RC field (00 nearest-even, 01 down, 10 up, 11 truncate). */
 RT_INLINE double frnd_cw(unsigned cw, double x)
 {
-    switch ((cw >> 10) & 3u)
-    {
-    case 0: return nearbyint(x); /* host default rounding mode is nearest-even */
-    case 1: return floor(x);
-    case 2: return ceil(x);
-    default: return trunc(x);
-    }
+	switch ((cw >> 10) & 3u) {
+	case 0:
+		return nearbyint(
+			x); /* host default rounding mode is nearest-even */
+	case 1:
+		return floor(x);
+	case 2:
+		return ceil(x);
+	default:
+		return trunc(x);
+	}
 }
-RT_INLINE double frnd(Guest* g, double x) { return frnd_cw(g->fcw, x); }
+RT_INLINE double frnd(Guest *g, double x)
+{
+	return frnd_cw(g->fcw, x);
+}
 
 /* FIST/FISTP: out of range or NaN stores the "integer indefinite" value. */
 RT_INLINE int16_t fist16_cw(unsigned cw, double x)
 {
-    double r = frnd_cw(cw, x);
-    return (r != r || r < -32768.0 || r > 32767.0) ? (int16_t)0x8000 : (int16_t)r;
+	double r = frnd_cw(cw, x);
+	return (r != r || r < -32768.0 || r > 32767.0) ? (int16_t)0x8000 :
+							 (int16_t)r;
 }
 RT_INLINE int32_t fist32_cw(unsigned cw, double x)
 {
-    double r = frnd_cw(cw, x);
-    return (r != r || r < -2147483648.0 || r > 2147483647.0) ? (int32_t)0x80000000u : (int32_t)r;
+	double r = frnd_cw(cw, x);
+	return (r != r || r < -2147483648.0 || r > 2147483647.0) ?
+		       (int32_t)0x80000000u :
+		       (int32_t)r;
 }
 RT_INLINE int64_t fist64_cw(unsigned cw, double x)
 {
-    double r = frnd_cw(cw, x);
-    return (r != r || r < -9223372036854775808.0 || r >= 9223372036854775808.0) ? (int64_t)0x8000000000000000ull : (int64_t)r;
+	double r = frnd_cw(cw, x);
+	return (r != r || r < -9223372036854775808.0 ||
+		r >= 9223372036854775808.0) ?
+		       (int64_t)0x8000000000000000ull :
+		       (int64_t)r;
 }
-RT_INLINE int16_t fist16(Guest* g, double x) { return fist16_cw(g->fcw, x); }
-RT_INLINE int32_t fist32(Guest* g, double x) { return fist32_cw(g->fcw, x); }
-RT_INLINE int64_t fist64(Guest* g, double x) { return fist64_cw(g->fcw, x); }
+RT_INLINE int16_t fist16(Guest *g, double x)
+{
+	return fist16_cw(g->fcw, x);
+}
+RT_INLINE int32_t fist32(Guest *g, double x)
+{
+	return fist32_cw(g->fcw, x);
+}
+RT_INLINE int64_t fist64(Guest *g, double x)
+{
+	return fist64_cw(g->fcw, x);
+}
 
 /* --- x87 in locals: what the recompiler emits for functions with x87 code (recomp/x86c.py) ------
  * g->st[(g->top + i) & 7] as the stack cannot stay in registers: every guest store goes through a
@@ -331,131 +514,177 @@ RT_INLINE int64_t fist64(Guest* g, double x) { return fist64_cw(g->fcw, x); }
  * (the compiler's copy propagation makes the rotation free), and a pop moves the old ST(0) to
  * ST(7), as the physical register stack does, so the state written back is exact. g has it at
  * every REGS_STORE and REGS_LOAD, and around the few instructions that take all of it. */
-#define X87_DECL                                                                                 \
-    double x87_s0, x87_s1, x87_s2, x87_s3, x87_s4, x87_s5, x87_s6, x87_s7, x87_t;                \
-    unsigned x87_top, x87_cw;                                                                    \
-    (void)x87_t
-#define X87_LOAD                                                                                 \
-    x87_top = g->top & 7u; x87_cw = g->fcw;                                                      \
-    x87_s0 = g->st[x87_top]; x87_s1 = g->st[(x87_top + 1) & 7u];                                 \
-    x87_s2 = g->st[(x87_top + 2) & 7u]; x87_s3 = g->st[(x87_top + 3) & 7u];                      \
-    x87_s4 = g->st[(x87_top + 4) & 7u]; x87_s5 = g->st[(x87_top + 5) & 7u];                      \
-    x87_s6 = g->st[(x87_top + 6) & 7u]; x87_s7 = g->st[(x87_top + 7) & 7u]
-#define X87_STORE                                                                                \
-    g->top = x87_top; g->fcw = (uint16_t)x87_cw;                                                 \
-    g->st[x87_top] = x87_s0; g->st[(x87_top + 1) & 7u] = x87_s1;                                 \
-    g->st[(x87_top + 2) & 7u] = x87_s2; g->st[(x87_top + 3) & 7u] = x87_s3;                      \
-    g->st[(x87_top + 4) & 7u] = x87_s4; g->st[(x87_top + 5) & 7u] = x87_s5;                      \
-    g->st[(x87_top + 6) & 7u] = x87_s6; g->st[(x87_top + 7) & 7u] = x87_s7
-#define X87_PUSH(v)                                                                              \
-    do                                                                                           \
-    {                                                                                            \
-        double x87_v_ = (v);                                                                     \
-        x87_s7 = x87_s6; x87_s6 = x87_s5; x87_s5 = x87_s4; x87_s4 = x87_s3;                      \
-        x87_s3 = x87_s2; x87_s2 = x87_s1; x87_s1 = x87_s0; x87_s0 = x87_v_;                      \
-        x87_top = (x87_top - 1) & 7u;                                                            \
-    } while (0)
-#define X87_POP()                                                                                \
-    (x87_t = x87_s0, x87_s0 = x87_s1, x87_s1 = x87_s2, x87_s2 = x87_s3, x87_s3 = x87_s4,         \
-        x87_s4 = x87_s5, x87_s5 = x87_s6, x87_s6 = x87_s7, x87_s7 = x87_t,                       \
-        x87_top = (x87_top + 1) & 7u, x87_t)
+#define X87_DECL                                                               \
+	double x87_s0, x87_s1, x87_s2, x87_s3, x87_s4, x87_s5, x87_s6, x87_s7, \
+		x87_t;                                                         \
+	unsigned x87_top, x87_cw;                                              \
+	(void)x87_t
+#define X87_LOAD                            \
+	x87_top = g->top & 7u;              \
+	x87_cw = g->fcw;                    \
+	x87_s0 = g->st[x87_top];            \
+	x87_s1 = g->st[(x87_top + 1) & 7u]; \
+	x87_s2 = g->st[(x87_top + 2) & 7u]; \
+	x87_s3 = g->st[(x87_top + 3) & 7u]; \
+	x87_s4 = g->st[(x87_top + 4) & 7u]; \
+	x87_s5 = g->st[(x87_top + 5) & 7u]; \
+	x87_s6 = g->st[(x87_top + 6) & 7u]; \
+	x87_s7 = g->st[(x87_top + 7) & 7u]
+#define X87_STORE                           \
+	g->top = x87_top;                   \
+	g->fcw = (uint16_t)x87_cw;          \
+	g->st[x87_top] = x87_s0;            \
+	g->st[(x87_top + 1) & 7u] = x87_s1; \
+	g->st[(x87_top + 2) & 7u] = x87_s2; \
+	g->st[(x87_top + 3) & 7u] = x87_s3; \
+	g->st[(x87_top + 4) & 7u] = x87_s4; \
+	g->st[(x87_top + 5) & 7u] = x87_s5; \
+	g->st[(x87_top + 6) & 7u] = x87_s6; \
+	g->st[(x87_top + 7) & 7u] = x87_s7
+#define X87_PUSH(v)                           \
+	do {                                  \
+		double x87_v_ = (v);          \
+		x87_s7 = x87_s6;              \
+		x87_s6 = x87_s5;              \
+		x87_s5 = x87_s4;              \
+		x87_s4 = x87_s3;              \
+		x87_s3 = x87_s2;              \
+		x87_s2 = x87_s1;              \
+		x87_s1 = x87_s0;              \
+		x87_s0 = x87_v_;              \
+		x87_top = (x87_top - 1) & 7u; \
+	} while (0)
+#define X87_POP()                                                            \
+	(x87_t = x87_s0, x87_s0 = x87_s1, x87_s1 = x87_s2, x87_s2 = x87_s3,  \
+	 x87_s3 = x87_s4, x87_s4 = x87_s5, x87_s5 = x87_s6, x87_s6 = x87_s7, \
+	 x87_s7 = x87_t, x87_top = (x87_top + 1) & 7u, x87_t)
 
 /* x87 in fixed locals by depth (recomp/x87_slots.py): x87_r<k> is the value k pushes deep from the function's entry,
  * x87_t0 the top at its entry, x87_cw the control word. A call gives the callee the top and the control word and
  * reads back ST0 when it returned a float; RT_X87_CHECK then checks the top it left is the one the translation
  * expects (rt_x87_off logs it, once an address). */
-#define X87S_DECL                                                                                \
-    double x87_r0, x87_r1, x87_r2, x87_r3, x87_r4, x87_r5, x87_r6, x87_r7;                       \
-    unsigned x87_t0, x87_cw
-#define X87S_LOAD x87_t0 = g->top & 7u; x87_cw = g->fcw
-void rt_x87_off(Guest* g, uint32_t at);
-#define RT_X87_CHECK(ok, at)                                                                     \
-    do                                                                                           \
-    {                                                                                            \
-        if (!(ok))                                                                               \
-            rt_x87_off(g, (at));                                                                 \
-    } while (0)
+#define X87S_DECL                                                              \
+	double x87_r0, x87_r1, x87_r2, x87_r3, x87_r4, x87_r5, x87_r6, x87_r7; \
+	unsigned x87_t0, x87_cw
+#define X87S_LOAD             \
+	x87_t0 = g->top & 7u; \
+	x87_cw = g->fcw
+void rt_x87_off(Guest *g, uint32_t at);
+#define RT_X87_CHECK(ok, at)                 \
+	do {                                 \
+		if (!(ok))                   \
+			rt_x87_off(g, (at)); \
+	} while (0)
 
 /* FXAM: C3 C2 C0 = 001 NaN, 010 normal, 011 infinity, 100 zero, 110 denormal; C1 = sign. */
-RT_INLINE void fxam(Guest* g)
+RT_INLINE void fxam(Guest *g)
 {
-    double x = ST(0);
-    g->c1 = signbit(x) ? 1 : 0;
-    switch (fpclassify(x))
-    {
-    case FP_NAN: g->c3 = 0; g->c2 = 0; g->c0 = 1; break;
-    case FP_INFINITE: g->c3 = 0; g->c2 = 1; g->c0 = 1; break;
-    case FP_ZERO: g->c3 = 1; g->c2 = 0; g->c0 = 0; break;
-    case FP_SUBNORMAL: g->c3 = 1; g->c2 = 1; g->c0 = 0; break;
-    default: g->c3 = 0; g->c2 = 1; g->c0 = 0; break;
-    }
+	double x = ST(0);
+	g->c1 = signbit(x) ? 1 : 0;
+	switch (fpclassify(x)) {
+	case FP_NAN:
+		g->c3 = 0;
+		g->c2 = 0;
+		g->c0 = 1;
+		break;
+	case FP_INFINITE:
+		g->c3 = 0;
+		g->c2 = 1;
+		g->c0 = 1;
+		break;
+	case FP_ZERO:
+		g->c3 = 1;
+		g->c2 = 0;
+		g->c0 = 0;
+		break;
+	case FP_SUBNORMAL:
+		g->c3 = 1;
+		g->c2 = 1;
+		g->c0 = 0;
+		break;
+	default:
+		g->c3 = 0;
+		g->c2 = 1;
+		g->c0 = 0;
+		break;
+	}
 }
 
 /* FNSTENV/FLDENV (28-byte protected-mode environment) and FNSAVE/FRSTOR (environment + the eight
  * registers as 80-bit, ST(0) first). Tags are not modelled; a save/restore pair round-trips. */
 RT_INLINE void wrf80(uint32_t a, double v);
 RT_INLINE double rdf80(uint32_t a);
-RT_INLINE void fenv_store(Guest* g, uint32_t a)
+RT_INLINE void fenv_store(Guest *g, uint32_t a)
 {
-    wr32(a + 0, 0xFFFF0000u | g->fcw);
-    wr32(a + 4, 0xFFFF0000u | fstsw(g));
-    wr32(a + 8, 0xFFFFFFFFu);
-    for (uint32_t k = 12; k < 28; k += 4)
-        wr32(a + k, 0);
+	wr32(a + 0, 0xFFFF0000u | g->fcw);
+	wr32(a + 4, 0xFFFF0000u | fstsw(g));
+	wr32(a + 8, 0xFFFFFFFFu);
+	for (uint32_t k = 12; k < 28; k += 4)
+		wr32(a + k, 0);
 }
-RT_INLINE void fenv_load(Guest* g, uint32_t a)
+RT_INLINE void fenv_load(Guest *g, uint32_t a)
 {
-    uint16_t sw = rd16(a + 4);
-    g->fcw = rd16(a + 0);
-    g->top = (sw >> 11) & 7u;
-    g->c0 = (sw >> 8) & 1u; g->c1 = (sw >> 9) & 1u; g->c2 = (sw >> 10) & 1u; g->c3 = (sw >> 14) & 1u;
+	uint16_t sw = rd16(a + 4);
+	g->fcw = rd16(a + 0);
+	g->top = (sw >> 11) & 7u;
+	g->c0 = (sw >> 8) & 1u;
+	g->c1 = (sw >> 9) & 1u;
+	g->c2 = (sw >> 10) & 1u;
+	g->c3 = (sw >> 14) & 1u;
 }
-RT_INLINE void fsave(Guest* g, uint32_t a)
+RT_INLINE void fsave(Guest *g, uint32_t a)
 {
-    fenv_store(g, a);
-    for (uint32_t i = 0; i < 8; ++i)
-        wrf80(a + 28 + 10 * i, ST(i));
-    g->fcw = 0x037F; g->top = 0; g->c0 = g->c1 = g->c2 = g->c3 = 0; /* FNSAVE ends with FNINIT */
+	fenv_store(g, a);
+	for (uint32_t i = 0; i < 8; ++i)
+		wrf80(a + 28 + 10 * i, ST(i));
+	g->fcw = 0x037F;
+	g->top = 0;
+	g->c0 = g->c1 = g->c2 = g->c3 = 0; /* FNSAVE ends with FNINIT */
 }
-RT_INLINE void frstor(Guest* g, uint32_t a)
+RT_INLINE void frstor(Guest *g, uint32_t a)
 {
-    fenv_load(g, a);
-    for (uint32_t i = 0; i < 8; ++i)
-        ST(i) = rdf80(a + 28 + 10 * i);
+	fenv_load(g, a);
+	for (uint32_t i = 0; i < 8; ++i)
+		ST(i) = rdf80(a + 28 + 10 * i);
 }
 
 /* 80-bit extended <-> double. */
 RT_INLINE double rdf80(uint32_t a)
 {
-    uint64_t m;
-    uint16_t se;
-    memcpy(&m, GUEST_PTR(a), 8);
-    memcpy(&se, GUEST_PTR(a) + 8, 2);
-    int s = se >> 15, e = se & 0x7FFF;
-    double v;
-    if (e == 0 && m == 0) v = 0.0;
-    else if (e == 0x7FFF) v = (m << 1) ? NAN : INFINITY;
-    else v = ldexp((double)m, e - 16383 - 63);
-    return s ? -v : v;
+	uint64_t m;
+	uint16_t se;
+	memcpy(&m, GUEST_PTR(a), 8);
+	memcpy(&se, GUEST_PTR(a) + 8, 2);
+	int s = se >> 15, e = se & 0x7FFF;
+	double v;
+	if (e == 0 && m == 0)
+		v = 0.0;
+	else if (e == 0x7FFF)
+		v = (m << 1) ? NAN : INFINITY;
+	else
+		v = ldexp((double)m, e - 16383 - 63);
+	return s ? -v : v;
 }
 
 RT_INLINE void wrf80(uint32_t a, double v)
 {
-    uint64_t m = 0;
-    uint16_t se = signbit(v) ? 0x8000 : 0;
-    if (v != v) { se |= 0x7FFF; m = 0xC000000000000000ull; }
-    else if (isinf(v)) { se |= 0x7FFF; m = 0x8000000000000000ull; }
-    else if (v != 0.0)
-    {
-        int e;
-        double f = frexp(fabs(v), &e); /* v = f * 2^e, f in [0.5, 1) */
-        m = (uint64_t)ldexp(f, 64);
-        se |= (uint16_t)(e - 1 + 16383);
-    }
-    memcpy(GUEST_PTR(a), &m, 8);
-    memcpy(GUEST_PTR(a) + 8, &se, 2);
+	uint64_t m = 0;
+	uint16_t se = signbit(v) ? 0x8000 : 0;
+	if (v != v) {
+		se |= 0x7FFF;
+		m = 0xC000000000000000ull;
+	} else if (isinf(v)) {
+		se |= 0x7FFF;
+		m = 0x8000000000000000ull;
+	} else if (v != 0.0) {
+		int e;
+		double f = frexp(fabs(v), &e); /* v = f * 2^e, f in [0.5, 1) */
+		m = (uint64_t)ldexp(f, 64);
+		se |= (uint16_t)(e - 1 + 16383);
+	}
+	memcpy(GUEST_PTR(a), &m, 8);
+	memcpy(GUEST_PTR(a) + 8, &se, 2);
 }
-
 
 /* native versions of hot game loops the translation calls (recomp/native_loops.py) */
 #include "native_skin.h"

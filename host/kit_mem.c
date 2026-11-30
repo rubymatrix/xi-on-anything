@@ -7,16 +7,18 @@
 #include <stddef.h>
 
 #define HIDDEN __attribute__((visibility("hidden")))
-extern void* memcpy(void*, const void*, size_t) HIDDEN;
-extern void* memmove(void*, const void*, size_t) HIDDEN;
-extern void* memset(void*, int, size_t) HIDDEN;
-extern int memcmp(const void*, const void*, size_t) HIDDEN;
-extern int bcmp(const void*, const void*, size_t) HIDDEN;
-extern void* __memcpy_chk(void*, const void*, size_t, size_t) HIDDEN;
-extern void* __memmove_chk(void*, const void*, size_t, size_t) HIDDEN;
-extern void* __memset_chk(void*, int, size_t, size_t) HIDDEN;
+extern void *memcpy(void *, const void *, size_t) HIDDEN;
+extern void *memmove(void *, const void *, size_t) HIDDEN;
+extern void *memset(void *, int, size_t) HIDDEN;
+extern int memcmp(const void *, const void *, size_t) HIDDEN;
+extern int bcmp(const void *, const void *, size_t) HIDDEN;
+extern void *__memcpy_chk(void *, const void *, size_t, size_t) HIDDEN;
+extern void *__memmove_chk(void *, const void *, size_t, size_t) HIDDEN;
+extern void *__memset_chk(void *, int, size_t, size_t) HIDDEN;
 
 /* the references that carry the visibility into the link */
-__attribute__((used)) static void* const hidden_mem[] = {
-    (void*)memcpy, (void*)memmove,      (void*)memset,       (void*)memcmp,
-    (void*)bcmp,   (void*)__memcpy_chk, (void*)__memmove_chk, (void*)__memset_chk};
+__attribute__((used)) static void *const hidden_mem[] = {
+	(void *)memcpy,	       (void *)memmove,	    (void *)memset,
+	(void *)memcmp,	       (void *)bcmp,	    (void *)__memcpy_chk,
+	(void *)__memmove_chk, (void *)__memset_chk
+};

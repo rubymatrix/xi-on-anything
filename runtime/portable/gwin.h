@@ -21,12 +21,11 @@ int gwin_is_committed(uint32_t addr);
 
 /* How much of the window the game uses: bytes committed now and at most, and the end of the highest
  * reservation (what a wasm32 build, whose memory can only grow upward, would have to cover). */
-typedef struct GwinStats
-{
-    uint64_t committed, committed_peak;
-    uint32_t top;
+typedef struct GwinStats {
+	uint64_t committed, committed_peak;
+	uint32_t top;
 } GwinStats;
-void gwin_stats(GwinStats* s);
+void gwin_stats(GwinStats *s);
 
 /* Heap. Every heap handle shares one allocator; the handles only keep identities apart.
  * Callers hold the guest lock (the runtime's own startup code runs before any other thread). */
@@ -34,4 +33,4 @@ uint32_t gheap_alloc(uint32_t size, int zero);
 void gheap_free(uint32_t p);
 uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only);
 uint32_t gheap_size(uint32_t p); /* ~0u if p is not a live block */
-uint32_t gheap_strdup(const char* s);
+uint32_t gheap_strdup(const char *s);
