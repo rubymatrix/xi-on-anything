@@ -273,7 +273,8 @@ Not for players.
 - The tuning keys above with no Menu entry (fog, rays, sun shadows, water): only `fx.txt` reaches
   them. The plan is a tuning page linked from each group.
 - **Three draw-distance ranges**: CLI 0.5–20, menu 1–6 (world) / 1–4 (characters).
-- **`--aspect`** is described in the `host/host64.c` header comment but not parsed; it looks stale.
+- **`--aspect auto|off|<w:h>`**: the 3D scene's aspect ratio. `auto` (the default) follows the
+  window's shape; `off` leaves the game's own; `4:3` or `1.333` sets one. Command line only.
 
 ## Menu tree
 
