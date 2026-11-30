@@ -1,0 +1,22 @@
+# Checks the lines a pull request changes against docs/style.md.
+name: lint
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install lint tools
+        run: python3 tools/lint.py --setup
+      - name: Lint changed lines
+        run: python3 tools/lint.py --base origin/${{ github.base_ref }}
