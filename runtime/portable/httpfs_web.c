@@ -29,16 +29,15 @@
 EM_JS(int, httpfs_xhr,
       (const char *url, double start, double n, uint8_t *dst, uint32_t cap), {
 	      const u = UTF8ToString(url),
-		    ch = (globalThis.xiDlChan ||
-			  = new BroadcastChannel('xi-dl'));
+		    ch = (globalThis.xiDlChan = globalThis.xiDlChan ||
+			  new BroadcastChannel('xi-dl'));
 	      const id = (globalThis.xiDlId = (globalThis.xiDlId || 0) + 1) +
 			 '.' +
 			 (typeof _pthread_self ==
-			  = 'function' ? _pthread_self() : 0);
+			  'function' ? _pthread_self() : 0);
 	      const t0 = performance.now();
 	      ch.postMessage({ s: 1, id, u, at: start, n });
-	      const end = (k) =
-		      >
+	      const end = (k) =>
 		      (ch.postMessage(
 			       { s: 0, id, u, k, ms: performance.now() - t0 }),
 		       k);
@@ -73,8 +72,8 @@ EM_JS(int, httpfs_cached,
       (const char *url, const char *key, double start, double n, double size,
        uint8_t *dst, uint32_t cap, int32_t *cell),
       {
-	      const ch = (globalThis.xiCacheChan ||
-			  = new BroadcastChannel('xi-cache'));
+	      const ch = (globalThis.xiCacheChan = globalThis.xiCacheChan ||
+			  new BroadcastChannel('xi-cache'));
 	      ch.postMessage({
 		      u: UTF8ToString(url),
 		      k: UTF8ToString(key),
@@ -98,7 +97,8 @@ EM_JS(int, httpfs_cached,
 
 /* is the cache worker there? It answers on cell at once, however busy its reads are: 1, or 0 after 2 s */
 EM_JS(int, httpfs_ping, (int32_t *cell), {
-	(globalThis.xiCacheChan || = new BroadcastChannel('xi-cache'))
+	(globalThis.xiCacheChan = globalThis.xiCacheChan ||
+	 new BroadcastChannel('xi-cache'))
 		.postMessage({ ping: 1, cell });
 	const c = new Int32Array(wasmMemory.buffer, cell, 2);
 	if (Atomics.load(c, 0) != 2)
@@ -108,7 +108,8 @@ EM_JS(int, httpfs_ping, (int32_t *cell), {
 
 /* the game opened a file: the cache worker starts on its first blocks (nothing waits for it) */
 EM_JS(void, httpfs_hint, (const char *url, const char *key, double size), {
-	(globalThis.xiCacheChan || = new BroadcastChannel('xi-cache'))
+	(globalThis.xiCacheChan = globalThis.xiCacheChan ||
+	 new BroadcastChannel('xi-cache'))
 		.postMessage({
 			open: 1,
 			u: UTF8ToString(url),
