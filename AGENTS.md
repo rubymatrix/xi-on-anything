@@ -46,6 +46,13 @@ the lines you changed:
 - C: the kernel's `checkpatch.pl`, plus `/* */` comments and 80 columns.
 - Python: pylint with Google's rules.
 
+## Commit messages
+
+- Short and to the point. Not a book.
+- Subject: one line, under about 60 characters, plain words.
+- Body only when the why is not obvious: a few lines at most.
+- Do not list the files or restate the diff.
+
 ## Pull requests
 
 Use [.github/pull_request_template.md](.github/pull_request_template.md)

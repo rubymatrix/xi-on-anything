@@ -172,6 +172,15 @@ reports only problems on lines you added or changed.
 
 CI runs the same check on every pull request.
 
+## Commit messages
+
+Short and to the point. A commit message is not a book.
+
+- Subject: one line, under about 60 characters, in plain words. Say what
+  the change does: "Fix sun shadows flickering on Metal".
+- Body: only when the reason is not obvious. A few lines at most.
+- Do not list the files you touched or restate the diff.
+
 ## Pull requests
 
 GitHub fills new pull requests from
