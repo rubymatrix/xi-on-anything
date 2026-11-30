@@ -1,0 +1,10 @@
+-- folders named in ASCII
+[harness] = USER\folders.dat: CreateFileA (CREATE_ALWAYS) made it
+[harness] = FTABLE.DAT: FindFirstFileA found; CreateFileA opened
+[harness] = ..\PlayOnlineViewer\data\dic\entryz.dic: FindFirstFileA found; CreateFileA opened
+USER\folders.dat is in the USER folder
+-- folders named outside ASCII
+[harness] = USER\folders.dat: CreateFileA (CREATE_ALWAYS) made it
+[harness] = FTABLE.DAT: FindFirstFileA found; CreateFileA opened
+[harness] = ..\PlayOnlineViewer\data\dic\entryz.dic: FindFirstFileA found; CreateFileA opened
+USER\folders.dat is in the USER folder

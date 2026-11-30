@@ -13,7 +13,7 @@ static char g_cwd[512] = "C:\\";
 static struct
 {
     char guest[256];
-    char host[512];
+    char host[VFS_MOUNT_HOST];
 } g_mounts[MAX_MOUNTS];
 static unsigned g_nmounts;
 

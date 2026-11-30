@@ -17,6 +17,11 @@
 
 /* The host's path separator. */
 extern const char plat_path_sep;
+#if defined(_WIN32)
+/* A command-line argument (main's argv, in the ANSI code page) as a UTF-8 host path, in a caller
+ * buffer of n bytes. 0 if it does not convert or does not fit. */
+int plat_win_arg_utf8(const char* arg, char* buf, size_t n);
+#endif
 
 /* Address space: reserve (no access), commit (read/write) and decommit, page granular.
  * Without RT_GUEST_WINDOW (the browser) guest addresses are host addresses: the host's own memory
