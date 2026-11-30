@@ -9,7 +9,12 @@
 unsigned char *rt_guest_base;
 
 #define GRANULE 0x10000u
+#ifdef FFXI_WII
+/* The Wii's window is 512 MB, so its tables cover only that. */
+#define GRANULES ((uint32_t)(WINDOW / GRANULE))
+#else
 #define GRANULES 0x10000u /* 4 GB / 64 KB */
+#endif
 #define PAGE 0x1000u
 #define LOW_RESERVED 0x00100000u /* never handed out: null pointer region */
 #define HIGH_RESERVED \
@@ -18,10 +23,22 @@ unsigned char *rt_guest_base;
  * 0x7FFEFFFF, k32_misc.c), as an app may reserve without the Extended Virtual Addressing entitlement;
  * nothing is handed out above it. The thunks above (thunk.h) are call targets, never memory.
  * FFXI_GUEST_2GB: the same window elsewhere (the Switch, where every committed page is physical memory). */
-#if defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
+#if defined(FFXI_WII)
+/* The Wii: the MMU's addresses 0 to 512 MB (mmu_wii.h). Guest addresses are
+ * host addresses there, and FFXiMain sits at its own base, 0x10000000.
+ */
+#define WINDOW 0x20000000ull
+#elif defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
 #define WINDOW 0x80000000ull
 #else
 #define WINDOW 0x100000000ull
+#endif
+#ifdef FFXI_WII
+/* Whether a range ending at end (exclusive) reaches past the tables. */
+static inline int past_tables(uint64_t end)
+{
+	return end > (uint64_t)GRANULES * GRANULE;
+}
 #endif
 
 static uint32_t
@@ -50,6 +67,11 @@ int gwin_init(void)
 	/* the window plus a guard page: an unaligned access at its last byte reaches past it */
 	rt_guest_base = (unsigned char *)plat_reserve(WINDOW + PAGE);
 	if (!rt_guest_base)
+		return 0;
+	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)
+		g_used[g] = 1;
+#elif defined(FFXI_WII)
+	if (!plat_window((uint32_t)WINDOW))
 		return 0;
 	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)
 		g_used[g] = 1;
@@ -121,6 +143,10 @@ uint32_t gwin_reserve(uint32_t addr, uint32_t size)
 
 int gwin_commit(uint32_t addr, uint32_t size)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + size))
+		return 0;
+#endif
 	uint32_t lo = addr & ~(PAGE - 1),
 		 hi = (uint32_t)(((uint64_t)addr + size + PAGE - 1) &
 				 ~(uint64_t)(PAGE - 1));
@@ -139,6 +165,12 @@ int gwin_commit(uint32_t addr, uint32_t size)
 
 void gwin_decommit(uint32_t addr, uint32_t size)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return;
+	if (past_tables((uint64_t)addr + size))
+		size = (uint32_t)((uint64_t)GRANULES * GRANULE - addr);
+#endif
 	uint32_t lo = addr & ~(PAGE - 1),
 		 hi = (uint32_t)(((uint64_t)addr + size + PAGE - 1) &
 				 ~(uint64_t)(PAGE - 1));
@@ -153,6 +185,10 @@ void gwin_decommit(uint32_t addr, uint32_t size)
 
 void gwin_release(uint32_t addr)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return;
+#endif
 	uint32_t start = addr / GRANULE, n = g_res[start];
 	if (!n)
 		return;
@@ -187,6 +223,10 @@ void gwin_stats(GwinStats *s)
 
 int gwin_is_committed(uint32_t addr)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return 0;
+#endif
 	uint32_t p = addr / PAGE;
 	return (g_committed[p >> 3] >> (p & 7)) & 1;
 }
@@ -349,7 +389,13 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 	unsigned c = rd32(p - 4) & 0xFFFFu;
 	uint64_t capacity =
 		c == CLASS_LARGE ?
+#ifdef FFXI_WII
+			(past_tables((uint64_t)p - 7u) ?
+				 0 :
+				 (uint64_t)g_res[(p - 8) / GRANULE] * GRANULE) :
+#else
 			(uint64_t)g_res[(p - 8) / GRANULE] * GRANULE :
+#endif
 			CLASS_SIZE[c];
 	if ((uint64_t)size + 8 <= capacity) {
 		if (c == CLASS_LARGE &&

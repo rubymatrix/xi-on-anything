@@ -25,6 +25,75 @@ extern const char plat_path_sep;
  * (malloc, stacks, static data) stays below PLAT_HOST_TOP, under FFXi.dll's image at 0x0F000000,
  * and gwin hands the guest everything above it. */
 #define PLAT_HOST_TOP 0x0F000000u
+#ifdef FFXI_WII
+/*
+ * The Wii. The guest window is the MMU's addresses from 0 (mmu_wii.h), and
+ * this sets it up. Returns 1 on success.
+ */
+int plat_window(uint32_t size);
+
+/*
+ * The game's file calls: opens, reads, and their time on the card in
+ * microseconds since the start (32-bit, so read differences). copy_us is the
+ * copy out of the host buffer into guest memory, page faults included. The
+ * direct_ counts are the DATs read sector-direct (dat_direct.h), and
+ * direct_failed the reads that fell back to libfat. The libfat_ counts are
+ * every other read, fallbacks included.
+ */
+struct PlatWiiFileStats {
+	uint32_t opens, open_us;
+	uint32_t reads, read_bytes, read_us, copy_us;
+	uint32_t direct_opens, direct_reads, direct_bytes, direct_us,
+		direct_copy_us, direct_failed;
+	uint32_t libfat_reads, libfat_bytes, libfat_us;
+};
+
+void plat_wii_file_stats(struct PlatWiiFileStats *out);
+
+/*
+ * Sector-direct DAT reads, set by the game's program. Unset, or with
+ * FFXI_WII_DATDIRECT=0, every file is read through libfat.
+ *
+ * open: a read-only file's handle, with its C library descriptor and size,
+ * or NULL to open it the old way. The handle owns the descriptor.
+ * read: with sectors set, whole sectors (offset and size multiples of 512,
+ * dst aligned to 32); else any span into host memory. Returns 1 when done.
+ * close: closes the handle and its descriptor.
+ *
+ * Reads into guest memory go through a pool of `bounces` host buffers of
+ * bounce_kb each, made on first use.
+ */
+struct PlatWiiDirect {
+	void *(*open)(const char *path, int *fd, uint64_t *size);
+	int (*read)(void *h, uint64_t offset, void *dst, uint32_t size,
+		    int sectors);
+	void (*close)(void *h);
+};
+
+void plat_wii_direct_set(const struct PlatWiiDirect *ops, uint32_t bounce_kb,
+			 uint32_t bounces);
+
+/* For the way out: threads inside libfat now, and files open for writing. */
+uint32_t plat_wii_files_inside(void);
+uint32_t plat_wii_files_writing(void);
+
+/*
+ * Join threads that have finished, and return how many. libogc frees a
+ * thread's block, stack included, only in pthread_join. plat_thread_start
+ * does this before each new thread. Never call it from the watchdog: the
+ * free takes the heap's lock. FFXI_WII_REAP=0 turns it off.
+ */
+uint32_t plat_wii_reap(void);
+/* Threads joined so far, waiting to be joined, and lost to a full list. */
+void plat_wii_reap_stats(uint32_t *reaped, uint32_t *waiting, uint32_t *lost);
+/* Game thread stacks (FFXI_WII_STACK_CACHE): reused, made, and kept now. */
+void plat_wii_stack_stats(uint32_t *reused, uint32_t *made, uint32_t *kept);
+/*
+ * File call buffers: thread buffers freed at thread end, the shared pool's
+ * size, and calls that found the pool busy and made their own.
+ */
+void plat_wii_bounce_stats(uint32_t *freed, uint32_t *pool, uint32_t *spills);
+#endif
 void *plat_reserve(size_t size);
 int plat_commit(void *p, size_t size);
 void plat_decommit(void *p, size_t size);
