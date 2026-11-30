@@ -1,4 +1,4 @@
-// host64's Windows resources: the game's icon (platforms/windows/icon.ico, made from platforms/macos/icon.icns), which
+// host64's Windows resources: the game's icon (platforms/windows/icon.ico, the same crystal as platforms/macos/icon.icns), which
 // Explorer and the taskbar show, and which SDL gives the game's window (it takes the executable's
 // first icon), and the file's description (version resource 1; the numbers are winver.h's
 // VOS_NT_WINDOWS32 and VFT_APP, written out so rc needs no include path). tools/build.py compiles this with rc.exe from the
