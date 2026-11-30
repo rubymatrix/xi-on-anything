@@ -1927,7 +1927,8 @@
         "mesh_draw": "0x1002a000",
         "dxt_encode_rgb": "0x102f42ab",
         "dxt_encode_bc2": "0x102f4dc4",
-        "tex_normal_map": "0x1001e0a0"
+        "tex_normal_map": "0x1001e0a0",
+        "d3dx_load_surface": "0x102d3e98"
       },
       "modern": {
         "mgr": "0x106229f0",

@@ -1,0 +1,134 @@
+--- without the pack
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[pack] none
+--- an empty pack: every load a miss but the repeat
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 1 hits, 5 misses, 0 damaged, 0 passed
+[texcache] wrote 5 surfaces, 94208 bytes; the pack is 94448 bytes
+[pack] 94448 bytes
+--- every load from the pack
+[texcache] texcache.pack: 5 surfaces, 94448 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 6 hits, 0 misses, 0 damaged, 0 passed
+[pack] 94448 bytes
+--- check: D3DX on every hit, compared
+[texcache] texcache.pack: 5 surfaces, 94448 bytes
+[texcache] check: D3DX runs on every hit and is compared with the pack
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 6 hits, 0 misses, 0 damaged, 0 passed; check: 0 differ, 0 another d3dx_fpu_cw
+[pack] 94448 bytes
+--- the last payload's bytes changed: that load from D3DX, written again
+[texcache] texcache.pack: 5 surfaces, 94448 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 5 hits, 1 misses, 1 damaged, 0 passed
+[texcache] wrote 1 surfaces, 2048 bytes; the pack is 96560 bytes
+[pack] 96560 bytes
+--- every load from the pack again
+[texcache] texcache.pack: 5 surfaces, 96560 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 6 hits, 0 misses, 0 damaged, 0 passed
+[pack] 96560 bytes
+--- the pack cut short in its last batch: cut before it; its load (damaged in the batch before) written again
+[texcache] texcache.pack: a damaged or partial batch at 94448 of 96460 bytes: cut there
+[texcache] texcache.pack: 5 surfaces, 94448 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 5 hits, 1 misses, 1 damaged, 0 passed
+[texcache] wrote 1 surfaces, 2048 bytes; the pack is 96560 bytes
+[pack] 96560 bytes
+--- another build's pack: started over
+[texcache] texcache.pack is not this build's: started over
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 1 hits, 5 misses, 0 damaged, 0 passed
+[texcache] wrote 5 surfaces, 94208 bytes; the pack is 94448 bytes
+[pack] 94448 bytes
+--- a pack an earlier encoder wrote: started over
+[texcache] texcache.pack is not this build's: started over
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[harness] d3dx_load dxt3 128x128 from 256x256 seed 2: 00000000, 16384 bytes, 15075a1e
+[harness] d3dx_load dxt1 64x64 from 64x64 seed 3: 00000000, 2048 bytes, f9e2083f
+[harness] d3dx_load argb 64x32 from 64x32 seed 4: 00000000, 8192 bytes, 6904c3f0
+[harness] d3dx_load rgb565 32x32 from 64x64 seed 5: 00000000, 2048 bytes, 37a46f9a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 1: 00000000, 65536 bytes, f5ce9559
+[texcache] 1 hits, 5 misses, 0 damaged, 0 passed
+[texcache] wrote 5 surfaces, 94208 bytes; the pack is 94448 bytes
+[pack] 94448 bytes
+--- bounded at 1 MB: half a megabyte
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 100: 00000000, 65536 bytes, 1f2bb3f2
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 101: 00000000, 65536 bytes, f4eed5a0
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 102: 00000000, 65536 bytes, 54e9a5ad
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 103: 00000000, 65536 bytes, 4400277c
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 104: 00000000, 65536 bytes, 5d87b2b3
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 105: 00000000, 65536 bytes, 1c25b9f6
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 106: 00000000, 65536 bytes, 41d13df2
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 107: 00000000, 65536 bytes, cadd5923
+[texcache] 0 hits, 8 misses, 0 damaged, 0 passed
+[texcache] wrote 8 surfaces, 524288 bytes; the pack is 524648 bytes
+[pack] 524648 bytes
+--- another half megabyte would pass it: started over
+[texcache] texcache.pack: 8 surfaces, 524648 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 200: 00000000, 65536 bytes, 941133b4
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 201: 00000000, 65536 bytes, 80e42139
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 202: 00000000, 65536 bytes, 641a0b5a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 203: 00000000, 65536 bytes, 453e8e35
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 204: 00000000, 65536 bytes, 0e1ef098
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 205: 00000000, 65536 bytes, a8913e0a
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 206: 00000000, 65536 bytes, c5c8a47b
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 207: 00000000, 65536 bytes, d95bb864
+[texcache] 0 hits, 8 misses, 0 damaged, 0 passed
+[texcache] texcache.pack: 524648 bytes and 524632 more pass 1048576: started over
+[texcache] wrote 8 surfaces, 524288 bytes; the pack is 524648 bytes
+[pack] 524648 bytes
+--- the first loads are gone
+[texcache] texcache.pack: 8 surfaces, 524648 bytes
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 100: 00000000, 65536 bytes, 1f2bb3f2
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 101: 00000000, 65536 bytes, f4eed5a0
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 102: 00000000, 65536 bytes, 54e9a5ad
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 103: 00000000, 65536 bytes, 4400277c
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 104: 00000000, 65536 bytes, 5d87b2b3
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 105: 00000000, 65536 bytes, 1c25b9f6
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 106: 00000000, 65536 bytes, 41d13df2
+[harness] d3dx_load dxt3 256x256 from 256x256 seed 107: 00000000, 65536 bytes, cadd5923
+[texcache] 0 hits, 8 misses, 0 damaged, 0 passed
+[texcache] texcache.pack: 524648 bytes and 524632 more pass 1048576: started over
+[texcache] wrote 8 surfaces, 524288 bytes; the pack is 524648 bytes
+[pack] 524648 bytes
