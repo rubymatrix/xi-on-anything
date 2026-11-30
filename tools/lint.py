@@ -113,10 +113,8 @@ def git(*args):
 def tool_path(name):
     """Returns the pinned tool from build/lint, else the one on PATH."""
     bindir = 'Scripts' if os.name == 'nt' else 'bin'
-    local = os.path.join(VENV_DIR, bindir, name)
-    if os.path.exists(local):
-        return local
-    return shutil.which(name)
+    pinned = shutil.which(name, path=os.path.join(VENV_DIR, bindir))
+    return pinned or shutil.which(name)
 
 
 def sha256_of(path):
@@ -186,6 +184,13 @@ def in_scope(path, prefixes):
                for p in prefixes)
 
 
+def scope_prefixes(paths):
+    """The paths given on the command line as git names them: from the root,
+    with '/' on Windows too."""
+    return [os.path.relpath(os.path.abspath(p), ROOT).replace(os.sep, '/')
+            for p in paths]
+
+
 def changed_lines(base, prefixes):
     """Maps each changed file to the set of its added or changed lines.
 
@@ -241,7 +246,9 @@ def parse(tool, output, keep):
         match = DIAG_RE.match(text)
         if not match:
             continue
-        path = os.path.relpath(os.path.join(ROOT, match.group('path')), ROOT)
+        # git names the checked files with '/', on Windows too
+        path = os.path.relpath(os.path.join(ROOT, match.group('path')),
+                               ROOT).replace(os.sep, '/')
         line = int(match.group('line'))
         lines = keep.get(path, ())
         if lines is None or line in lines:
@@ -361,8 +368,7 @@ def main():
         setup()
         return 0
 
-    prefixes = [os.path.relpath(os.path.abspath(p), ROOT)
-                for p in args.paths]
+    prefixes = scope_prefixes(args.paths)
     if args.all:
         files = all_files(prefixes)
     else:

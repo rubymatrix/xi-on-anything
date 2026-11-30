@@ -3,6 +3,7 @@
 # - the game's paths on a case-sensitive host (tests/runtime/vfs_test.c)
 # - the graphics maps' hash (tests/gfx/gfx_key_test.c)
 # - the build's header dependencies (tests/tools/build_stale_test.py)
+# - the lint's tool lookup and paths (tests/tools/lint_test.py)
 name: tests
 # Runs only on a published release, which the launcher's release workflow
 # makes. Not on pull requests, pushes to main, or by hand.
@@ -25,3 +26,5 @@ jobs:
         run: python3 tools/build_posix.py keytest
       - name: Header dependencies (build_posix.py)
         run: python3 tests/tools/build_stale_test.py -v
+      - name: Lint tool lookup and paths (lint.py)
+        run: python3 tests/tools/lint_test.py -v
