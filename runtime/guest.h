@@ -70,6 +70,80 @@ extern RT_HOT_GLOBAL unsigned char *rt_gb __asm__("rt_guest_base");
 #define RT_GB ((unsigned char *)0)
 #define GUEST_PTR_B(b, a) ((void)(b), GUEST_PTR(a))
 #endif
+#ifdef FFXI_WII
+/* Guest memory holds the x86's little-endian bytes. The Wii is big-endian, so
+ * each access swaps; GCC turns a swap next to a load or store into one
+ * byte-reversed instruction (lwbrx, sthbrx). Floats go through an integer.
+ * Host code must read guest bytes through these, never through a cast.
+ */
+typedef uint16_t __attribute__((may_alias, aligned(1))) rt_u16u;
+typedef uint32_t __attribute__((may_alias, aligned(1))) rt_u32u;
+RT_INLINE uint8_t rd8_b(unsigned char *b, uint32_t a)
+{
+	return *GUEST_PTR_B(b, a);
+}
+RT_INLINE uint16_t rd16_b(unsigned char *b, uint32_t a)
+{
+	return __builtin_bswap16(*(const rt_u16u *)GUEST_PTR_B(b, a));
+}
+RT_INLINE uint32_t rd32_b(unsigned char *b, uint32_t a)
+{
+	return __builtin_bswap32(*(const rt_u32u *)GUEST_PTR_B(b, a));
+}
+RT_INLINE uint64_t rd64_b(unsigned char *b, uint32_t a)
+{
+	return (uint64_t)rd32_b(b, a) | (uint64_t)rd32_b(b, a + 4) << 32;
+}
+RT_INLINE void wr8_b(unsigned char *b, uint32_t a, uint8_t v)
+{
+	*GUEST_PTR_B(b, a) = v;
+}
+RT_INLINE void wr16_b(unsigned char *b, uint32_t a, uint16_t v)
+{
+	*(rt_u16u *)GUEST_PTR_B(b, a) = __builtin_bswap16(v);
+}
+RT_INLINE void wr32_b(unsigned char *b, uint32_t a, uint32_t v)
+{
+	*(rt_u32u *)GUEST_PTR_B(b, a) = __builtin_bswap32(v);
+}
+RT_INLINE void wr64_b(unsigned char *b, uint32_t a, uint64_t v)
+{
+	wr32_b(b, a, (uint32_t)v);
+	wr32_b(b, a + 4, (uint32_t)(v >> 32));
+}
+RT_INLINE float rdf32_b(unsigned char *b, uint32_t a)
+{
+	union {
+		uint32_t u;
+		float f;
+	} c = { rd32_b(b, a) };
+	return c.f;
+}
+RT_INLINE double rdf64_b(unsigned char *b, uint32_t a)
+{
+	union {
+		uint64_t u;
+		double d;
+	} c = { rd64_b(b, a) };
+	return c.d;
+}
+RT_INLINE void wrf32_b(unsigned char *b, uint32_t a, float v)
+{
+	union {
+		float f;
+		uint32_t u;
+	} c = { v };
+	wr32_b(b, a, c.u);
+}
+RT_INLINE void wrf64_b(unsigned char *b, uint32_t a, double v)
+{
+	union {
+		double d;
+		uint64_t u;
+	} c = { v };
+	wr64_b(b, a, c.u);
+}
+#else
 RT_INLINE uint8_t rd8_b(unsigned char *b, uint32_t a)
 {
 	return *GUEST_PTR_B(b, a);
@@ -128,6 +202,7 @@ RT_INLINE void wrf64_b(unsigned char *b, uint32_t a, double v)
 {
 	memcpy(GUEST_PTR_B(b, a), &v, 8);
 }
+#endif
 #define rd8(a) rd8_b(RT_GB, (a))
 #define rd16(a) rd16_b(RT_GB, (a))
 #define rd32(a) rd32_b(RT_GB, (a))
@@ -677,10 +752,15 @@ RT_INLINE void frstor(Guest *g, uint32_t a)
 /* 80-bit extended <-> double. */
 RT_INLINE double rdf80(uint32_t a)
 {
+#ifdef FFXI_WII
+	uint64_t m = rd64(a);
+	uint16_t se = rd16(a + 8);
+#else
 	uint64_t m;
 	uint16_t se;
 	memcpy(&m, GUEST_PTR(a), 8);
 	memcpy(&se, GUEST_PTR(a) + 8, 2);
+#endif
 	int s = se >> 15, e = se & 0x7FFF;
 	double v;
 	if (e == 0 && m == 0)
@@ -708,8 +788,13 @@ RT_INLINE void wrf80(uint32_t a, double v)
 		m = (uint64_t)ldexp(f, 64);
 		se |= (uint16_t)(e - 1 + 16383);
 	}
+#ifdef FFXI_WII
+	wr64(a, m);
+	wr16(a + 8, se);
+#else
 	memcpy(GUEST_PTR(a), &m, 8);
 	memcpy(GUEST_PTR(a) + 8, &se, 2);
+#endif
 }
 
 /* native versions of hot game loops the translation calls (recomp/native_loops.py) */

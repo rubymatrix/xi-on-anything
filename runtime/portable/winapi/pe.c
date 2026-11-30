@@ -9,6 +9,18 @@
 #include "../plat.h"
 #include "thunk.h"
 
+#ifdef FFXI_WII
+/* The file's fields are little-endian; the Wii is not. */
+static uint32_t rd32b(const unsigned char *p)
+{
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+	       (uint32_t)p[3] << 24;
+}
+static uint16_t rd16b(const unsigned char *p)
+{
+	return (uint16_t)(p[0] | p[1] << 8);
+}
+#else
 static uint32_t rd32b(const unsigned char *p)
 {
 	uint32_t v;
@@ -21,6 +33,7 @@ static uint16_t rd16b(const unsigned char *p)
 	memcpy(&v, p, 2);
 	return v;
 }
+#endif
 
 /* The packed section: a flag byte per 8 items, MSB first; 1 = literal byte, 0 = b0 b1 with offset
  * ((b0<<8)|b1)&0xfff and length (b0>>4)+3; offset 0 ends the stream. (tools/unpack.py;
