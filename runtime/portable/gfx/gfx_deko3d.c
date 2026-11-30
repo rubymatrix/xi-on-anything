@@ -559,7 +559,21 @@ static struct {
 	DkResHandle vtex[4], ftex[8];
 	DkGpuAddr ib;
 	int ib_fmt;
+	uint32_t known; /* K_* bits: set in this list since S.valid was 0 */
 } S;
+
+/*
+ * State that only some draws set. A draw makes S.valid 1 even when it
+ * did not set these, so they need their own bits. Otherwise a pass that
+ * binds its own (the characters' white texture on stage 1) is missed:
+ * the next bump-mapped draw skips binding its normal map and reads white.
+ */
+enum {
+	K_BLEND = 1u << 0,
+	K_STENCIL = 1u << 1,
+	K_BIAS = 1u << 2,
+	K_FTEX = 1u << 3, /* + the stage, 8 bits */
+};
 
 /* deko3d's memory on the CPU. A command buffer's control memory is a chain of 1 KB chunks (a frame's ~100 full
  * barriers take four), and dkCmdBufClear keeps only the newest of the chain, its link overwritten: the others leaked,
@@ -1764,8 +1778,12 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 	DkColorWriteState cws = { (uint32_t)(p->write_mask & 15) };
 	if (!S.valid || memcmp(&S.cs, &cs, sizeof cs))
 		dkCmdBufBindColorState(cb, &cs), S.cs = cs;
-	if (p->blend && (!S.valid || memcmp(&S.bs, &bs, sizeof bs)))
-		dkCmdBufBindBlendState(cb, 0, &bs), S.bs = bs;
+	if (p->blend &&
+	    (!(S.known & K_BLEND) || memcmp(&S.bs, &bs, sizeof(bs)))) {
+		dkCmdBufBindBlendState(cb, 0, &bs);
+		S.bs = bs;
+		S.known |= K_BLEND;
+	}
 	if (!S.valid || S.cws.masks != cws.masks)
 		dkCmdBufBindColorWriteState(cb, &cws), S.cws = cws;
 	/* depth and stencil */
@@ -1788,11 +1806,15 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 		ds.stencilFrontCompareOp = ds.stencilBackCompareOp =
 			compare(k->sfunc);
 		uint32_t sv[3] = { k->swrite, d->stencil_ref & 0xFF, k->sread };
-		if (!S.valid || memcmp(S.stencil, sv, sizeof sv))
+
+		if (!(S.known & K_STENCIL) ||
+		    memcmp(S.stencil, sv, sizeof(sv))) {
 			dkCmdBufSetStencil(cb, DkFace_FrontAndBack,
 					   (uint8_t)sv[0], (uint8_t)sv[1],
-					   (uint8_t)sv[2]),
-				memcpy(S.stencil, sv, sizeof sv);
+					   (uint8_t)sv[2]);
+			memcpy(S.stencil, sv, sizeof(sv));
+			S.known |= K_STENCIL;
+		}
 	}
 	if (!S.valid || memcmp(&S.ds, &ds, sizeof ds))
 		dkCmdBufBindDepthStencilState(cb, &ds), S.ds = ds;
@@ -1819,9 +1841,13 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 		/* gfx_gl.c's glPolygonOffset(factor, units): deko3d doubles the constant for the hardware, as nouveau does GL's */
 		float units = (float)-d->zbias,
 		      factor = -(float)d->zbias * 0.5f;
-		if (!S.valid || S.bias[0] != units || S.bias[1] != factor)
-			dkCmdBufSetDepthBias(cb, units, 0.0f, factor),
-				S.bias[0] = units, S.bias[1] = factor;
+		if (!(S.known & K_BIAS) || S.bias[0] != units ||
+		    S.bias[1] != factor) {
+			dkCmdBufSetDepthBias(cb, units, 0.0f, factor);
+			S.bias[0] = units;
+			S.bias[1] = factor;
+			S.known |= K_BIAS;
+		}
 	}
 	/* the scissor: the draw's, or the target */
 	uint32_t w, h;
@@ -1920,6 +1946,8 @@ void gfx_draw(const GfxDraw *d)
 	uint32_t n = vertex_count(d->prim, d->count);
 	if (!n)
 		return;
+	if (!S.valid)
+		S.known = 0;
 	uint64_t t0 = gfx_now_ns();
 	if (!bind_targets()) {
 		gfx_prof_skip(GFX_SKIP_NO_TARGET);
@@ -1996,10 +2024,12 @@ void gfx_draw(const GfxDraw *d)
 			t = want == 2 ? g_dummycube : g_dummy2d;
 		DkResHandle hnd = dkMakeTextureHandle((uint32_t)t->desc,
 						      sampler(&d->samp[i]));
-		if (!S.valid || S.ftex[i] != hnd)
+		if (!(S.known & (K_FTEX << i)) || S.ftex[i] != hnd) {
 			dkCmdBufBindTexture(cb, DkStage_Fragment,
-					    UNIT0 + (uint32_t)i, hnd),
-				S.ftex[i] = hnd;
+					    UNIT0 + (uint32_t)i, hnd);
+			S.ftex[i] = hnd;
+			S.known |= K_FTEX << i;
+		}
 	}
 	if (!S.valid || S.prog != p) {
 		DkShader const *sh[2] = { &p->sh[0], &p->sh[1] };
