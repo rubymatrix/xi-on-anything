@@ -1,0 +1,3844 @@
+{
+ "about": "build_wii.py xiwl-test: in-tree test manifest maintained in wii/xiwl. Every compile: -O3 -DNDEBUG -std=c11 -ffp-contract=off and the warnings as errors, then the options listed with the source, in their order. (xi, 2026-11-23: wii/xiwl README \"Trimmed\": the vertex programs' and pixel shaders' tests left out with their code, the device tests that drew through them drawn by the fixed function, bench_d3d8_state_runs_fold with its pixel shader.)",
+ "libs": {
+  "wl_base": [
+   [
+    "wl/base/base.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/base/log.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/base/arena.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/base/hash.c",
+    [
+     "-I${XIWL}"
+    ]
+   ]
+  ],
+  "wl_codec": [
+   [
+    "wl/codec/gx_tex.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/codec/dsp_adpcm.c",
+    [
+     "-I${XIWL}"
+    ]
+   ]
+  ],
+  "wl_gxsoft": [
+   [
+    "wl/gxsoft/gxsoft.c",
+    [
+     "-I${XIWL}"
+    ]
+   ]
+  ],
+  "wl_platform": [
+   [
+    "wl/platform/mem_heap.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/mem.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/mem_bats.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/mem_census.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/heap_sites.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/ring.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/log_ring.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/log_writer.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/io.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/fs.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_common.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_fifo_decode.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_record.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_raw.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_pkt.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_statefull.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_rules.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/fault_note.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/fpowner.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_shadow.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/tex_trace.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_target.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_vertex.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/stack.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/tev.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/backtrace.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/net.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/net_stream.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_direct_list.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_direct_list_words.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/fat_map.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/fs_speed.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/present.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/video_mode.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/xfb.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/profile.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/hwcount.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/hwcount_app.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/input_shape.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/input_reports.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/shutdown.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_fifo.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/audio_gain.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/sdk_ogc.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/wii/memfast_wii.c",
+    [
+     "-I${XIWL}",
+     "-fno-builtin",
+     "-fno-tree-loop-distribute-patterns"
+    ]
+   ],
+   [
+    "wl/platform/host/audio_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/backtrace_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/fs_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_direct_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_pkt_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_fifo_check_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_vcache_model_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_target_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/heap_host.c",
+    [
+     "-I${XIWL}"
+    ],
+    [
+     "-DWL_HEAP_HOST_STATIC=1",
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/hwcount_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/input_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/mem_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/net_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/profile_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/system_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/tev_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/thread_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/gx_ledger.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_ledger_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "wl/platform/host/gx_ledger_wrap_host.c",
+    [
+     "-I${XIWL}"
+    ]
+   ]
+  ],
+  "wl_xbox": [
+   [
+    "xbox/gpu/xbox_tex.c",
+    [
+     "-I${XIWL}",
+     "-I${XIWL}/xbox/gpu/build_id"
+    ]
+   ]
+  ],
+  "wl_xbox_d3d8": [
+   [
+    "xbox/d3d8/device/device.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/memory.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/raster.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/vertex.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/draw.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/batch.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/combine.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/texture.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/target.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/texture_cube.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/stencil.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/light.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/vbcache.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/fetchcache.c",
+    [
+     "-I${XIWL}"
+    ]
+   ],
+   [
+    "xbox/d3d8/device/dlist.c",
+    [
+     "-I${XIWL}"
+    ]
+   ]
+  ]
+ },
+ "exes": {
+  "test_base_endian": {
+   "sources": [
+    [
+     "tests/base/test_base_endian.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ],
+     [
+      "-DWL_EXPECT_BIG_ENDIAN",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_base_endian",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_base_arena": {
+   "sources": [
+    [
+     "tests/base/test_base_arena.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_base_arena",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_base_hash": {
+   "sources": [
+    [
+     "tests/base/test_base_hash.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_base_hash",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_base_assert": {
+   "sources": [
+    [
+     "tests/base/test_base_assert.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_base_assert",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_codec": {
+   "sources": [
+    [
+     "tests/codec/test_codec.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_codec",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem_heap": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem_heap.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem_heap",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem_fixed": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem_fixed.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem_fixed",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem_limit": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem_limit.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem_limit",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem_bats": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem_bats.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem_bats",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_ring": {
+   "sources": [
+    [
+     "tests/platform/test_platform_ring.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_ring",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_log_ring": {
+   "sources": [
+    [
+     "tests/platform/test_platform_log_ring.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_log_ring",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_log_writer": {
+   "sources": [
+    [
+     "tests/platform/test_platform_log_writer.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_log_writer",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_present": {
+   "sources": [
+    [
+     "tests/platform/test_platform_present.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_present",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_video_mode": {
+   "sources": [
+    [
+     "tests/platform/test_platform_video_mode.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_video_mode",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_xfb": {
+   "sources": [
+    [
+     "tests/platform/test_platform_xfb.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_xfb",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_sdk_ogc": {
+   "sources": [
+    [
+     "tests/platform/test_platform_sdk_ogc.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_sdk_ogc",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_fs": {
+   "sources": [
+    [
+     "tests/platform/test_platform_fs.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/suite_fs.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_fs",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_backtrace": {
+   "sources": [
+    [
+     "tests/platform/test_platform_backtrace.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_backtrace",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_fpowner": {
+   "sources": [
+    [
+     "tests/platform/test_platform_fpowner.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_fpowner",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_fat_map": {
+   "sources": [
+    [
+     "tests/platform/test_platform_fat_map.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_fat_map",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_dvm_cache": {
+   "sources": [
+    [
+     "tests/platform/test_platform_dvm_cache.c",
+     [
+      "-I${XIWL}/tests/platform/dvm_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/dvm_cache_wii.c",
+     [
+      "-I${XIWL}/tests/platform/dvm_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest",
+      "-Wno-conversion",
+      "-Wno-sign-conversion"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_dvm_cache",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_fs_write": {
+   "sources": [
+    [
+     "tests/platform/test_platform_fs_write.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_fs_write",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_timebase": {
+   "sources": [
+    [
+     "tests/platform/test_platform_timebase.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_timebase",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_host": {
+   "sources": [
+    [
+     "tests/platform/test_platform_host.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_host",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_fifo_check": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_fifo_check.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_fifo_check",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_target": {
+   "sources": [
+    [
+     "tests/platform/test_platform_target.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_target",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_thread": {
+   "sources": [
+    [
+     "tests/platform/test_platform_thread.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/suite_threads.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_thread",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_tev": {
+   "sources": [
+    [
+     "tests/platform/test_platform_tev.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_tev",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_shadow": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_shadow.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_shadow",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_ledger": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_ledger.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_ledger",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_tex_trace": {
+   "sources": [
+    [
+     "tests/platform/test_platform_tex_trace.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_tex_trace",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_tev_gx": {
+   "sources": [
+    [
+     "tests/platform/test_platform_tev_gx.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/gx_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/tev.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/tev_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_shadow.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/tex_trace_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_tev_gx",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_target_gx": {
+   "sources": [
+    [
+     "tests/platform/test_platform_target_gx.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/gx_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_target.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_common.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/gx_target_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_reach.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/dabr_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/fault_note.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/tex_trace_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_target_gx",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_reach": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_reach.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/gx_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_target.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_common.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/gx_target_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_reach.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/dabr_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/fault_note.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/tex_trace_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_gx_reach",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_flush_gx": {
+   "sources": [
+    [
+     "tests/platform/test_platform_flush_gx.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/gx_stub/gx_stub.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/gx_vertex.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/gx_flush_wii.c",
+     [
+      "-I${XIWL}/tests/platform/gx_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_flush_gx",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_pipe": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_pipe.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_gx_pipe",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_fifo_verify": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_fifo_verify.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_gx_fifo_verify",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_fifo_decode": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_fifo_decode.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_fifo_decode",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_record": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_record.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_record",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_statefull": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_statefull.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_statefull",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gx_rules": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gx_rules.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gx_rules",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_mem_census": {
+   "sources": [
+    [
+     "tests/platform/test_platform_mem_census.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_mem_census",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_profile": {
+   "sources": [
+    [
+     "tests/platform/test_platform_profile.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_profile",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_shutdown": {
+   "sources": [
+    [
+     "tests/platform/test_platform_shutdown.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_shutdown",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_hwcount": {
+   "sources": [
+    [
+     "tests/platform/test_platform_hwcount.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_hwcount",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_input_shape": {
+   "sources": [
+    [
+     "tests/platform/test_platform_input_shape.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_input_shape",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_input_reports": {
+   "sources": [
+    [
+     "tests/platform/test_platform_input_reports.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_input_reports",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_input_wii": {
+   "sources": [
+    [
+     "tests/platform/test_platform_input_wii.c",
+     [
+      "-I${XIWL}/tests/platform/input_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "tests/platform/input_stub/input_stub.c",
+     [
+      "-I${XIWL}/tests/platform/input_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/input_wii.c",
+     [
+      "-I${XIWL}/tests/platform/input_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/input_shape.c",
+     [
+      "-I${XIWL}/tests/platform/input_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/input_reports.c",
+     [
+      "-I${XIWL}/tests/platform/input_stub",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_base"
+   ],
+   "link": [],
+   "tests": [
+    {
+     "name": "test_platform_input_wii",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_gxmat": {
+   "sources": [
+    [
+     "tests/platform/test_platform_gxmat.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_gxmat",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_device": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_device.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_device",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_device2": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_device2.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_device2",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_memory": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_memory.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_memory",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_texcensus": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_texcensus.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_texcensus",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_dxtalpha": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_dxtalpha.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_dxtalpha",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_lazydepth": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_lazydepth.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_lazydepth",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_uidirect": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_uidirect.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_uidirect",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_wash": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_wash.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_wash",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_haze": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_haze.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_haze",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_glyph": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_glyph.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_glyph",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_retire": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_retire.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_retire",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_readdress": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_readdress.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_readdress",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_fetch": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_fetch.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_fetch",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_indices": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_indices.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_indices",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_drawself": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_drawself.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_drawself",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_revsub": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_revsub.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_revsub",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_state": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_state.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_state",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_vbcache": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_vbcache.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_vbcache",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_vbcroom": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_vbcroom.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_vbcroom",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_batch": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_batch.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_batch",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_overlap": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_overlap.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_overlap",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_fetchcache": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_fetchcache.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_fetchcache",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_combine3": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_combine3.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_combine3",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_fetch3": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_fetch3.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_fetch3",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_dlist": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_dlist.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_dlist",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_psqfetch": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_psqfetch.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "xbox/d3d8/tests/device/suite_d3d8_psq.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_psqfetch",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_fetchexp": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_fetchexp.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_fetchexp",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_drawoh3": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_drawoh3.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_drawoh3",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_draw4": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_draw4.c",
+     [
+      "-I${XIWL}",
+      "-I${XIWL}/xbox/d3d8/tests/device",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_draw4",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_texbind": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_texbind.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_texbind",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_tev2": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_tev2.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_tev2",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_ffarrays": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_ffarrays.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_ffarrays",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_crowdlit": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_crowdlit.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_crowdlit",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_dynarrays": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_dynarrays.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_dynarrays",
+     "args": [
+      "-x",
+      "dyn_"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "test_d3d8_dyncolour",
+     "args": [
+      "-t",
+      "dyn_"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_dyncache": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_dyncache.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_dyncache",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "bench_d3d8_fetch": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/bench_d3d8_fetch.c",
+     [
+      "-I${XIWL}"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "bench_d3d8_fetch_runs",
+     "args": [
+      "2"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_fetch_old_runs",
+     "args": [
+      "2",
+      "old"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "bench_d3d8_ff": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/bench_d3d8_ff.c",
+     [
+      "-I${XIWL}"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "bench_d3d8_ff_runs",
+     "args": [
+      "3",
+      "vcol"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_old_runs",
+     "args": [
+      "3",
+      "lit",
+      "old"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_sun_runs",
+     "args": [
+      "3",
+      "sun"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_sun_old_runs",
+     "args": [
+      "3",
+      "sun",
+      "lightheadroomold"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_sunbright_runs",
+     "args": [
+      "3",
+      "sunbright"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_rewrite_runs",
+     "args": [
+      "3",
+      "rewritelit"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_rewrite_old_runs",
+     "args": [
+      "3",
+      "rewrite",
+      "dynarraysold"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_ff_rewritesun_runs",
+     "args": [
+      "3",
+      "rewritesun"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "bench_d3d8_state": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/bench_d3d8_state.c",
+     [
+      "-I${XIWL}"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "bench_d3d8_state_runs",
+     "args": [
+      "64"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_state_runs_old",
+     "args": [
+      "64",
+      "old"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "bench_d3d8_imm": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/bench_d3d8_imm.c",
+     [
+      "-I${XIWL}"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "bench_d3d8_imm_runs",
+     "args": [
+      "300"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    },
+    {
+     "name": "bench_d3d8_imm_old_runs",
+     "args": [
+      "300",
+      "old"
+     ],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "bench_d3d8_fetch3": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/bench_d3d8_fetch3.c",
+     [
+      "-I${XIWL}"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "bench_d3d8_fetch3_runs",
+     "args": [
+      "3",
+      "skinned",
+      "32",
+      "16"
+     ],
+     "labels": []
+    }
+   ]
+  },
+  "test_xbox_tex": {
+   "sources": [
+    [
+     "xbox/tests/gpu/test_xbox_tex.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox",
+    "wl_platform",
+    "wl_gfx",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_xbox_tex",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_memfast": {
+   "sources": [
+    [
+     "tests/platform/test_platform_memfast.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_memfast",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_platform_memfast_wrap": {
+   "sources": [
+    [
+     "tests/platform/test_platform_memfast.c",
+     [
+      "-DWL_MEMFAST_WRAP=1",
+      "-DWL_MEMFAST_HIST=1",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ],
+    [
+     "wl/platform/wii/memfast_wii.c",
+     [
+      "-DWL_MEMFAST_WRAP=1",
+      "-DWL_MEMFAST_HIST=1",
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest",
+      "-fno-builtin",
+      "-fno-tree-loop-distribute-patterns"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_platform",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture",
+    "-Wl,--wrap=memcpy,--wrap=memmove,--wrap=memset,--wrap=memcmp"
+   ],
+   "tests": [
+    {
+     "name": "test_platform_memfast_wrap",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_side": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_side.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_side",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_external": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_external.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_external",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  },
+  "test_d3d8_external_direct": {
+   "sources": [
+    [
+     "xbox/d3d8/tests/device/test_d3d8_external_direct.c",
+     [
+      "-I${XIWL}",
+      "-isystem${XIWL}/third_party/greatest"
+     ]
+    ]
+   ],
+   "libs": [
+    "wl_xbox_d3d8",
+    "wl_gxsoft",
+    "wl_xbox",
+    "wl_gfx",
+    "wl_platform",
+    "wl_codec",
+    "wl_base"
+   ],
+   "link": [
+    "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+   ],
+   "tests": [
+    {
+     "name": "test_d3d8_external_direct",
+     "args": [],
+     "labels": [
+      "be",
+      "unit"
+     ]
+    }
+   ]
+  }
+ },
+ "known_failures": {
+  "unit": {}
+ }
+}
