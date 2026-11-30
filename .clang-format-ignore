@@ -1,0 +1,5 @@
+# Files written by generators. Fix the generator instead.
+host/addons/game_fields.inc
+host/addons/gui_lua_gen.inc
+host/addons/res_sjis.h
+host/ui/ui_art.c

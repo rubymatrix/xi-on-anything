@@ -8,26 +8,27 @@
  * from the game's thread, which pumps SDL's events. */
 #pragma once
 
-enum
-{
-    PADMAP_NCTL = 20, /* A B X Y LB RB LT RT L3 R3 Start Back, the D-pad's 4, the sticks' 4 axes */
-    PADMAP_NBUTTON_CHOICES = 61,
-    PADMAP_NAXIS_CHOICES = 17,
-    PADMAP_BUTTONS = 100, /* padmap_listen's: the next button the gamepad presses (padmap_button) */
+enum {
+	PADMAP_NCTL =
+		20, /* A B X Y LB RB LT RT L3 R3 Start Back, the D-pad's 4, the sticks' 4 axes */
+	PADMAP_NBUTTON_CHOICES = 61,
+	PADMAP_NAXIS_CHOICES = 17,
+	PADMAP_BUTTONS =
+		100, /* padmap_listen's: the next button the gamepad presses (padmap_button) */
 };
 
 /* The saved mappings, added to SDL's. */
-void padmap_init(const char* data_dir);
+void padmap_init(const char *data_dir);
 
 /* Control c: its name, whether it is a stick's axis (the axis choices) or a button (the button
  * choices), and the words for choice i of its kind ("Button 3", "Axis 2 +", "Hat Up"). */
-const char* padmap_label(int c);
+const char *padmap_label(int c);
 int padmap_is_axis(int c);
-const char* padmap_choice(int axis, int i);
+const char *padmap_choice(int axis, int i);
 
 /* The controller, opened for the page (0 if there is none) and its name; closed when the page is. */
 int padmap_open(void);
-const char* padmap_device(void);
+const char *padmap_device(void);
 void padmap_close(void);
 
 /* Control c's choice now (0 None, also for what the list has no words for), and a new one: the
@@ -53,11 +54,11 @@ int padmap_button(void);
  * axis -1 to 1 (right and down positive). */
 float padmap_live(int c);
 /* Control c's value in a few letters ("B5", "A2 rev", "A4+", "Hat Up", "-" none). */
-const char* padmap_short(int c);
+const char *padmap_short(int c);
 /* What to ask for while control c is recorded ("Press the button for A.") */
-const char* padmap_prompt(int c);
+const char *padmap_prompt(int c);
 
 /* For tests/host/padmap_test.c: control c's value in the mapping ("b3", "a1~"), and the mapping as it
  * would be given to SDL. */
-const char* padmap_value(int c);
-int padmap_mapping(char* out, int n);
+const char *padmap_value(int c);
+int padmap_mapping(char *out, int n);

@@ -10,4 +10,5 @@ void scene_frame(void);
 /* From host64's level-of-detail hook (1017cb9c, 2026-09-03), after its pick: the instance, the model the
  * game will draw, its light list and whether it rides the moving sub-map. Returns the model the game is
  * to draw: 0 when the scene renderer took the instance. */
-uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights, int moving);
+uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
+			 int moving);

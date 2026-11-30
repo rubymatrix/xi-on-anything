@@ -28,38 +28,46 @@
 
 #include "../gfx.h"
 
-int gfxq_init(void* sdl_window, int vsync);
+int gfxq_init(void *sdl_window, int vsync);
 void gfxq_resize(uint32_t w, uint32_t h);
-GfxBuf* gfxq_buf_create(uint32_t size);
-void gfxq_buf_destroy(GfxBuf* b);
-void gfxq_buf_upload(GfxBuf* b, const void* data, uint32_t size);
-GfxTex* gfxq_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h, uint32_t levels, int use);
-void gfxq_tex_destroy(GfxTex* t);
-void gfxq_tex_upload(GfxTex* t, uint32_t face, uint32_t level, const void* src, uint32_t pitch);
-void gfxq_tex_upload_rect(GfxTex* t, uint32_t face, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-    const void* src, uint32_t pitch);
-void gfxq_tex_read(GfxTex* t, uint32_t face, uint32_t level, void* dst, uint32_t pitch);
-void gfxq_tex_read_async(GfxTex* t, uint32_t face, uint32_t level, void* dst, uint32_t pitch);
-void gfxq_copy(GfxTex* src, uint32_t sface, uint32_t slevel, uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
-    GfxTex* dst, uint32_t dface, uint32_t dlevel, uint32_t dx, uint32_t dy);
-void gfxq_set_targets(GfxTex* color, uint32_t face, uint32_t level, GfxTex* depth);
-void gfxq_clear(uint32_t nrects, const int32_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil,
-    const uint32_t vp[6]);
-void gfxq_draw(const GfxDraw* d);
-void gfxq_scene_done(GfxTex* color, const GfxScene* s);
-void gfxq_chars_draw(const GfxCharFrame* f);
-void gfxq_fx_set(const char* key, float v);
-void gfxq_present(GfxTex* backbuffer);
+GfxBuf *gfxq_buf_create(uint32_t size);
+void gfxq_buf_destroy(GfxBuf *b);
+void gfxq_buf_upload(GfxBuf *b, const void *data, uint32_t size);
+GfxTex *gfxq_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
+			uint32_t levels, int use);
+void gfxq_tex_destroy(GfxTex *t);
+void gfxq_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
+		     uint32_t pitch);
+void gfxq_tex_upload_rect(GfxTex *t, uint32_t face, uint32_t level, uint32_t x,
+			  uint32_t y, uint32_t w, uint32_t h, const void *src,
+			  uint32_t pitch);
+void gfxq_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
+		   uint32_t pitch);
+void gfxq_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
+			 uint32_t pitch);
+void gfxq_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
+	       uint32_t sy, uint32_t w, uint32_t h, GfxTex *dst, uint32_t dface,
+	       uint32_t dlevel, uint32_t dx, uint32_t dy);
+void gfxq_set_targets(GfxTex *color, uint32_t face, uint32_t level,
+		      GfxTex *depth);
+void gfxq_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
+		uint32_t color, float z, uint32_t stencil,
+		const uint32_t vp[6]);
+void gfxq_draw(const GfxDraw *d);
+void gfxq_scene_done(GfxTex *color, const GfxScene *s);
+void gfxq_chars_draw(const GfxCharFrame *f);
+void gfxq_fx_set(const char *key, float v);
+void gfxq_present(GfxTex *backbuffer);
 void gfxq_finish(void);
 void gfxq_set_sync_pipelines(int on);
 uint32_t gfxq_failures(void);
-void gfxq_set_focus(const float* pos);
+void gfxq_set_focus(const float *pos);
 void gfxq_set_moghouse(int in);
 /* Called before every call is recorded or waited on: one thread records at a time. d3d8.c's worker thread
  * (FFXI_D3D_WORKER=1) records the game's draws; a call from the game's thread while it may be recording first
  * waits for it (d3dw_gfx_hook). */
 extern void (*gfxq_record_hook)(void);
-void gfxq_trace_dump(const char* path);
+void gfxq_trace_dump(const char *path);
 
 /* The browser: the page's main thread runs what the game recorded, from requestAnimationFrame.
  * Returns 1 when it ran a Present (the canvas has a new frame). */
@@ -67,16 +75,17 @@ int gfxq_pump(void);
 /* A call the game's thread waits on, run where the back end lives: fn does it and calls
  * gfxq_call_done(call) - at once, or later (from a WebGPU callback) for a read. */
 typedef struct GfxqCall GfxqCall;
-void gfxq_call_done(GfxqCall* call);
+void gfxq_call_done(GfxqCall *call);
 /* What a back end gives the queue for gfx_tex_read: the read, then gfxq_call_done(call) - at once,
  * or (WebGPU) when the copy has been mapped. */
-void gfx_tex_read_then(GfxTex* t, uint32_t face, uint32_t level, void* dst, uint32_t pitch, GfxqCall* call);
+void gfx_tex_read_then(GfxTex *t, uint32_t face, uint32_t level, void *dst,
+		       uint32_t pitch, GfxqCall *call);
 /* ... and for gfx_init: the device brought up, then gfxq_call_result(call, ok) and gfxq_call_done(call) -
  * WebGPU's adapter and device arrive in callbacks; gfx_web_tick runs at each of the render thread's frames
  * before the queue (to finish that start-up when the page's canvas has come). */
-void gfx_init_then(void* sdl_window, int vsync, GfxqCall* call);
+void gfx_init_then(void *sdl_window, int vsync, GfxqCall *call);
 void gfx_web_tick(void);
-void gfxq_call_result(GfxqCall* call, int result);
+void gfxq_call_result(GfxqCall *call, int result);
 
 #if defined(GFX_QUEUE) && !defined(GFX_QUEUE_IMPL)
 #define gfx_init gfxq_init

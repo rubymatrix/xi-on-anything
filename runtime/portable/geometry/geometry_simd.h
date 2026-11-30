@@ -25,13 +25,14 @@ int geometry_simd_supported(void);
  * position = ((x*M0 + y*M1) + z*M2) + M3
  * normal   =  (nx*M0 + ny*M1) + nz*M2
  */
-void geometry_simd_rigid(const void* matrix, const void* source, void* position, void* normal);
+void geometry_simd_rigid(const void *matrix, const void *source, void *position,
+			 void *normal);
 
 /* source: xA,xB,yA,yB,zA,zB,wA,wB,nxA,nxB,nyA,nyB,nzA,nzB (56 bytes), already weighted by the
  * caller. Sums A's four position and three normal terms, then adds B's terms one at a time, in
  * order; no FMA, no reassociation. Matrices and outputs as for geometry_simd_rigid. */
-void geometry_simd_weighted(const void* matrix_a, const void* matrix_b, const void* source, void* position,
-                            void* normal);
+void geometry_simd_weighted(const void *matrix_a, const void *matrix_b,
+			    const void *source, void *position, void *normal);
 
 #ifdef __cplusplus
 }

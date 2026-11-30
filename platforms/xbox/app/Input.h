@@ -4,9 +4,9 @@
 
 namespace Input
 {
-    // Starts listening for controllers; call at launch. Windows lists them a moment after an app
-    // first listens, and the game enumerates its pads once, as it starts.
-    void WatchControllers();
-    // Call once, on the UI thread, before the game starts: the view's size is the game's "desktop".
-    void Attach(winrt::Windows::UI::Core::CoreWindow const& window);
+// Starts listening for controllers; call at launch. Windows lists them a moment after an app
+// first listens, and the game enumerates its pads once, as it starts.
+void WatchControllers();
+// Call once, on the UI thread, before the game starts: the view's size is the game's "desktop".
+void Attach(winrt::Windows::UI::Core::CoreWindow const &window);
 }

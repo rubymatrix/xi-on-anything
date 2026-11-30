@@ -5,7 +5,7 @@
 
 namespace Game
 {
-    // Call once, on the UI thread. When the game ends the app closes, as the game would; when it
-    // cannot start, or ends with an error, the app says so first.
-    void Start();
+// Call once, on the UI thread. When the game ends the app closes, as the game would; when it
+// cannot start, or ends with an error, the app says so first.
+void Start();
 }

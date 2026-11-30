@@ -6,7 +6,7 @@
 void user32_init(void);
 /* An SDL_Window already open (host64's sign-in screen, the graphics back end already on it) for
  * the game's first top-level window to take over instead of opening one: one window, start to end. */
-void user32_adopt_window(void* sdl_window);
+void user32_adopt_window(void *sdl_window);
 /* A full-screen device (D3D8 Windowed = FALSE) on hwnd: its window covers the display, in the
  * desktop's own mode. */
 void user32_set_fullscreen(uint32_t hwnd, int on);
@@ -16,12 +16,12 @@ void user32_set_fullscreen(uint32_t hwnd, int on);
 void user32_set_view(float x, float y, float w, float h);
 /* A point in the window's units -> the focused client's pixels, when a view is set: 1; else 0, the
  * point unchanged. */
-int user32_view_point(float* x, float* y);
+int user32_view_point(float *x, float *y);
 /* The SDL_Window behind a guest HWND (for the graphics layer), or NULL. */
-void* user32_sdl_window(uint32_t hwnd);
+void *user32_sdl_window(uint32_t hwnd);
 /* A window's client size (unchanged if hwnd is not ours); the desktop's mode. */
-void user32_client_size(uint32_t hwnd, uint32_t* w, uint32_t* h);
-void user32_desktop_mode(uint32_t* w, uint32_t* h, uint32_t* hz);
+void user32_client_size(uint32_t hwnd, uint32_t *w, uint32_t *h);
+void user32_desktop_mode(uint32_t *w, uint32_t *h, uint32_t *hz);
 /* --ui-aspect: the game's screen-space draws (its interface) keep width / height = aspect, centered
  * in a wider window (full height) or a taller one (full width), and the mouse is mapped to match. 0
  * (the default) is off. */
@@ -47,7 +47,8 @@ extern int (*user32_ui_hit)(float fx, float fy);
 /* Set by the addon host: sees every SDL event (an SDL_Event*) first, with the size of the window it
  * is for (points); returns 1 to keep a press, a wheel turn or typed text from the game (DirectInput
  * and the window messages alike). Releases and motion always reach the game. */
-extern int (*user32_event_hook)(const void* sdl_event, int window_w, int window_h);
+extern int (*user32_event_hook)(const void *sdl_event, int window_w,
+				int window_h);
 /* Called on the window's thread each time it pumps (dsound.c's report) */
 extern void (*user32_pump_hook)(void);
 /* Set by host64: the app is going to the background (SDL_EVENT_WILL_ENTER_BACKGROUND: Android, iOS),
@@ -69,4 +70,4 @@ extern void (*user32_resize_hook)(uint32_t hwnd, int width, int height);
  * USER32_MOUSE_GIVEN back. Returns 1 when it was given as it is (over the world), 0 unsqueezed (over
  * the interface), -1 when there is no such point. */
 #define USER32_MOUSE_GIVEN 8
-int user32_mouse_given(int i, float* fx, float* fy);
+int user32_mouse_given(int i, float *fx, float *fy);

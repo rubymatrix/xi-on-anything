@@ -15,38 +15,35 @@
 #define cachedir_mkdir(p) mkdir(p, 0755)
 #endif
 
-static inline int cache_dir(char* out, size_t n)
+static inline int cache_dir(char *out, size_t n)
 {
-    const char* env = getenv("FFXI_CACHE_DIR");
-    if (env && *env)
-        snprintf(out, n, "%s", env);
-    else
-    {
+	const char *env = getenv("FFXI_CACHE_DIR");
+	if (env && *env)
+		snprintf(out, n, "%s", env);
+	else {
 #if defined(_WIN32)
-        const char* base = getenv("LOCALAPPDATA");
-        if (!base || !*base)
-            return 0;
-        snprintf(out, n, "%s\\FFXI", base);
+		const char *base = getenv("LOCALAPPDATA");
+		if (!base || !*base)
+			return 0;
+		snprintf(out, n, "%s\\FFXI", base);
 #elif defined(__APPLE__)
-        const char* home = getenv("HOME");
-        if (!home || !*home)
-            return 0;
-        snprintf(out, n, "%s/Library/Caches/FFXI", home);
+		const char *home = getenv("HOME");
+		if (!home || !*home)
+			return 0;
+		snprintf(out, n, "%s/Library/Caches/FFXI", home);
 #else
-        const char* xdg = getenv("XDG_CACHE_HOME");
-        const char* home = getenv("HOME");
-        if (xdg && *xdg)
-            snprintf(out, n, "%s/FFXI", xdg);
-        else if (home && *home)
-        {
-            snprintf(out, n, "%s/.cache", home);
-            cachedir_mkdir(out);
-            snprintf(out, n, "%s/.cache/FFXI", home);
-        }
-        else
-            return 0;
+		const char *xdg = getenv("XDG_CACHE_HOME");
+		const char *home = getenv("HOME");
+		if (xdg && *xdg)
+			snprintf(out, n, "%s/FFXI", xdg);
+		else if (home && *home) {
+			snprintf(out, n, "%s/.cache", home);
+			cachedir_mkdir(out);
+			snprintf(out, n, "%s/.cache/FFXI", home);
+		} else
+			return 0;
 #endif
-    }
-    cachedir_mkdir(out);
-    return 1;
+	}
+	cachedir_mkdir(out);
+	return 1;
 }

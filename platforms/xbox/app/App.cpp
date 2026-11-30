@@ -19,73 +19,83 @@ using namespace Windows::UI::ViewManagement;
 
 namespace
 {
-    CoreWindow g_window{ nullptr };
+CoreWindow g_window{ nullptr };
 
-    // What went wrong before the game's log is open: LocalState\app.log (on the console, through
-    // Device Portal's file explorer).
-    void log(std::wstring const& text)
-    {
-        try
-        {
-            if (FILE* f = _wfopen((LocalFolder() + L"\\app.log").c_str(), L"a, ccs=UTF-8"))
-            {
-                fwprintf(f, L"%s\n", text.c_str());
-                fclose(f);
-            }
-        }
-        catch (...)
-        {
-        }
-        OutputDebugStringW((text + L"\n").c_str());
-    }
+// What went wrong before the game's log is open: LocalState\app.log (on the console, through
+// Device Portal's file explorer).
+void log(std::wstring const &text)
+{
+	try {
+		if (FILE *f = _wfopen((LocalFolder() + L"\\app.log").c_str(),
+				      L"a, ccs=UTF-8")) {
+			fwprintf(f, L"%s\n", text.c_str());
+			fclose(f);
+		}
+	} catch (...) {
+	}
+	OutputDebugStringW((text + L"\n").c_str());
+}
 }
 
 // uwp_bridge.h: the window the swap chain goes on
-extern "C" void* uwp_core_window(void) { return g_window ? get_unknown(g_window) : nullptr; }
-
-struct App : implements<App, IFrameworkViewSource, IFrameworkView>
+extern "C" void *uwp_core_window(void)
 {
-    IFrameworkView CreateView() { return *this; }
+	return g_window ? get_unknown(g_window) : nullptr;
+}
 
-    void Initialize(CoreApplicationView const& view)
-    {
-        view.Activated([](CoreApplicationView const&, IActivatedEventArgs const&) { CoreWindow::GetForCurrentThread().Activate(); });
-        Input::WatchControllers();
-    }
+struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+	IFrameworkView CreateView()
+	{
+		return *this;
+	}
 
-    void SetWindow(CoreWindow const& window)
-    {
-        g_window = window;
-        // Xbox: the whole TV, not the title-safe area inside it
-        ApplicationView::GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
-        Input::Attach(window);
-        TextInput::Attach(window);
-    }
+	void Initialize(CoreApplicationView const &view)
+	{
+		view.Activated([](CoreApplicationView const &,
+				  IActivatedEventArgs const &) {
+			CoreWindow::GetForCurrentThread().Activate();
+		});
+		Input::WatchControllers();
+	}
 
-    void Load(hstring const&) {}
+	void SetWindow(CoreWindow const &window)
+	{
+		g_window = window;
+		// Xbox: the whole TV, not the title-safe area inside it
+		ApplicationView::GetForCurrentView().SetDesiredBoundsMode(
+			ApplicationViewBoundsMode::UseCoreWindow);
+		Input::Attach(window);
+		TextInput::Attach(window);
+	}
 
-    void Run()
-    {
-        CoreWindow window = CoreWindow::GetForCurrentThread();
-        window.Activate();
-        try
-        {
-            Game::Start();
-        }
-        catch (hresult_error const& e)
-        {
-            log(L"starting the game: " + std::wstring(e.message().c_str()) + L" (" + std::to_wstring(e.code()) + L")");
-            throw;
-        }
-        window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
-    }
+	void Load(hstring const &)
+	{
+	}
 
-    void Uninitialize() {}
+	void Run()
+	{
+		CoreWindow window = CoreWindow::GetForCurrentThread();
+		window.Activate();
+		try {
+			Game::Start();
+		} catch (hresult_error const &e) {
+			log(L"starting the game: " +
+			    std::wstring(e.message().c_str()) + L" (" +
+			    std::to_wstring(e.code()) + L")");
+			throw;
+		}
+		window.Dispatcher().ProcessEvents(
+			CoreProcessEventsOption::ProcessUntilQuit);
+	}
+
+	void Uninitialize()
+	{
+	}
 };
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
-    init_apartment();
-    CoreApplication::Run(make<App>());
-    return 0;
+	init_apartment();
+	CoreApplication::Run(make<App>());
+	return 0;
 }

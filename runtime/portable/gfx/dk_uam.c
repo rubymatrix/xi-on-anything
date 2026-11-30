@@ -13,105 +13,119 @@
 #include "dk_uam.h"
 #include "uam_api.h"
 
-static char* g_log;
+static char *g_log;
 static size_t g_len, g_cap;
 static int g_capturing;
 
-static void log_add(const char* s, size_t n)
+static void log_add(const char *s, size_t n)
 {
-    if (!g_capturing || !n)
-        return;
-    if (g_len + n + 1 > g_cap)
-    {
-        size_t cap = (g_len + n + 1) * 2 + 256;
-        char* p = (char*)realloc(g_log, cap);
-        if (!p)
-            return;
-        g_log = p, g_cap = cap;
-    }
-    memcpy(g_log + g_len, s, n);
-    g_len += n;
-    g_log[g_len] = 0;
+	if (!g_capturing || !n)
+		return;
+	if (g_len + n + 1 > g_cap) {
+		size_t cap = (g_len + n + 1) * 2 + 256;
+		char *p = (char *)realloc(g_log, cap);
+		if (!p)
+			return;
+		g_log = p, g_cap = cap;
+	}
+	memcpy(g_log + g_len, s, n);
+	g_len += n;
+	g_log[g_len] = 0;
 }
 
-static int is_std(FILE* f) { return f == stdout || f == stderr; }
-
-int uam_vfprintf(FILE* f, const char* fmt, va_list ap)
+static int is_std(FILE *f)
 {
-    if (!is_std(f))
-        return vfprintf(f, fmt, ap);
-    char buf[1024];
-    int n = vsnprintf(buf, sizeof buf, fmt, ap);
-    if (n > 0)
-        log_add(buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
-    return n;
+	return f == stdout || f == stderr;
 }
 
-int uam_fprintf(FILE* f, const char* fmt, ...)
+int uam_vfprintf(FILE *f, const char *fmt, va_list ap)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int n = uam_vfprintf(f, fmt, ap);
-    va_end(ap);
-    return n;
+	if (!is_std(f))
+		return vfprintf(f, fmt, ap);
+	char buf[1024];
+	int n = vsnprintf(buf, sizeof buf, fmt, ap);
+	if (n > 0)
+		log_add(buf,
+			(size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
+	return n;
 }
 
-int uam_printf(const char* fmt, ...)
+int uam_fprintf(FILE *f, const char *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int n = uam_vfprintf(stdout, fmt, ap);
-    va_end(ap);
-    return n;
+	va_list ap;
+	va_start(ap, fmt);
+	int n = uam_vfprintf(f, fmt, ap);
+	va_end(ap);
+	return n;
 }
 
-int uam_fputs(const char* s, FILE* f)
+int uam_printf(const char *fmt, ...)
 {
-    if (!is_std(f))
-        return fputs(s, f);
-    log_add(s, strlen(s));
-    return 0;
+	va_list ap;
+	va_start(ap, fmt);
+	int n = uam_vfprintf(stdout, fmt, ap);
+	va_end(ap);
+	return n;
 }
 
-int uam_puts(const char* s)
+int uam_fputs(const char *s, FILE *f)
 {
-    log_add(s, strlen(s));
-    log_add("\n", 1);
-    return 0;
+	if (!is_std(f))
+		return fputs(s, f);
+	log_add(s, strlen(s));
+	return 0;
 }
 
-size_t uam_fwrite(const void* p, size_t size, size_t n, FILE* f)
+int uam_puts(const char *s)
 {
-    if (!is_std(f))
-        return fwrite(p, size, n, f);
-    log_add((const char*)p, size * n);
-    return n;
+	log_add(s, strlen(s));
+	log_add("\n", 1);
+	return 0;
 }
 
-int uam_fputc(int c, FILE* f)
+size_t uam_fwrite(const void *p, size_t size, size_t n, FILE *f)
 {
-    if (!is_std(f))
-        return fputc(c, f);
-    char ch = (char)c;
-    log_add(&ch, 1);
-    return c;
+	if (!is_std(f))
+		return fwrite(p, size, n, f);
+	log_add((const char *)p, size * n);
+	return n;
 }
 
-int uam_putc(int c, FILE* f) { return uam_fputc(c, f); }
-
-int uam_putchar(int c) { return uam_fputc(c, stdout); }
-
-int uam_fflush(FILE* f) { return is_std(f) || !f ? 0 : fflush(f); }
-
-int dk_uam_compile(int vertex, const char* glsl, void** dksh, size_t* size, char** log)
+int uam_fputc(int c, FILE *f)
 {
-    g_len = 0;
-    if (g_log)
-        g_log[0] = 0;
-    g_capturing = 1;
-    int ok = uam_compile(vertex ? UAM_VERTEX : UAM_FRAGMENT, glsl, dksh, size);
-    g_capturing = 0;
-    if (log)
-        *log = g_len ? strdup(g_log) : NULL;
-    return ok;
+	if (!is_std(f))
+		return fputc(c, f);
+	char ch = (char)c;
+	log_add(&ch, 1);
+	return c;
+}
+
+int uam_putc(int c, FILE *f)
+{
+	return uam_fputc(c, f);
+}
+
+int uam_putchar(int c)
+{
+	return uam_fputc(c, stdout);
+}
+
+int uam_fflush(FILE *f)
+{
+	return is_std(f) || !f ? 0 : fflush(f);
+}
+
+int dk_uam_compile(int vertex, const char *glsl, void **dksh, size_t *size,
+		   char **log)
+{
+	g_len = 0;
+	if (g_log)
+		g_log[0] = 0;
+	g_capturing = 1;
+	int ok = uam_compile(vertex ? UAM_VERTEX : UAM_FRAGMENT, glsl, dksh,
+			     size);
+	g_capturing = 0;
+	if (log)
+		*log = g_len ? strdup(g_log) : NULL;
+	return ok;
 }

@@ -5,8 +5,8 @@
 
 namespace TextInput
 {
-    // Call once, on the UI thread, with the app's window.
-    void Attach(winrt::Windows::UI::Core::CoreWindow const& window);
-    // Whether the keyboard is up: the controller is the keyboard's then, not the game's.
-    bool IsUp();
+// Call once, on the UI thread, with the app's window.
+void Attach(winrt::Windows::UI::Core::CoreWindow const &window);
+// Whether the keyboard is up: the controller is the keyboard's then, not the game's.
+bool IsUp();
 }

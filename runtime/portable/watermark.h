@@ -4,7 +4,7 @@
 #include "runtime.h"
 
 #if defined(RT_WATERMARK)
-void watermark_probe(Guest* g, uint32_t target);
+void watermark_probe(Guest *g, uint32_t target);
 void watermark_frame(void);
 #else
 #define watermark_probe(g, target) ((void)0)
