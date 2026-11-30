@@ -58,6 +58,7 @@
 #include "../../../third_party/fsr_sdk/ffx_api_loader.h"
 #include "../../../third_party/fsr_sdk/ffx_upscale.h"
 #include "../../../third_party/fsr_sdk/dx12/ffx_api_dx12.h"
+#include "gfx_fx.h"
 #include "gfx_hlsl.h"
 #include "gfx_key.h"
 #include "gfx_rt_dxil.h"
@@ -302,27 +303,6 @@ static ID3D12PipelineState *g_present_pso, *g_overlay_pso;
 static uint32_t g_present_samp;
 static ID3D12PipelineState
 	*g_present_cas_pso; /* the present, sharpened (g_fxs.sharpen) */
-
-/*
- * Scene effect settings (fx_config, fx_reload): FFXI_FX_* in the environment,
- * then the settings file while the game runs. fx = 0 means the game's original
- * look.
- */
-typedef struct FxSettings {
-	float fx, ao, radius, grade, sat, contrast, sharpen, filter, aniso, fog,
-		fog_falloff, fog_height, fog_max, fog_sun, fog_g, bloom,
-		threshold, rays, rays_decay, rays_length, light, shadow,
-		shadow_length, sun, sun_distance, sun_soft, sun_face, sun_min,
-		sun_direct, sun_casters, sun_near, temporal, debug, draw,
-		draw_entities, fps, aa, ao_quality, sun_detail, sun_dusk, water,
-		water_refract, water_clarity, water_soft, water_foam,
-		water_foam_width, water_ripple, water_scale, water_reflect,
-		water_spec, lod, gameshadows, moghouse, gi, gi_radius,
-		gi_distance, rt, contact_steps, upscale, upscale_scale,
-		upscale_sharpen, fix_ps2, fix_water_layers, fix_button_rims,
-		fix_summon_halos, fix_shine, fix_disintegrate, fix_halo_max;
-} FxSettings;
-static FxSettings g_fxs = { .fps = 1.0f };
 
 /*
  * Where the player stands in the world (gfx_set_focus), and the frame it was
@@ -3469,129 +3449,10 @@ static void draw_overlay(uint32_t w, uint32_t h)
 }
 
 /*
- * --- scene effect settings ---
- *
- * The same keys as gfx_metal.m (its FX_SETTINGS says what each does). FFXI_FX=1
- * and FFXI_FX_<KEY> apply at start. While the game runs, FFXI_FX_FILE (default
- * fx.txt in the cache folder, cachedir.h) holds key=value lines, written by
- * Config > Modern.
+ * Scene effect settings (g_fxs) come from gfx_fx.c and are shared with the
+ * other back ends. fx_config reads them at start, fx_reload while the game
+ * runs.
  */
-#define FXS(k, d) { #k, offsetof(FxSettings, k), d }
-static const struct {
-	const char *key;
-	size_t at;
-	float def;
-} FX_SETTINGS[] = {
-	FXS(fx, 1.0f),
-	FXS(ao, 0.8f),
-	FXS(radius, 1.0f),
-	FXS(grade, 1.0f),
-	FXS(sat, 1.12f),
-	FXS(contrast, 0.2f),
-	FXS(sharpen, 0.3f),
-	FXS(filter, 1.0f),
-	FXS(aniso, 16.0f),
-	FXS(fog, 0.004f),
-	FXS(fog_falloff, 0.08f),
-	FXS(fog_height, 2.0f),
-	FXS(fog_max, 0.5f),
-	FXS(fog_sun, 0.5f),
-	FXS(fog_g, 0.6f),
-	FXS(bloom, 0.3f),
-	FXS(threshold, 0.75f),
-	FXS(rays, 0.6f),
-	FXS(rays_decay, 0.965f),
-	FXS(rays_length, 0.85f),
-	FXS(light, 2.0f),
-	FXS(shadow, 0.3f),
-	FXS(shadow_length, 0.6f),
-	FXS(sun, 0.45f),
-	FXS(sun_distance, 100.0f),
-	FXS(sun_soft, 0.0f),
-	FXS(sun_face, 0.0f),
-	FXS(sun_min, 0.15f),
-	FXS(sun_direct, 0.5f),
-	FXS(sun_casters, 0.0f),
-	FXS(sun_near, 10.0f),
-	FXS(sun_detail, 4096.0f),
-	FXS(ao_quality, 1.0f),
-	FXS(temporal, 0.85f),
-	FXS(debug, 0.0f),
-	FXS(draw, 0.0f),
-	FXS(draw_entities, 0.0f),
-	FXS(fps, 1.0f),
-	FXS(aa, 0.0f),
-	FXS(sun_dusk, 1.0f),
-	/*
-	 * gfx_metal.m's water pass (GfxDraw.water): kept, read and saved here,
-	 * not drawn yet.
-	 */
-	FXS(water, 1.0f),
-	FXS(water_refract, 0.015f),
-	FXS(water_clarity, 3.0f),
-	FXS(water_soft, 0.15f),
-	FXS(water_foam, 0.6f),
-	FXS(water_foam_width, 0.8f),
-	FXS(water_ripple, 0.25f),
-	FXS(water_scale, 0.6f),
-	FXS(water_reflect, 0.6f),
-	FXS(water_spec, 2.0f),
-	/*
-	 * Not an effect: host64's level of detail (--lod), live while tuning.
-	 */
-	FXS(lod, 0.0f),
-	/*
-	 * Not an effect: the game's own character shadows (d3d8.c
-	 * game_shadow_hidden, modern.c game_shadows_follow). 0 off while the
-	 * sun's are on, 1 always, 2 never.
-	 */
-	FXS(gameshadows, 0.0f),
-	/*
-	 * How much sun shadow stays in a Mog House (gfx_set_moghouse), 0 none
-	 * to 1 all.
-	 */
-	FXS(moghouse, 0.0f),
-	/*
-	 * Bounce light, off unless enabled (Config > Modern's Bounce Light):
-	 * its strength (0 none), how far a lit surface throws it, and how far
-	 * from the camera it is gathered (the map it is gathered from).
-	 */
-	FXS(gi, 0.0f),
-	FXS(gi_radius, 6.0f),
-	FXS(gi_distance, 48.0f),
-	/*
-	 * Ray tracing, where the device supports it: the world is built for
-	 * rays each frame (rt_capture), and bounce light and occlusion are
-	 * traced through it. 0, the default, turns it off: bounce light comes
-	 * from its map alone and occlusion from depth. debug=clay shows it.
-	 */
-	FXS(rt, 0.0f),
-	/*
-	 * Contact shadow steps per frame, 1 to 16. 0 follows ao_quality
-	 * (gfx_fx.c).
-	 */
-	FXS(contact_steps, 0.0f),
-	/*
-	 * Not an effect: FSR 1 (see gfx_fx.c). The world is drawn smaller
-	 * (host64's upscale_background) and upscaled to the screen with EASU
-	 * and RCAS (fsr_srv). The host reads upscale_scale at start.
-	 */
-	FXS(upscale, 0.0f),
-	FXS(upscale_scale, 0.67f),
-	FXS(upscale_sharpen, 0.25f),
-	/*
-	 * Not effects: draw the PC port's rendering mistakes the way the PS2
-	 * draws them (see d3d8.c, gfx_fx.c).
-	 */
-	FXS(fix_ps2, 1.0f),
-	FXS(fix_water_layers, 1.0f),
-	FXS(fix_button_rims, 1.0f),
-	FXS(fix_summon_halos, 1.0f),
-	FXS(fix_shine, 1.0f),
-	FXS(fix_disintegrate, 1.0f),
-	FXS(fix_halo_max, 0.0f),
-};
-#undef FXS
 
 /*
  * sun_detail: near map texels across, a power of two from 512 to 8192. The old
@@ -3629,21 +3490,6 @@ void gfx_set_focus(const float *world)
 		g_focus_serial = 0;
 }
 
-static float *fx_setting(const char *key)
-{
-	for (size_t i = 0; i < sizeof FX_SETTINGS / sizeof FX_SETTINGS[0]; ++i)
-		if (!strcmp(FX_SETTINGS[i].key, key))
-			return (float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-	return NULL;
-}
-
-void gfx_fx_set(const char *key, float v)
-{
-	float *p = fx_setting(key);
-	if (p)
-		*p = v;
-}
-
 /*
  * In a Mog House (host64.c, from the zone-in packet), the ceiling sits between
  * the sun and the room, so sun shadows would black it out. There they are
@@ -3665,127 +3511,11 @@ int gfx_sun_shadows_shown(void)
 {
 	return g_sun_shown && g_serial - g_sun_shown <= 30;
 }
-/*
- * Sun shadows are on: effects on, a sun strength, and characters among the
- * casters (as in gfx_fx.c).
- */
-int gfx_sun_shadows_on(void)
-{
-	return g_fxs.fx != 0.0f && g_fxs.sun > 0.0f &&
-	       g_fxs.sun_casters != 2.0f;
-}
 float gfx_sun_prime(float *center)
 {
 	(void)center;
 	return 0.0f;
 } /* the out-of-view zone is Metal only */
-
-float gfx_fx_get(const char *key)
-{
-	float *p = fx_setting(key);
-	return p ? *p : 0.0f;
-}
-
-static char g_fx_file[1024];
-static uint64_t g_fx_mtime;
-#define FX_NSETTINGS (sizeof FX_SETTINGS / sizeof FX_SETTINGS[0])
-/* each setting as the environment and defaults gave it */
-static float g_fx_start[FX_NSETTINGS];
-static uint8_t g_fx_from_file[FX_NSETTINGS]; /* set by the file's last read */
-
-/* Rereads the settings file if it changed (from Present, twice a second). */
-static void fx_reload(void)
-{
-	static uint64_t last;
-	uint64_t now = GetTickCount64();
-	if (!g_fx_file[0] || now - last < 500)
-		return;
-	last = now;
-	WIN32_FILE_ATTRIBUTE_DATA a;
-	if (!GetFileAttributesExA(g_fx_file, GetFileExInfoStandard, &a))
-		return;
-	uint64_t mtime = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 |
-			 a.ftLastWriteTime.dwLowDateTime;
-	if (mtime == g_fx_mtime)
-		return;
-	g_fx_mtime = mtime;
-	FILE *f = fopen(g_fx_file, "r");
-	if (!f)
-		return;
-	/*
-	 * Settings no menu sets anymore (gfx_fx.c FX_FIXED) come only from the
-	 * environment and defaults.
-	 */
-	static const char *const FIXED[] = { "fx", "gameshadows", "filter",
-					     "lod", "rt" };
-	char line[256], key[64];
-	float v;
-	uint8_t seen[FX_NSETTINGS] = { 0 };
-	while (fgets(line, sizeof line, f))
-		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2) {
-			int fixed = 0;
-			for (size_t i = 0; i < sizeof FIXED / sizeof FIXED[0];
-			     ++i)
-				fixed |= !strcmp(FIXED[i], key);
-			for (size_t i = 0; i < FX_NSETTINGS && !fixed; ++i)
-				if (!strcmp(FX_SETTINGS[i].key, key))
-					*(float *)((char *)&g_fxs +
-						   FX_SETTINGS[i].at) = v,
-						   seen[i] = 1;
-		}
-	fclose(f);
-	/*
-	 * A line removed from the file resets its key to its start value, not
-	 * the file's last value.
-	 */
-	for (size_t i = 0; i < FX_NSETTINGS; ++i) {
-		if (g_fx_from_file[i] && !seen[i])
-			*(float *)((char *)&g_fxs + FX_SETTINGS[i].at) =
-				g_fx_start[i];
-		g_fx_from_file[i] = seen[i];
-	}
-	fprintf(stderr, "[recomp] gfx: scene effects %s from %s\n",
-		g_fxs.fx != 0.0f ? "on" : "off", g_fx_file);
-}
-
-static void fx_config(void)
-{
-	for (size_t i = 0; i < sizeof FX_SETTINGS / sizeof FX_SETTINGS[0];
-	     ++i) {
-		char name[64], *c;
-		snprintf(name, sizeof name, i ? "FFXI_FX_%s" : "FFXI_FX",
-			 FX_SETTINGS[i].key);
-		for (c = name; *c; ++c)
-			if (*c >= 'a' && *c <= 'z')
-				*c -= 32;
-		const char *v = getenv(name);
-		*(float *)((char *)&g_fxs + FX_SETTINGS[i].at) =
-			v && *v ? (float)atof(v) : FX_SETTINGS[i].def;
-	}
-	const char *dbg = getenv("FFXI_FX_DEBUG"); /* also by name */
-	if (dbg)
-		g_fxs.debug = !strcmp(dbg, "ao")       ? 1.0f :
-			      !strcmp(dbg, "fog")      ? 2.0f :
-			      !strcmp(dbg, "bloom")    ? 3.0f :
-			      !strcmp(dbg, "rays")     ? 4.0f :
-			      !strcmp(dbg, "shadow")   ? 5.0f :
-			      !strcmp(dbg, "gi")       ? 6.0f :
-			      !strcmp(dbg, "gi_split") ? 7.0f :
-			      !strcmp(dbg, "clay")     ? 8.0f :
-							 (float)atof(dbg);
-	for (size_t i = 0; i < FX_NSETTINGS; ++i)
-		g_fx_start[i] = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-	/*
-	 * Where Config > Modern writes it (host/modern.c fx_file): under
-	 * FFXI_CACHE_DIR when set.
-	 */
-	const char *file = getenv("FFXI_FX_FILE");
-	char dir[900];
-	if (file && *file)
-		snprintf(g_fx_file, sizeof g_fx_file, "%s", file);
-	else if (cache_dir(dir, sizeof dir))
-		snprintf(g_fx_file, sizeof g_fx_file, "%s\\fx.txt", dir);
-}
 
 /*
  * --- scene effects (gfx_scene_done) ---
@@ -5584,15 +5314,6 @@ void gfx_set_fixed_light(int fixed)
 void gfx_set_weather(int weather)
 {
 	(void)weather;
-}
-/* No per-pass timing here. The profile has the whole frame's GPU time. */
-void gfx_pass_timing(int on)
-{
-	(void)on;
-}
-int gfx_pass_report(char (*out)[96], int max)
-{
-	return (void)out, (void)max, 0;
 }
 
 /*
