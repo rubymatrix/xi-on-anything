@@ -1,10 +1,14 @@
-"""The discovery pass: Ghidra headless over an unpacked image, to the per-build metadata.
+"""The discovery pass: runs Ghidra headless on an unpacked image.
+
+Produces the per-build metadata.
 
   python tools/version/discover.py --label <build> --module FFXiMain.dll [--reuse] [--out <meta.json>]
 
-Reads generated/images/<label>/<Module>.unpacked.dll and .retail.dll (tools/version/newbuild.py unpack),
-works in generated/discovery/<label>/<Module>/ (a scratch Ghidra project and every step's report:
-Square Enix code, gitignored), and writes recomp/meta/<Module>.<label>.meta.json.
+Reads generated/images/<label>/<Module>.unpacked.dll and .retail.dll (from
+tools/version/newbuild.py unpack). Works in
+generated/discovery/<label>/<Module>/, which holds a scratch Ghidra project
+and every step's report (Square Enix code, gitignored). Writes
+recomp/meta/<Module>.<label>.meta.json.
 
 The pipeline (recomp/discovery/, Jython post-scripts; notes on past runs in recomp/discovery/notes/):
 
@@ -21,8 +25,9 @@ The pipeline (recomp/discovery/, Jython post-scripts; notes on past runs in reco
   Classify, Diagnose, RecompStats        coverage reports
   Export                                 the metadata: addresses and shapes only
 
-The build must be in recomp/discovery/verdicts.py first (tools/version/newbuild.py carry --write): the scripts
-pick their manual verdicts by the image's PE timestamp.
+The build must be in recomp/discovery/verdicts.py first
+(tools/version/newbuild.py carry --write). The scripts pick their manual
+verdicts by the image's PE timestamp.
 
 Ghidra: --ghidra, else GHIDRA_INSTALL_DIR, else the newest C:/Dev/Ghidra/ghidra_*_PUBLIC or
 ~/ghidra*_PUBLIC. Tested with 11.3.2 (Jython bundled) and JDK 21.

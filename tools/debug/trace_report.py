@@ -1,15 +1,19 @@
-"""Resolve a boundary trace written by the stand-in (runtime/win32/bridge.c).
+"""Resolves a boundary trace written by the stand-in (runtime/win32/bridge.c).
 
   python tools/debug/trace_report.py <FFXiMain.trace.txt>              summary: every host target the
                                                                   game called, grouped by module
   python tools/debug/trace_report.py <FFXiMain.trace.txt> --seq <FFXiMain.seq.txt> [--grep TEXT] [--limit N]
                                                                   the calls in order, resolved
 
-A target is named, in order of preference, as an import the loader resolved (DLL!name), an export
-of the module it falls in, a gamecore common-function-table slot (gamecore!table+0xOFF, from the
-unpacked gamecore), or module+RVA.
-Call sites are static FFXiMain addresses; the call instruction there is disassembled, so a COM
-call shows its vtable offset (`call dword ptr [ecx + 0x44]` is slot 17).
+A target is named, in order of preference, as:
+  - an import the loader resolved (DLL!name)
+  - an export of the module it falls in
+  - a gamecore common-function-table slot (gamecore!table+0xOFF, from the
+    unpacked gamecore)
+  - module+RVA
+Call sites are static FFXiMain addresses. The call instruction there is
+disassembled, so a COM call shows its vtable offset
+(`call dword ptr [ecx + 0x44]` is slot 17).
 """
 import argparse
 import collections

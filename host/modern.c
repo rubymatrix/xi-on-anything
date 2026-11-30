@@ -1,34 +1,45 @@
-/* Config > Advanced and its pages. See modern.h.
+/*
+ * Config > Advanced and its pages. See modern.h.
  *
- * FFXiMain's menus (2026-09-03) are layouts from the menu DAT (English: ROM/119/51.DAT, chunk type
- * 0x30) that its menu manager (0x10621838) opens by name, each run by a handler object named in a
- * static table of menus (0x103722d8: name, a pointer to the global holding the handler, flags).
- * What a menu shows is sprites (chunk type 0x31 sheets: quads of the game's textures): a Config
- * page is one panel sprite - its background, title strip, bullets and captions, the words made of
- * the menu font's glyphs - and a sprite per button; the page's handler draws the rest each frame
- * (the red underline under the current choice, a slider's fill) with sprites of its own. The game
- * draws and animates the window, moves the pointing hand, plays the sounds and closes it on cancel.
+ * How the game's menus work (FFXiMain 2026-09-03):
+ * - Menus are layouts from the menu DAT (English: ROM/119/51.DAT, chunk type
+ *   0x30). The menu manager (0x10621838) opens them by name.
+ * - A static menu table (0x103722d8) names each menu's handler: name, a
+ *   pointer to the global that holds the handler, flags.
+ * - What a menu shows is sprites (chunk type 0x31 sheets: quads of the game's
+ *   textures). A Config page is one panel sprite (background, title strip,
+ *   bullets, captions in the menu font's glyphs) plus a sprite per button. The
+ *   page's handler draws the rest each frame (the red underline under the
+ *   current choice, a slider's fill).
+ * - The game draws and animates the window, moves the pointing hand, plays
+ *   the sounds and closes it on cancel.
  *
- * Here, with no change to the game's code, all of that is made the same way:
- *   - A sprite sheet of our own, "menu    modernps", from the game's textures: the page's panel,
- *     captions and buttons, the Config list's label, underlines and a slider's fill. Registered
- *     with the game's sheets.
- *   - The Config list's layout, rebuilt from the DAT with our item, Advanced, after its last and
- *     registered in place of the original, which is renamed out of the way. Advanced opens a list
- *     of the pages, drawn as the game's lists in Config are (Window's).
- *   - The page's layout: buttons and sliders over its panel.
- *   - The menu table has no free entry, but has one the game never finds - the second of two
- *     "conf1win" entries - and room for one more in its end marker. Each becomes a page's,
- *     pointing at a global of our own.
- *   - The page's handler is a Config page (the game's base class, ctor 0x10196980) whose vtable
- *     points at shims here; the Config list's handler gets a copy of its vtable whose select slot
- *     comes here first. (The pages are a table: another is a row in PAGES.)
- * The pages share one of those entries, renamed for each as it opens (open_page); the Advanced list
- * takes another.
- * Config > Menus hides items of the game's own menus the same way: the combat menu's lists of
- * actions without Trust, and Magic's, Status's and Abilities' layouts, rebuilt with the items
- * hidden empty.
- * What is there is checked before anything is written: another build leaves the menus as they are. */
+ * We build ours the same way, with no change to the game's code:
+ * - Our own sprite sheet, "menu    modernps", cut from the game's textures:
+ *   panels, captions, buttons, the Config list's label, underlines and slider
+ *   fills. Registered with the game's sheets.
+ * - The Config list's layout, rebuilt from the DAT with our Advanced item
+ *   after its last. It replaces the original, which is renamed out of the
+ *   way. Advanced opens a list of the pages, drawn like the game's Config
+ *   lists (Window's).
+ * - Each page's layout: buttons and sliders over its panel.
+ * - The menu table has no free entry. But it has one the game never finds
+ *   (the second of two "conf1win" entries) and room for one more in its end
+ *   marker. Each becomes ours, pointing at a global of our own. The pages
+ *   share one, renamed for each page as it opens (open_page). The Advanced
+ *   list takes the other.
+ * - A page's handler is a Config page (the game's base class, ctor
+ *   0x10196980) whose vtable points at shims here. The Config list's handler
+ *   gets a copy of its vtable whose select slot comes here first. To add a
+ *   page, add a row to PAGES.
+ *
+ * Config > Menus hides items of the game's own menus the same way. The combat
+ * menu's action lists lose Trust, and Magic's, Status's and Abilities' layouts
+ * are rebuilt with the hidden items empty.
+ *
+ * Everything is checked before anything is written. On another build the menus
+ * are left alone.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,9 +67,11 @@
 #include "../runtime/portable/winapi/user32.h"
 #include "vfs.h"
 
-/* ---- the game ----
- * Its addresses are the build's (recomp/meta/builds.json "modern", generated/build.h; 2026-09-03's in the
- * comments here). A build without them all has FFXI_MODERN 0: then nothing here calls the game. */
+/*
+ * The game. Addresses come from the build (recomp/meta/builds.json "modern",
+ * generated/build.h). Comments give 2026-09-03's. A build missing any has
+ * FFXI_MODERN 0, and then nothing here calls the game.
+ */
 enum {
 	MGR = FFXI_MODERN_MGR, /* 0x10621838 the menu manager */
 	LAYOUT_FIND =
@@ -167,10 +180,14 @@ enum {
                                            * scrolls on them) */
 };
 
-/* WINDOW_HELP's and WINDOW_SCROLL's first bytes, as 2025-11-12 has them (WINDOW_HELP's then MGR, mov
- * ecx, MGR). 2025-12-26's and 2026-09-03's addresses are 2025-11-12's moved as every window function
- * round them is (+0x10, +0x410), not read from those builds: setup() checks the bytes there, and
- * without them the help line waits for the cursor to move and the Addons page draws its own bar. */
+/*
+ * The first bytes of WINDOW_HELP and WINDOW_SCROLL in 2025-11-12 (WINDOW_HELP's
+ * holds MGR: mov ecx, MGR). The 2025-12-26 and 2026-09-03 addresses are
+ * 2025-11-12's shifted the same way as the window functions round them (+0x10,
+ * +0x410), not read from those builds. setup() checks the bytes. If they don't
+ * match, the help line waits for the cursor to move and the Addons page draws
+ * its own scroll bar.
+ */
 static const uint8_t WINDOW_HELP_KNOWN[] = { 0x53, 0x55, 0x56, 0x8b,
 					     0xe9, 0x57, 0xb9 };
 static const uint8_t WINDOW_SCROLL_KNOWN[] = { 0x56, 0x8b, 0xf1, 0x8b, 0x86,
@@ -182,20 +199,20 @@ static const char CONFIG_NAME[] = "menu    configwi",
 		  SHEET_NAME[] = "menu    modernps",
 		  RENAMED[] = "menu    configw_";
 
-/* ---- what the pages set ---- */
+/* What the pages set */
 
 enum {
 	TOGGLE, /* ON / OFF */
-	CHOICE, /* a button an option */
+	CHOICE, /* one button per option */
 	SLIDER, /* Min to Max */
-	LIST, /* one of a list (List): a slider along it, its value's words after Max */
-	PICK, /* one of a list (List) in a box with arrows: left and right step it round, select steps on */
-	HEADER, /* no setting: the name of the group of rows under it */
+	LIST, /* one of a List: a slider, with the value's words after Max */
+	PICK, /* one of a List in a box; left/right step it, select steps on */
+	HEADER, /* no setting: names the group of rows under it */
 };
 
 typedef struct Row {
 	const char *label;
-	const char *key; /* the settings file's; "@..." host64's */
+	const char *key; /* a settings file key; "@..." is host64's */
 	int kind;
 	int nopt;
 	const char *opt[5];
@@ -204,11 +221,11 @@ typedef struct Row {
 	const char *help;
 } Row;
 
-/* the game's items the Menus page can hide: a bit each in g_hide */
+/* The game's items the Menus page can hide, one bit each in g_hide. */
 enum {
 	HIDE_TRUST, /* the combat menu's and Magic's */
 	HIDE_MAGIC_GEOMANCY,
-	HIDE_OLD_MAGIC_TRUST, /* was Magic's alone: read as HIDE_TRUST */
+	HIDE_OLD_MAGIC_TRUST, /* older files: Magic only; read as HIDE_TRUST */
 	HIDE_MASTER_LEVELS,
 	HIDE_UNITY,
 	HIDE_JOB_POINTS,
@@ -227,21 +244,32 @@ static void hide_apply(void);
 static int g_own_shadows =
 	-1; /* the player's Config > Shadows while host64 holds it at Off (game_shadows_follow) */
 static int g_fx_touched, g_host_touched;
-/* UI Scale as the player picked it (modern.cfg's ui_scale), 0 before any pick. A phone's interface is
- * fitted to its screen at every start (display_fit.c), which keeps this instead of its own. */
+/*
+ * UI Scale as the player picked it (modern.cfg's ui_scale), 0 before any pick.
+ * A phone's interface is refitted to its screen at every start (display_fit.c),
+ * which uses this instead of its own.
+ */
 static float g_ui_scale;
 static void save(void);
-static char g_fx_keys[64][24]; /* the scene settings changed, to write */
+static char g_fx_keys[64][24]; /* changed scene settings, to write */
 static int g_nfx_keys;
 
-/* Config > Addons: a row an installed addon (host/addons/manage.c), ADDON_VIS of them at a time
- * over the list from g_addon_top, scrolled as the inventory is: up from the top row or down from the
- * bottom one moves the list under the cursor, past the end back round to the start; the mouse wheel
- * moves it a row a step, as the game's Effects page does. The rows are the same each time; their
- * names, kinds and the list's place are drawn each frame (addons_draw) with a sprite a glyph, so an
- * addon installed while the game runs shows the next time the page opens. The page's height follows
- * the list's length up to ADDON_VIS rows: a layout for each, "menu    addonw01" to "menu    addonw10",
- * the page's menu table entry renamed to the one that fits as it opens. */
+/*
+ * Config > Addons: one row per installed addon (host/addons/manage.c),
+ * ADDON_VIS at a time, starting at g_addon_top.
+ *
+ * It scrolls like the inventory. Up from the top row or down from the bottom
+ * one moves the list under the cursor, wrapping past the end. The mouse wheel
+ * moves it a row per step, like the game's Effects page.
+ *
+ * The rows are fixed. Names, kinds and the list's place are drawn each frame
+ * (addons_draw), one sprite per glyph, so an addon installed while the game
+ * runs shows the next time the page opens.
+ *
+ * The page's height follows the list's length up to ADDON_VIS rows. There is a
+ * layout for each count, "menu addonw01" to "menu addonw10", and the page's
+ * menu table entry is renamed to the one that fits as it opens.
+ */
 enum {
 	ADDON_VIS = 10,
 };
@@ -269,10 +297,13 @@ void modern_set_addons(const ModernAddons *ops)
 	g_addons = ops;
 }
 
-/* ---- the display: the game's own settings (settings.reg), read when it starts ----
- * The window's size (0001 x 0002), the background's (0003 x 0004, square) and the menus' (0037 x
- * 0038). The menus' size is the window's over the UI scale, in the interface's shape when it has
- * one. Written to the settings file as they change; the game takes them when it next starts. */
+/*
+ * The display: the game's own settings (settings.reg), read when it starts. The
+ * window size is 0001 x 0002, the background's 0003 x 0004 (square), the menus'
+ * 0037 x 0038. The menus' size is the window's over the UI scale, in the
+ * interface's shape if it has one. Written to the settings file as they change.
+ * The game takes them at its next start.
+ */
 enum {
 	MAX_LIST = 48,
 };
@@ -292,18 +323,30 @@ static int g_win_w, g_win_h, g_bg, g_menu_w, g_menu_h,
 	g_mode; /* as the settings file has them; g_mode 0034 */
 static int
 	g_display_live; /* the window's mode or size changed: display_apply, between frames */
-/* the window's size as the compositor keeps it when that is not the one chosen (a tiling one, or one
- * that refused it: user32_resize_hook), for this run only; 0 when it is the one chosen */
+/*
+ * The window size the compositor keeps when it differs from the one chosen (a
+ * tiling compositor, or one that refused it: user32_resize_hook). For this run
+ * only. 0 when it matches.
+ */
 static int g_now_w, g_now_h;
 
-/* ---- the gamepad: the game's own button map (registry padsin000), as FFXiPadConfig.exe sets it ----
- * 32 numbers (the game's default, and older files, 27: the rest none), one a function in the order
- * the game reads them (10005130), each the button that does it: under XInput 0 B, 1 X, 2 Y, 3 A,
- * 4 right, 5 left, 6 up, 7 down, 8 LB, 9 LT, 10 L stick, 11 RB, 12 RT, 13 R stick, 14 Start, 15 Back
- * (the table at 10329810), -1 none; 32 lX, 33 lY, 35 lRx, 36 lRy a stick (negated: its up or left). Config > Gamepad's rows are the functions a button does ("@pad<n>": function n), a list
- * of the buttons each; a button given to one function is taken from the one that had it, which is
- * left with none. Written at once, and the game told (its window's message 0x800b reads the pad's values
- * again, as the tool's saving does): no restart. */
+/*
+ * The gamepad: the game's own button map (registry padsin000), as
+ * FFXiPadConfig.exe sets it.
+ *
+ * It holds 32 numbers, one per function, in the order the game reads them
+ * (10005130). The game's default and older files have 27, the rest none. Each
+ * is the button that does the function. Under XInput: 0 B, 1 X, 2 Y, 3 A, 4
+ * right, 5 left, 6 up, 7 down, 8 LB, 9 LT, 10 L stick, 11 RB, 12 RT, 13 R
+ * stick, 14 Start, 15 Back (the table at 10329810), -1 none. Sticks are 32 lX,
+ * 33 lY, 35 lRx, 36 lRy (negated: up or left).
+ *
+ * Config > Gamepad has a row per function ("@pad<n>": function n), each a list
+ * of the buttons. Giving a button to one function takes it from the one that
+ * had it, which is left with none. Changes are written at once and the game is
+ * told (its window message 0x800b rereads the pad values, as the tool's save
+ * does), so no restart is needed.
+ */
 static const char PAD_KEY
 	[] = "HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI",
  PAD_DEFAULT[] =
@@ -312,7 +355,7 @@ static const char PAD_KEY
 enum {
 	PAD_FUNCS = 32,
 	PAD_RELOAD =
-		0x800b, /* the game's window procedure (10016870): the pad's registry values again */
+		0x800b, /* to window proc 10016870: reread the pad's registry */
 };
 static const struct {
 	const char *name;
@@ -329,15 +372,17 @@ enum {
 	PAD_NBUTTONS = sizeof PAD_BUTTONS / sizeof PAD_BUTTONS[0],
 };
 static List g_pad = { "@pad" };
-/* Config > Gamepad's Sticks: which of the controller's own axes each stick axis is (host/padmap.c),
- * "@pmap<n>": padmap's control n */
+/*
+ * Config > Gamepad's Sticks: which of the controller's own axes each stick axis
+ * is (host/padmap.c). "@pmap<n>" is padmap's control n.
+ */
 static List g_pmap_axis = { "@pmapa" };
 static int pmap_ctl(const char *key)
 {
 	return !strncmp(key, "@pmap", 5) ? atoi(key + 5) : -1;
 }
 
-/* the map as the registry has it (the game's default when it has none) */
+/* The map as the registry has it, or the game's default if it has none. */
 static void pad_read(int v[PAD_FUNCS])
 {
 	char s[256];
@@ -352,7 +397,10 @@ static void pad_read(int v[PAD_FUNCS])
 	}
 }
 
-/* the button function f has: its place in PAD_BUTTONS, or None for a stick's direction */
+/*
+ * The button function f has: its index in PAD_BUTTONS, or None for a stick's
+ * direction.
+ */
 static int pad_get(int f)
 {
 	int v[PAD_FUNCS];
@@ -373,7 +421,7 @@ static void pad_set(int f, int i)
 		return;
 	for (int k = 0; k < PAD_FUNCS && code >= 0; ++k)
 		if (k != f && v[k] == code)
-			v[k] = -1; /* the one that had it: none */
+			v[k] = -1; /* the function that had it loses it */
 	v[f] = code;
 	char s[256];
 	size_t n = 0;
@@ -381,15 +429,21 @@ static void pad_set(int f, int i)
 		n += (size_t)snprintf(s + n, sizeof s - n, k ? ",%d" : "%d",
 				      v[k]);
 	reg_set_string(PAD_KEY, "padsin000", s);
-	/* the reload reads padmode000 first (10002840) and, with none, sets the pad up with nothing: the
-     * gamepad off. A registry without it (no ffxi.reg loaded) gets the game's default, so it stays on. */
+	/*
+	 * The reload reads padmode000 first (10002840). With none, it sets the
+	 * pad up with nothing and the gamepad is off. So a registry without it
+	 * (no ffxi.reg loaded) gets the game's default, which keeps the pad on.
+	 */
 	char mode[64];
 	if (!reg_get_string(PAD_KEY, "padmode000", mode, sizeof mode))
 		reg_set_string(PAD_KEY, "padmode000", PAD_MODE_DEFAULT);
 	reg_flush();
 #if defined(FFXI_PAD_CONFIG) && defined(FFXI_PAD_RELOAD)
-	/* a client whose window has no 0x800b (2009's): its pad settings' own reader (the one its ctor
-     * runs), on the object holding them; from the game's thread, between its frames */
+	/*
+	 * A client whose window has no 0x800b (2009's): call its pad settings'
+	 * own reader (the one its ctor runs) on the object holding them. From
+	 * the game's thread, between its frames.
+	 */
 	uint32_t pad_config = rd32(FFXI_PAD_CONFIG);
 	if (pad_config)
 		guest_thiscall(FFXI_PAD_RELOAD, pad_config, 0, NULL);
@@ -411,7 +465,10 @@ static List *list_of(const char *key)
 					  NULL;
 }
 
-/* the menus' size for a window and a scale: w x h over it, as wide as the interface's shape */
+/*
+ * The menus' size for a window and a scale: w x h over the scale, as wide as
+ * the interface's shape.
+ */
 static void menu_size(int ww, int wh, float scale, int *mw, int *mh)
 {
 	int h = (int)lroundf((float)wh / scale),
@@ -421,7 +478,7 @@ static void menu_size(int ww, int wh, float scale, int *mw, int *mh)
 	*mw = (w + 1) & ~1, *mh = (h + 1) & ~1;
 }
 
-/* the list's entry nearest what the settings file has */
+/* The list entry nearest the settings file's value. */
 static int list_at(const List *l)
 {
 	int best = 0;
@@ -440,7 +497,7 @@ static int list_at(const List *l)
 	return best;
 }
 
-/* the menus' scale as it is: a step of its list */
+/* The menus' current scale, as a step of its list. */
 static float scale_now(void)
 {
 	return g_scale.n ? g_scale.v[list_at(&g_scale)] : 1.0f;
@@ -463,10 +520,15 @@ static void list_set(List *l, int i)
 	menu_size(g_win_w, g_win_h, scale, &g_menu_w, &g_menu_h);
 }
 
-/* Graphics' Overall Quality: the scene renderer's settings at each level (and the older effects' lighting, off under
- * it). Low: lit per vertex, no shadows, lamps, occlusion or post effects; Medium: lit per pixel into a float target,
- * soft sun shadows (Low taps), lamps with two shadowed, occlusion low, highlights, shafts and bloom; Max: everything at
- * its highest, as tools/replay/showcase-fx.txt has it. Settings that are none of these are Custom. */
+/*
+ * Graphics' Overall Quality: the scene renderer's settings at each level. The
+ * older effects' lighting is off under it.
+ * - Low: lit per vertex; no shadows, lamps, occlusion or post effects.
+ * - Medium: lit per pixel into a float target, soft sun shadows (Low taps),
+ *   lamps with two shadowed, occlusion low, highlights, shafts and bloom.
+ * - Max: everything at its highest, as in tools/replay/showcase-fx.txt.
+ * Any other mix is Custom.
+ */
 static const char *const QUALITY_KEYS[] = { "scene",
 					    "scene_hdr",
 					    "tonemap",
@@ -505,7 +567,7 @@ static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	  1, 1, 1, 1, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Max */
 };
 
-/* the level the settings are at; NQUALITY (Custom) when none */
+/* The level the settings are at, or NQUALITY (Custom) for none. */
 static int quality_now(void)
 {
 	for (int q = 0; q < NQUALITY; ++q) {
@@ -534,7 +596,7 @@ static float get(const Row *r)
 	if (!strcmp(r->key, "@mode"))
 		return (float)g_mode;
 	if (!strcmp(r->key,
-		    "@fps")) /* 2 30 fps, 1 60, else uncapped: the cap (120, 144) or 0 */
+		    "@fps")) /* 2 is 30 fps, 1 is 60, else the cap; 0 none */
 	{
 		uint32_t d = g_setup.fps_divisor ? *g_setup.fps_divisor : 1u;
 		return d		 ? (float)d :
@@ -546,7 +608,7 @@ static float get(const Row *r)
 	if (!strcmp(r->key, "@quality"))
 		return (float)quality_now();
 	if (!strcmp(r->key,
-		    "@renderer")) /* (Per Vertex, 1, as Deferred: a file from before it went) */
+		    "@renderer")) /* old Per Vertex (1) shows as Deferred */
 		return gfx_fx_get("scene") >= 0.5f ? 2.0f : 0.0f;
 	if (!strcmp(r->key, "@nameplates"))
 		return g_setup.nameplate_fix ? (float)*g_setup.nameplate_fix :
@@ -569,7 +631,7 @@ static float get(const Row *r)
 
 static void save_display(void);
 
-/* a scene setting set, and kept to write to the settings file (save_fx) */
+/* Sets a scene setting and keeps it to write to the settings file (save_fx). */
 static void fx_put(const char *key, float v)
 {
 	gfx_fx_set(key, v);
@@ -600,15 +662,18 @@ static void set(const Row *r, float v)
 			g_display_live = 1,
 			g_now_w =
 				0; /* at once (display_apply), the size chosen asked again */
-		/* written at once: a window closed other than by its close (the lobby's) still keeps it */
+		/*
+		 * Written at once, so a window closed some other way (the
+		 * lobby's) still keeps it.
+		 */
 		save_display();
 		if (l ==
-		    &g_scale) /* and the pick itself, which a phone's next start keeps (modern.cfg) */
+		    &g_scale) /* and the pick, which a phone keeps next start */
 			save();
 	} else if (!strcmp(r->key, "@fps")) {
 		int divisor = v > 0.5f && v < 2.5f ? (int)v : 0;
 		if (!divisor && !frame_supported())
-			return; /* this build's world would run as fast as the frames: not offered */
+			return; /* the world would run at the frame rate */
 		if (g_setup.fps_divisor)
 			*g_setup.fps_divisor = (uint32_t)divisor;
 		if (g_setup.fps_limit)
@@ -652,13 +717,16 @@ static void set(const Row *r, float v)
 		fx_put(r->key, v);
 }
 
-/* how many of its options a row offers: Frame Rate's past 60 only where this build can run them (frame.c) */
+/*
+ * How many options a row offers. Frame Rate offers more than 60 only where this
+ * build can run them (frame.c).
+ */
 static int options(const Row *r)
 {
 	return !strcmp(r->key, "@fps") && !frame_supported() ? 2 : r->nopt;
 }
 
-/* the option the setting is at; -1 when it is none of them */
+/* The option the setting is at, or -1 if none. */
 static int option(const Row *r)
 {
 	float v = get(r);
@@ -673,7 +741,10 @@ enum {
 	SLIDER_STEPS = 20,
 };
 
-/* a slider's place, 0..1 (below its range - draw distance's 0, "as the command line says" - is 0) */
+/*
+ * A slider's place, 0 to 1. Below its range is 0 (draw distance's 0 means "as
+ * the command line says").
+ */
 static float place(const Row *r)
 {
 	float t = (get(r) - r->lo) / (r->hi - r->lo);
@@ -687,14 +758,20 @@ static void slide(const Row *r, int dir)
 	set(r, r->lo + (r->hi - r->lo) * t / SLIDER_STEPS);
 }
 
-/* The pages' rows, as the tree in docs/options.md has them: a HEADER row names the group under it.
- * Android's renderer has no scene effects (its gfx_fx_get is 0), so the rows set through them,
- * effects and draw distances alike, are not shown there, nor the pages of nothing else. */
+/*
+ * The pages' rows, matching the tree in docs/options.md. A HEADER row names the
+ * group under it. Android's renderer has no scene effects (its gfx_fx_get
+ * returns 0), so rows set through them, effects and draw distances alike, are
+ * hidden there, as are pages with nothing else.
+ */
 #define HEADER_ROW(s) { s, "", HEADER, 0, { 0 }, { 0 }, 0, 0, "" }
 
 static const Row DISPLAY_ROWS[] = {
 	HEADER_ROW("Window"),
-	/* 0034: 1 a window, 3 borderless over the whole screen, 0 full screen (2, a borderless window, reads as none) */
+	/*
+	 * 0034: 1 is a window, 3 borderless over the whole screen, 0 full
+	 * screen. 2 (a borderless window) reads as none.
+	 */
 	{ "Window Mode",
 	  "@mode",
 	  CHOICE,
@@ -1304,13 +1381,20 @@ static const Row WATER_ROWS[] = {
 
 #endif
 
-/* Config > Gamepad: a row a function of padsin000 a button does, in FFXiPadConfig.exe's words (its
- * slots: the dialog's control ids, 0x6ef318). Sticks is not the game's: which of the controller's own
- * axes each stick axis is (host/padmap.c), for one SDL reads wrong (a handheld's built-in sticks); select
- * records the stick pushed. Not here: the sticks' directions (13-20), the tool's
- * movement-control toggles (10, 11, 26), Shutdown (27), Jump (30) and the button combination (29,
- * padexsin000). 25 is the tool's Take Screenshot; this game opens its soft keyboard with it (action
- * 0x24), and iOS keeps it at none (host64.c soft_keyboard_off). */
+/*
+ * Config > Gamepad: one row per padsin000 function, in FFXiPadConfig.exe's
+ * words (its slots are the dialog's control ids, 0x6ef318).
+ *
+ * Sticks is ours, not the game's. It sets which of the controller's own axes
+ * each stick axis is (host/padmap.c), for controllers SDL reads wrong (a
+ * handheld's built-in sticks). Select records the stick pushed.
+ *
+ * Left out: the sticks' directions (13-20), the tool's movement-control toggles
+ * (10, 11, 26), Shutdown (27), Jump (30) and the button combination (29,
+ * padexsin000). 25 is the tool's Take Screenshot. This game opens its soft
+ * keyboard with it (action 0x24), and iOS keeps it at none (host64.c
+ * soft_keyboard_off).
+ */
 #define PAD_ROW(label, f, help) \
 	{ label, "@pad" #f, PICK, 0, { 0 }, { 0 }, 0, 0, help }
 static const Row GAMEPAD_ROWS[] = {
@@ -1457,7 +1541,7 @@ static const Row INTERFACE_ROWS[] = {
 #endif
 };
 
-/* ---- remembering ---- */
+/* Saving settings */
 
 static void join(const char *dir, const char *name, char *out, size_t n)
 {
@@ -1468,7 +1552,10 @@ static void join(const char *dir, const char *name, char *out, size_t n)
 		 name);
 }
 
-/* the scene effects' settings file, as the graphics back ends find it (cachedir.h) */
+/*
+ * The scene effects' settings file, where the graphics back ends find it
+ * (cachedir.h).
+ */
 static int fx_file(char *out, size_t n)
 {
 	const char *file = getenv("FFXI_FX_FILE");
@@ -1480,8 +1567,11 @@ static int fx_file(char *out, size_t n)
 	return 0;
 }
 
-/* The scene settings changed into the settings file: a line already there for a key is rewritten
- * in place, the rest of the file (other keys, notes) kept; keys it lacked go at the end. */
+/*
+ * Writes the changed scene settings into the settings file. An existing line
+ * for a key is rewritten in place, and the rest of the file (other keys, notes)
+ * is kept. Missing keys go at the end.
+ */
 static void save_fx(void)
 {
 	char path[1100], tmp[1200];
@@ -1532,8 +1622,10 @@ static void save_fx(void)
 		fprintf(stderr, "[modern] cannot replace %s\n", path);
 }
 
-/* The display's values into the settings file: its lines for them rewritten in place, the rest
- * kept, any it lacked added */
+/*
+ * Writes the display values into the settings file. Their lines are rewritten
+ * in place, the rest kept, and any missing ones added.
+ */
 static void save_display(void)
 {
 	static const char *const NAMES[7] = { "0001", "0002", "0003", "0004",
@@ -1624,7 +1716,7 @@ static void save(void)
 	g_host_touched = 0;
 }
 
-/* a key=value file's value for key, or NULL */
+/* A key=value file's value for key, or NULL. */
 static const char *cfg_value(const char *path, const char *key, char *buf,
 			     size_t n)
 {
@@ -1644,7 +1736,7 @@ static const char *cfg_value(const char *path, const char *key, char *buf,
 	return found;
 }
 
-/* modern.cfg's UI Scale in data_dir: 0 if the player has picked none */
+/* modern.cfg's UI Scale in data_dir, or 0 if the player picked none. */
 static float saved_ui_scale(const char *path)
 {
 	char buf[64];
@@ -1663,8 +1755,11 @@ float modern_saved_ui_scale(const char *data_dir)
 	return saved_ui_scale(path);
 }
 
-/* a DWORD of the settings file ("name"=dword:hex); else what the game runs with (the registry as
- * loaded: the file may not exist yet, or lack it); else dflt */
+/*
+ * A DWORD from the settings file ("name"=dword:hex). Else the value the game
+ * runs with (the registry as loaded, since the file may not exist yet or lack
+ * it). Else dflt.
+ */
 static int settings_dword(const char *name, int dflt)
 {
 	char line[256], want[16];
@@ -1697,7 +1792,7 @@ static void res_add(int w, int h)
 	if (g_res.n == MAX_LIST)
 		return;
 	int at = g_res.n++;
-	/* in order: narrowest first, then shortest */
+	/* Sort narrowest first, then shortest. */
 	while (at > 0 && (g_res.w[at - 1] > w ||
 			  (g_res.w[at - 1] == w && g_res.h[at - 1] > h))) {
 		g_res.w[at] = g_res.w[at - 1], g_res.h[at] = g_res.h[at - 1];
@@ -1709,8 +1804,11 @@ static void res_add(int w, int h)
 	snprintf(g_res.text[at], sizeof g_res.text[0], "%dx%d", w, h);
 }
 
-/* The sizes the window can be: the display's modes (the one the game's window is on), and the
- * size the settings file has; a few common ones when SDL knows of no display yet */
+/*
+ * The sizes the window can be: the modes of the display the game's window is
+ * on, plus the size in the settings file. A few common sizes when SDL knows no
+ * display yet.
+ */
 static void lists_fill(void)
 {
 	if (!g_pad.n)
@@ -1767,7 +1865,7 @@ static void lists_fill(void)
 		g_scale.text[list_at(&g_scale)]);
 }
 
-/* ---- guest memory ---- */
+/* Guest memory */
 
 static uint32_t gbytes(const void *p, uint32_t n)
 {
@@ -1787,14 +1885,20 @@ static int guest_is(uint32_t addr, const void *bytes, size_t n)
 	return !memcmp(GUEST_PTR(addr), bytes, n);
 }
 
-/* ---- the layouts ---- */
+/* Layouts */
 
-/* The payload of the chunk of a type (0x30 a layout, 0x31 a sprite sheet) called name in a DAT of
- * the install (as "ROM\\119\\51.DAT"): a copy, or NULL. */
+/*
+ * A copy of the payload of the chunk called name, of the given type (0x30
+ * layout, 0x31 sprite sheet), in an install DAT such as "ROM\\119\\51.DAT".
+ * NULL if not found.
+ */
 static uint8_t *dat_chunk(const char *file, int type, const char *name,
 			  size_t *size)
 {
-	/* the game's path for it, then the file it opens: a DAT overlay's, else the install's */
+	/*
+	 * The game's path for it, then the file it opens: a DAT overlay's, else
+	 * the install's.
+	 */
 	char guest[1200], path[1200];
 	snprintf(guest, sizeof guest, "%s\\%s", g_game, file);
 	if (!vfs_overlay_path(guest, path, sizeof path) &&
@@ -1828,7 +1932,7 @@ static uint8_t *dat_chunk(const char *file, int type, const char *name,
 	return out;
 }
 
-/* the layout called name in the menu DAT (the lobby's: 50.DAT) */
+/* The layout called name in the menu DAT (the lobby's: 50.DAT). */
 static uint8_t *dat_layout_in(const char *file, const char *name, size_t *size)
 {
 	return dat_chunk(file, 0x30, name, size);
@@ -1854,13 +1958,15 @@ typedef struct Ref {
 	const char *name; /* 16 characters */
 } Ref;
 
-/* A layout block - the window (id < 0) or an item - of a multiple of 16 bytes:
- *   +0 size, +2 x, +4 y, +0xa w, +0xc h, +0xe/+0x10 an offset (the title tab's);
- *   the window: +0x13 a flag, +0x14 refs, +0x15/+0x16 its strings' lengths;
- *   an item: +0x12 id, +0x15 previous, next, up, down, right, left (ids; 0xff none), +0x1b refs,
- *     +0x1d/+0x1e its strings' lengths;
- *   at +0x20 the refs (u16 slot, i16 sprite, sheet name[16]), then two strings (the help line's
- *   and title's text ids; "-1" for none). */
+/*
+ * A layout block, the window (id < 0) or an item, a multiple of 16 bytes:
+ *   +0 size, +2 x, +4 y, +0xa w, +0xc h, +0xe/+0x10 offset (the title tab's)
+ *   window: +0x13 flag, +0x14 refs, +0x15/+0x16 its strings' lengths
+ *   item: +0x12 id, +0x15 previous, next, up, down, right, left (ids; 0xff
+ *     none), +0x1b refs, +0x1d/+0x1e its strings' lengths
+ *   +0x20: the refs (u16 slot, i16 sprite, sheet name[16]), then two strings
+ *     (the help line's and title's text ids; "-1" for none)
+ */
 static size_t block(uint8_t *p, int x, int y, int w, int h, int id,
 		    const uint8_t links[6], const Ref *refs, int nrefs,
 		    const char *s1, const char *s2, int flag)
@@ -1890,8 +1996,10 @@ static size_t block(uint8_t *p, int x, int y, int w, int h, int id,
 	return size;
 }
 
-/* The menu font's small glyphs in "font    font" (datui.h), the ones the game's captions and
- * buttons are made of */
+/*
+ * The menu font's small glyphs in "font font" (datui.h), which the game's
+ * captions and buttons are made of.
+ */
 typedef UiGlyph Glyph;
 
 static const Glyph *glyph(char c)
@@ -1908,8 +2016,10 @@ static const char NEWTEX[] = "menu    newtex  ", GAUGE[] = "menu    gauge   ",
 		  BUTTONTO[] = "menu    buttonto", FONT[] = "font    font    ",
 		  HFR1[] = "menu    hfr1    ", MENU2FON[] = "menu    menu2fon";
 
-/* Colours are RGBA a vertex (TL, TR, BL, BR), 0x7f the texel as it is; modes as the game's sheets
- * have them (their bytes in order). */
+/*
+ * Colours are RGBA per vertex (TL, TR, BL, BR). 0x7f leaves the texel as it is.
+ * Modes are as the game's sheets have them (their bytes in order).
+ */
 enum {
 	WHITE = 0x7f7f7f7fu,
 	SHADOW = 0x7f7f7f20u, /* a button's words' drop shadow */
@@ -1975,7 +2085,10 @@ static void part(int x0, int y0, int x1, int y1, int uw, int uh, int u, int v,
 	part4(x0, y0, x1, y1, uw, uh, u, v, c, mode, image);
 }
 
-/* s with its line's top at x, y: a button's words (a drop shadow under each glyph) or a panel's */
+/*
+ * Draws s with its line's top at x, y: a button's words (a drop shadow under
+ * each glyph) or a panel's.
+ */
 static const char *g_font =
 	FONT; /* the glyphs' image: the lobby's panel names it "FONT    font    " */
 
@@ -1999,7 +2112,7 @@ static void words(int x, int y, const char *s, int button)
 	}
 }
 
-/* a panel's words in a colour of their own */
+/* A panel's words in their own colour. */
 static void words_in(int x, int y, const char *s, uint32_t col)
 {
 	for (int at = x; *s; ++s) {
@@ -2015,10 +2128,13 @@ static void words_in(int x, int y, const char *s, uint32_t col)
 	}
 }
 
-/* The menu pill, w wide, 16 tall. "menu/buttonto" holds it in two strips - its left end and body
- * (row 0 from u 16), its body and right end (row 16) - which the game's own 88-wide buttons put
- * side by side; at other widths their bodies meet in a seam. Here: the left end, one body stretched
- * between, the right end. */
+/*
+ * The menu pill, w wide and 16 tall. "menu/buttonto" holds it in two strips:
+ * left end and body (row 0 from u 16), body and right end (row 16). The game's
+ * own 88-wide buttons put them side by side, but at other widths the bodies
+ * meet in a seam. So we draw the left end, one stretched body, then the right
+ * end.
+ */
 static void pill(int x, int y, int w, uint32_t col, uint32_t mode)
 {
 	part(x, y, x + 8, y + 16, 8, 16, 16, 0, col, mode, BUTTONTO);
@@ -2026,7 +2142,7 @@ static void pill(int x, int y, int w, uint32_t col, uint32_t mode)
 	part(x + w - 8, y, x + w, y + 16, 8, 16, 32, 16, col, mode, BUTTONTO);
 }
 
-/* a button: its pill and words, at its left as the game's are */
+/* A button: its pill and words, left-aligned as the game's are. */
 static int button_sprite(const char *s, int w)
 {
 	int i = sprite_begin();
@@ -2035,8 +2151,10 @@ static int button_sprite(const char *s, int w)
 	return i;
 }
 
-/* the red line under a button the game marks the current choice with: drawn at the button's
- * x + 0x25, y + 4 (PAGE_MARK), from 6 to w - 3 across its foot */
+/*
+ * The red line the game draws under the current choice's button. Drawn at the
+ * button's x + 0x25, y + 4 (PAGE_MARK), from 6 to w - 3 across its foot.
+ */
 static int underline_sprite(int w)
 {
 	int i = sprite_begin(), x0 = 6 - 0x25, x1 = w - 3 - 0x25;
@@ -2046,10 +2164,13 @@ static int underline_sprite(int w)
 	return i;
 }
 
-/* A list window's title tab (as "comwin" sprite 21, Config's): a bar of the theme's frame under the
- * words, centred over a window w wide, its ends fading out, the words in the menus' title font
- * ("menu2fon", ROM/0/1.DAT): its glyphs' places, as the game's own tabs have them, for the letters
- * our titles need. Where the bar starts and how wide it is, for the tab's layout block. */
+/*
+ * A list window's title tab, like "comwin" sprite 21 (Config's): a bar of the
+ * theme's frame under the words, centred over a window w wide, its ends fading
+ * out. The words use the menus' title font ("menu2fon", ROM/0/1.DAT). The glyph
+ * places are as the game's own tabs have them, for the letters our titles need.
+ * Returns where the bar starts and how wide it is, for the tab's layout block.
+ */
 static const struct {
 	char c;
 	short u, v, w, h;
@@ -2095,7 +2216,7 @@ static int title_sprite(const char *s, int w, int *bar_x, int *bar_w)
 	return i;
 }
 
-/* ---- the pages ---- */
+/* The pages */
 
 enum {
 	PAGE_X =
@@ -2187,10 +2308,13 @@ enum {
 	PAGE_ADDONS = NPAGES - 1,
 };
 
-/* The menu table has no free entry, but has ones the game never finds: the second of two of a name
- * (the game only ever finds the first), or one whose menu is in no DAT and that nothing opens. The
- * pages share one, named for a page and pointing at its handler as it opens (open_page): only one
- * is open at a time. The Advanced list takes another. */
+/*
+ * The menu table has no free entry, but some entries the game never finds: the
+ * second of two with the same name (the game only finds the first), or one
+ * whose menu is in no DAT and that nothing opens. The pages share one, renamed
+ * for a page and pointed at its handler as it opens (open_page). Only one page
+ * is open at a time. The Advanced list takes another.
+ */
 typedef struct Spare {
 	uint32_t at;
 	const char *was; /* its name (a duplicate's: after one of the same) */
@@ -2211,17 +2335,23 @@ static int
 	g_npages; /* the pages there are: all but Addons without the addon host */
 static int g_spr_track,
 	g_spr_fill; /* a slider's hit area (nothing to see) and its fill */
-/* Addons': a glyph each (' ' + 1 to '~'), the kinds' words, "New", the scroll bar's track and thumb
- * (a 4-tall piece each, drawn down its length), and the panel for each count of rows */
+/*
+ * Addons' sprites: one per glyph (' ' + 1 to '~'), the kinds' words, "New", the
+ * scroll bar's track and thumb (a 4-tall piece each, repeated down its length),
+ * and the panel for each row count.
+ */
 static int g_spr_glyph[95], g_spr_kind[3], g_spr_new, g_spr_bar_track,
 	g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
 static uint32_t g_addon_layout[ADDON_VIS + 1], g_addon_size[ADDON_VIS + 1],
 	g_addon_str[ADDON_VIS + 1];
 
-/* Config > Gamepad scrolls when it is taller than the interface (the Addons page's way): as many rows
- * as fit, a layout for each count from SCROLL_MIN, every row an item that is only a place for the
- * cursor. What each shows is drawn each frame (scroll_draw) for the rows from top: a group's name, or
- * a row's bullet, words, box and value. The cursor steps over the groups' names. */
+/*
+ * Config > Gamepad scrolls, like the Addons page, when it is taller than the
+ * interface. It shows as many rows as fit, with a layout for each count from
+ * SCROLL_MIN. Every row is an item that only holds the cursor. scroll_draw
+ * draws each row's content every frame from the top row: a group's name, or a
+ * row's bullet, words, box and value. The cursor skips the groups' names.
+ */
 enum {
 	SCROLL_MIN = 6,
 };
@@ -2238,7 +2368,10 @@ static int
 	g_spr_blank; /* nothing to see: what a hidden item of the game's draws */
 static int g_spr_listen,
 	g_spr_listen_button; /* a stick or button row's box while it records: what to do */
-/* Config > Advanced: its item in the Config list, and its list's title tab (where its bar is) */
+/*
+ * Config > Advanced: its item in the Config list, and its list's title tab
+ * (where its bar is).
+ */
 static int g_spr_main, g_spr_adv_title, g_adv_tab_x, g_adv_tab_w;
 enum {
 	ADV_X = 384, /* the list's window, where and as wide as the Config list's */
@@ -2251,7 +2384,10 @@ static int row_top(int r)
 	return TITLE_H + r * ROW_H;
 }
 
-/* the buttons of a row: as wide as its longest word needs, at least the game's small or middling */
+/*
+ * A row's buttons: as wide as its longest word needs, at least the game's small
+ * or middling width.
+ */
 static void layout_items(Page *p)
 {
 	p->nitems = 0, p->w = MIN_W, p->cx = 150;
@@ -2300,10 +2436,13 @@ static void layout_items(Page *p)
 	p->h = TITLE_H + p->nrows * ROW_H + 8;
 }
 
-/* A page's sprites: its panel (as the Config pages': the theme's background darkening downward, the
- * title strip fading to red, a bullet a row, the buttons' shadows, the sliders' tracks), a row's
- * words apart from it (a sprite holds at most 255 parts), a row's underline, a list's values, then a
- * button an item. */
+/*
+ * A page's sprites. First its panel, like the Config pages': the theme's
+ * background darkening downward, the title strip fading to red, a bullet per
+ * row, the buttons' shadows, the sliders' tracks. Then each row's words
+ * separately (a sprite holds at most 255 parts), a row's underline, a list's
+ * values, then a button per item.
+ */
 static int panel_sprite(const Page *p, int nrows)
 {
 	int i = sprite_begin(), h = TITLE_H + nrows * ROW_H + 8;
@@ -2311,9 +2450,12 @@ static int panel_sprite(const Page *p, int nrows)
 	part4(0, 0, p->w, h, p->w, h, 0, 0, bg, M_PANEL, NEWTEX);
 	const uint32_t strip[4] = { 0x7f7f7f20u, 0x7f404010u, 0x7f7f7f20u,
 				    0x7f404010u };
-	/* a full Addons page may have the game's scroll bar down its right edge, title strip and all (when
-     * the list is longer than it, known only as it opens): the strip stops short of it, or it shows
-     * through the bar's track */
+	/*
+	 * A full Addons page may have the game's scroll bar down its right
+	 * edge, title strip included (known only when the list turns out longer
+	 * than the page, as it opens). The strip stops short of it, or it would
+	 * show through the bar's track.
+	 */
 	int strip_w = p == &PAGES[PAGE_ADDONS] && nrows == ADDON_VIS ?
 			      p->w - SCROLL_BAR_W :
 			      p->w;
@@ -2324,7 +2466,10 @@ static int panel_sprite(const Page *p, int nrows)
 	for (int r = 0; r < nrows; ++r) {
 		int y = row_top(r);
 		if (p->rows[r].kind == HEADER) {
-			/* a group's name over a strip fading out as the title's does */
+			/*
+			 * A group's name, over a strip that fades out like the
+			 * title's.
+			 */
 			part4(8, y + 2, p->w - 8, y + 16, 64, 8, 0, 0, rule,
 			      M_ITEM, GAUGE);
 			continue;
@@ -2339,7 +2484,10 @@ static int panel_sprite(const Page *p, int nrows)
 			part(tx, y, tx + TRACK_W, y + 16, 64, 8, 0, 0, SHADOW,
 			     M_ITEM, GAUGE);
 		} else if (p->rows[r].kind == PICK) {
-			/* a box, an arrow at each end: the value is drawn in it (page_draw) */
+			/*
+			 * A box with an arrow at each end. page_draw draws the
+			 * value in it.
+			 */
 			part(tx, y, tx + TRACK_W, y + 16, 64, 8, 0, 0, SHADOW,
 			     M_ITEM, GAUGE);
 			words(tx + 4, y + 2, "<", 0);
@@ -2354,7 +2502,10 @@ static int panel_sprite(const Page *p, int nrows)
 	return i;
 }
 
-/* a scrolling page's panel for nrows rows: its background and title, the rows drawn each frame */
+/*
+ * A scrolling page's panel for nrows rows: its background and title. The rows
+ * are drawn each frame.
+ */
 static int scroll_panel_sprite(const Page *p, int nrows)
 {
 	int i = sprite_begin(), h = TITLE_H + nrows * ROW_H + 8;
@@ -2400,8 +2551,10 @@ static void page_sprites(Page *p)
 	p->spr_config = button_sprite(p->title, 88);
 }
 
-/* A list's values: each its words after the slider's Max, drawn by PAGE_MARK (at the item - the
- * track, 32 right of the controls' column - x + 0x25, y + 4) */
+/*
+ * A list's values, each drawn after the slider's Max by PAGE_MARK at the item's
+ * x + 0x25, y + 4 (the item is the track, 32 right of the controls' column).
+ */
 static void list_sprites(List *l)
 {
 	for (int i = 0; i < l->n; ++i) {
@@ -2489,8 +2642,10 @@ static int build_sheet(void)
 	return !S.overflow;
 }
 
-/* the row of items dir (1 down, -1 up) from row r among the first rows, round past the ends,
- * over the groups' names */
+/*
+ * The row of items dir rows (1 down, -1 up) from row r among the first rows.
+ * Wraps past the ends and skips the groups' names.
+ */
 static int item_row(const Page *p, int r, int dir, int rows)
 {
 	for (int k = 0; k < rows; ++k) {
@@ -2501,7 +2656,7 @@ static int item_row(const Page *p, int r, int dir, int rows)
 	return r;
 }
 
-/* the item of row r nearest x across */
+/* The item of row r nearest x across. */
 static int nearest(const Page *p, int r, int x)
 {
 	int best = p->row_item[r];
@@ -2511,11 +2666,14 @@ static int nearest(const Page *p, int r, int x)
 	return best;
 }
 
-/* A page's layout: the panel with the cursor, a button an option and a slider a range (up and down
- * to the nearest in the next row, left and right along its own), then each row's words as a part
- * that takes no cursor (as the Config list's title tab). */
-/* ... its first nrows rows, under that panel and name; scroll: up from the top row and down from the
- * bottom one stay (page_input scrolls) */
+/*
+ * A page's layout for its first nrows rows, under that panel and name. The
+ * panel holds the cursor. Each option is a button and each range a slider. Up
+ * and down go to the nearest item in the next row, left and right along the
+ * row. Each row's words are a part that takes no cursor (like the Config list's
+ * title tab). With scroll, up from the top row and down from the bottom one
+ * stay put (page_input scrolls).
+ */
 static uint8_t *page_layout_rows(const Page *p, int rows, int panel,
 				 const char *name, int scroll, size_t *out_size)
 {
@@ -2570,8 +2728,11 @@ static uint8_t *page_layout(const Page *p, size_t *out_size)
 				out_size);
 }
 
-/* A scrolling page's layout for vis rows: an item a row at its controls (up from the top one and down
- * from the bottom one stay: page_input scrolls), nothing to see on any (scroll_draw draws them) */
+/*
+ * A scrolling page's layout for vis rows: one item per row at its controls,
+ * none of them drawn (scroll_draw draws them). Up from the top row and down
+ * from the bottom one stay put (page_input scrolls).
+ */
 static uint8_t *scroll_layout(const Page *p, int vis, int panel,
 			      const char *name, size_t *out_size)
 {
@@ -2602,8 +2763,11 @@ static uint8_t *scroll_layout(const Page *p, int vis, int panel,
 	return dst;
 }
 
-/* The Config list with Advanced after its last item: every block as it is, the window taller, ours
- * linked in between the last item and the first, the title tab renumbered after it. */
+/*
+ * The Config list with Advanced after its last item. Every block stays as it
+ * is, the window grows taller, ours is linked between the last item and the
+ * first, and the title tab is renumbered after it.
+ */
 static uint8_t *config_layout(size_t *out_size)
 {
 	size_t size;
@@ -2622,7 +2786,7 @@ static uint8_t *config_layout(size_t *out_size)
 			break;
 		}
 		if (b >= 0 && src[at + 0x15] == 0xFF) {
-			/* the title tab: ours go in before it */
+			/* The title tab: ours goes in before it. */
 			for (int k = 0; k < CONFIG_OURS; ++k) {
 				int id = last + 1 + k, up = id - 1,
 				    down = k + 1 < CONFIG_OURS ? id + 1 : 1;
@@ -2640,7 +2804,10 @@ static uint8_t *config_layout(size_t *out_size)
 		} else {
 			memcpy(dst + to, src + at, n);
 			if (b < 0) {
-				/* the window: taller, its frame a well a button more ("comwin" sprite k has k + 1) */
+				/*
+				 * The window: taller, its frame one button well
+				 * more ("comwin" sprite k has k + 1).
+				 */
 				w16(dst + to + 0xc,
 				    r16(dst + to + 0xc) + 16 * CONFIG_OURS);
 				if (dst[to + 0x14] >= 1 &&
@@ -2664,7 +2831,7 @@ static uint8_t *config_layout(size_t *out_size)
 		return NULL;
 	}
 	dst[0x11] = (uint8_t)(count + CONFIG_OURS);
-	/* the last item leads down to ours, the first up to them */
+	/* The last item leads down to ours, the first up to it. */
 	at = 0x20 + (size_t)r16(dst + 0x20);
 	for (int b = 0; b < count + CONFIG_OURS;
 	     ++b, at += (size_t)r16(dst + at)) {
@@ -2681,8 +2848,10 @@ static uint8_t *config_layout(size_t *out_size)
 
 static const char ADV_NAME[] = "menu    advancew";
 
-/* Advanced's list: as the Config list is drawn - its frame with a well a button, a button a page,
- * its title tab - over the same place */
+/*
+ * Advanced's list, drawn like the Config list in the same place: its frame with
+ * a well per button, a button per page, its title tab.
+ */
 static uint8_t *adv_layout(size_t *out_size)
 {
 	static const uint8_t NONE[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -2715,14 +2884,14 @@ static uint8_t *adv_layout(size_t *out_size)
 	return dst;
 }
 
-/* ---- the handlers ---- */
+/* The handlers */
 
 static uint32_t g_config_slots[VTBL_SLOTS]; /* the Config list's own */
 static uint32_t g_adv_guest, g_adv_str, g_adv_help,
 	g_adv_title; /* Config > Advanced's list: its layout, name, item's help, title */
 static void lobby_input(Guest *g);
 static void lobby_setup(void);
-static uint32_t g_scratch; /* guest room: a name, a cursor */
+static uint32_t g_scratch; /* guest memory for a name and a cursor */
 static uint32_t g_sheet_guest, g_config_guest,
 	g_config_size; /* the game keeps pointers into these */
 
@@ -2740,7 +2909,7 @@ static uint32_t find_sheet(void)
 
 static int g_nsprites; /* our sheet's */
 
-/* one of our sprites, as the game holds it */
+/* One of our sprites, as the game holds it. */
 static uint32_t sprite(int i)
 {
 	uint32_t sheet = find_sheet(), list = sheet ? rd32(sheet) : 0;
@@ -2749,8 +2918,11 @@ static uint32_t sprite(int i)
 		       0;
 }
 
-/* item's help, in the game's help line while the cursor is on it. The game reads it as the cursor
- * moves; set while the cursor is already there (a page just opened), the line is made again now */
+/*
+ * Shows item's help in the game's help line while the cursor is on it. The game
+ * reads it as the cursor moves. If the cursor is already there (a page just
+ * opened), the line is rebuilt now.
+ */
 static void help(uint32_t window, int item, uint32_t str)
 {
 	uint32_t part = window ?
@@ -2773,10 +2945,12 @@ static Page *page_of(uint32_t handler)
 	return NULL;
 }
 
-/* ---- Config > Addons ---- */
+/* Config > Addons */
 
-/* the folders read again, the list from its start, the page as tall as it needs: the name of the
- * layout with that many rows, to open it by. */
+/*
+ * Rereads the folders and resets the list to its start. Returns the name of the
+ * layout with as many rows as needed, to open it by.
+ */
 static uint32_t addons_open(void)
 {
 	Page *p = &PAGES[PAGE_ADDONS];
@@ -2790,8 +2964,11 @@ static uint32_t addons_open(void)
 	return g_addon_str[rows];
 }
 
-/* Config > Gamepad as tall as the interface leaves room for, over the help line at its foot: all of
- * it when it fits, else the layout of the rows that do, from the top */
+/*
+ * Config > Gamepad as tall as the interface allows, above the help line at its
+ * foot. All of it if it fits, else the layout of the rows that do, from the
+ * top.
+ */
 static uint32_t scroll_open(Page *p)
 {
 	int room = (g_menu_h > 0 ? g_menu_h : 540) - PAGE_Y - TITLE_H - 8 - 72,
@@ -2801,8 +2978,11 @@ static uint32_t scroll_open(Page *p)
 	return g_gp.vis ? g_gp.str[g_gp.vis] : p->str_name;
 }
 
-/* page k opened over what is open: the pages' menu table entry named for it (Addons' and Gamepad's:
- * for the layout that fits) and pointing at its handler, then opened by that name */
+/*
+ * Opens page k over what is open. The pages' menu table entry is renamed for it
+ * (for Addons and Gamepad, the layout that fits), pointed at its handler, then
+ * opened by that name.
+ */
 static void open_page(int k)
 {
 	Page *p = &PAGES[k];
@@ -2829,7 +3009,10 @@ static void draw_at(uint32_t list, int spr, int x, int y)
 					     0x80808080u, 0, 0 });
 }
 
-/* s a glyph at a time from x, no wider than w (cut short with ".."); its width */
+/*
+ * Draws s a glyph at a time from x, no wider than w (cut short with "..").
+ * Returns its width.
+ */
 static int draw_text(uint32_t list, const char *s, int x, int y, int w)
 {
 	char buf[80];
@@ -2851,8 +3034,11 @@ static int draw_text(uint32_t list, const char *s, int x, int y, int w)
 	return at - x;
 }
 
-/* each frame: a row's addon's name, its kind (and New), and when the list is longer than the page,
- * its place in the title strip and on a scroll bar (the game's, else one drawn here) */
+/*
+ * Each frame: each row's addon name and kind (and New). When the list is longer
+ * than the page, its place in the title strip and on a scroll bar (the game's,
+ * else one drawn here).
+ */
 static void addons_draw(const Page *p, uint32_t window)
 {
 	uint32_t sheet = find_sheet(), list = sheet ? rd32(sheet) : 0;
@@ -2890,7 +3076,10 @@ static void addons_draw(const Page *p, uint32_t window)
 			     g_addon_n);
 		draw_text(list, where, ox + p->w - 14 - text_width(where),
 			  oy + 6, 200);
-		/* the game's scroll bar, as its Effects page has, set up once a window and kept at the list's place */
+		/*
+		 * The game's scroll bar, like its Effects page's. Set up once
+		 * per window and kept at the list's place.
+		 */
 		if (g_scroll_ok && g_addon_bar != window) {
 			guest_thiscall(WINDOW_SCROLL, window, 2,
 				       (uint32_t[]){ (uint32_t)g_addon_n,
@@ -2918,8 +3107,11 @@ static void addons_draw(const Page *p, uint32_t window)
 	g_addon_cursor = (int16_t)rd16(window + 0x4c);
 }
 
-/* up on the top row or down on the bottom one, with the cursor staying (as their links have it): the
- * list moves a row under it, or past its end round to the other end, the cursor with it */
+/*
+ * Up on the top row or down on the bottom one (the cursor stays, as their links
+ * say): the list moves a row under it, or wraps to the other end with the
+ * cursor.
+ */
 static void addons_scroll(const Page *p, uint32_t window, int id, int ev)
 {
 	if (!window || (int16_t)rd16(window + 0x4c) != id ||
@@ -2948,8 +3140,11 @@ static void addons_scroll(const Page *p, uint32_t window, int id, int ev)
 	g_addon_cursor = item;
 }
 
-/* a wheel step, as the game's Effects page takes one: the list moves a row (not past either end) and
- * the cursor a row the other way, so it stays on its addon until that one leaves the page */
+/*
+ * A wheel step, like the game's Effects page. The list moves a row (not past
+ * either end) and the cursor a row the other way, so it stays on its addon
+ * until that addon leaves the page.
+ */
 static void addons_wheel(const Page *p, uint32_t window, int ev)
 {
 	int max = g_addon_n > p->nrows ? g_addon_n - p->nrows : 0,
@@ -2970,8 +3165,11 @@ static void addons_wheel(const Page *p, uint32_t window, int ev)
 	g_addon_cursor = item;
 }
 
-/* Gamepad's Sticks: the controller's name in their help, what to push while one records, and why
- * nothing was (guest strings, made at setup) */
+/*
+ * Gamepad's Sticks: guest strings made at setup for the help line. The
+ * controller's name, what to push while recording, and why nothing was
+ * recorded.
+ */
 static uint32_t g_pmap_help, g_pmap_prompt[PADMAP_NCTL], g_pmap_none,
 	g_pmap_missed, g_pad_prompt;
 static int g_pmap_missed_ctl =
@@ -2984,7 +3182,10 @@ enum {
 	PAD_ROW = 1000,
 };
 
-/* a row's recording key: a stick's control, a button row's PAD_ROW + function, -1 others */
+/*
+ * A row's recording key: a stick's control, PAD_ROW + function for a button
+ * row, -1 for others.
+ */
 static int rec_key(const Row *row)
 {
 	int c = pmap_ctl(row->key);
@@ -2996,8 +3197,10 @@ static int rec_key(const Row *row)
 		       -1;
 }
 
-/* an SDL gamepad button (padmap_button: SDL_GAMEPAD_BUTTON_COUNT and + 1 the triggers) as the game's map
- * has it (PAD_BUTTONS' codes), -1 none */
+/*
+ * An SDL gamepad button (padmap_button: SDL_GAMEPAD_BUTTON_COUNT and + 1 are
+ * the triggers) as the game's map codes it (PAD_BUTTONS), or -1.
+ */
 static int pad_code(int b)
 {
 	switch (b) {
@@ -3038,7 +3241,7 @@ static int pad_code(int b)
 	}
 }
 
-/* the row recording now, as rec_key has it, or -1 */
+/* The row recording now, as rec_key gives it, or -1. */
 static int rec_now(void)
 {
 	int c = padmap_listening();
@@ -3051,11 +3254,11 @@ enum {
 	PMAP_HELP_N = 200,
 };
 
-/* ---- a scrolling page (Config > Gamepad) ---- */
+/* A scrolling page (Config > Gamepad) */
 
 static uint32_t row_help(const Page *p, int r, int listening);
 
-/* the cursor to row r (not a group's name), the rows moved to show it */
+/* Moves the cursor to row r (not a group's name), scrolling to show it. */
 static void scroll_to(const Page *p, uint32_t window, int r)
 {
 	Scroll *v = &g_gp;
@@ -3071,15 +3274,20 @@ static void scroll_to(const Page *p, uint32_t window, int r)
 	v->cursor = item;
 }
 
-/* each frame: the rows from top in the page's places - a group's name over its rule, or a row's
- * bullet, words, box and value - their help, and the list's place (the title strip, a scroll bar) */
+/*
+ * Each frame: draws the rows from the top in the page's places (a group's name
+ * over its rule, or a row's bullet, words, box and value), their help, and the
+ * list's place (the title strip, a scroll bar).
+ */
 static void scroll_draw(Page *p, uint32_t self, uint32_t window, int listening)
 {
 	Scroll *v = &g_gp;
 	uint32_t sheet = find_sheet(), list = sheet ? rd32(sheet) : 0;
 	if (!list || !window)
 		return;
-	/* the cursor on a group's name: on past it, the way it was going */
+	/*
+	 * The cursor is on a group's name: move past it, the way it was going.
+	 */
 	int id = (int16_t)rd16(window + 0x4c);
 	if (id >= 1 && id <= v->vis &&
 	    p->rows[v->top + id - 1].kind == HEADER) {
@@ -3089,7 +3297,10 @@ static void scroll_draw(Page *p, uint32_t self, uint32_t window, int listening)
 		while (p->rows[r].kind == HEADER);
 		scroll_to(p, window, r);
 	}
-	/* item 1's place, without the cursor's and a press's offsets: the rows' origin */
+	/*
+	 * Item 1's place, without the cursor's and a press's offsets, is the
+	 * rows' origin.
+	 */
 	guest_thiscall(WINDOW_RECT, window, 4,
 		       (uint32_t[]){ g_scratch + 48, 1, 0, 0 });
 	int ox = (int16_t)rd16(g_scratch + 48) - (p->cx + 32),
@@ -3151,8 +3362,11 @@ static void scroll_draw(Page *p, uint32_t self, uint32_t window, int listening)
 	v->cursor = (int16_t)rd16(window + 0x4c);
 }
 
-/* up on the top row or down on the bottom one, the cursor staying (its links): the rows move one
- * under it, or round to the other end; a wheel step moves them one, not past either end */
+/*
+ * Up on the top row or down on the bottom one (the cursor stays, as its links
+ * say): the rows move one under it, or wrap to the other end. A wheel step
+ * moves them one, not past either end.
+ */
 static void scroll_input(const Page *p, uint32_t window, int id, int ev)
 {
 	Scroll *v = &g_gp;
@@ -3182,7 +3396,10 @@ static void scroll_input(const Page *p, uint32_t window, int id, int ev)
 	}
 }
 
-/* the Config list's select: ours opens the Advanced list, the rest as the game does */
+/*
+ * The Config list's select: ours opens the Advanced list, the rest go to the
+ * game.
+ */
 static void config_input(Guest *g)
 {
 	uint32_t self = g->ecx, ev = ARG(0), item = ARG(1);
@@ -3198,7 +3415,7 @@ static void config_input(Guest *g)
 	RET(0, 2);
 }
 
-/* ... and its drawing: our item's help */
+/* The Config list's drawing: our item's help. */
 static void config_draw(Guest *g)
 {
 	uint32_t self = g->ecx;
@@ -3207,8 +3424,11 @@ static void config_draw(Guest *g)
 	RET(0, 0);
 }
 
-/* Escape while a stick row records (the keyboard's, or Android's Back): cancels it, kept from the game,
- * which would close the page (user32_key_filter); its release too */
+/*
+ * Escape while a stick row records (the keyboard's, or Android's Back) cancels
+ * the recording. It and its release are kept from the game, which would close
+ * the page (user32_key_filter).
+ */
 static int g_gp_open; /* Config > Gamepad is up */
 static SDL_AtomicInt g_gp_want,
 	g_menus_in; /* the touch controls' Pad: Gamepad opened (modern_frame), once the menus are in */
@@ -3228,8 +3448,11 @@ void modern_pad_window_set(int open);
 static int pmap_key(int scancode, int down)
 {
 	static int held;
-	/* F12: the Gamepad window, on a client with no Config > Advanced to hold Config > Gamepad. Escape
-     * closes it when no button is being recorded (one being recorded: cancelled, below). */
+	/*
+	 * F12 opens the Gamepad window on a client without Config > Advanced to
+	 * hold Config > Gamepad. Escape closes it unless a button is being
+	 * recorded (then it cancels the recording, below).
+	 */
 	if (!FFXI_MODERN && (scancode == SDL_SCANCODE_F12 ||
 			     (scancode == SDL_SCANCODE_ESCAPE && g_pw_open &&
 			      padmap_listening() < 0))) {
@@ -3239,7 +3462,10 @@ static int pmap_key(int scancode, int down)
 		held = down;
 		return 1;
 	}
-	/* Backspace or Delete on Config > Gamepad: the row under the cursor cleared, a recording too */
+	/*
+	 * Backspace or Delete on Config > Gamepad clears the row under the
+	 * cursor, and any recording.
+	 */
 	if (g_gp_open && (scancode == SDL_SCANCODE_BACKSPACE ||
 			  scancode == SDL_SCANCODE_DELETE)) {
 		if (down)
@@ -3258,8 +3484,10 @@ static int pmap_key(int scancode, int down)
 	return 0;
 }
 
-/* ---- the Gamepad window (F12), for builds without Config > Advanced: Config > Gamepad's rows,
- * drawn by the overlay (host/addons/gui.cpp xi_gui_gamepad) ---- */
+/*
+ * The Gamepad window (F12), for builds without Config > Advanced: Config >
+ * Gamepad's rows, drawn by the overlay (host/addons/gui.cpp xi_gui_gamepad).
+ */
 int modern_pad_window(void)
 {
 	return g_pw_open;
@@ -3331,7 +3559,10 @@ void modern_pad_set(int i, int choice)
 		padmap_set(c, choice);
 }
 
-/* row i recorded from the next button pressed (a stick's row: the stick pushed); -1 stops */
+/*
+ * Records row i from the next button pressed (for a stick's row, the stick
+ * pushed). -1 stops.
+ */
 void modern_pad_record(int i)
 {
 	int c = i >= 0 && i < PAD_NROWS ? rec_key(&GAMEPAD_ROWS[i]) : -1;
@@ -3353,7 +3584,10 @@ int modern_pad_recording(void)
 	return -1;
 }
 
-/* each frame the window is up: a recorded button into the game's map (a stick's is applied by padmap) */
+/*
+ * Each frame the window is up: puts a recorded button into the game's map
+ * (padmap applies a stick's).
+ */
 void modern_pad_window_frame(void)
 {
 	if (padmap_poll() > 0 && g_pad_listen >= 0) {
@@ -3394,8 +3628,11 @@ static void page_close(Guest *g)
 	RET(0, 0);
 }
 
-/* each frame the page is up: the red line under each row's current choice, each slider's fill and
- * a list's value - as a Config page draws them, with our sprites in the page's slots for them */
+/*
+ * Each frame the page is up: the red line under each row's current choice, each
+ * slider's fill and a list's value. Drawn as a Config page draws them, with our
+ * sprites in the page's slots for them.
+ */
 static void page_draw(Guest *g)
 {
 	uint32_t self = g->ecx, window = window_of(self),
@@ -3406,7 +3643,10 @@ static void page_draw(Guest *g)
 	int listening = -1;
 	if (p == &PAGES[PAGE_GAMEPAD]) /* a stick being recorded */
 	{
-		/* Backspace or Delete: the row under the cursor to None (a recording on it stopped) */
+		/*
+		 * Backspace or Delete sets the row under the cursor to None and
+		 * stops a recording on it.
+		 */
 		if (g_gp_clear) {
 			g_gp_clear = 0;
 			int id = window ? (int16_t)rd16(window + 0x4c) : 0,
@@ -3427,7 +3667,10 @@ static void page_draw(Guest *g)
 					padmap_set(c, 0);
 			}
 		}
-		/* a button recorded for a game function: into its map (SDL's button to the game's code) */
+		/*
+		 * A button recorded for a game function goes into its map
+		 * (SDL's button to the game's code).
+		 */
 		if (padmap_poll() > 0 && g_pad_listen >= 0) {
 			int code = pad_code(padmap_button());
 			for (int i = 1; code >= 0 && i < PAD_NBUTTONS; ++i)
@@ -3504,7 +3747,7 @@ static void page_draw(Guest *g)
 	RET(0, 0);
 }
 
-/* row r's help: a stick's what to push while it records (listening), else what the row does */
+/* Row r's help: for a recording stick, what to push; else what the row does. */
 static uint32_t row_help(const Page *p, int r, int listening)
 {
 	int c = rec_key(&p->rows[r]);
@@ -3521,8 +3764,10 @@ static uint32_t row_help(const Page *p, int r, int listening)
 	return !padmap_device() ? g_pmap_none : g_pmap_help;
 }
 
-/* input on a page: select sets a button's option; a slider's own left and right (it leads to
- * itself either way) step it */
+/*
+ * Input on a page. Select sets a button's option. A slider's own left and right
+ * (it links to itself both ways) step it.
+ */
 static void page_input(Guest *g)
 {
 	int ev = (int16_t)ARG(0), id = (int16_t)ARG(1);
@@ -3543,7 +3788,10 @@ static void page_input(Guest *g)
 		int scrolled = p == &PAGES[PAGE_GAMEPAD] && g_gp.vis;
 		if (scrolled)
 			scroll_input(p, window_of(g->ecx), id, ev);
-		/* a scrolling page's item is a place: the row there now, its one item */
+		/*
+		 * A scrolling page's item is only a place: use the row there
+		 * now, its one item.
+		 */
 		const Item *it =
 			scrolled ? &p->items[p->row_item[g_gp.top + id - 1]] :
 				   &p->items[id - 1];
@@ -3557,8 +3805,11 @@ static void page_input(Guest *g)
 		else if (row->kind == PICK && l &&
 			 (pmap_ctl(row->key) >= 0 || l == &g_pad) &&
 			 ev == EV_SELECT) {
-			/* select records (left and right step the list): the stick pushed or the button pressed next;
-             * with no controller, nothing but saying so */
+			/*
+			 * Select records the next stick pushed or button
+			 * pressed (left and right step the list). With no
+			 * controller, it only says so.
+			 */
 			g_pmap_missed_ctl = -1, g_pad_listen = -1;
 			g_pmap_nopad_ctl = padmap_device() ? -1 : rec_key(row);
 			if (pmap_ctl(row->key) >= 0)
@@ -3593,9 +3844,9 @@ static void page_input(Guest *g)
 	RET(0, 2);
 }
 
-/* ---- Config > Advanced ---- */
+/* Config > Advanced */
 
-/* the Advanced list: a page's help each, and select opens it */
+/* The Advanced list: each item shows a page's help, and select opens it. */
 static void adv_draw(Guest *g)
 {
 	uint32_t window = window_of(g->ecx);
@@ -3631,7 +3882,7 @@ static const ShimDef SHIMS[] = {
 	{ NULL, NULL, NULL },
 };
 
-/* ---- putting it in ---- */
+/* Installing into the game */
 
 static uint32_t find_layout(const char *name16)
 {
@@ -3640,18 +3891,21 @@ static uint32_t find_layout(const char *name16)
 			      (uint32_t[]){ g_scratch + 16 });
 }
 
-/* the game's parse of a chunk payload into one of its lists */
+/* The game's parse of a chunk payload into one of its lists. */
 static void add(uint32_t fn, uint32_t list, uint32_t payload)
 {
 	wr32(g_scratch + 40, payload);
 	guest_thiscall(fn, list, 1, (uint32_t[]){ g_scratch + 40 });
 }
 
-/* ---- hiding the game's own items ---- */
+/* Hiding the game's own items */
 
-/* The combat menu is no layout: as it opens, the game fills it from a list of action ids for the
- * kind of menu it is (13 each, 0x1c ending one) and picks the window ("actionm<n>") for its length.
- * Trust is action 25: a list without it is a menu without it. */
+/*
+ * The combat menu is not a layout. As it opens, the game fills it from a list
+ * of action ids for that kind of menu (13 each, 0x1c ends one) and picks the
+ * window ("actionm<n>") for its length. Trust is action 25, so a list without
+ * it is a menu without it.
+ */
 enum {
 	ACTION_LISTS = FFXI_MODERN_ACTION_LISTS, /* 0x1036f390 */
 	ACTION_KINDS = 8,
@@ -3688,10 +3942,13 @@ static void actions_install(void)
 	}
 }
 
-/* Magic, Status and Abilities are layouts, their handlers going by an item's id. The game keeps its cursor
- * within the count of items, so a hidden item stays - its id, and the count, as they were - but
- * empty: no size, a sprite of nothing, the links that led to it leading past it. The rows under it
- * move up and the window is shorter. */
+/*
+ * Magic, Status and Abilities are layouts whose handlers go by item id. The
+ * game keeps its cursor within the item count, so a hidden item stays, with its
+ * id and the count unchanged, but empty: no size, an empty sprite, and the
+ * links that led to it lead past it. The rows under it move up and the window
+ * gets shorter.
+ */
 typedef struct HiddenItem {
 	int id, bit, sprite; /* sprite: its first ref's, as known */
 } HiddenItem;
@@ -3737,7 +3994,10 @@ enum {
 	MENU_MAX_BLOCKS = 32,
 };
 
-/* the menu's layout from the DAT with the items in hide empty; NULL when it is not the one known */
+/*
+ * The menu's layout from the DAT with the items in hide emptied. NULL if it
+ * isn't the known one.
+ */
 static uint8_t *menu_layout(const Menu *m, unsigned hide, size_t *out_size)
 {
 	size_t size;
@@ -3800,7 +4060,10 @@ static uint8_t *menu_layout(const Menu *m, unsigned hide, size_t *out_size)
 			q[0x15 + j] = (uint8_t)t;
 		}
 	}
-	/* the window shorter, and its frame: "comwin" sprite k is a panel with k + 1 buttons' wells */
+	/*
+	 * Shorten the window and its frame. "comwin" sprite k is a panel with k
+	 * + 1 button wells.
+	 */
 	w16(p + win + 0xc, r16(p + win + 0xc) - 16 * nhidden);
 	if (m->from_bottom)
 		w16(p + win + 4, r16(p + win + 4) + 16 * nhidden);
@@ -3812,7 +4075,10 @@ static uint8_t *menu_layout(const Menu *m, unsigned hide, size_t *out_size)
 	return p;
 }
 
-/* ours in the game's list in place of what is there, when what is there hides other than it should */
+/*
+ * Puts ours in the game's list in place of what is there, when that hides the
+ * wrong items.
+ */
 static void menu_install(Menu *m)
 {
 	unsigned want = 0;
@@ -3842,7 +4108,9 @@ static void menu_install(Menu *m)
 	m->installed = want;
 }
 
-/* the settings into the game's menus: each shows as it next opens */
+/*
+ * Applies the settings to the game's menus. Each shows them when it next opens.
+ */
 static void hide_apply(void)
 {
 	if (!g_hide_ready)
@@ -3852,13 +4120,20 @@ static void hide_apply(void)
 		menu_install(&MENUS[k]);
 }
 
-/* ---- the lobby's Config window: a Display Settings row ----
- * The title screen's Config ("menu    lobycwin", in the lobby's menu DAT, 50.DAT) is a Config page
- * of its own: music, volume, where logging out goes, the background's shape and a Gamepad button,
- * its panel sprite 184 of "menu    lobbywin". Here it gets a row more, a Display button under
- * Gamepad that opens Config > Display: the panel copied from the DAT, 38 taller with the row's
- * bullet, words and button shadow; the layout with the button after Gamepad; the handler's input
- * first here. Its help line is the lobby's own (a text by index): none on ours. */
+/*
+ * The lobby's Config window gets a Display Settings row.
+ *
+ * The title screen's Config ("menu lobycwin", in the lobby's menu DAT, 50.DAT)
+ * is its own Config page: music, volume, where logging out goes, the
+ * background's shape and a Gamepad button. Its panel is sprite 184 of "menu
+ * lobbywin".
+ *
+ * We add a Display button under Gamepad that opens Config > Display. The panel
+ * is copied from the DAT, 38 taller, with the row's bullet, words and button
+ * shadow. The layout puts the button after Gamepad. The handler's input comes
+ * here first. Its help line is the lobby's own (a text by index), so ours has
+ * none.
+ */
 enum {
 	LOBBY_ITEMS = 13, /* the window's own; Gamepad the last */
 	LOBBY_GAMEPAD = 13,
@@ -3876,8 +4151,10 @@ static uint32_t g_lobby_sheet, g_lobby_layout, g_lobby_size,
 	g_lobby_slots[VTBL_SLOTS], g_lobby_vt;
 static int g_lobby_ok;
 
-/* A sprite's parts in a sheet payload (name, images, sprites of parts of 61 bytes): where they
- * start, their count; NULL when it has no such sprite */
+/*
+ * A sprite's parts in a sheet payload (name, images, sprites of 61-byte parts):
+ * where they start and their count. NULL if there is no such sprite.
+ */
 static const uint8_t *sheet_sprite(const uint8_t *p, size_t n, int index,
 				   int *nparts)
 {
@@ -3897,7 +4174,10 @@ static const uint8_t *sheet_sprite(const uint8_t *p, size_t n, int index,
 	return NULL;
 }
 
-/* The lobby's sheet: the Config window's panel a row taller, and the Display button */
+/*
+ * The lobby's sheet: the Config window's panel a row taller, and the Display
+ * button.
+ */
 static int lobby_sheet(void)
 {
 	size_t n;
@@ -3905,7 +4185,10 @@ static int lobby_sheet(void)
 	int nparts = 0;
 	const uint8_t *parts =
 		win ? sheet_sprite(win, n, LOBBY_PANEL, &nparts) : NULL;
-	/* the panel as known: its background (newtex) first, the window's size */
+	/*
+	 * The panel as known: its background (newtex) first, then the window's
+	 * size.
+	 */
 	if (!parts || nparts < 2 || nparts > 200 ||
 	    memcmp(parts + 45, NEWTEX, 16) || r16(parts + 10) != 248 ||
 	    r16(parts + 18) != 248) {
@@ -3924,7 +4207,10 @@ static int lobby_sheet(void)
 		uint8_t b[61];
 		memcpy(b, parts + 61 * i, 61);
 		if (i == 0) {
-			/* the background: to the new foot, its texture as tall */
+			/*
+			 * The background: down to the new foot, its texture as
+			 * tall.
+			 */
 			int h = 248 + LOBBY_ROW;
 			w16(b + 10, h), w16(b + 14, h), w16(b + 18, h);
 		}
@@ -3944,8 +4230,11 @@ static int lobby_sheet(void)
 	return !S.overflow;
 }
 
-/* The window's layout from the DAT with ours after Gamepad: the window a row taller on our panel,
- * Gamepad leading down and on to ours, the music row (the top) up to ours */
+/*
+ * The window's layout from the DAT with ours after Gamepad. The window is a row
+ * taller on our panel. Gamepad leads down and on to ours, and the music row
+ * (the top) leads up to ours.
+ */
 static uint8_t *lobby_layout(size_t *out_size)
 {
 	size_t size;
@@ -4002,7 +4291,10 @@ static uint8_t *lobby_layout(size_t *out_size)
 	return dst;
 }
 
-/* the lobby Config window's input: ours opens Config > Display, the rest as the game does */
+/*
+ * The lobby Config window's input: ours opens Config > Display, the rest go to
+ * the game.
+ */
 static void lobby_input(Guest *g)
 {
 	uint32_t self = g->ecx, ev = ARG(0), item = ARG(1);
@@ -4017,7 +4309,10 @@ static void lobby_input(Guest *g)
 	else
 		guest_thiscall(g_lobby_slots[6], self, 2,
 			       (uint32_t[]){ ev, item });
-	/* on ours, no help (the game's help for an id past its own is the volume's) */
+	/*
+	 * No help on ours. The game's help for an id past its own is the
+	 * volume's.
+	 */
 	uint32_t window = window_of(self), help = rd32(LOBBY_HELP);
 	if (window && help && (int16_t)rd16(window + 0x4c) == LOBBY_OURS)
 		wr32(help + 0x2c, 0);
@@ -4044,7 +4339,10 @@ static void lobby_setup(void)
 	g_lobby_ok = g_lobby_slots[6] == LOBBY_INPUT;
 }
 
-/* ours into the lobby: its sheet, its layout in place of the game's, its handler's input */
+/*
+ * Installs ours into the lobby: its sheet, its layout in place of the game's,
+ * its handler's input.
+ */
 static void lobby_install(void)
 {
 	if (!g_lobby_ok)
@@ -4069,10 +4367,13 @@ static void lobby_install(void)
 	}
 }
 
-/* a page's name on its window's title tab, as a game page's ("Gameplay"). The game keeps a layout's
- * title as text, looked up from the text id in its window block when the layout is parsed (the
- * window's record, the layout's +8: +0xc that text, +8 the help line's); our pages' blocks have none
- * (the game's tables have no "Display"), so ours is put there after */
+/*
+ * Puts a page's name on its window's title tab, like a game page's
+ * ("Gameplay"). The game keeps a layout's title as text, looked up from the
+ * text id in its window block when the layout is parsed (the window's record,
+ * the layout's +8: +0xc that text, +8 the help line's). Our pages' blocks have
+ * none (the game's tables have no "Display"), so ours is put there afterwards.
+ */
 static void title(uint32_t layout, uint32_t str)
 {
 	uint32_t parsed = layout ? rd32(layout + 8) : 0;
@@ -4080,14 +4381,19 @@ static void title(uint32_t layout, uint32_t str)
 		wr32(parsed + 0xc, str);
 }
 
-/* Ours in the game's lists: the sheet, the Config list in place of the game's (renamed), the pages.
- * The game could load its menu data again, so this is looked at now and then. */
+/*
+ * Installs ours in the game's lists: the sheet, the Config list in place of the
+ * game's (renamed), the pages. The game could load its menu data again, so this
+ * is checked now and then.
+ */
 static void install(void)
 {
 	if (!find_sheet())
 		add(SHEET_ADD, SHEETS, g_sheet_guest);
 	uint32_t cur = find_layout(CONFIG_NAME);
-	/* the game's parsed window keeps a pointer to its block in the payload */
+	/*
+	 * The game's parsed window keeps a pointer to its block in the payload.
+	 */
 	uint32_t parsed = cur ? rd32(cur + 8) : 0,
 		 block = parsed ? rd32(parsed) : 0;
 	if (cur && !(block >= g_config_guest &&
@@ -4133,8 +4439,11 @@ static void install(void)
 	lobby_install();
 }
 
-/* Config > Advanced: the list's layout, its handler (a Config page's, with slots of its own) in its
- * menu table entry, flagged as the game's lists in Config are (Window's "conf5m") */
+/*
+ * Config > Advanced: the list's layout and its handler (a Config page's, with
+ * slots of its own) in its menu table entry, flagged like the game's Config
+ * lists (Window's "conf5m").
+ */
 static int adv_setup(uint32_t page_vt)
 {
 	size_t n;
@@ -4166,7 +4475,7 @@ static int adv_setup(uint32_t page_vt)
 	return 1;
 }
 
-/* 0 when this is not the build the addresses are for */
+/* Returns 0 when this is not the build the addresses are for. */
 static int setup(void)
 {
 	static const uint32_t CONFIG_KNOWN[7] = { FFXI_MODERN_CONFIG_SLOT0,
@@ -4225,7 +4534,7 @@ static int setup(void)
 	free(c);
 
 	thunk_register(SHIMS);
-	/* a page's handler: a Config page with our slots */
+	/* A page's handler: a Config page with our slots. */
 	uint32_t vt = gheap_alloc(4 * (VTBL_SLOTS + 1), 1);
 	for (int i = 0; i < VTBL_SLOTS; ++i)
 		wr32(vt + 4u * i, rd32(PAGE_VTBL + 4u * i));
@@ -4301,8 +4610,11 @@ static int setup(void)
 		wr32(p->handler, vt);
 		wr32(p->global, p->handler);
 	}
-	/* the pages' menu table entry (open_page names it for each as it opens): flagged as the Config
-     * pages are but for cancel, which the game handles (closing it) */
+	/*
+	 * The pages' menu table entry (open_page names it for each as it
+	 * opens). Flagged like the Config pages, except for cancel, which the
+	 * game handles by closing it.
+	 */
 	uint8_t *e = GUEST_PTR(PAGES_ENTRY);
 	memcpy(e, PAGES[PAGE_DISPLAY].name, 16);
 	memset(e + 16, 0, 16);
@@ -4312,7 +4624,10 @@ static int setup(void)
 	if (!adv_setup(vt))
 		return 0;
 
-	/* the Config list's handler: a copy of its vtable, select and draw ours */
+	/*
+	 * The Config list's handler: a copy of its vtable, with select and draw
+	 * ours.
+	 */
 	uint32_t cvt = gheap_alloc(4 * (VTBL_SLOTS + 1), 1);
 	for (int i = 0; i < VTBL_SLOTS; ++i)
 		g_config_slots[i] = rd32(CONFIG_VTBL + 4u * i),
@@ -4331,21 +4646,27 @@ static int setup(void)
 	return 1;
 }
 
-/* a COM object of the game's let go (IUnknown::Release, stdcall) */
+/* Releases one of the game's COM objects (IUnknown::Release, stdcall). */
 static void com_release(uint32_t o)
 {
 	if (o)
 		guest_thiscall(rd32(rd32(o) + 8), 0, 1, (uint32_t[]){ o });
 }
 
-/* The menus at mw x mh: the menu target the game draws its interface into made again at that size, as
- * at its start (none when it is the back buffer's: the interface drawn on it directly), and its copies
- * of the size - the registry's, its scene's and the menu manager's area, which its windows are laid
- * out and kept within. */
-/* The open windows kept where they were within an area now w0 x h0 larger by dw x dh: each as its
- * layout anchors it when it opens (its window block's +0x13: 1 to the right edge, 2 the bottom, 3
- * both; 0 the top left) - its place as opened (+0x42..+0x48) and its place now moved alike. The
- * manager's list of them: +0 the first node; a node +0 the next, +0x10 its window, +0x14 set to skip. */
+/*
+ * Sets the menus to mw x mh. Remakes the menu target the game draws its
+ * interface into at that size, as at its start (none when it matches the back
+ * buffer, which then gets the interface directly). Updates the game's copies of
+ * the size: the registry's, its scene's, and the menu manager's area, which its
+ * windows are laid out and kept within.
+ */
+/*
+ * Keeps open windows in place when the area grows from w0 x h0 by dw x dh. Each
+ * moves as its layout anchors it on opening (its window block's +0x13: 1 right
+ * edge, 2 bottom, 3 both, 0 top left). Its place as opened (+0x42..+0x48) and
+ * its place now move alike. The manager's list: +0 the first node; a node has
+ * +0 next, +0x10 its window, +0x14 set to skip.
+ */
 static void windows_follow(int w0, int h0, int w1, int h1)
 {
 	int dw = w1 - w0, dh = h1 - h0, n = 0;
@@ -4369,13 +4690,19 @@ static void windows_follow(int w0, int h0, int w1, int h1)
 			(int16_t)rd16(blk + 2), (int16_t)rd16(blk + 4),
 			rd8(win + 0x99)); /* TODO: drop */
 		if (rd8(win + 0x99)) {
-			/* laid out in proportion to the area (the lobby's backgrounds) */
+			/*
+			 * Laid out in proportion to the area (the lobby's
+			 * backgrounds).
+			 */
 			ax = w0 ? x * w1 / w0 - x : 0,
 			ay = h0 ? y * h1 / h0 - y : 0;
 		} else if (!a &&
 			   x == (int16_t)rd16(win + 0x42) + (w0 - 512) / 2 &&
 			   y == (int16_t)rd16(win + 0x44) + (h0 - 448) / 2) {
-			/* centred as it opened (0x1011acc0: its place as opened plus half the area's room past 512 x 448) */
+			/*
+			 * Centred as it opened (0x1011acc0: its place as opened
+			 * plus half the area's room past 512 x 448).
+			 */
 			ax = (w1 - 512) / 2 - (w0 - 512) / 2,
 			ay = (h1 - 448) / 2 - (h0 - 448) / 2;
 			if (ax || ay)
@@ -4397,8 +4724,10 @@ static void windows_follow(int w0, int h0, int w1, int h1)
 			       (uint32_t[]){ (uint32_t)(x + ax),
 					     (uint32_t)(y + ay) });
 	}
-	/* what lays itself out from the area once: the logs' width (the Config's chat width settings) and
-     * the help line's stretch */
+	/*
+	 * Things that lay themselves out from the area only once: the logs'
+	 * width (the Config chat width settings) and the help line's stretch.
+	 */
 	static const struct {
 		uint32_t inst;
 		int setting;
@@ -4413,9 +4742,12 @@ static void windows_follow(int w0, int h0, int w1, int h1)
 		guest_thiscall(rd32(rd32(h) + 0x5c), h, 1, (uint32_t[]){ pct });
 		guest_thiscall(LOG_FIT, h, 0, NULL);
 	}
-	/* The help line: its open (0x1013a250) makes it its layout's width plus a share of the area's past
-     * 512 - measured from its width then, so not to be run again; the share is found from its width now
-     * and given of the new area. */
+	/*
+	 * The help line. Its open (0x1013a250) sizes it to its layout's width
+	 * plus a share of the area past 512. That is measured from its width at
+	 * the time, so it can't be run again. Instead we find the share from
+	 * its width now and apply it to the new area.
+	 */
 	uint32_t help = rd32(HELP_INST), hw = help ? rd32(help + 8) : 0;
 	uint32_t hl = hw ? rd32(hw + 4) : 0, hp = hl ? rd32(hl + 8) : 0,
 		 hb = hp ? rd32(hp) : 0;
@@ -4450,8 +4782,12 @@ static void menu_apply(int mw, int mh)
 	com_release(rd32(gfx + 0x1e0)), com_release(rd32(gfx + 0x1e8));
 	wr32(gfx + 0x1e0, 0), wr32(gfx + 0x1e8, 0);
 	if (mw != bw || mh != bh) {
-		/* the render target's out pointer: modern_frame makes the room every 30 frames, and a window
-         * the compositor resizes at once (a phone's) brings display_apply here on the first */
+		/*
+		 * The render target's out pointer. modern_frame makes room for
+		 * it every 30 frames, and a window the compositor resizes at
+		 * once (a phone's) brings display_apply here on the first
+		 * frame.
+		 */
 		if (!g_scratch)
 			g_scratch = gheap_alloc(64, 1);
 		uint32_t tex =
@@ -4466,7 +4802,10 @@ static void menu_apply(int mw, int mh)
 		if (tex && depth)
 			wr32(gfx + 0x1e0, tex), wr32(gfx + 0x1e8, depth);
 		else {
-			/* as the game does when it cannot: the interface on the back buffer, at its size */
+			/*
+			 * As the game does when it can't: draw the interface on
+			 * the back buffer, at its size.
+			 */
 			com_release(tex), com_release(depth);
 			mw = bw, mh = bh;
 		}
@@ -4500,11 +4839,15 @@ void modern_window_size(int w, int h, int menu_w, int menu_h)
 	g_display_live = 1; /* display_apply, after this frame's Present */
 }
 
-/* The window's mode and size now, between frames (after Present): the window (user32), the back
- * buffer (d3d8), then the game's own copies of them - the registry's values it read at its start,
- * its graphics object's and its first viewport (made once, at its start), its scene's, its device's
- * present parameters. Without a menu target (the menus the back buffer's size) its menus' size
- * follows. What its size decides at its start - the menu target's - stays until it starts again. */
+/*
+ * Applies the window's mode and size between frames (after Present): the window
+ * (user32), the back buffer (d3d8), then the game's own copies. Those are the
+ * registry values it read at start, its graphics object's and first viewport
+ * (made once at start), its scene's, and its device's present parameters.
+ * Without a menu target (menus at the back buffer's size) the menus' size
+ * follows. What the size decides at start (the menu target's size) stays until
+ * the game restarts.
+ */
 static void display_apply(void)
 {
 	uint32_t hwnd = g_display_live ? d3d8_window() : 0;
@@ -4549,8 +4892,10 @@ static void display_apply(void)
 			  "");
 }
 
-/* user32_resize_hook: the window at a size the compositor chose, not the one chosen here - the game
- * drawn at it from the next frame, rather than its picture stretched onto it */
+/*
+ * user32_resize_hook: the compositor chose a size other than ours. Draw the
+ * game at it from the next frame instead of stretching its picture.
+ */
 static void window_resized(uint32_t hwnd, int w, int h)
 {
 	uint32_t dev = d3d8_window();
@@ -4559,12 +4904,16 @@ static void window_resized(uint32_t hwnd, int w, int h)
 		g_now_w = w, g_now_h = h, g_display_live = 1;
 }
 
-/* The game's own character shadows, Config > Shadows (option 58: 0 Normal, the blob under each
- * character; 1 Off; 2 High), Off while the sun's shadows are on and characters cast them - what
- * gameshadows decides for the projected one draw by draw (d3d8.c game_shadow_hidden): 0 auto, 1 the
- * game's always, 2 never. Put back after two seconds without them (night, a Mog House, the effects
- * off), not to flip with each frame. The player's value is kept in modern.cfg while it is held: the
- * game saves Off into cnf.dat at logout, and loads it with the character. */
+/*
+ * The game's own character shadows, Config > Shadows (option 58: 0 Normal, the
+ * blob under each character; 1 Off; 2 High). Held at Off while the sun's
+ * shadows are on and characters cast them. gameshadows decides the projected
+ * one draw by draw (d3d8.c game_shadow_hidden): 0 auto, 1 always the game's, 2
+ * never. Restored after two seconds without them (night, a Mog House, effects
+ * off), so it doesn't flip every frame. The player's value is kept in
+ * modern.cfg while held, because the game saves Off into cnf.dat at logout and
+ * loads it with the character.
+ */
 static void game_shadows_follow(void)
 {
 	enum { SHADOWS = 58, OFF = 1 };
@@ -4613,8 +4962,11 @@ void modern_frame(void)
 	if (!g_scratch)
 		g_scratch = gheap_alloc(64, 1);
 	if (state == 0) {
-		/* Without this build's addresses there is nothing to call: a wrong one need not even be a
-         * function (FATAL: no translation). */
+		/*
+		 * Without this build's addresses there is nothing to call. A
+		 * wrong address need not even be a function (FATAL: no
+		 * translation).
+		 */
 		if (!FFXI_MODERN) {
 			fprintf(stderr,
 				"[modern] build %s has no menu addresses (recomp/meta/builds.json): no Config > Modern\n",
@@ -4622,7 +4974,10 @@ void modern_frame(void)
 			state = -1;
 			return;
 		}
-		/* the menus are there once the Config list's layout is, or the lobby's Config window's */
+		/*
+		 * The menus are in once the Config list's layout is, or the
+		 * lobby's Config window's.
+		 */
 		if (!find_layout(CONFIG_NAME) && !find_layout(LOBBY_NAME))
 			return;
 		if (!setup()) {
@@ -4650,7 +5005,7 @@ void modern_init(const ModernSetup *setup)
 	if (setup->data_dir)
 		SDL_strlcpy(g_data_dir, setup->data_dir, sizeof g_data_dir);
 	else {
-		/* the sign-in screen's default */
+		/* The sign-in screen's default. */
 		char *pref = SDL_GetPrefPath("FFXIRecompile", "FFXI");
 		SDL_strlcpy(g_data_dir, pref ? pref : "", sizeof g_data_dir);
 		SDL_free(pref);

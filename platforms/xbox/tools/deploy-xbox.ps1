@@ -3,14 +3,18 @@
 #   powershell -File platforms\xbox\tools\deploy-xbox.ps1 -Xbox <IP address> [-Configuration Release]
 #
 # Build the game first: python tools\build.py uwp-lib.
-# Needs Device Portal on (Dev Home > Remote Access Settings); asks for its user name and password.
-# The package is signed with a self-signed test certificate made on first use (build\xbox\XIonXbox.pfx,
-# not in git): dev mode installs test-signed packages, and nothing here is published.
+# Needs Device Portal on (Dev Home > Remote Access Settings). It asks for the
+# Device Portal user name and password.
+# The package is signed with a self-signed test certificate made on first use
+# (build\xbox\XIonXbox.pfx, not in git). Dev mode installs test-signed
+# packages, and nothing here is published.
+#
 #   powershell -File platforms\xbox\tools\deploy-xbox.ps1 -PackageOnly
 #
-# -PackageOnly stops once the package is signed (build\xbox\XIonXbox-xbox.msix, with build\xbox\XIonXbox.cer):
-# for installing it from another computer on the Xbox's network, in Device Portal's page
-# (https://<Xbox>:11443, Add), when this one cannot reach the console.
+# -PackageOnly stops once the package is signed (build\xbox\XIonXbox-xbox.msix
+# and build\xbox\XIonXbox.cer). Use it when this computer cannot reach the
+# console: install from another computer on the Xbox's network through Device
+# Portal's page (https://<Xbox>:11443, Add).
 param(
     [string]$Xbox,
     [switch]$PackageOnly,

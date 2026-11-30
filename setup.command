@@ -2,9 +2,8 @@
 # Set up FINAL FANTASY XI on this Mac: double-click this file in Finder, or run ./setup.command.
 # Options go to tools/setup.py (--game <FINAL FANTASY XI folder>, --no-install, --open; --help).
 #
-# Everything the build needs comes with this folder except clang, which is part of Xcode's
-# command line tools. When they are missing, this asks macOS to install them (a dialog: click
-# Install) and waits.
+# The build needs only this folder and clang, from Xcode's command line tools.
+# If they are missing, macOS is asked to install them, and this waits.
 cd "$(dirname "$0")" || exit 1
 
 if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find clang >/dev/null 2>&1; then

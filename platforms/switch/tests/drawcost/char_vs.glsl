@@ -1,6 +1,7 @@
-// drawcost's character vertex shader (no #version line: build.py and gl_main.c add it). Like gfx_gl.c's
-// CHARS_GL: three uniform blocks (the item, the character's state, the palette) and two texture buffers (the
-// vertices and the UVs), drawn indexed, a second instance beside the first.
+// drawcost's character vertex shader. No #version line: build.py and
+// gl_main.c add it. Like gfx_gl.c's CHARS_GL: three uniform blocks (item,
+// character state, palette) and two texture buffers (vertices, UVs), drawn
+// indexed, with a second instance beside the first.
 layout(std140, binding = 0) uniform Item
 {
     vec4 params;

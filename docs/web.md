@@ -6,10 +6,13 @@ files, and carries the game's network traffic to your LandSandBoat server over a
 
 **There is no public instance, and there must never be one.** The WebAssembly is translated from your
 own `FFXiMain.dll` (Square Enix code), and the server hands out your game files. Build it from your
-own install and host it for yourself only. `webserve.py` listens on `127.0.0.1` only. The token guards
-your game files and the network bridge, but the page and the translated game load without it: anyone
-who can reach the port can download them. To use it from other devices, put it behind a private
-network or a sign-in you control (below), never on the open internet.
+own install and host it for yourself only.
+
+- `webserve.py` listens on `127.0.0.1` only.
+- The token guards your game files and the network bridge. The page and the translated game load
+  without it, so anyone who can reach the port can download them.
+- To use it from other devices, put it behind a private network or a sign-in you control (below),
+  never on the open internet.
 
 ## What you need
 
@@ -18,8 +21,8 @@ network or a sign-in you control (below), never on the open internet.
 - [Emscripten](https://emscripten.org/docs/getting_started/downloads.html) (tested with 6.0.11).
 - A `FINAL FANTASY XI` folder of a supported client build ([Supported builds](new-client-version.md#supported-builds)), and a LandSandBoat server
   to play on.
-- To play: a desktop Chrome or Edge with WebGPU. Safari 26 and Firefox are untested; phones and
-  tablets are out of scope for now.
+- To play: a desktop Chrome or Edge with WebGPU. Safari 26 and Firefox are untested. Phones and
+  tablets are out of scope.
 
 ## Build
 
@@ -57,7 +60,7 @@ the address for your other devices. Useful options:
 | `--env file` | A file of `KEY=value` lines read into the environment; `~/.config/xi-web.env` is read by default if it exists. |
 
 Keep the token like a password: anyone who has it and can reach the server can play through your
-server and read your game files. Settings you change in game are not kept between visits yet (the
+server and read your game files. Settings you change in game are not kept between visits (the
 data folder lives in the page's memory).
 
 ## Play from your other devices (privately)
@@ -90,9 +93,13 @@ only the token in front of it.
 
 Without a bucket every file comes from your machine, so a device far from home waits on your upload
 speed. With a private bucket holding a copy of the files, the page downloads them from the bucket
-instead, by links `webserve.py` signs for six hours at a time; only those small requests reach your
-machine. A request without a signature gets 403. Only DigitalOcean Spaces is tested: the signing
-expects Spaces addresses, so other S3-compatible stores may need changes.
+instead:
+
+- `webserve.py` signs the links for six hours at a time. Only those small requests reach your
+  machine.
+- A request without a signature gets 403.
+- Only DigitalOcean Spaces is tested. The signing expects Spaces addresses, so other S3-compatible
+  stores may need changes.
 
 1. Create a **private** bucket (no public read, no public listing) and an access key for it. The key
    needs write access for the upload in step 4; a read-only key is enough for `webserve.py` afterwards.
@@ -136,10 +143,12 @@ expects Spaces addresses, so other S3-compatible stores may need changes.
    working and an unsigned one refused.
 
 In the page, **Download all game data** (under the gear at the top right, while the file cache is
-on) fills the browser's storage with every file, small files first: minutes rather than hours from a
-bucket (the 55,000 small files took about a minute in testing). After that, zoning reads nothing over
-the network. The page also learns which files the game opens together, and fetches the rest of a set
-when its first file opens. `webserve.py` keeps these sets in `~/.cache/xi-web/follow-<server>.json`.
+on) fills the browser's storage with every file, small files first. From a bucket that takes minutes
+rather than hours (the 55,000 small files took about a minute in testing). After that, zoning reads
+nothing over the network.
+
+The page also learns which files the game opens together, and fetches the rest of a set when its
+first file opens. `webserve.py` keeps these sets in `~/.cache/xi-web/follow-<server>.json`.
 
 ## Page options
 

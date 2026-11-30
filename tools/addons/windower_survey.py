@@ -1,17 +1,21 @@
-"""Survey Windower addons in the addon harness (host64 --addon-harness).
+"""Surveys Windower addons in the addon harness (host64 --addon-harness).
 
     python3 tools/addons/windower_survey.py --data-dir <dir> [--game <FFXI dir>] [--host build/host64]
                                      [--lua host/addons/lua] [--only a,b] [--markdown out.md] [-v]
 
-<dir>/windower/ is a Windower install layout (addons/<name>/<name>.lua, addons/libs/, res/). For
-each addon: load it, run frames, a few seconds of time, its command with no arguments and with
-"help", a handful of synthetic packets, key and mouse events and chat lines, then unload. The
-table: loaded or not, the first error line, and the "unsupported: ..." hits the Windower layer
-logged (host/addons/lua/windower.lua).
+<dir>/windower/ is a Windower install layout (addons/<name>/<name>.lua,
+addons/libs/, res/). For each addon: load it, run frames and a few seconds
+of time, run its command with no arguments and with "help", send a handful
+of synthetic packets, key and mouse events and chat lines, then unload. The
+table shows whether it loaded, the first error line, and the
+"unsupported: ..." hits the Windower layer logged
+(host/addons/lua/windower.lua).
 
-The game's structures are empty in the harness (nobody is logged in). After the load, a zone-in, stats
-and vitals packet for a player "Tester" (WAR99/THF49) log in through windower_events' packet state,
-so login handlers run and windower.ffxi.get_player() has a player; --no-login leaves them out.
+The game's structures are empty in the harness, since nobody is logged in.
+After the load, zone-in, stats and vitals packets for a player "Tester"
+(WAR99/THF49) log in through windower_events' packet state. So login
+handlers run and windower.ffxi.get_player() has a player. --no-login leaves
+them out.
 """
 import argparse
 import os

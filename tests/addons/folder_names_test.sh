@@ -1,15 +1,21 @@
 #!/bin/sh
-# Regression test for folders named outside ASCII (runtime/portable/vfs.c, vfs_host_path): a mounted
-# folder is a host path and is used as it is given; only the game's part of a path is read in the
-# game's code page. The game's own file calls, through FFXiMain's imports, with its USER folder under
-# "Jürgen", its folder under "Café" and the data folder named "Déjà": CreateFileA makes USER\folders.dat
-# in the USER folder, and FindFirstFileA and CreateFileA find FTABLE.DAT in the game's folder and the
-# viewer's name dictionary, a stand-in in the data folder (name_dic_test). An all-ASCII run is the control.
+# Regression test for folders named outside ASCII (runtime/portable/vfs.c,
+# vfs_host_path). A mounted folder is a host path and is used as given. Only
+# the game's part of a path is read in the game's code page.
 #
-# On Windows host64's manifest makes UTF-8 its code page (platforms/windows/host64.manifest), so the
-# same names work there on Windows 10 1903 and later.
+# The game's own file calls go through FFXiMain's imports, with its USER
+# folder under "Jürgen", its folder under "Café" and the data folder named
+# "Déjà". CreateFileA makes USER\folders.dat in the USER folder.
+# FindFirstFileA and CreateFileA find FTABLE.DAT in the game's folder and the
+# viewer's name dictionary, a stand-in in the data folder (name_dic_test). An
+# all-ASCII run is the control.
 #
-# Each game is reached through a link beside a PlayOnlineViewer folder of its own, as in name_dic_test.
+# On Windows, host64's manifest makes UTF-8 its code page
+# (platforms/windows/host64.manifest), so the same names work there on
+# Windows 10 1903 and later.
+#
+# Each game is reached through a link beside a PlayOnlineViewer folder of its
+# own, as in name_dic_test.
 #
 #   tests/addons/folder_names_test.sh --game <FFXI folder> [--update]
 set -e
@@ -78,9 +84,10 @@ end
 EOF
 }
 
-# run <game's parent> <data folder> <USER folder>. The guest paths are relative to the game's folder, its
-# current directory, so none is named in the game's code page. host64 takes the last --user-dir, this
-# one, not common.sh's.
+# run <game's parent> <data folder> <USER folder>. The guest paths are
+# relative to the game's folder, its current directory, so none is named in
+# the game's code page. host64 takes the last --user-dir, this one, not
+# common.sh's.
 run() {
     addon "$2"
     mkdir -p "$3"

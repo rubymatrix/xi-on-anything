@@ -1,14 +1,21 @@
-/* ADVAPI32's registry for 64-bit hosts (R3.1): an in-memory tree loaded from .reg files.
+/*
+ * ADVAPI32's registry for 64-bit hosts (R3.1): an in-memory tree loaded from
+ * .reg files.
  *
- * The game keeps its settings in HKLM\SOFTWARE\<vendor>\SquareEnix\FinalFantasyXI (values
- * 0000-0044, padmode000 ...; <vendor> is the game's registry key); the vendor keys hold install
- * paths; statically linked D3D code probes SOFTWARE\Microsoft\Direct3D and expects "not found".
- * A Mac has no registry, so the tree is read from files in `reg export` format - what a player
- * produces on Windows with
+ * The game keeps its settings in
+ * HKLM\SOFTWARE\<vendor>\SquareEnix\FinalFantasyXI (values 0000-0044,
+ * padmode000 ...; <vendor> is the game's registry key). The vendor keys hold
+ * install paths. Statically linked D3D code probes SOFTWARE\Microsoft\Direct3D
+ * and expects "not found".
+ *
+ * A Mac has no registry, so the tree is read from files in `reg export` format,
+ * which a player makes on Windows with
  *     reg export "HKLM\SOFTWARE\WOW6432Node\<vendor>" ffxi.reg
- * (UTF-16 "Windows Registry Editor Version 5.00" or ANSI REGEDIT4; WOW6432Node is folded away,
- * since the 32-bit game sees the key without it). Changes the game makes are written, as REGEDIT4,
- * to a separate overlay file, loaded last: the imported file is never rewritten. */
+ * UTF-16 "Windows Registry Editor Version 5.00" and ANSI REGEDIT4 both load.
+ * WOW6432Node is folded away, since the 32-bit game sees the key without it.
+ * Changes the game makes are written as REGEDIT4 to a separate overlay file,
+ * loaded last. The imported file is never rewritten.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

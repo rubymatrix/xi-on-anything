@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""runtime/portable/geometry/geometry_guest.c's admission guard (tests/geometry/geometry_guest_test.c) and
-geometry_hooks.c's wrappers (tests/geometry/geometry_hooks_test.c), against a build.h written by
-tools/build.py for 2025-11-12, with and without its "geometry" layout. No game files. CC and
-CFLAGS choose the compiler.
+"""Builds and runs the geometry guard and wrapper tests.
+
+Covers runtime/portable/geometry/geometry_guest.c's admission guard
+(tests/geometry/geometry_guest_test.c) and geometry_hooks.c's wrappers
+(tests/geometry/geometry_hooks_test.c), against a build.h written by
+tools/build.py for 2025-11-12, with and without its "geometry" layout. No game
+files. CC and CFLAGS choose the compiler.
 
   python3 tests/geometry/geometry_guest_test.py
 """

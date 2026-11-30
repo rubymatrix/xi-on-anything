@@ -14,8 +14,9 @@ No integrity checks, no anti-debugging, no import tricks. The compression is a p
     bit 0: two bytes b0 b1; offset = ((b0 << 8) | b1) & 0xfff, length = (b0 >> 4) + 3,
            copy byte by byte from (out - offset) (overlap allowed); offset 0 ends the stream
 
-The stub's immediates (src_len, dst_len, the original entry point) are parsed out of the stub
-itself, so this works for any packed module whose stub has the same shape — it refuses otherwise.
+The stub's immediates (src_len, dst_len, the original entry point) are parsed
+from the stub itself. So this works for any packed module whose stub has the
+same shape, and refuses any other.
 
 Usage: python unpack.py <packed.dll> <out.dll> [--check <dumped.dll>]
 The output is the input with .text filled in and marked as code, like unpacked/rebuild.py

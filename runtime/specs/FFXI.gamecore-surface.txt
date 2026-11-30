@@ -1,7 +1,7 @@
 FFXI -> gamecore surface: what FFXi.dll / FFXiMain.dll use, and gamecore as a recompile target
 =================================================================================================
-Date: 2026-09-24. Static only (no run). Ghidra MCP was not reachable (connection refused on :8080);
-everything below is capstone 5 + pefile over the unpacked images in reverse-engineering/unpacked/,
+Date: 2026-09-24. Static only (no run). No Ghidra (its MCP refused connections on :8080).
+Everything below is capstone 5 + pefile over the unpacked images in reverse-engineering/unpacked/,
 image base 0x10000000, plus FFXiMain.2026-08-22.meta.json for FFXiMain's function list.
 Scratch scripts (not in repo): session scratchpad {img,cfg,thunks,uses,funcs2,slots2,group,appscan,gref}.py
 
@@ -36,9 +36,9 @@ GameStart body is 0x100047d0 (sub esp,0xa20). Sequence:
     (error message, 0x1000498d) and exit.
   - Region probe, in this order. Each step does QI(pCore, IID) then 3 methods, and the probe stops
     at the first success:
-      0x10005310  IID {9A30D565-A74C-4B56-B971-DCF02185B10D}  -> region index 0  (JP, presumably)
+      0x10005310  IID {9A30D565-A74C-4B56-B971-DCF02185B10D}  -> region index 0  (JP, unconfirmed)
       0x100053e0  IID {E0516654-EF77-435D-AA7D-50D2C069CE34}  -> region index 1  (US, ICoreCom)
-      0x10005240  IID {DFEC2E93-4971-4A54-B8ED-63815C208C5A}  -> region index 2  (EU, presumably)
+      0x10005240  IID {DFEC2E93-4971-4A54-B8ED-63815C208C5A}  -> region index 2  (EU, unconfirmed)
     Methods called in each (US copy, 0x100053e0):
       vtbl+0x00 QueryInterface
       vtbl+0x10 GetlpCmdLine(&g_cmdline 0x10018ad8)          (slot 4)
@@ -174,8 +174,8 @@ Toolchain: linker 8.0 (VS2005), built 2011-08-19, /GS security cookie (__securit
 FFXiMain/FFXi are linker 6.0 (VC6). So the recompiler's CRT-surface and SEH handling, built for
 VC6, would need a second profile: VS2005 _except_handler4 (cookie-encoded scope tables) and
 different CRT entry points. This is the single biggest unknown for option (b).
-No packing or self-checks beyond the packed .text section were found. IsDebuggerPresent appears only in the CRT
-(0x100503d8, 0x1005757b), and VirtualProtect only in the CRT (0x100526d1 _resetstkoflw). NOTE:
+No packing or self-checks were found beyond the packed .text section. IsDebuggerPresent is only in
+the CRT (0x100503d8, 0x1005757b), and VirtualProtect only in the CRT (0x100526d1 _resetstkoflw).
 .reloc has no entries for .text at all (all 2,286 HIGHLOW fixups are in .data/.rdata), so the
 .text fixups must live in the packer stub's own data. This does not matter if the image is loaded
 at 0x10000000, as the recompiler assumes.

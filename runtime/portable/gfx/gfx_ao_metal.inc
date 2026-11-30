@@ -1,47 +1,66 @@
-/* --- the scene renderer's ambient occlusion (the scene_ao setting) ------------------------------------------------
- * Included by gfx_metal.m after the bounce light (gfx_gi_metal.inc: the zone's acceleration structure, which the rays
- * trace, and gi_ts_mark); AO_MSL, the shading's side, is gfx_ao_msl.h.
+/*
+ * --- Scene renderer ambient occlusion (the scene_ao setting) ---
  *
- * Made once a frame at half size, when the scene is done (gfx_scene_done, ahead of the post effects), from the depth
- * the zone and characters were drawn with - so it holds both, and a character darkens the ground at its feet:
- *   ao_prep     the depth at half size: the nearest of each 2x2, as distance along the view (0 the sky);
- *   ao_gtao     ground-truth AO (Jimenez et al. 2016, as XeGTAO): per pixel, slices round the view, the horizon each
- *               way found within scene_ao_radius world units, the cosine-weighted visible arc between them; or
- *   ao_rays     short rays into the hemisphere about the normal, against the zone's structure (static geometry at its
- *               coarsest models; characters are not in it), each hit within the reach occluding by how near it is;
- *   ao_resolve  a 3x3 blur that keeps to its own depth, then blended over frames with the last result reprojected to
- *               this frame (each pixel's own count, so a place new to the view converges at once); the result keeps its
- *               distance beside it.
- * The noise turns each frame, so the frames' samples differ and the blend gathers them.
+ * gfx_metal.m includes this after gfx_gi_metal.inc, which owns the zone's
+ * acceleration structure (the rays trace it) and gi_ts_mark. The shading side,
+ * AO_MSL, is in gfx_ao_msl.h.
  *
- * The zone and characters are drawn before it is made, so they read the last frame's result, at their place in it
- * (AO_MSL ao_at: their position through that frame's view and projection, a gather that keeps to their distance): it
- * scales only the ambient term (the game's ambient, the lamps' ambient and the bounce light), never the sun, the moon
- * or the lamps' direct light. A place the last frame did not see takes none for that frame. */
+ * AO is made once a frame at half size when the scene is done (gfx_scene_done,
+ * before post effects). It uses the depth the zone and characters drew with, so
+ * a character darkens the ground at its feet. Steps:
+ *   ao_prep     half-size depth: nearest of each 2x2, as view distance
+ *               (0 is sky).
+ *   ao_gtao     ground-truth AO (Jimenez et al. 2016, as XeGTAO). Per
+ *               pixel, slices around the view find the horizon each way
+ *               within scene_ao_radius world units, and integrate the
+ *               cosine-weighted visible arc between them.
+ *   ao_rays     or: short rays over the normal's hemisphere against the
+ *               zone's structure (static geometry at its coarsest model,
+ *               no characters). A hit within reach occludes by nearness.
+ *   ao_resolve  3x3 depth-aware blur, then blend with last frame's result
+ *               reprojected. Each pixel keeps its own sample count, so
+ *               newly visible areas converge at once. Distance is stored
+ *               beside the result.
+ * The noise rotates each frame so the blend gathers different samples.
+ *
+ * The zone and characters draw before AO is made, so they read last frame's
+ * result at their reprojected position (ao_at in AO_MSL). It scales only the
+ * ambient term (game ambient, lamp ambient, bounce light), never the sun, moon
+ * or direct lamp light. Areas last frame did not see get no AO that frame.
+ */
 
 static const char AO_KERNELS_MSL[] =
 	"#include <metal_stdlib>\n"
 	"using namespace metal;\n"
 	"using namespace metal::raytracing;\n"
-	/* vp: the viewport in the target (x, y, w, h); hs: the half size and its inverse; pr: P00, P11, P20, P21 (D3D's
-     * projection, row-major); pz: P22, P32, P23 (+-1), the depth's far end; prm: the reach, steps, slices or rays, the
-     * reach's largest size in half pixels; tp: the blend's least weight, whether there is a last result, the frame, the
-     * frames it counts at most */
+	/*
+	 * vp: viewport in the target (x, y, w, h). hs: half size and its
+	 * inverse. pr: P00, P11, P20, P21 (D3D projection, row-major). pz: P22,
+	 * P32, P23 (+-1), far depth. prm: reach, steps, slices or rays, max
+	 * reach in half pixels. tp: min blend weight, has last result, frame,
+	 * max frames counted.
+	 */
 	"struct AoU { float4 vp, hs, pr, pz, prm, tp; float4x4 iv, pvp; };\n"
 	"static float ao_ign(float2 p) { return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))); }\n"
-	"static float ao_acos(float x) {\n" /* XeGTAO's, within some 0.001 */
+	/* XeGTAO's, accurate to about 0.001 */
+	"static float ao_acos(float x) {\n"
 	"  float r = (-0.156583 * abs(x) + 1.5707963) * sqrt(saturate(1.0 - abs(x)));\n"
 	"  return x >= 0.0 ? r : 3.14159265 - r;\n"
 	"}\n"
-	/* half pixel h (its corner) at distance z, in the view: x right, y up, z the distance */
+	/*
+	 * Half pixel h (its corner) at distance z in view space: x right, y up,
+	 * z the distance.
+	 */
 	"static float3 ao_vpos(constant AoU& U, float2 h, float z) {\n"
 	"  float2 ndc = float2((h.x + 0.5) * 2.0 * U.hs.z - 1.0, 1.0 - (h.y + 0.5) * 2.0 * U.hs.w);\n"
 	"  float vz = z * U.pz.z;\n"
 	"  return float3((ndc.x * z - vz * U.pr.z) / U.pr.x, (ndc.y * z - vz * U.pr.w) / U.pr.y, z);\n"
 	"}\n"
 	"static float3 ao_world(constant AoU& U, float3 P) { return (U.iv * float4(P.x, P.y, P.z * U.pz.z, 1.0)).xyz; }\n"
-	/* the normal from the neighbours, each way the side whose depth is nearer this one's (edges stay sharp); toward
-     * the eye */
+	/*
+	 * Normal from the neighbors, toward the eye. Each axis uses the side
+	 * whose depth is closer to this one, so edges stay sharp.
+	 */
 	"static float3 ao_normal(constant AoU& U, texture2d<float> hz, int2 p, float3 P) {\n"
 	"  int2 hi = int2(U.hs.xy) - 1;\n"
 	"  float zl = hz.read(uint2(clamp(p - int2(1, 0), int2(0), hi))).x, zr = hz.read(uint2(clamp(p + int2(1, 0), int2(0), hi))).x;\n"
@@ -61,7 +80,11 @@ static const char AO_KERNELS_MSL[] =
 	"  float z = 1e30;\n"
 	"  for (uint k = 0; k < 4u; ++k) {\n"
 	"    float d = dt.read(min(b + uint2(k & 1u, k >> 1), hi));\n"
-	"    if (d >= U.pz.w) continue;\n" /* the sky, or nothing drawn */
+	/*
+	 * sky, or nothing drawn irradiance map texels across, inside the border
+	 * distance map texels across
+	 */
+	"    if (d >= U.pz.w) continue;\n"
 	"    float vz = U.pz.y / (d * U.pz.z - U.pz.x);\n"
 	"    z = min(z, vz * U.pz.z);\n"
 	"  }\n"
@@ -71,13 +94,17 @@ static const char AO_KERNELS_MSL[] =
 	"                    texture2d<float, access::write> out [[texture(1)]], uint2 p [[thread_position_in_grid]]) {\n"
 	"  if (p.x >= uint(U.hs.x) || p.y >= uint(U.hs.y)) return;\n"
 	"  float z = hz.read(p).x;\n"
-	/* the reach in texels each way (the texels need not be square on screen), held to prm.w texels near the eye */
+	/*
+	 * Reach in texels each way (texels need not be square on screen),
+	 * capped to prm.w texels near the eye.
+	 */
 	"  float R = U.prm.x;\n"
 	"  float2 rpx = R / max(z, 1e-3) * float2(U.pr.x, U.pr.y) * 0.5 * U.hs.xy;\n"
 	"  float big = max(rpx.x, rpx.y);\n"
 	"  if (z <= 0.0 || big < 1.0) { out.write(float4(1.0), p); return; }\n"
 	"  if (big > U.prm.w) { float k = U.prm.w / big; rpx *= k, R *= k; }\n"
-	"  float2 px1 = rpx / max(rpx.x, rpx.y);\n" /* a texel's step, the long way */
+	/* one texel step along the longer axis */
+	"  float2 px1 = rpx / max(rpx.x, rpx.y);\n"
 	"  float3 P = ao_vpos(U, float2(p), z), N = ao_normal(U, hz, int2(p), P), V = normalize(-P);\n"
 	"  int steps = int(U.prm.y), slices = int(U.prm.z);\n"
 	"  float fr = U.tp.z, n0 = ao_ign(float2(p) + 5.588238 * fr), n1 = ao_ign(float2(p) + float2(37.0, 17.0) + 5.588238 * fr);\n"
@@ -114,8 +141,10 @@ static const char AO_KERNELS_MSL[] =
 	"  }\n"
 	"  out.write(float4(saturate(vis / float(slices))), p);\n"
 	"}\n"
-	/* the zone's triangles' colours and normals (gfx_gi_metal.inc gi_flatten): x the albedo and two-sidedness, y the
-     * normal (octahedral) */
+	/*
+	 * Zone triangle colors and normals (gi_flatten in gfx_gi_metal.inc): x
+	 * is albedo and two-sidedness, y the octahedral normal.
+	 */
 	"static float3 ao_unoct(float2 e) {\n"
 	"  float3 v = float3(e, 1.0 - abs(e.x) - abs(e.y));\n"
 	"  if (v.z < 0.0) v.xy = (1.0 - abs(v.yx)) * float2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);\n"
@@ -147,7 +176,8 @@ static const char AO_KERNELS_MSL[] =
 	"    if (h.type == intersection_type::none) continue;\n"
 	"    uint2 at = attr[h.primitive_id];\n"
 	"    float3 hn = ao_unoct(unpack_unorm2x16_to_float(at.y) * 2.0 - 1.0);\n"
-	"    if (dot(hn, d) > 0.0 && (at.x >> 24) == 0u) continue;\n" /* a backface: the coarse model under the drawn one */
+	/* backface: the coarse model under the drawn one */
+	"    if (dot(hn, d) > 0.0 && (at.x >> 24) == 0u) continue;\n"
 	"    occ += 1.0 - h.distance / R;\n"
 	"  }\n"
 	"  out.write(float4(saturate(1.0 - occ / float(nr))), p);\n"
@@ -215,16 +245,19 @@ static struct {
 	int cur; /* hist[cur] is the last result */
 	uint32_t hw, hh;
 	uint32_t frame;
-	/* the zone's draw this frame: its depth, target, camera and viewport (ao_note) */
+	/* this frame's zone draw: depth, target, camera, viewport (ao_note) */
 	id<MTLTexture> depth, rt;
 	uint64_t noted;
 	float view[16], proj[16];
 	uint32_t vp[4];
-	/* the last result's camera (row-major view x projection) and viewport; made: its frame */
+	/*
+	 * last result's camera (row-major view x projection) and viewport; made
+	 * is its frame
+	 */
 	float made_vp[16];
 	uint32_t made_view[4];
 	uint64_t made;
-	int on; /* this batch's zone and characters take it */
+	int on; /* this batch's zone and characters use AO */
 	AoShadeU su;
 } g_ao;
 
@@ -248,7 +281,7 @@ static int ao_init(void)
 			      nil;
 		[fn release];
 		if (!*pp[i] &&
-		    i != 2) /* the rays only where there are ray queries */
+		    i != 2) /* rays only where ray queries exist */
 		{
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
 			fprintf(stderr,
@@ -263,14 +296,19 @@ static int ao_init(void)
 	return 1;
 }
 
-/* the quality's method and size: 1 GTAO low (2 slices of 4 steps each way), 2 GTAO high (3 of 6), 3 rays low (1 a
- * pixel), 4 rays high (2) */
+/*
+ * Method and size per quality: 1 GTAO low (2 slices, 4 steps each way), 2 GTAO
+ * high (3 slices, 6 steps), 3 rays low (1 per pixel), 4 rays high (2).
+ */
 static int ao_rays_q(void)
 {
 	return g_fxs.scene_ao_q >= 2.5f;
 }
 
-/* the zone's draw (gfx_world_draw): its depth and camera, the first this frame into the main target */
+/*
+ * Zone draw (gfx_world_draw): note its depth and camera, the first draw this
+ * frame into the main target.
+ */
 static void ao_note(const GfxWorldFrame *f, id<MTLTexture> depth)
 {
 	if (g_fxs.scene_ao <= 0.0f || !depth || g_rt_face || g_rt_level ||
@@ -308,7 +346,10 @@ static int ao_tex(id<MTLTexture> *t, uint32_t w, uint32_t h, MTLPixelFormat f)
 
 static void inverse4(const float *m, float *out);
 
-/* the scene done (gfx_scene_done): this frame's occlusion from the zone's depth, ahead of the post effects */
+/*
+ * Scene done (gfx_scene_done): make this frame's AO from the zone's depth,
+ * before post effects.
+ */
 static void ao_make(GfxTex *color)
 {
 	if (g_fxs.scene_ao <= 0.0f || g_ao.noted != g_serial || !color ||
@@ -317,8 +358,11 @@ static void ao_make(GfxTex *color)
 	int rays = ao_rays_q() && g_ao.rays && g_gi.as && g_gi.attr;
 	@autoreleasepool {
 		flush_pass();
-		/* half the viewport across, and down as many as keep the texels square on screen (the scene's target can be
-         * a square stretched to the window: its projection says the window's shape) */
+		/*
+		 * Half the viewport wide, and as tall as keeps texels square on
+		 * screen. The scene target can be a square stretched to the
+		 * window; the projection gives the window's shape.
+		 */
 		const float *P = g_ao.proj;
 		uint32_t hw = (g_ao.vp[2] + 1) / 2;
 		float sq = P[5] != 0.0f ? fabsf(P[0] / P[5]) : 1.0f;
@@ -378,7 +422,10 @@ static void ao_make(GfxTex *color)
 		[e setTexture:g_ao.depth atIndex:0];
 		[e setTexture:g_ao.hz atIndex:1];
 		[e dispatchThreads:grid threadsPerThreadgroup:tg];
-		/* while timed, each step its own pass (an encoder's start and end are what a pass is timed by) */
+		/*
+		 * While timed, each step gets its own pass, since passes are
+		 * timed by encoder start and end.
+		 */
 		int split = gfx_pass_timing_on();
 		if (split) {
 			[e endEncoding];
@@ -417,11 +464,11 @@ static void ao_make(GfxTex *color)
 		memcpy(g_ao.made_vp, vpm, 64);
 		memcpy(g_ao.made_view, g_ao.vp, sizeof g_ao.vp);
 		g_ao.made = g_serial;
-		/* what the next frame's shading reads */
+		/* next frame's shading reads this */
 		AoShadeU *s = &g_ao.su;
 		memcpy(s->pvp, vpm, 64);
 		s->vp[0] = (float)g_ao.vp[2], s->vp[1] = (float)g_ao.vp[3];
-		s->vp[2] = s->vp[3] = 1.0f; /* the texture is the viewport */
+		s->vp[2] = s->vp[3] = 1.0f; /* the texture fills the viewport */
 		static uint32_t told;
 		if (++told % 3000 == 1)
 			fprintf(stderr,
@@ -433,7 +480,10 @@ static void ao_make(GfxTex *color)
 	}
 }
 
-/* the occlusion for a batch's draws: AU at buffer 10, the result at texture 6, both stages; 0 off */
+/*
+ * Binds AO for a batch's draws: AU at buffer 10, the result at texture 6, both
+ * stages. 0 when off.
+ */
 static int ao_bind(id<MTLRenderCommandEncoder> e)
 {
 	g_ao.on = 0;
@@ -452,7 +502,7 @@ static int ao_bind(id<MTLRenderCommandEncoder> e)
 	return 1;
 }
 
-/* a 4x4 inverse (cofactors); a singular m gives the identity */
+/* 4x4 inverse by cofactors. A singular m gives the identity. */
 static void inverse4(const float *m, float *out)
 {
 	float inv[16];

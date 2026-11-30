@@ -1,9 +1,11 @@
-# The tests that need no game files: the replay tools and their recordings (tests/tools/replay_test.py),
-# the game's paths on a case-sensitive host (tests/runtime/vfs_test.c), the graphics maps' hash (tests/gfx/gfx_key_test.c),
-# and the build's header dependencies (tests/tools/build_stale_test.py).
+# Tests that need no game files:
+# - the replay tools and their recordings (tests/tools/replay_test.py)
+# - the game's paths on a case-sensitive host (tests/runtime/vfs_test.c)
+# - the graphics maps' hash (tests/gfx/gfx_key_test.c)
+# - the build's header dependencies (tests/tools/build_stale_test.py)
 name: tests
-# Only a published release runs it (the launcher's release workflow publishes them here): no pull
-# requests, no pushes to main, no runs by hand.
+# Runs only on a published release, which the launcher's release workflow
+# makes. Not on pull requests, pushes to main, or by hand.
 on:
   release:
     types: [published]

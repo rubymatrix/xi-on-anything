@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Frame times per scene and phase, from a replay's frame log (the xireplay addon's frames-*.csv).
+"""Reports frame times per scene and phase from a replay's frame log.
 
-The log has each Present ("f,<us>"), each zone-in ("z,<us>") and each event tools/replay/replayserver.py
-sent ("m,<us>,<event>": begin|N|scene|..., mark|N|scene|label, end|N|scene, ...), all on the
-client's clock. A scene's phases run from each of its markers to the next; "measured" is its start
-marker to its end marker (else its first marker, past the zone-in's loading, to its end).
+The log is the xireplay addon's frames-*.csv. It has each Present
+("f,<us>"), each zone-in ("z,<us>") and each event replayserver.py sent
+("m,<us>,<event>": begin|N|scene|..., mark|N|scene|label, end|N|scene, ...),
+all on the client's clock. A scene's phases run from each marker to the
+next. "measured" runs from its start marker to its end marker, or else from
+its first marker (past the zone-in's loading) to its end.
 
   python3 tools/replay/replayreport.py frames-20261003-165743.csv [--json]
 """

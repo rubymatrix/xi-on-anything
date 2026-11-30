@@ -1,5 +1,6 @@
-// The Vulkan Memory Allocator's implementation (third_party/vma), for gfx_vulkan.c: Vulkan's functions
-// through volk (loaded at run time), handed to it by gfx_init.
+// The Vulkan Memory Allocator's implementation (third_party/vma) for
+// gfx_vulkan.c. gfx_init hands it Vulkan's functions through volk, loaded at
+// run time.
 #include "volk.h"
 #define VMA_IMPLEMENTATION
 #define VMA_STATIC_VULKAN_FUNCTIONS 0

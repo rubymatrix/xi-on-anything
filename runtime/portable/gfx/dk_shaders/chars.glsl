@@ -1,10 +1,16 @@
-// The deko3d back end's characters (gfx_deko3d.c gfx_chars_draw): gfx_gl.c's CHARS_GL in uam's rules - each
-// stage compiled on its own (GFX_VS or GFX_FS defined ahead of this, after "#version 460"), the varyings at fixed
-// locations, and clip space left as D3D's (deko3d's defaults: y up, z 0..1), so no y negation or z remap.
-// Bindings as GL's: blocks 0 the draw's (alpha ref, pixel; the buffers' places, mirror), 1 the state (GfxCharState),
-// 2 the palette, 3 the environment layer (GfxCharEnv); textures 1 and 2 the vertex and coordinate buffers (buffer
-// images of words over their heap blocks: D.at.x and D.at.y the buffers' first words in them), 8 the texture, 9 and
-// 10 the environment layer's (2D, cube).
+// Character shader for the deko3d back end (gfx_chars_draw in gfx_deko3d.c). It
+// is CHARS_GL from gfx_gl.c, adapted to uam:
+// - Each stage compiles alone, with GFX_VS or GFX_FS defined after
+//   "#version 460".
+// - Varyings sit at fixed locations.
+// - Clip space stays as D3D's (deko3d's default: y up, z 0..1), so there
+//   is no y flip or z remap.
+//
+// Bindings match GL's. Uniform blocks: 0 per draw (alpha ref, pixel, buffer
+// offsets, mirror), 1 the state (GfxCharState), 2 the palette, 3 the
+// environment layer (GfxCharEnv). Textures: 1 and 2 the vertex and coordinate
+// buffers (buffer images of words; D.at.x and D.at.y are each buffer's first
+// word), 8 the texture, 9 and 10 the environment layer's 2D and cube maps.
 #define sat(x) clamp(x, 0.0, 1.0)
 layout(std140, binding = 0) uniform CU { vec4 params; uvec4 at; } D;
 struct CL { vec4 pos, dir, diffuse, ambient, att; };

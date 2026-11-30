@@ -1,5 +1,7 @@
-"""tools/setup.py's settings: the questions, what follows from the answers, and the saved files they
-update. Nothing is built; the saved files are in a temporary folder.
+"""Tests tools/setup.py's settings.
+
+Covers the questions, what follows from the answers, and the saved files they
+update. Nothing is built. The saved files are in a temporary folder.
 
   python3 tests/tools/setup_test.py [-v]
 """

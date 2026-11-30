@@ -163,8 +163,11 @@ void thunk_prof_report(void)
 		g_thunks[i].prof_ns = g_thunks[i].prof_calls = 0;
 }
 
-/* A frame of the game thread's ended (gfx_queue.c, at its present): one that took long (FFXI_PROFILE) is logged with
- * the shims it spent the most time in, and its waits; the rest of it was translated code */
+/*
+ * A game-thread frame ended (gfx_queue.c, at its present). A slow one
+ * (FFXI_PROFILE) is logged with the shims it spent the most time in and its
+ * waits. The rest of the frame was translated code.
+ */
 void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 		     uint64_t lock_wait_ns)
 {

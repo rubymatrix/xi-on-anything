@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Writes tests/addons/windower_events_test.txt: an --addon-harness script that feeds synthetic server
-packets (layouts as the game uses them) to tests/addons/wevtest and asks windower_events.lua for
-its state. tests/addons/windower_events_test.sh runs it and compares with windower_events_test.expected."""
+"""Writes tests/addons/windower_events_test.txt.
+
+It is an --addon-harness script that feeds synthetic server packets (with the
+game's layouts) to tests/addons/wevtest and asks windower_events.lua for its
+state. tests/addons/windower_events_test.sh runs it and compares with
+windower_events_test.expected.
+"""
 import os
 import struct
 

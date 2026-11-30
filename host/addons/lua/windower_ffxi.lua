@@ -3,11 +3,15 @@ windower.ffxi and windower.packets: the game's state as Windower's tables.
 
     require('xi.windower_ffxi')(windower, helpers)
 
-Read at call time from the game's memory (xi.game, game_lua.c) where it is there, and from the
-packet-fed state of windower_events (windower.__events: get_items, get_key_items, get_spells,
-get_abilities, get_*_recasts, get_mjob_data, get_player_extra, get_info) where Windower's own
-come from packets or memory has nothing (before login, the harness). The actions that Windower
-performs with packets (set_equip, cancel_buff, lot/pass, item moves) send those packets.
+State is read at call time from the game's memory (xi.game, game_lua.c) when
+memory has it. Otherwise it comes from windower_events' packet-fed state
+(windower.__events). That covers what Windower itself gets from packets, and
+times when memory is empty (before login, the harness). Those getters are
+get_items, get_key_items, get_spells, get_abilities, get_*_recasts,
+get_mjob_data, get_player_extra and get_info.
+
+Actions Windower performs with packets (set_equip, cancel_buff, lot/pass,
+item moves) send the same packets here.
 --]==]
 
 local game = xi.game
@@ -24,7 +28,7 @@ return function(windower, h)
         return nil
     end
 
-    ---------------------------------------------------------------------------- paths
+    ---------------------------------------------------------------------- paths
 
     local ids = {}
     local function P(struct, path)
@@ -46,7 +50,7 @@ return function(windower, h)
         return z and v:sub(1, z - 1) or v
     end
 
-    ---------------------------------------------------------------------------- resources
+    ------------------------------------------------------------------ resources
 
     local res_cache = {}
     local function res(name)
@@ -68,7 +72,7 @@ return function(windower, h)
         return JOBS[id], JOBS[id]
     end
 
-    ---------------------------------------------------------------------------- state
+    ---------------------------------------------------------------------- state
 
     local function player_index()
         local i = game.player_index()
@@ -84,12 +88,14 @@ return function(windower, h)
         return player_index() ~= nil
     end
 
-    -- Vana'diel time from the clock (the client does the same): minutes since its epoch
+    -- Vana'diel time from the clock, as the client does it: minutes since
+    -- its epoch.
     local function vana_minutes()
         return math.floor((os.time() - 1009810800) / 60 * 25) + 886 * 518400
     end
 
-    -- the party's and alliance's server ids, read once a frame (every mob table wants them)
+    -- The party's and alliance's server ids, read once a frame, since every
+    -- mob table wants them.
     local frame, party_cache = 0, {}
     xi.events.on('frame', function() frame = frame + 1 end, 'windower_ffxi.frame')
 
@@ -107,7 +113,7 @@ return function(windower, h)
         return set
     end
 
-    ---------------------------------------------------------------------------- mobs
+    ----------------------------------------------------------------------- mobs
 
     local function mob(i)
         i = tonumber(i)
@@ -147,7 +153,8 @@ return function(windower, h)
             model_scale = num(ent(i, 'ModelHitboxSize')),
             movement_speed = num(ent(i, 'MovementSpeed')),
             linkshell_color = { red = bit.band(lc, 0xFF), green = bit.band(bit.rshift(lc, 8), 0xFF), blue = bit.band(bit.rshift(lc, 16), 0xFF) },
-            -- Windower's order, 1-based: face, then head .. ranged (DressUp reads all nine)
+            -- Windower's order, 1-based: face, then head .. ranged (DressUp
+            -- reads all nine)
             models = {
                 num(ent(i, 'Look.Hair')),
                 num(ent(i, 'Look.Head')), num(ent(i, 'Look.Body')), num(ent(i, 'Look.Hands')), num(ent(i, 'Look.Legs')),
@@ -242,7 +249,7 @@ return function(windower, h)
         return t
     end
 
-    ---------------------------------------------------------------------------- player
+    --------------------------------------------------------------------- player
 
     local SKILLS = {
         { 'HandToHand', 'hand_to_hand' }, { 'Dagger', 'dagger' }, { 'Sword', 'sword' }, { 'GreatSword', 'great_sword' },
@@ -265,7 +272,8 @@ return function(windower, h)
 
     function ffxi.get_player()
         if not logged_in() then
-            -- memory has no player (the harness, a moment at login): the packets' player, if any
+            -- Memory has no player (the harness, a moment at login). Use the
+            -- packets' player, if any.
             local info = from_wev('get_info')
             if not (type(info) == 'table' and info.logged_in) then return nil end
             local p = from_wev('get_player_extra')
@@ -280,7 +288,8 @@ return function(windower, h)
             p.in_combat = p.status == 1
             p.buffs, p.skills, p.jobs = p.buffs or {}, p.skills or {}, p.jobs or {}
             p.merits, p.job_points = p.merits or {}, p.job_points or {}
-            -- the packets give max HP/MP (0x00A, 0x061) before HP/MP/TP (0x0DF): never a missing field
+            -- The packets give max HP/MP (0x00A, 0x061) before HP/MP/TP
+            -- (0x0DF). Fill every field so none is missing.
             local v = {}
             for k, x in pairs(type(p.vitals) == 'table' and p.vitals or {}) do v[k] = x end
             for _, k in ipairs({ 'hp', 'mp', 'tp', 'hpp', 'mpp', 'max_hp', 'max_mp' }) do v[k] = v[k] or 0 end
@@ -313,8 +322,8 @@ return function(windower, h)
             linkshell_slot = 0,
         }
         p.in_combat = p.status == 1
-        -- no sub job is id 0 (res.jobs[0] is "None"), as the 0x061 byte it mirrors: Rhombus looks it
-        -- up, GearSwap compares it with that byte
+        -- No sub job is id 0 (res.jobs[0] is "None"), matching the 0x061
+        -- byte. Rhombus looks it up and GearSwap compares it with that byte.
         p.sub_job_id, p.sub_job_level = sub, 0
         if sub > 0 then
             p.sub_job, p.sub_job_full = job(sub)
@@ -341,7 +350,7 @@ return function(windower, h)
         local f = game.autofollow(P('autofollow_t', 'FollowTargetIndex'))
         p.follow_index = f and f ~= 0 and f or nil
         p.autorun = num(game.autofollow(P('autofollow_t', 'IsAutoRunning'))) ~= 0
-        -- what packets know better: merits, job points, (linkshell)
+        -- Packets know merits, job points and the linkshell better.
         local extra = from_wev('get_player_extra')
         if type(extra) == 'table' then
             for k, v in pairs(extra) do
@@ -432,7 +441,7 @@ return function(windower, h)
         return party
     end
 
-    ---------------------------------------------------------------------------- items
+    ---------------------------------------------------------------------- items
 
     local BAGS = { [0] = 'inventory', 'safe', 'storage', 'temporary', 'locker', 'satchel', 'sack', 'case', 'wardrobe',
         'safe2', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7', 'wardrobe8', 'recycle' }
@@ -508,7 +517,8 @@ return function(windower, h)
         return t
     end
 
-    -- before login (nothing in memory, no packets yet): Windower's shapes, empty
+    -- Windower's shapes, empty, for before login (nothing in memory, no
+    -- packets yet).
     local function empty_items()
         local all = { equipment = {}, treasure = {}, gil = 0 }
         for s = 0, 15 do
@@ -625,7 +635,7 @@ return function(windower, h)
     function ffxi.get_mjob_data() return from_wev('get_mjob_data') or {} end
     function ffxi.get_sjob_data() return from_wev('get_sjob_data') or {} end
 
-    ---------------------------------------------------------------------------- actions
+    -------------------------------------------------------------------- actions
 
     local function out(id, payload)
         local p = string.char(bit.band(id, 0xFF), bit.band(bit.rshift(id, 8), 1), 0, 0) .. payload
@@ -649,7 +659,8 @@ return function(windower, h)
     function ffxi.pass_item(slot) out(0x042, u8(slot) .. u8(0) .. u16(0)) end
     function ffxi.stack_items(bag) out(0x03A, u8(bag_id(bag) or 0) .. u8(0) .. u16(0)) end
 
-    -- item moves (0x029): count, from bag, to bag, from index, to index (0x52: the first free)
+    -- Item moves (0x029): count, from bag, to bag, from index, to index.
+    -- A to index of 0x52 means the first free slot.
     local function move(count, from_bag, to_bag, index, to_index)
         out(0x029, u32(count or 1) .. u8(from_bag) .. u8(to_bag) .. u8(index) .. u8(to_index or 0x52))
     end
@@ -663,7 +674,8 @@ return function(windower, h)
         move(count, bag_id(from_bag), bag_id(to_bag) or 0, index, to_index)
     end
 
-    -- Movement goes through the game's auto-run (the auto-follow object's direction vector).
+    -- Movement goes through the game's auto-run (the auto-follow object's
+    -- direction vector).
     function ffxi.run(dir, y, z)
         local af = game.base('autofollow')
         if not af then return end
@@ -715,7 +727,7 @@ return function(windower, h)
 
     windower.ffxi = partial(ffxi, 'windower.ffxi')
 
-    ---------------------------------------------------------------------------- packets
+    -------------------------------------------------------------------- packets
 
     local packets = {}
 

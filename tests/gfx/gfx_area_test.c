@@ -1,10 +1,14 @@
-/* The Vulkan back end's bounded render area, without the game: a pass begun on only part of the
- * target must keep the pixels outside that part, and a pass that grows must keep its color, depth
- * and stencil contents. Each draw sets its own viewport, the area the back end may bound it to.
+/*
+ * The Vulkan back end's bounded render area, without the game. A pass begun
+ * on part of the target must keep the pixels outside that part. A pass that
+ * grows must keep its color, depth and stencil contents. Each draw sets its
+ * own viewport, the area the back end may bound it to.
  *
- * usage: tools/build_android.py gfxtest --test gfx_area, or libmain's --android-area-test
- *        (exit status 0 when every check passes; FFXI_ANDROID_BOUNDED_AREA=1 enables the bounds,
- *        without it every pass covers the whole target) */
+ * usage: tools/build_android.py gfxtest --test gfx_area, or libmain's
+ *        --android-area-test. Exit status 0 when every check passes.
+ *        FFXI_ANDROID_BOUNDED_AREA=1 enables the bounds; without it every
+ *        pass covers the whole target.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

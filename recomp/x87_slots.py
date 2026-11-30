@@ -1,25 +1,42 @@
-"""The x87 stack in fixed locals, by its depth (instead of x87_locals' eight rotating ones).
+"""Keeps the x87 stack in fixed locals by depth.
 
-FFXiMain's x87 code is MSVC's, whose convention keeps the x87 stack empty at every call (a callee may use all eight
-registers) and on return either empty or holding the result in ST0. A function that follows it - its stack depth,
-counted from its entry, known and the same on every path to each instruction - needs none of the whole-stack copying
-x87_locals does around every call and return (X87_STORE/X87_LOAD: eight doubles, the top and the control word each
-way; in the Switch's profile, 31% of the hottest translated code), nor its shift of all eight locals at every push:
+This replaces x87_locals' eight rotating locals where a function allows it.
 
-  - the value at depth k is the local x87_r<k>: ST(i) at depth d is x87_r<d-1-i>, a push at depth d writes
-    x87_r<d>, a pop reads x87_r<d-1>;
-  - a call (at depth 0) gives the callee the top and the control word, and reads back ST0 when it returned a float;
-    whether it did is what the code after it does first - reads ST0 (fstp, fcomp, fadd...), or pushes / doesn't
-    touch the stack - on every path (they must agree);
-  - a return or a jump into another function (at depth 0 or 1) stores the top, the control word and ST0 at depth 1;
-  - g->top at the entry is x87_t0, and everything else is relative to it.
+FFXiMain's x87 code follows MSVC's convention. The x87 stack is empty at
+every call, since a callee may use all eight registers. On return it is
+empty or holds the result in ST0. In a function whose stack depth at each
+instruction is known and the same on every path, two costs go away:
+  * The whole-stack copy x87_locals does around every call and return
+    (X87_STORE/X87_LOAD: eight doubles, the top and the control word each
+    way). This was 31% of the hottest translated code in the Switch's
+    profile.
+  * The shift of all eight locals at every push.
 
-A function this can't place - a depth that differs between paths, a read below its own entry (a value left by its
-caller), a call with values on the stack, an exit deeper than 1, the whole-state helpers (fsave, frstor, fenv, fxam,
-the top moved by hand), a host hook - keeps x87_locals' scheme: plan() returns None.
+The scheme:
+  * The value at depth k is the local x87_r<k>. ST(i) at depth d is
+    x87_r<d-1-i>. A push at depth d writes x87_r<d>. A pop reads
+    x87_r<d-1>.
+  * A call, at depth 0, gives the callee the top and the control word. It
+    reads back ST0 if the callee returned a float. That is decided by what
+    the code after the call does first on every path: reads ST0 (fstp,
+    fcomp, fadd...), or pushes or leaves the stack alone. All paths must
+    agree.
+  * A return or a jump into another function, at depth 0 or 1, stores the
+    top, the control word, and ST0 at depth 1.
+  * g->top at entry is x87_t0. Everything else is relative to it.
 
-After every call RT_X87_CHECK(cond, addr) checks that the callee left the top where the plan expects (guest.h):
-a wrong guess about a float return would otherwise go unseen.
+plan() returns None, and the function keeps x87_locals' scheme, when it
+has:
+  * a depth that differs between paths,
+  * a read below its own entry (a value left by its caller),
+  * a call with values on the stack,
+  * an exit deeper than 1,
+  * whole-state helpers (fsave, frstor, fenv, fxam, the top moved by hand),
+  * or a host hook.
+
+After every call, RT_X87_CHECK(cond, addr) checks that the callee left the
+top where the plan expects (guest.h). Otherwise a wrong guess about a float
+return would go unseen.
 """
 import re
 
@@ -32,19 +49,27 @@ class NoPlan(Exception):
 
 
 def calls_re(prefix):
-    """a call, as x86c.py emits it: REGS_STORE(_CALL); <fn>(g) or rt_call_indirect(g, t); REGS_LOAD(_CALL);"""
+    """Matches a call as x86c.py emits it.
+
+    The form is REGS_STORE(_CALL); <fn>(g) or rt_call_indirect(g, t);
+    REGS_LOAD(_CALL);
+    """
     fn = r'(?:%s[0-9a-f]{8}\(g\)|rt_call_indirect\(g, t\))' % re.escape(prefix)
     return re.compile(r'((?:REGS_STORE(?:_CALL)?|REGS_PUT\(0x[0-9A-F]+u\));) (%s;) ((?:REGS_LOAD(?:_CALL)?|REGS_GET\(0x[0-9A-F]+u\));)' % fn)
 
 
 def exits_re(prefix):
-    """a way out of the function: a return, a tail call, an indirect jump"""
+    """Matches a return, a tail call or an indirect jump."""
     fn = r'(?:%s[0-9a-f]{8}\(g\)|rt_call_indirect\(g, t\))' % re.escape(prefix)
     return re.compile(r'((?:REGS_STORE(?:_CALL)?|REGS_PUT\(0x[0-9A-F]+u\));)( (?:%s; )?return;)' % fn)
 
 
 def simulate(text, d):
-    """The depth after text's stack operations from depth d, or NoPlan if one reads below the function's own pushes"""
+    """Returns the depth after text's stack operations, starting at d.
+
+    Raises:
+        NoPlan: text reads below the function's own pushes.
+    """
     for m in TOKEN.finditer(text):
         t = m.group(0)
         if t.startswith('ST('):
@@ -62,7 +87,7 @@ def simulate(text, d):
 
 
 def first_use(text):
-    """'read' if text reads the stack before pushing on it (from depth 0), 'push' if it pushes first, None if neither"""
+    """Returns 'read' or 'push', whichever text does first, or None."""
     for m in TOKEN.finditer(text):
         t = m.group(0)
         if t.startswith('ST(') or t.startswith('fpop'):
@@ -74,9 +99,16 @@ def first_use(text):
 
 class Plan:
     def __init__(self, fn, insns, stmts, falls, succ_of, prefix, effect_of=lambda target: None):
-        """insns: the function's instructions; stmts[a], falls[a]: what x86c.py emitted for the one at a and whether it
-        falls through; succ_of(ins): its jump targets inside the function; effect_of(entry): what the function there
-        does to the depth (net_effect), None when that isn't known"""
+        """Plans the depth of every x87 instruction in a function.
+
+        Args:
+            insns: The function's instructions.
+            stmts: stmts[a] is what x86c.py emitted for the instruction at a.
+            falls: falls[a] says whether it falls through.
+            succ_of: succ_of(ins) gives its jump targets in the function.
+            effect_of: effect_of(entry) gives what that function does to
+                the depth (net_effect), or None if unknown.
+        """
         self.prefix = prefix
         self.effect_of = effect_of
         self.target = re.compile(r'%s([0-9a-f]{8})\(g\)' % re.escape(prefix))
@@ -90,8 +122,10 @@ class Plan:
         for a, t in self.text.items():
             if any(w in t for w in WHOLE):
                 raise NoPlan('whole-state x87 at %08x' % a)
-        self.calls = {}  # a call's address: (the depth before it, after it)
-        self.loose = set()  # calls the function leaves right after, whatever they did to the stack (call_depths)
+        self.calls = {}  # call address -> (depth before, depth after)
+        # Calls the function leaves right after, whatever they did to the
+        # stack (see call_depths).
+        self.loose = set()
         self.depth = {}
         self._infer = {}
         self.analyze(fn)
@@ -100,9 +134,13 @@ class Plan:
         return bool(self.call.search(self.text[a]))
 
     def call_depths(self, a, d):
-        """(before, after) for the call at a made at depth d: by what the callee does to the depth when that is known
-        (MSVC's helpers take their argument on the stack: __ftol2 pops it), else - from an empty stack - by what the code
-        after it does first (reads ST0: a float came back)"""
+        """Returns (before, after) depths for the call at a, made at depth d.
+
+        Uses what the callee does to the depth when known. MSVC's helpers
+        take their argument on the stack, and __ftol2 pops it. Otherwise,
+        from an empty stack, it uses what the code after the call does
+        first: reading ST0 means a float came back.
+        """
         m = self.target.search(self.call.search(self.text[a]).group(0))
         eff = self.effect_of(int(m.group(1), 16)) if m else None
         nxt = self.by[a].address + self.by[a].size
@@ -110,24 +148,34 @@ class Plan:
             after = d + eff
             if after < 0 or after > 8:
                 raise NoPlan('a call at %08x leaves %d on the stack' % (a, after))
-            return d, after  # (exact: the code after may push before it uses a float the call returned)
+            # Exact, since the code after may push before it uses a float
+            # the call returned.
+            return d, after
         if d != 0:
             raise NoPlan('a call at %08x with %d on the x87 stack' % (a, d))
         found = self.infer(nxt)
         if found == {'out'}:
-            # every path from it leaves the function before touching the stack (`call [vtable+n]; ret`): a float the
-            # callee returned would be this function's, and whether it did isn't known. Loose: the top comes back from
-            # g as the callee left it, unchecked, so a return passes it on (no x87 code runs after it here)
+            # Every path leaves the function before touching the stack
+            # (`call [vtable+n]; ret`). A float the callee returned would be
+            # this function's, and whether it did is unknown. Mark it loose:
+            # the top comes back from g unchecked, so the return passes it
+            # on. No x87 code runs after it here.
             self.loose.add(a)
             return 0, 0
-        found.discard('out')  # (paths that use the stack say; a float the call returned then leaves at depth 1)
+        # Paths that use the stack decide. A float the call returned then
+        # leaves at depth 1.
+        found.discard('out')
         if len(found) > 1:
             raise NoPlan('a call before %08x returns a float on one path, not on another' % nxt)
         return 0, found.pop() if found else 0
 
     def infer(self, start, _unused=None):
-        """what the paths from start do first: 1 reads ST0 (a float came back), 0 pushes or makes a call, 'out' leaves the
-        function; the set of them (empty when no path touches the stack or leaves)"""
+        """Returns the set of what the paths from start do first.
+
+        1 means it reads ST0 (a float came back). 0 means it pushes or
+        makes a call. 'out' means it leaves the function. The set is empty
+        when no path touches the stack or leaves.
+        """
         found = set()
         seen = set()
         work = [start]
@@ -137,7 +185,8 @@ class Plan:
                 continue
             seen.add(a)
             if a not in self.by:
-                found.add('out')  # into another function: it may take the float on
+                # Into another function, which may take the float on.
+                found.add('out')
                 continue
             t = self.text[a]
             use = first_use(t)
@@ -146,7 +195,9 @@ class Plan:
             elif use == 'push' or self.is_call(a):
                 found.add(0)
             elif self.exit.search(t):
-                found.add('out')  # a return or tail jump: a float the call returned would be this function's
+                # A return or tail jump. A float the call returned would be
+                # this function's.
+                found.add('out')
             else:
                 if self.falls[a]:
                     work.append(a + self.by[a].size)
@@ -188,7 +239,8 @@ class Plan:
         for a, t in self.text.items():
             if a not in self.depth:
                 if TOKEN.search(t):
-                    # not reached from the entry (another entry's code in this one's ranges): its depth is unknown
+                    # Not reached from the entry (another entry's code in
+                    # this one's ranges), so its depth is unknown.
                     raise NoPlan('x87 code at %08x not reached from the entry' % a)
                 if self.exit.search(t) or self.is_call(a):
                     self.depth[a] = 0
@@ -196,20 +248,21 @@ class Plan:
     # ---------------------------------------------------------------- the rewrite
 
     def out(self, d):
-        """what an exit at depth d stores"""
+        """Returns what an exit at depth d stores."""
         s = 'g->top = (x87_t0 - %du) & 7u; g->fcw = (uint16_t)x87_cw;' % d
         if d == 1:
             s += ' g->st[(x87_t0 - 1u) & 7u] = x87_r0;'
         return s
 
     def rewrite(self, a, stmts):
-        """the statements x86c.py emitted for the instruction at a, its stack in the depth's locals"""
+        """Rewrites x86c.py's statements for a to use the depth's locals."""
         d = [self.depth.get(a, 0)]
         before, after = self.calls.get(a, (0, 0))
 
         def sub(m):
             if m.group('call'):
-                # the values on the stack go to g, where the callee takes them; what it leaves comes back
+                # Values on the stack go to g for the callee. What it leaves
+                # comes back.
                 give = ''.join(' g->st[(x87_t0 - %du) & 7u] = x87_r%d;' % (k + 1, k) for k in range(before))
                 give += ' g->top = (x87_t0 - %du) & 7u; g->fcw = (uint16_t)x87_cw;' % before
                 back = 'x87_cw = g->fcw;'
@@ -240,8 +293,10 @@ class Plan:
             r'|(?P<es>(?:REGS_STORE(?:_CALL)?|REGS_PUT\(0x[0-9A-F]+u\));)(?P<er> (?:%s; )?return;)'
             r'|ST\((?P<st>[0-7])\)|fpush\(g, |fpop\(g\)|fstsw\(g\)' % (fn, fn))
         out = []
-        for line in stmts:  # in order: the depth goes on from one statement to the next
-            # the control word is the local one (fldcw, fnstcw) before the stores this adds give it back to g
+        # In order, as the depth carries from one statement to the next.
+        for line in stmts:
+            # The control word is the local one (fldcw, fnstcw) until the
+            # stores added here give it back to g.
             s = pat.sub(sub, line.replace('g->fcw', 'x87_cw'))
             s = s.replace('fr(g, ', 'fr_cw(x87_cw, ')
             for f in ('frnd', 'fist16', 'fist32', 'fist64'):
@@ -250,7 +305,10 @@ class Plan:
         return out
 
     def tail(self, a_prev, line):
-        """a jump into another function emitted between instructions (x86c.py's goto at a fall-through), after a_prev"""
+        """Rewrites a jump out emitted after a_prev, between instructions.
+
+        This is x86c.py's goto at a fall-through into another function.
+        """
         d = simulate(self.text[a_prev], self.depth.get(a_prev, 0)) if a_prev in self.text else 0
         if a_prev in self.calls:
             d = self.calls[a_prev][1]
@@ -258,12 +316,17 @@ class Plan:
                       lambda m: '%s %s%s' % (m.group(1), self.out(d), m.group(2)), line)
 
 
-last_reason = None  # why the last plan() returned None (for recomp.py's --stats and tests)
+# Why the last plan() returned None, for recomp.py's --stats and tests.
+last_reason = None
 
 
 def net_effect(fn, insns, stmts, falls, succ_of, prefix):
-    """What the function does to the stack's depth from entry to return (-1 for one that pops its argument, +1 for a
-    float return, 0), or None: it makes calls or tail jumps, uses the whole state, or returns at different depths"""
+    """Returns the function's change in stack depth from entry to return.
+
+    -1 if it pops its argument, +1 if it returns a float, else 0. None if
+    it makes calls or tail jumps, uses the whole state, or returns at
+    different depths.
+    """
     by = {i.address: i for i in insns}
     text = {a: ' '.join(s) for a, s in stmts.items()}
     call, exit_ = calls_re(prefix), exits_re(prefix)
@@ -280,7 +343,8 @@ def net_effect(fn, insns, stmts, falls, succ_of, prefix):
             d += 1 if tok.startswith('fpush') else -1 if tok.startswith('fpop') else 0
         for m in exit_.finditer(text[a]):
             if m.group(2) != ' return;':
-                return None  # a tail jump: the other function's effect counts too
+                # A tail jump: the other function's effect counts too.
+                return None
             ends.add(d)
         nxt = ([a + by[a].size] if falls[a] else []) + succ_of(by[a])
         for n in nxt:
@@ -295,7 +359,7 @@ def net_effect(fn, insns, stmts, falls, succ_of, prefix):
 
 
 def plan(fn, insns, stmts, falls, succ_of, prefix, effect_of=lambda target: None):
-    """A Plan for the function, or None when it must keep x87_locals' scheme"""
+    """Returns a Plan, or None if the function keeps x87_locals' scheme."""
     global last_reason
     try:
         return Plan(fn, insns, stmts, falls, succ_of, prefix, effect_of)

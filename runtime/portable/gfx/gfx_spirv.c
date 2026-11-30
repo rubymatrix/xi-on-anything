@@ -85,7 +85,9 @@ char *gfx_spirv_source(const char *source)
 		"[[vk::binding(9, 0)]] TextureCube txc[8];");
 	REPLACE("SamplerState smp[] : register(s0);",
 		"[[vk::binding(10, 0)]] SamplerState smp[8];");
-	/* HLSL column-major matrices reinterpret the D3D row-vector matrix bytes. */
+	/*
+	 * HLSL column-major matrices reinterpret D3D's row-vector matrix bytes.
+	 */
 	REPLACE("  float4x4 wvp, wv, wvit;",
 		"  column_major float4x4 wvp, wv, wvit;");
 	REPLACE("  float4x4 texm[8];", "  column_major float4x4 texm[8];");
@@ -106,7 +108,10 @@ char *gfx_spirv_source(const char *source)
 		snprintf(before, sizeof before, "si[%d].%c", i >> 2,
 			 "xyzw"[i & 3]);
 		REPLACE(before, after);
-		/* Stable locations even if the other stage drops an unused field. */
+		/*
+		 * Stable locations even if the other stage drops an unused
+		 * field.
+		 */
 		snprintf(before, sizeof before, "float4 t%d : TEXCOORD%d;", i,
 			 i);
 		snprintf(after, sizeof after,
@@ -189,7 +194,10 @@ int gfx_spirv_compile(const char *source, const char *entry, int vertex,
 			glslang_program_get_info_log(program));
 		goto done;
 	}
-	/* SPIRV-Tools legalizes HLSL resource parameters. Keep its pinned optimizer. */
+	/*
+	 * SPIRV-Tools legalizes HLSL resource parameters. Keep its pinned
+	 * optimizer.
+	 */
 	glslang_spv_options_t options = { 0 };
 	options.optimize_performance = true;
 	options.validate = true;

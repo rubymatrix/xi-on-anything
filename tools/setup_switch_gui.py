@@ -1,12 +1,17 @@
-"""A window for tools/setup_switch.py: the game folder and the SD card picked with folder pickers, the server
-filled in from the player's launcher, one button to build and install. platforms/switch/setup-switch.bat (with no options)
-and platforms/switch/setup-switch.sh (with a display) open it.
+"""A window for tools/setup_switch.py.
+
+Folder pickers choose the game folder and the SD card, the server comes from
+the player's launcher, and one button builds and installs.
+platforms/switch/setup-switch.bat (with no options) and setup-switch.sh
+(with a display) open it.
 
   python tools/setup_switch_gui.py
 
-It checks the PC when it opens and installs what is missing on a click (Python's packages with pip; on
-Windows devkitPro's installer, then its packages with its pacman). The build itself is setup_switch.py,
-run with the window's answers; its lines go to the log at the bottom, its steps and progress to the bar.
+It checks the PC when it opens and installs what is missing on a click:
+Python's packages with pip, and on Windows devkitPro's installer, then its
+packages with its pacman. The build runs setup_switch.py with the window's
+answers. Its output goes to the log at the bottom, and its steps and
+progress to the bar.
 """
 import os
 import queue

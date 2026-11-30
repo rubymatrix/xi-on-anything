@@ -1,7 +1,10 @@
-/* The addon host's interface (host/addons/addons.h) for builds without it: the browser build
- * (tools/build_web.py), where LuaJIT can't run. Nothing loads; Config > Addons has no page; the
- * packet taps see nothing (the Mog House detection and CatsEyeXI's that ride on them stay off).
- * The browser's addons will be its own (HTML and JS over the canvas). */
+/*
+ * The addon host's interface (host/addons/addons.h) for builds without it:
+ * the browser build (tools/build_web.py), where LuaJIT cannot run. Nothing
+ * loads and Config > Addons has no page. The packet taps see nothing, so
+ * the Mog House and CatsEyeXI detection that use them stay off. The browser
+ * gets its own addons (HTML and JS over the canvas).
+ */
 #include "addons/addons.h"
 
 void addons_init(const AddonsSetup *s)
@@ -38,9 +41,11 @@ size_t xi_packet_last(int outgoing, uint16_t id, uint8_t *out, size_t cap,
 	return 0;
 }
 
-/* What host64 takes from the addon host's game-struct reader (game.c) and DAT reader (res.c), and
- * Discord's presence, which rides on both: none of them in this build. The sun shadows then follow
- * the camera, not the character. */
+/*
+ * Stubs for the addon host's game-struct reader (game.c), its DAT reader
+ * (res.c) and Discord's presence, which uses both. The sun shadows then
+ * follow the camera, not the character.
+ */
 #include <stdint.h>
 int32_t xi_game_player_index(void)
 {
@@ -56,8 +61,10 @@ int xi_game_rd(uint32_t a, void *out, uint32_t n)
 	(void)a, (void)out, (void)n;
 	return 0;
 }
-/* Read as "in game" by frame.c, so the world keeps its speed at 60 fps; out of the world the menus
- * then run at the player's pace, not held to their 30 fps. */
+/*
+ * frame.c reads this as "in game", so the world keeps its speed at 60 fps.
+ * Out of the world the menus then run at the player's pace, not 30 fps.
+ */
 int xi_game_login_status(void)
 {
 	return 2;
@@ -76,9 +83,12 @@ void discord_signin_frame(void)
 {
 }
 
-/* Whether the player is typing in the chat line (the Switch shows its keyboard then: host64.c), without
- * the addon host's hooks.c: the chat manager, found as hooks.c finds it (a pointer in the code that
- * loads it), and its state field 4 or 5 while the line is typed in. */
+/*
+ * Whether the player is typing in the chat line (the Switch then shows its
+ * keyboard: host64.c), without the addon host's hooks.c. Finds the chat
+ * manager as hooks.c does, by a pointer in the code that loads it. Its
+ * state field is 4 or 5 while the line is open.
+ */
 #include <string.h>
 
 #include "gwin.h"

@@ -1,10 +1,14 @@
-/* uamtest: uam (the deko3d shader compiler) as a library on the Switch, against uam.exe on the PC.
+/*
+ * uamtest: checks uam (the deko3d shader compiler) as a library on the
+ * Switch against uam.exe on the PC.
  *
- * Every shader listed in romfs:/list.txt ("<name> <stage>", stage 0 vertex, 4 fragment) is compiled from
- * romfs:/glsl/<name>.glsl with dk_uam_compile (runtime/portable/gfx/dk_uam.c), twice (a cold and a warm compile, timed), and its DKSH compared byte for
- * byte with romfs:/ref/<name>.dksh, which uam.exe made from the same text. The results go to
- * sdmc:/switch/uamtest/uamtest.log, with what uam says (its messages kept by dk_uam.c, not printed). Then it
- * waits for + to quit. */
+ * Each shader in romfs:/list.txt ("<name> <stage>", stage 0 vertex,
+ * 4 fragment) is compiled from romfs:/glsl/<name>.glsl with dk_uam_compile
+ * (runtime/portable/gfx/dk_uam.c) twice, cold and warm, and timed. Its DKSH
+ * is compared byte for byte with romfs:/ref/<name>.dksh, which uam.exe made
+ * from the same source. Results and uam's messages (kept by dk_uam.c) go to
+ * sdmc:/switch/uamtest/uamtest.log. Press + to quit.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,10 +45,13 @@ static double ms_since(u64 t0)
 	return (double)armTicksToNs(armGetSystemTick() - t0) * 1e-6;
 }
 
-/* The game's programs: DIR/keys.bin, the game's FFXI_GL_KEYLOG (gfx_gl.c keylog_put: "XKL1", sizeof(LibKey), the
- * key, the vertex and pixel token counts and tokens). Each one's deko3d GLSL (gfx_dk_generate) is compiled a
- * stage at a time, as the back end will; both texts and both DKSH go to DIR/game/<n>_vs|fs.glsl|dksh, for
- * uam.exe on the PC to check. */
+/*
+ * The game's programs from DIR/keys.bin, the game's FFXI_GL_KEYLOG
+ * (gfx_gl.c keylog_put: "XKL1", sizeof(LibKey), the key, the vertex and pixel
+ * token counts and tokens). Each program's deko3d GLSL (gfx_dk_generate) is
+ * compiled a stage at a time, as the back end does. Both texts and both DKSH
+ * go to DIR/game/<n>_vs|fs.glsl|dksh for uam.exe on the PC to check.
+ */
 typedef struct LibKey {
 	GfxVsKey vs;
 	GfxFsKey fs;

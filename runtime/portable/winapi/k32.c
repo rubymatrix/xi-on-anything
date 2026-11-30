@@ -128,8 +128,10 @@ static void sh_GetModuleHandleA(Guest *g)
 	RET(h, 1);
 }
 
-/* whether a missing library was reported already: the game retries some (xinputdll.dll) every
- * few frames */
+/*
+ * whether a missing library was already reported: the game retries some
+ * (xinputdll.dll) every few frames
+ */
 static int reported_missing(const char *name)
 {
 	static char seen[16][260];
@@ -482,9 +484,11 @@ static void sh_InterlockedCompareExchange(Guest *g)
 	RET(o, 3);
 }
 
-/* --- code pages and character types: Windows-1252 ----------------------------------------------
- * Bytes map to the code points of the same value (1252's 0x80-0x9F punctuation is not
- * distinguished yet). */
+/*
+ * --- code pages and character types: Windows-1252 ---
+ * Bytes map to the code points of the same value. 1252's 0x80-0x9F punctuation
+ * is not distinguished.
+ */
 static void sh_GetACP(Guest *g)
 {
 	RET(1252, 0);

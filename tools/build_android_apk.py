@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Package the Android host built by tools/build_android.py into a signed APK, with the SDK's own
-tools (javac, d8, aapt, zipalign, apksigner) and no Gradle.
+"""Packages the Android host from tools/build_android.py into a signed APK.
+
+Uses the SDK's own tools (javac, d8, aapt, zipalign, apksigner), not Gradle.
 
   python3 tools/build_android_apk.py [--build-dir build/android] [--keystore file.p12 [--key-alias xi]]
 
-The APK is <build dir>/xi-native-test.apk: SDL's Java and platforms/android/, libSDL3.so, and libmain.so with its
-debug info stripped. Its minimum API follows the library's build-config.json; its versionName is
-runtime.json's version and its versionCode the game build's digits (20261102), what the launcher reads
-back from a phone. --keystore signs it with that key (its password in XI_ANDROID_KEYSTORE_PASS): a
-player's own, which every later update must be signed with too, or Android refuses it. Without it, a
-test key made once in the dependency cache signs it. Nothing is installed on a device.
+Writes <build dir>/xi-native-test.apk: SDL's Java and platforms/android/,
+libSDL3.so, and libmain.so with debug info stripped. Its minimum API follows
+the library's build-config.json. versionName is runtime.json's version and
+versionCode is the game build's digits (20261102). The launcher reads these
+back from a phone.
+
+--keystore signs it with the player's own key (password in
+XI_ANDROID_KEYSTORE_PASS). Every later update must use the same key, or
+Android refuses it. Without --keystore, a test key made once in the
+dependency cache signs it. Nothing is installed on a device.
 """
 
 import argparse
@@ -72,11 +77,17 @@ def version():
 
 
 def bundle(directory, to, minimum_api):
-    """The game for an app that has its own (the launcher, built with Gradle): its Java (SDL's and
-    platforms/android/'s: GameActivity, BuildActivity), its libraries (libmain.so stripped of debug info,
-    libSDL3.so, and with --split-game the phone's compiler and Python) and its assets (with
-    --split-game the kit, the translator and its Python library; the app brings ffxi.reg). The app's
-    manifest declares GameActivity and BuildActivity; bundle.json says what this is."""
+    """Bundles the game for an app with its own build (the Gradle launcher).
+
+    - Java: SDL's and platforms/android/'s (GameActivity, BuildActivity).
+    - Libraries: libmain.so without debug info, libSDL3.so, and with
+      --split-game the phone's compiler and Python.
+    - Assets: with --split-game, the kit, the translator and its Python
+      library. The app brings ffxi.reg.
+
+    The app's manifest declares GameActivity and BuildActivity. bundle.json
+    describes the bundle.
+    """
     shutil.rmtree(to, ignore_errors=True)
     java = to / 'java'
     shutil.copytree(CACHE / SDL.name / 'android-project/app/src/main/java', java)

@@ -1,5 +1,6 @@
 # export the per-build recompilation metadata. Addresses and shapes only: no bytes from the
-# game image are written, so the file carries no Square Enix code (README, Rules).
+# game image are written, so the file has no Square Enix code (README,
+# Rules).
 # Args: <out.json> <sha256 of the retail, packed DLL> <build label> [module name]
 # The module name defaults to the imported image's name: FFXiMain.unpacked.dll -> FFXiMain.dll.
 # Jython headless post-script, read-only.
@@ -39,7 +40,8 @@ while it.hasNext():
         switches.append({'at': ins.getAddress().getOffset(), 'table': int(m.group(2), 16),
                          'index_reg': m.group(1), 'targets': targets})
     elif ft.isComputed() or ft.isCall():
-        # Indirect jump that is not a switch: a tail call through a vtable, the IAT or a register.
+        # An indirect jump that is not a switch: a tail call through a
+        # vtable, the IAT or a register.
         tail_jumps.append(ins.getAddress().getOffset())
 
 meta = {

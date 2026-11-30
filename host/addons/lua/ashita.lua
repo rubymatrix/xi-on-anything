@@ -1,33 +1,42 @@
 --[[
-The Ashita v4 addon API, run in an Ashita addon's state after xi.lua and before the addon's own
-file (host/addons/core.c). Our own code, written against Ashita's LuaLS annotations
-(addons/libs/annotations/) and how its addons and libs use the API; Ashita's libs (common,
-settings, imgui, fonts, primitives, ...) run on top unchanged.
+The Ashita v4 addon API. It runs in an Ashita addon's state after xi.lua and
+before the addon's own file (host/addons/core.c). It is our own code, written
+against Ashita's LuaLS annotations (addons/libs/annotations/) and against how
+Ashita's addons and libs use the API. Ashita's libs (common, settings, imgui,
+fonts, primitives, ...) run on top unchanged.
 
     ashita.lua(hooks)    -- `...` is the hooks table xi.lua returned
 
 Globals it sets:
-  addon                  name, path (the addon's folder, Windows-shaped, trailing '\'), instance
-  ashita                 events, tasks, fs, memory, misc, regex, time, bits, addons_version,
-                         interface_version                        (ashita_events.lua, ashita_ns.lua)
-  AshitaCore             IAshitaCore and every manager            (ashita_core.lua, ashita_fonts.lua)
+  addon         name, path (the addon's folder, Windows-shaped, trailing '\'),
+                instance
+  ashita        events, tasks, fs, memory, misc, regex, time, bits,
+                addons_version, interface_version
+                (ashita_events.lua, ashita_ns.lua)
+  AshitaCore    IAshitaCore and every manager
+                (ashita_core.lua, ashita_fonts.lua)
   AddonManager, LogManager, GetEntity, GetPlayerEntity, RECT, SIZE
-  the enums: ChatInputOpenStatus, CommandMode, FontBorderFlags, FontCreateFlags, FontDrawFlags,
-             FrameAnchor, LogLevel, KeyboardEvent, MouseEvent, PluginFlags, PrimitiveDrawFlags
-  coroutine.kill, table.make_literal (coroutine.sleep / sleepf come from xi.lua)
-  struct, utf8           Ashita's built-in libraries               (ashita_struct.lua, ashita_utf8.lua)
+  the enums     ChatInputOpenStatus, CommandMode, FontBorderFlags,
+                FontCreateFlags, FontDrawFlags, FrameAnchor, LogLevel,
+                KeyboardEvent, MouseEvent, PluginFlags, PrimitiveDrawFlags
+  coroutine.kill, table.make_literal
+                (coroutine.sleep and sleepf come from xi.lua)
+  struct, utf8  Ashita's built-in libraries
+                (ashita_struct.lua, ashita_utf8.lua)
 
-Anything Ashita has that isn't here fails loudly: "<Class>.<Member> is not supported yet", and the
-host log gets one "unsupported: <Class>.<Member>" line per member (tools/addons/addon_survey.py counts them).
+Anything Ashita has that is missing here fails loudly with
+"<Class>.<Member> is not supported yet". The host log gets one
+"unsupported: <Class>.<Member>" line per member, which
+tools/addons/addon_survey.py counts.
 --]]
 
 local hooks = ...
 
 local util = require('xi.ashita_util')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- enums (constants.lua)
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 ChatInputOpenStatus = { Closed = 0x00, Opened = 0x01, OpenedChat = 0x11, OpenedOther = 0x21 }
 CommandMode = {
@@ -48,9 +57,9 @@ PluginFlags = { None = 0x00, UseCommands = 0x01, UseText = 0x02, UsePackets = 0x
     UsePluginEvents = 0x10, Legacy = 0x07, LegacyDirect3D = 0x15, All = 0x1F }
 PrimitiveDrawFlags = { None = 0x00, ManualRender = 0x01 }
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.*
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local ns = require('xi.ashita_ns')          -- also sets coroutine.kill, table.make_literal
 local events = require('xi.ashita_events')
@@ -69,14 +78,14 @@ ashita = util.partial({
     bits = ns.bits,
 }, 'ashita')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- AshitaCore and friends
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
--- Ashita's built-in struct library (global, and require('struct'))
+-- Ashita's built-in struct library (global, and require('struct')).
 struct = require('xi.ashita_struct')
 package.loaded['struct'] = struct
--- and its utf8 library, Lua 5.3's (global, and require('utf8'))
+-- Its utf8 library, Lua 5.3's (global, and require('utf8')).
 utf8 = require('xi.ashita_utf8')
 package.loaded['utf8'] = utf8
 
@@ -87,12 +96,13 @@ AddonManager = core.AddonManager
 GetEntity = core.MemoryManager.globals.GetEntity
 GetPlayerEntity = core.MemoryManager.globals.GetPlayerEntity
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- addon
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
--- Ashita 4.3's per-addon feature switches (addon.instance:enable_feature(addon_feature.x)).
--- use_packet_chunks: packet events carry the whole chunk (chunk_data / chunk_data_raw), which they
+-- Ashita 4.3's per-addon feature switches, used as
+-- addon.instance:enable_feature(addon_feature.x). use_packet_chunks makes
+-- packet events carry the whole chunk (chunk_data, chunk_data_raw). They
 -- always do here.
 addon_feature = { none = 0, use_packet_chunks = 1 }
 
@@ -120,5 +130,6 @@ xi.events.on('frame', function()
     rawset(instance, 'current_frame', frame)
 end, 'ashita:frame_counter')
 
--- print: Ashita writes it to the chat log (xi.lua already does); error text stays for the host
+-- Ashita's print writes to the chat log, as xi.lua's already does. Error text
+-- stays for the host.
 return hooks

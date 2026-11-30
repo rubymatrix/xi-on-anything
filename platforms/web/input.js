@@ -1,7 +1,8 @@
-// The page's input for the game (platforms/web/sdl_web.c, web_bridge.h): keys by their place on the
-// keyboard (KeyboardEvent.code, as SDL scancodes), typed text, the mouse in the canvas's device pixels, and
-// the first standard-mapped gamepad, polled each animation frame. Loaded by index.html before host64.js;
-// xiInput.start(Module, canvas) once the runtime is up.
+// The page's input for the game (platforms/web/sdl_web.c, web_bridge.h):
+// keys by position (KeyboardEvent.code, as SDL scancodes), typed text, the
+// mouse in the canvas's device pixels, and the first standard-mapped gamepad,
+// polled each animation frame. index.html loads it before host64.js and
+// calls xiInput.start(Module, canvas) once the runtime is up.
 (function () {
   // KeyboardEvent.code -> SDL_Scancode (USB HID usage ids)
   const SC = {};

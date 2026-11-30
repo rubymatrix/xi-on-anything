@@ -1,6 +1,7 @@
 # the CRT's API surface as the game uses it: functions inside the CRT region that are called
-# directly from outside it, with call counts, Ghidra's name if it has one, and the imports each
-# one reaches (its own calls, one level). Args: <out> <crt_start hex> <crt_end hex>
+# directly from outside it. For each: call count, Ghidra's name if any, and
+# the imports it calls directly (one level).
+# Args: <out> <crt_start hex> <crt_end hex>
 # Jython headless post-script, read-only.
 # @category FFXIRecomp
 import collections

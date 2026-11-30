@@ -1,41 +1,67 @@
 --[==[
-Windower 4's packet-derived events and game state, for the Windower layer (lua/windower.lua).
+Windower 4's packet-derived events and game state, for the Windower layer
+(lua/windower.lua).
 
     local wev = require('xi.windower_events')
     wev.install{ raise = fn(name, ...), has = fn(name) }
 
-One copy lives in every Windower addon's state; each parses the packets it sees. install subscribes
-to xi's packet_in / packet_out / frame events and raises Windower's events through raise() with
-Windower's positional arguments:
+One copy lives in every Windower addon's state, and each parses the packets
+it sees. install subscribes to xi's packet_in, packet_out and frame events.
+It raises Windower's events through raise(), with Windower's positional
+arguments. Each event is listed with the packets or source it comes from.
 
-    incoming chunk / outgoing chunk (id, original, modified, injected, blocked)
-        raise returns true to block, or a string that replaces the packet
-    action (act)                                           0x028, Windower's action table
-    action message (actor_id, target_id, actor_index, target_index, message_id, param_1, param_2, param_3)  0x029
-    login (name) / logout (name)                           0x00A (first zone-in) / 0x00B type 1
-    zone change (new_id, old_id)                           0x00A
-    job change (main_job_id, main_job_level, sub_job_id, sub_job_level)   0x00A 0x01B 0x061 0x0DF
-    status change (new, old)                               0x037
-    gain buff / lose buff (buff_id)                        0x037
-    hp/mp/tp/hpp/mpp change (new, old)                     0x0DF 0x0DD 0x0E2 (the player's id)
-    level up / level down (level)                          0x02D messages 9 / 11
-    gain experience (amount, chain_number, limit_mode)     0x02D messages 8 105 253 371 372
-    party invite (sender, sender_id)                       0x0DC
-    add item / remove item (bag, index, id, count)         0x01E 0x01F 0x020, after 0x01D says bags are loaded
-    linkshell change (new_name, old_name)                  the equipped linkshell's item (status 0x13)
-    emote (emote_id, sender_id, target_id, motion_only)    0x05A
-    examined (sender_name, sender_index)                   0x009 message 89
-    chat message (message, sender, mode, gm)               0x017 (message raw Shift-JIS, as the game has it)
-    weather change (new, old)                              0x00A 0x057
-    time change / day change / moon change / moon pct change (new, old)   the Vana'diel clock, each frame
-    target change (index)                                  the game's target, polled each frame
+  incoming chunk / outgoing chunk (id, original, modified, injected, blocked)
+      raise returns true to block, or a string that replaces the packet
+  action (act)
+      0x028, as Windower's action table
+  action message (actor_id, target_id, actor_index, target_index,
+                  message_id, param_1, param_2, param_3)
+      0x029
+  login (name) / logout (name)
+      0x00A (first zone-in) / 0x00B type 1
+  zone change (new_id, old_id)
+      0x00A
+  job change (main_job_id, main_job_level, sub_job_id, sub_job_level)
+      0x00A 0x01B 0x061 0x0DF
+  status change (new, old)
+      0x037
+  gain buff / lose buff (buff_id)
+      0x037
+  hp/mp/tp/hpp/mpp change (new, old)
+      0x0DF 0x0DD 0x0E2 (the player's id)
+  level up / level down (level)
+      0x02D messages 9 / 11
+  gain experience (amount, chain_number, limit_mode)
+      0x02D messages 8 105 253 371 372
+  party invite (sender, sender_id)
+      0x0DC
+  add item / remove item (bag, index, id, count)
+      0x01E 0x01F 0x020, after 0x01D says bags are loaded
+  linkshell change (new_name, old_name)
+      the equipped linkshell's item (status 0x13)
+  emote (emote_id, sender_id, target_id, motion_only)
+      0x05A
+  examined (sender_name, sender_index)
+      0x009 message 89
+  chat message (message, sender, mode, gm)
+      0x017. The message is raw Shift-JIS, as the game has it.
+  weather change (new, old)
+      0x00A 0x057
+  time change / day change / moon change / moon pct change (new, old)
+      the Vana'diel clock, each frame
+  target change (index)
+      the game's target, polled each frame
 
-State getters (Windower's shapes, for windower.ffxi.*): get_items, get_key_items, get_spells,
-get_abilities, get_ability_recasts, get_spell_recasts, get_mjob_data, get_sjob_data,
-get_player_extra, get_info (also get_info_extra); parse_action(packet) for
-windower.packets.parse_action. Where the game's memory holds the data (items, key items, spells,
-recasts: xi.game) it is read from memory; otherwise from the packets this state has seen, primed at
-install from the last packet of each id (xi.packets.last) so an addon loaded mid-session has them.
+State getters return Windower's shapes, for windower.ffxi.*: get_items,
+get_key_items, get_spells, get_abilities, get_ability_recasts,
+get_spell_recasts, get_mjob_data, get_sjob_data, get_player_extra and
+get_info (also get_info_extra). parse_action(packet) backs
+windower.packets.parse_action.
+
+Data the game's memory holds (items, key items, spells, recasts: xi.game) is
+read from memory. The rest comes from the packets this state has seen. At
+install the state is primed from the last packet of each id
+(xi.packets.last), so an addon loaded mid-session has it too.
 
 wev.provides[name] is true for every event raised here.
 --]==]
@@ -52,16 +78,18 @@ local native_packets = xi and xi.packets
 
 local wev = {}
 
--- wev.memory = false: read only the packet-fed state (tests), never the game's memory
+-- Tests set wev.memory = false to read only the packet-fed state, never the
+-- game's memory.
 wev.memory = true
 local function mgame()
     if wev.memory == false then return nil end
     return game
 end
 
--------------------------------------------------------------------------------- reading
+------------------------------------------------------------------------ reading
 
--- o: the packet offset (0-based, header included), as fields.lua documents them
+-- o is the packet offset (0-based, header included), as fields.lua documents
+-- them.
 local function u8(s, o) return byte(s, o + 1) or 0 end
 local function u16(s, o)
     local a, b = byte(s, o + 1, o + 2)
@@ -77,7 +105,8 @@ local function cstr(s, o, n)
     if z then t = sub(t, 1, z - 1) end
     return t
 end
--- n bits (n <= 32) at bit position pos (0-based from the packet's start), least significant first
+-- n bits (n <= 32) at bit position pos (0-based from the packet's start),
+-- least significant first.
 local function bits(s, pos, n)
     local v, got = 0, 0
     local i, off = floor(pos / 8), pos % 8
@@ -96,9 +125,10 @@ end
 
 wev.bits = bits
 
--------------------------------------------------------------------------------- 0x028
+-------------------------------------------------------------------------- 0x028
 
--- Windower's action table (windower.packets.parse_action), as libs/actions.lua reads and writes it.
+-- Windower's action table (windower.packets.parse_action), as
+-- libs/actions.lua reads and writes it.
 function wev.parse_action(data)
     local act = {
         size = u8(data, 4),
@@ -154,7 +184,7 @@ function wev.parse_action(data)
     return act
 end
 
--------------------------------------------------------------------------------- names
+-------------------------------------------------------------------------- names
 
 local bag_names = { [0] = 'inventory', 'safe', 'storage', 'temporary', 'locker', 'satchel', 'sack', 'case',
     'wardrobe', 'safe2', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7',
@@ -185,7 +215,8 @@ local skill_names = {
     [54] = 'bonecraft', [55] = 'alchemy', [56] = 'cooking', [57] = 'synergy',
 }
 
--- Windower's res files (merit and job point names), from wherever the Windower tree put them
+-- Windower's res files (merit and job point names), from wherever the
+-- Windower tree put them.
 local res_cache = {}
 local function res_file(name)
     local r = res_cache[name]
@@ -239,7 +270,7 @@ local function job_point_key(id)
     return e and e.en and snake(e.en) or id
 end
 
--------------------------------------------------------------------------------- state
+-------------------------------------------------------------------------- state
 
 local S -- this state's view of the game, from packets
 
@@ -283,7 +314,7 @@ local function my_id()
     return nil
 end
 
--------------------------------------------------------------------------------- events
+------------------------------------------------------------------------- events
 
 local raise_fn, has_fn = function() end, function() return false end
 local queue
@@ -317,13 +348,14 @@ for _, n in ipairs({ 'incoming chunk', 'outgoing chunk', 'action', 'action messa
     wev.provides[n] = true
 end
 
--------------------------------------------------------------------------------- helpers
+------------------------------------------------------------------------ helpers
 
 local function set_vital(key, event, v)
     local old = S.vitals[key]
     S.vitals[key] = v
-    -- the first value too, from 0: Windower sees memory go from 0 to it (xivbar reads the vitals at
-    -- login, before the first 0x0DF, and then waits for these)
+    -- Raise the first value too, as a change from 0, since Windower sees
+    -- memory go from 0 to it. xivbar reads the vitals at login, before the
+    -- first 0x0DF, and then waits for these events.
     if (old or 0) ~= v then emit(event, v, old or 0) end
 end
 
@@ -361,7 +393,8 @@ end
 
 local ZERO24 = string.rep('\0', 24)
 
--- the equipped linkshell's name, from its item's extdata (6-bit characters, most significant first)
+-- The equipped linkshell's name, from its item's extdata (6-bit characters,
+-- most significant bit first).
 local function ls_name_of(ext)
     if not ext or #ext < 10 or byte(ext, 9) == 0 then return nil end
     local out, pos = {}, 72 -- bit 0 of byte 10
@@ -423,8 +456,9 @@ local function slot_item(b, s)
     return it
 end
 
--- Vana'diel time as the server keeps it: 25x real time from 2002-01-01 00:00 JST, which was
--- 886/01/01 00:00. The week (8 days) and the moon (84 days: new at day 42, full at 0) follow.
+-- Vana'diel time as the server keeps it: 25x real time from 2002-01-01 00:00
+-- JST, which was 886/01/01 00:00. The week (8 days) and the moon cycle
+-- (84 days, new at day 42, full at day 0) follow from it.
 local VBASE = 1009810800
 local function vana_minutes(now)
     return floor(((now or os.time()) - VBASE) * 25 / 60) + 886 * 360 * 1440
@@ -448,7 +482,8 @@ local function clock_info(now)
 end
 wev.clock_info = clock_info
 
--- a buff time (0x063: 1/60 s since 2002, wrapping every 2^32) as a unix time, the wrap nearest now
+-- A buff time (0x063: 1/60 s since 2002, wrapping every 2^32) as a unix time.
+-- Picks the wrap nearest now.
 local function buff_unix(t)
     if t == 0 or t == 0x7FFFFFFF then return nil end
     local now, best, bd = os.time(), nil, nil
@@ -460,7 +495,7 @@ local function buff_unix(t)
     return best
 end
 
--------------------------------------------------------------------------------- incoming packets
+--------------------------------------------------------------- incoming packets
 
 local P = {}   -- state parsers: run on the packet as it arrived, before the chunk event
 local D = {}   -- derived events: run on the packet the game gets, after the chunk event
@@ -772,7 +807,8 @@ D[0x0DC] = function(d)
     emit('party invite', cstr(d, 0x0C, 16), u32(d, 0x04))
 end
 
--- which events a derived parser can raise: skip the work when the addon listens to none
+-- The events each derived parser can raise. The work is skipped when the
+-- addon listens to none of them.
 local D_events = {
     [0x028] = { 'action' }, [0x029] = { 'action message' }, [0x017] = { 'chat message' },
     [0x05A] = { 'emote' }, [0x009] = { 'examined' }, [0x0DC] = { 'party invite' },
@@ -785,14 +821,14 @@ local function any_wanted(list)
     return false
 end
 
--------------------------------------------------------------------------------- the xi handlers
+---------------------------------------------------------------- the xi handlers
 
 local function on_packet(e, parsers, derived, chunk_event)
     local id, data = e.id, e.data
     local p = parsers and parsers[id]
     local dp = derived and derived[id]
     if not p and not dp then
-        -- most packets: only the chunk event
+        -- Most packets raise only the chunk event.
         if has_fn(chunk_event) then
             local r = raise_fn(chunk_event, id, data, e.modified or data, e.injected and true or false, e.blocked and true or false)
             if r == true then
@@ -881,7 +917,7 @@ local function on_frame()
     flush(q)
 end
 
--------------------------------------------------------------------------------- getters
+------------------------------------------------------------------------ getters
 
 local function empty_item(s)
     return { id = 0, count = 0, status = 0, bazaar = 0, extdata = ZERO24, slot = s }
@@ -1004,7 +1040,8 @@ local function get_gil()
     return g and g.count or 0
 end
 
--- get_items(): every bag, equipment, gil, treasure; get_items(bag [, index]) with a bag id or name.
+-- get_items() returns every bag, equipment, gil and treasure.
+-- get_items(bag [, index]) takes a bag id or name.
 function wev.get_items(b, index)
     if b == nil then
         local t = {}
@@ -1068,7 +1105,8 @@ function wev.get_spells()
     return t
 end
 
--- get_abilities(): the lists Windower gives (res.job_abilities / weapon_skills / job_traits / mounts ids)
+-- get_abilities(): the lists Windower gives, as ids into res.job_abilities,
+-- weapon_skills, job_traits and mounts.
 function wev.get_abilities()
     local r = { job_abilities = {}, weapon_skills = {}, job_traits = {}, pet_commands = {}, mounts = {} }
     local d = S.abilities
@@ -1090,7 +1128,8 @@ function wev.get_abilities()
     return r
 end
 
--- get_ability_recasts(): [recast id] = seconds left (0 when ready), ids 0-255 always present
+-- get_ability_recasts(): [recast id] = seconds left (0 when ready), ids 0-255
+-- always present
 function wev.get_ability_recasts()
     local game = mgame()
     local t = {}
@@ -1244,9 +1283,10 @@ wev.get_info_extra = wev.get_info
 -- for tests and the layer: the raw packet state
 function wev.state() return S end
 
--------------------------------------------------------------------------------- install
+------------------------------------------------------------------------ install
 
--- feeds the last packet of each id the host has seen, so state is there for an addon loaded late
+-- Feeds in the last packet of each id the host has seen, so an addon loaded
+-- late has the state too.
 local PRIME = { 0x00A, 0x01B, 0x01C, 0x061, 0x062, 0x063, 0x08C, 0x08D, 0x0AA, 0x0AC, 0x0AE, 0x044,
     0x057, 0x037, 0x055, 0x050, 0x0DF, 0x119 }
 

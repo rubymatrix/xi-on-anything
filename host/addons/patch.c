@@ -1,15 +1,20 @@
-/* Code patches: addons that write into FFXiMain's code (Ashita's libs/memory/patch.lua, ffi pointers,
- * write_array over a pattern's address).
+/*
+ * Code patches: addons that write into FFXiMain's code. Examples are Ashita's
+ * libs/memory/patch.lua, ffi pointers, and write_array over a pattern's
+ * address.
  *
- * The bytes land in guest memory, but the recompiled C is what runs, so by themselves they change
- * nothing. Every patch is reported in one machine-readable line,
+ * The bytes land in guest memory, but the recompiled C is what runs, so the
+ * bytes alone change nothing. Each patch is logged in one machine-readable
+ * line:
  *
  *   [addons] codepatch <addon> at=<addr> fn=<entry> old=<hex> new=<hex>
  *
- * so the known ones can be given translated variants (the function with the patch applied, chosen
- * while the patched bytes are there). Writes through xi.memory are reported as they happen, with
- * the addon that made them; anything else (a raw ffi store) is found by comparing the code with a
- * snapshot every half second. */
+ * Known patches can then get translated variants: the function with the patch
+ * applied, chosen while the patched bytes are in place. Writes through
+ * xi.memory are logged as they happen, with the addon that made them. Other
+ * writes, such as a raw ffi store, are found by comparing the code with a
+ * snapshot every half second.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +48,7 @@ static void snapshot(void)
 		memcpy(g_snap, GUEST_PTR(g_text), g_size);
 }
 
-/* The translated function whose entry is the nearest at or below a code address. */
+/* The translated function with the nearest entry at or below a code address. */
 static uint32_t function_of(uint32_t a)
 {
 	uint32_t best = 0;
@@ -58,7 +63,10 @@ static uint32_t function_of(uint32_t a)
 	return best;
 }
 
-/* The groups whose bytes are all in place select their translated variants; the rest don't. */
+/*
+ * Groups whose bytes are all in place select their translated variants. The
+ * rest do not.
+ */
 static void update_variants(uint32_t lo, uint32_t hi)
 {
 	for (unsigned i = 0; i < rt_patch_count; ++i) {
@@ -108,7 +116,9 @@ void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n)
 		return; /* the same bytes again */
 	report(a ? a->name : "?", lo, old, bytes + (lo - addr), hi - lo);
 	++g_changes;
-	/* the snapshot follows, so the watcher doesn't report it a second time */
+	/*
+	 * Update the snapshot so the watcher does not report this write again.
+	 */
 	memcpy(g_snap + (lo - g_text), bytes + (lo - addr), hi - lo);
 	g_pending_lo = lo < g_pending_lo ? lo : g_pending_lo;
 	g_pending_hi = hi > g_pending_hi ? hi : g_pending_hi;
@@ -119,7 +129,10 @@ void xi_patch_watch(void)
 	static unsigned frame;
 	snapshot(); /* the first frame, before any addon has run */
 	if (g_pending_hi) {
-		/* after the write (xi_code_patch runs before it): the variants the new bytes select */
+		/*
+		 * Runs after the write (xi_code_patch runs before it). Select
+		 * the variants the new bytes match.
+		 */
 		update_variants(g_pending_lo, g_pending_hi);
 		g_pending_lo = 0xFFFFFFFFu, g_pending_hi = 0;
 	}

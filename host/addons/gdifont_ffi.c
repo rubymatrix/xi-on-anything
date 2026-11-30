@@ -1,25 +1,36 @@
-/* ThornyFFXI's gdifonts renderer (gdifonttexture.dll, GDI+ on Windows) for addons' ffi: text and
- * rounded rectangles drawn into IDirect3DTexture8 objects (d3d_ffi.c), which the gdifonts Lua
- * library then draws with an ID3DXSprite. tHotBar, tCrossBar and other addons carry the library;
- * its `ffi.load('...gdifonttexture.dll')` is the ffi.C namespace here (xi.lua), so these are
- * exported from host64 under the DLL's names and with its structures (gdifonts' include.lua).
+/*
+ * ThornyFFXI's gdifonts renderer (gdifonttexture.dll, GDI+ on Windows) for
+ * addons' ffi. It draws text and rounded rectangles into IDirect3DTexture8
+ * objects (d3d_ffi.c), which the gdifonts Lua library then draws with an
+ * ID3DXSprite. tHotBar, tCrossBar and other addons carry the library. Its
+ * `ffi.load('...gdifonttexture.dll')` is the ffi.C namespace here (xi.lua),
+ * so these functions are exported from host64 under the DLL's names and
+ * with its structures (gdifonts' include.lua).
  *
- * Text: stb_truetype, fonts found as the overlay's text objects find them (xi_gui_font_file);
- * FontHeight is the em size in pixels, as GDI+'s UnitPixel. Bold or italic without a font file
- * for the style is made (a pixel wider, a slant). The outline is a pen OutlineWidth wide around
- * the glyphs' edges (half outside), under the fill; gradients run the fill colour to
- * GradientColor in the eight GDI+ directions.
+ * Text uses stb_truetype, with fonts found the way the overlay's text
+ * objects find them (xi_gui_font_file). FontHeight is the em size in
+ * pixels, as GDI+'s UnitPixel. Bold or italic with no font file for the
+ * style is faked: a pixel wider, or slanted. The outline is a pen
+ * OutlineWidth wide around the glyph edges, half outside, under the fill.
+ * Gradients run from the fill colour to GradientColor in the eight GDI+
+ * directions.
  *
- * Addons carry three versions of the DLL, one export set here serving all of them:
- * - ThornyFFXI's own (tTimers, tHotBar): GdiFontData_t with the family and text inline.
- * - fancychat's: the same, plus CreateTextureColor, whose text colours runs with inline markers
- *   (\§AARRGGBBç\ until \§--------ç\), and SetFontFolder, the folder of fonts the addon carries
- *   (Consolas, its game icons), found by family name and for glyphs the asked-for font lacks.
- * - onimitch's "regions" fork (balloon): the family and text as pointers, then Regions (character
- *   ranges filled in a colour of their own) and ClipRange (only those characters shown, the
- *   texture sized for all of them: balloon's text typing out). Ranges count UTF-16 units, as GDI+.
- *   CreateTexture tells it from the inline layout by the zero padding before its family pointer,
- *   where the inline layout has the family's first characters. */
+ * Addons carry three versions of the DLL. One export set here serves all:
+ * - ThornyFFXI's own (tTimers, tHotBar): GdiFontData_t with the family and
+ *   text inline.
+ * - fancychat's: the same, plus CreateTextureColor and SetFontFolder.
+ *   CreateTextureColor colours runs of text with inline markers
+ *   (\§AARRGGBBç\ until \§--------ç\). SetFontFolder names a folder of
+ *   fonts the addon carries (Consolas, its game icons). Those fonts are
+ *   found by family name, and for glyphs the asked-for font lacks.
+ * - onimitch's "regions" fork (balloon): the family and text as pointers,
+ *   then Regions and ClipRange. A region is a character range filled in a
+ *   colour of its own. ClipRange shows only those characters but sizes the
+ *   texture for all of them, so balloon's text can type out. Ranges count
+ *   UTF-16 units, as GDI+ does. CreateTexture tells this layout from the
+ *   inline one by the zero padding before its family pointer, where the
+ *   inline layout has the family's first characters.
+ */
 #include <ctype.h>
 #include <math.h>
 #include <stddef.h>
@@ -100,7 +111,7 @@ typedef struct Manager {
 
 #define MANAGER_MAGIC 0x47444946u /* "GDIF" */
 
-/* --- fonts ---------------------------------------------------------------------------------- */
+/* --- fonts ---------------------------------------------------------------- */
 
 typedef struct Face {
 	char key[300];
@@ -112,8 +123,11 @@ typedef struct Face {
 
 static Face *g_faces;
 
-/* SetFontFolder's fonts, a face for each file in every addon's folder that asked; g_folders_seen
- * (a folder's fonts came) changes the cache's keys, so a family looked up before is looked up again */
+/*
+ * SetFontFolder's fonts: a face for each file in every addon folder that
+ * asked. g_folders_seen changes when a folder's fonts come in. It is part
+ * of the cache's keys, so a family looked up before is looked up again.
+ */
 static Face *g_folder_faces[64];
 static int g_nfolder_faces;
 static unsigned g_folders_seen;
@@ -140,7 +154,10 @@ static int load_face(Face *f, const char *path)
 	return f->ok = 1;
 }
 
-/* a folder font of this family, in the style asked for if there is one (else made) */
+/*
+ * A folder font of this family, in the asked-for style if there is one,
+ * else with the style faked.
+ */
 static Face *folder_face(const char *key, const char *family, int bold,
 			 int italic)
 {
@@ -167,7 +184,10 @@ static Face *folder_face(const char *key, const char *family, int bold,
 	return NULL;
 }
 
-/* a folder font with a glyph for c, for one the font asked for lacks (fancychat's game icons) */
+/*
+ * A folder font with a glyph for c, when the asked-for font lacks it
+ * (fancychat's game icons).
+ */
 static Face *fallback_face(int c)
 {
 	for (int i = 0; i < g_nfolder_faces; ++i)
@@ -240,7 +260,7 @@ static uint32_t utf8_next(const unsigned char **p)
 	return c;
 }
 
-/* --- pixels --------------------------------------------------------------------------------- */
+/* --- pixels --------------------------------------------------------------- */
 
 static float clampf(float v, float a, float b)
 {
@@ -284,7 +304,10 @@ static void fill_color(uint32_t c0, uint32_t c1, uint32_t style, float x,
 	}
 }
 
-/* fill (coverage cf, colour f) over outline (coverage co, colour o) into BGRA */
+/*
+ * Fill (coverage cf, colour f) over outline (coverage co, colour o), into
+ * BGRA.
+ */
 static void compose(uint8_t *d, float cf, const float f[4], float co,
 		    const float o[4])
 {
@@ -300,7 +323,10 @@ static void compose(uint8_t *d, float cf, const float f[4], float co,
 	d[3] = (uint8_t)clampf(a * 255.0f + 0.5f, 0, 255);
 }
 
-/* Grows a coverage mask by radius r (pixels), soft at the edge: what a pen r wide outside draws. */
+/*
+ * Grows a coverage mask by r pixels, soft at the edge. This is what a pen
+ * r wide draws outside the shape.
+ */
 static float *dilate(const float *m, int w, int h, float r)
 {
 	float *o = (float *)calloc((size_t)w * h, sizeof *o);
@@ -364,7 +390,7 @@ static void dump(Manager *m, const char *what, const uint8_t *bgra, int w,
 	fclose(f);
 }
 
-/* --- the exports ---------------------------------------------------------------------------- */
+/* --- the exports ---------------------------------------------------------- */
 
 XI_FFI uint32_t *CreateFontManager(void *device)
 {
@@ -409,7 +435,10 @@ XI_FFI int GetFontAvailable(const char *family)
 	char path[1200];
 	if (!family)
 		return 0;
-	/* a style named matches the family alone (with none, stb wants "Family Subfamily") */
+	/*
+	 * A named style matches the family alone. With no style, stb wants
+	 * "Family Subfamily".
+	 */
 	static const int STYLES[] = { STBTT_MACSTYLE_NONE, STBTT_MACSTYLE_BOLD,
 				      STBTT_MACSTYLE_ITALIC,
 				      STBTT_MACSTYLE_BOLD |
@@ -422,7 +451,10 @@ XI_FFI int GetFontAvailable(const char *family)
 	return xi_gui_font_file(family, 0, 0, path, sizeof path);
 }
 
-/* SetFontFolder (fancychat's): the fonts in an addon's folder, by family name and for glyphs */
+/*
+ * SetFontFolder (fancychat's): the fonts in an addon's folder, used by
+ * family name and for missing glyphs.
+ */
 XI_FFI void SetFontFolder(const char *folder)
 {
 	char dir[1200], prefix[1300];
@@ -467,7 +499,7 @@ XI_FFI void SetFontFolder(const char *folder)
 		++g_folders_seen;
 }
 
-/* --- text ----------------------------------------------------------------------------------- */
+/* --- text ----------------------------------------------------------------- */
 
 /* the fields every layout of GdiFontData_t starts with */
 typedef struct {
@@ -477,8 +509,11 @@ typedef struct {
 		GradientColor;
 } GdiFontHead;
 
-/* a character to draw: where it is in UTF-16 units (GDI+'s character ranges count those), its
- * font, a colour of its own (a run's or a region's) and whether it shows */
+/*
+ * A character to draw: its place in UTF-16 units (GDI+'s character ranges
+ * count those), its font, an optional colour of its own (a run's or a
+ * region's), and whether it shows.
+ */
 typedef struct Glyph {
 	int c, at;
 	uint32_t color;
@@ -507,8 +542,11 @@ static int text_add(Text *t, int c, uint32_t color, int own)
 	return 1;
 }
 
-/* the text's characters; with marks, fancychat's markers colour runs: \§AARRGGBBç\ (backslash,
- * C2 A7, eight characters, C3 A7, backslash) starts one, \§--------ç\ goes back to the font's */
+/*
+ * The text's characters. With marks, fancychat's markers colour runs.
+ * \§AARRGGBBç\ (backslash, C2 A7, eight characters, C3 A7, backslash)
+ * starts a run. \§--------ç\ goes back to the font's colour.
+ */
 static int text_utf8(Text *t, const char *s, int marks)
 {
 	const unsigned char *p = (const unsigned char *)s;
@@ -592,9 +630,12 @@ static GdiFontReturn render_text(Manager *mgr, const GdiFontHead *d,
 	float slant = f->fake_italic ? 0.2f : 0;
 	int pad = (int)ceilf(ow * 0.5f) + 1;
 
-	/* lines (their first and end characters) and their widths, every character's, shown or not; in
-     * a box BoxWidth wide, as GDI+ lays text out in one: a line breaks after the last space that
-     * fits, or inside a word wider than the box */
+	/*
+	 * Lines (their first and end characters) and the width of every
+	 * character, shown or not. In a box BoxWidth wide, lines break as GDI+
+	 * breaks them: after the last space that fits, or inside a word wider
+	 * than the box.
+	 */
 	float room = d->BoxWidth > 0 ?
 			     (float)(d->BoxWidth - 2 * pad) - slant * line_h :
 			     0;
@@ -641,7 +682,10 @@ static GdiFontReturn render_text(Manager *mgr, const GdiFontHead *d,
 	if (W <= 0 || H <= 0 || W > 8192 || H > 8192)
 		return r;
 
-	/* coverage: mask for the font's colour, cmask (with ccol) for characters with their own */
+	/*
+	 * Coverage. mask is for the font's colour. cmask, with ccol, is for
+	 * characters with a colour of their own.
+	 */
 	float *mask = (float *)calloc((size_t)W * H, sizeof *mask);
 	float *cmask =
 		coloured ? (float *)calloc((size_t)W * H, sizeof *cmask) : NULL;
@@ -692,7 +736,10 @@ static GdiFontReturn render_text(Manager *mgr, const GdiFontHead *d,
 						int yy = oy + y;
 						if (yy < 0 || yy >= H)
 							continue;
-						/* a slant made for italic: rows above the baseline move right */
+						/*
+						 * Fake italic: rows above the
+						 * baseline move right.
+						 */
 						float shift =
 							slant *
 							(base - (float)yy);
@@ -738,7 +785,7 @@ static GdiFontReturn render_text(Manager *mgr, const GdiFontHead *d,
 					free(g);
 				}
 			}
-			/* underline and strikeout, under the characters shown */
+			/* Underline and strikeout under shown characters. */
 			for (int which = 0; which < 2; ++which) {
 				if (!(d->FontFlags &
 				      (which ? F_STRIKEOUT : F_UNDERLINE)))
@@ -823,9 +870,12 @@ static GdiFontReturn render_text(Manager *mgr, const GdiFontHead *d,
 	return r;
 }
 
-/* the regions fork's layout: zero padding after GradientColor, then a family or text pointer (balloon
- * passes no family when it found no default font), where the inline layout has the family's first
- * characters - all zero for an empty family */
+/*
+ * The regions fork's layout. After GradientColor come zero padding, then
+ * a family or text pointer. balloon passes no family when it found no
+ * default font. The inline layout has the family's first characters there
+ * instead, all zero for an empty family.
+ */
 static int pointer_layout(const void *data)
 {
 	const uint8_t *b = (const uint8_t *)data;
@@ -842,7 +892,7 @@ static int pointer_layout(const void *data)
 	return family != NULL || text != NULL;
 }
 
-/* a range of UTF-16 units: an addon's, so its end is summed without overflow */
+/* An addon's range of UTF-16 units. Its end is summed without overflow. */
 static int in_range(int at, const GdiCharRange *r)
 {
 	return at >= r->First && (int64_t)at < (int64_t)r->First + r->Length;
@@ -869,7 +919,7 @@ static GdiFontReturn create_texture(uint32_t *mgr, const void *data, int marks)
 								rg->FontColor,
 							t.g[i].own = 1;
 			}
-			/* GDI+'s clip: a range of no characters clips nothing */
+			/* In GDI+, an empty range clips nothing. */
 			const GdiCharRange *clip = d->ClipRange;
 			if (clip && clip->Length > 0)
 				for (int i = 0; i < t.n; ++i)
@@ -898,13 +948,16 @@ XI_FFI GdiFontReturn CreateTexture(uint32_t *mgr, const void *d)
 	return create_texture(mgr, d, 0);
 }
 
-/* fancychat's: its text's markers colour runs of it */
+/* fancychat's: its text's markers colour runs of it. */
 XI_FFI GdiFontReturn CreateTextureColor(uint32_t *mgr, const void *d)
 {
 	return create_texture(mgr, d, 1);
 }
 
-/* signed distance from p to a rounded rectangle [x0,x1]x[y0,y1] with corner radius rad */
+/*
+ * Signed distance from p to a rounded rectangle [x0,x1]x[y0,y1] with
+ * corner radius rad.
+ */
 static float rr_dist(float px, float py, float x0, float y0, float x1, float y1,
 		     float rad)
 {

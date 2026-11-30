@@ -1,18 +1,24 @@
-/* BSD sockets over the local server's WebSocket (net_web.h): the browser build's network.
+/*
+ * BSD sockets over the local server's WebSocket (net_web.h): the browser
+ * build's network.
  *
- * Every socket is a channel on one WebSocket to platforms/web/webserve.py's /net, which opens the real TCP
- * or UDP socket on the player's machine, to the game server the player configured and nothing else.
- * The WebSocket lives on the page's main thread (platforms/web/net.js); this side keeps each socket's
- * state and received data, so the game's threads block, poll and select here exactly as on a host
- * with sockets, and nothing waits on the main thread.
+ * Every socket is a channel on one WebSocket to platforms/web/webserve.py's
+ * /net. The server opens the real TCP or UDP socket on the player's machine,
+ * only to the game server the player configured. The WebSocket lives on the
+ * page's main thread (platforms/web/net.js). This side keeps each socket's
+ * state and received data, so the game's threads block, poll and select here as
+ * on a host with sockets, and nothing waits on the main thread.
  *
- * Frames, both ways: u8 op, u32 channel (slot | generation << 16), then the op's fields, little
- * endian, addresses as a.b.c.d in a u32 with a first and ports in host order.
- *   to the server:   1 OPEN u8 kind (1 TCP, 2 UDP)   2 CONNECT u32 ip, u16 port   3 SEND data
- *                    4 SENDTO u32 ip, u16 port, data   5 CLOSE
+ * Frames, both ways: u8 op, u32 channel (slot | generation << 16), then the
+ * op's fields, little endian. Addresses are a.b.c.d in a u32 with a first;
+ * ports are in host order.
+ *   to the server:   1 OPEN u8 kind (1 TCP, 2 UDP)   2 CONNECT u32 ip, u16 port
+ *                    3 SEND data   4 SENDTO u32 ip, u16 port, data   5 CLOSE
  *   from the server: 0x81 CONNECTED u8 error (0: connected)   0x82 DATA data
- *                    0x83 DATAFROM u32 ip, u16 port, data   0x84 CLOSED u8 error (0: orderly)
- *                    0x85 DOWN (the WebSocket itself closed: every socket fails) */
+ *                    0x83 DATAFROM u32 ip, u16 port, data
+ *                    0x84 CLOSED u8 error (0: orderly)
+ *                    0x85 DOWN (the WebSocket closed: every socket fails)
+ */
 #define WN_IMPL
 #include "net_web.h"
 

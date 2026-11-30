@@ -15,7 +15,7 @@ For a Steam Deck, see [steam-deck.md](steam-deck.md): the same build, set up for
 ## Option 1: the launcher (recommended)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
 ```
 
 It downloads `XI-on-Anything-linux-x86_64.AppImage`, checks it against the release's checksums
@@ -56,7 +56,7 @@ sudo apt install cmake ninja-build \
 Then:
 
 ```bash
-git clone https://github.com/rubymatrix/xi-on-anything.git && cd xi-on-anything
+git clone https://github.com/ff-on-anything/xi-on-anything.git && cd xi-on-anything
 python3 tools/build_posix.py prepare --game ~/Games/"FINAL FANTASY XI"
 python3 tools/build_posix.py host64  --game ~/Games/"FINAL FANTASY XI"   # build/host64
 build/host64 --game ~/Games/"FINAL FANTASY XI" --server <your server>

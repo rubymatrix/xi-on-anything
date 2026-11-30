@@ -1,10 +1,12 @@
-/* What the runtime and the UWP app (platforms/xbox/) give each other, where SDL3 cannot be used: SDL3 has
- * no UWP back end. sdl_uwp.c implements the SDL calls the runtime and the sign-in screen make
- * (user32.c, input.c, dsound.c, host/signin/signin.c) over these; the app feeds it its window's input and
- * plays its audio.
+/*
+ * What the runtime and the UWP app (platforms/xbox/) give each other, since
+ * SDL3 has no UWP back end. sdl_uwp.c implements the SDL calls the runtime and
+ * sign-in screen make (user32.c, input.c, dsound.c, host/signin/signin.c) over
+ * these. The app feeds it window input and plays its audio.
  *
- * Plain C, callable from the app's C++. Thread-safe: the app calls in from its UI thread, the game
- * reads on its own. */
+ * Plain C, callable from the app's C++. Thread-safe: the app calls in from its
+ * UI thread, and the game reads on its own.
+ */
 #pragma once
 
 #include <stddef.h>

@@ -1,30 +1,41 @@
-/* Direct3D 8 and D3DX for addons' ffi: host COM objects (see d3d_ffi.h).
+/*
+ * Direct3D 8 and D3DX for addons' ffi, as host COM objects (see d3d_ffi.h).
  *
- * Ashita's libs/d3d8 files declare the interfaces as `struct { Vtbl* lpVtbl; }` and call
- * `self.lpVtbl.Method(self, ...)`, so every object here is a struct whose first member points at
- * a table of host functions in the interface's method order. Methods nobody implements are stubs
- * that log "IDirect3DDevice8::Name is not supported" once and return E_NOTIMPL.
+ * Ashita's libs/d3d8 files declare each interface as
+ * `struct { Vtbl* lpVtbl; }` and call `self.lpVtbl.Method(self, ...)`. So
+ * every object here is a struct whose first member points at a table of
+ * host functions in the interface's method order. Methods with no
+ * implementation are stubs. They log "IDirect3DDevice8::Name is not
+ * supported" once and return E_NOTIMPL.
  *
- * - IDirect3DDevice8: one, static, for every addon (AshitaCore:GetDirect3DDevice(), xi.d3d8_device).
- *   It is not the game's device (that one lives in guest memory, d3d8.c): Get* of transforms and
- *   render states read the game's current values unless an addon set its own this frame; Set*
- *   only change what the addons' own draws use, and last one frame (the game sets its state again
- *   every frame). The viewport is the whole back buffer. Draws (DrawPrimitive[UP],
- *   DrawIndexedPrimitive[UP]) are transformed on the CPU (XYZ through world, view and
- *   projection; XYZRHW as they are), clipped at the near plane, and queued to the overlay.
- * - IDirect3DTexture8, IDirect3DSurface8: pixels in host memory in the format asked for (the
- *   formats d3d_image.c knows; others become A8R8G8B8), level 0 uploaded to a gui texture at
- *   UnlockRect. The gui texture's id is the low 32 bits of the object's address, so the numbers
- *   addons hand ImGui (`tonumber(ffi.cast('uint32_t', tex))`) are the texture.
+ * - IDirect3DDevice8: one static device for every addon
+ *   (AshitaCore:GetDirect3DDevice(), xi.d3d8_device). It is not the game's
+ *   device, which lives in guest memory (d3d8.c). Get* of transforms and
+ *   render states reads the game's current values unless an addon set its
+ *   own this frame. Set* changes only what the addons' own draws use, and
+ *   lasts one frame, since the game sets its state again every frame. The
+ *   viewport is the whole back buffer. Draws (DrawPrimitive[UP],
+ *   DrawIndexedPrimitive[UP]) are transformed on the CPU (XYZ through
+ *   world, view and projection, XYZRHW as is), clipped at the near plane,
+ *   and queued to the overlay.
+ * - IDirect3DTexture8, IDirect3DSurface8: pixels in host memory, in the
+ *   format asked for if d3d_image.c knows it, else A8R8G8B8. UnlockRect
+ *   uploads level 0 to a gui texture. The gui texture's id is the low 32
+ *   bits of the object's address, so the number an addon hands ImGui
+ *   (`tonumber(ffi.cast('uint32_t', tex))`) is the texture.
  * - IDirect3DVertexBuffer8, IDirect3DIndexBuffer8: host memory.
- * - ID3DXSprite (Begin, Draw, DrawTransform, End...), ID3DXFont (DrawTextA/W with the overlay's
- *   fonts), IDirect3D8 (adapter queries).
- * - D3DX functions: textures from files and memory (BMP, DIB, DDS, PNG, JPEG, TGA...), image
- *   info, D3DXCreateTexture, surfaces from memory, files and surfaces, sprites, fonts.
+ * - ID3DXSprite (Begin, Draw, DrawTransform, End...), ID3DXFont
+ *   (DrawTextA/W with the overlay's fonts), IDirect3D8 (adapter queries).
+ * - D3DX functions: textures from files and memory (BMP, DIB, DDS, PNG,
+ *   JPEG, TGA...), image info, D3DXCreateTexture, surfaces from memory,
+ *   files and surfaces, sprites, fonts.
  *
- * Not here: render targets other than the back buffer, cube and volume textures, shaders
- * (vertex shader handles other than FVF codes, pixel shaders), lighting (vertices keep their
- * diffuse colour), texture stage operations other than modulate. Each logs once when asked for. */
+ * Not supported: render targets other than the back buffer, cube and
+ * volume textures, shaders (vertex shader handles other than FVF codes,
+ * pixel shaders), lighting (vertices keep their diffuse colour), and
+ * texture stage operations other than modulate. Each logs once when asked
+ * for.
+ */
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -75,7 +86,7 @@ enum {
 	RT_INDEXBUFFER = 7,
 };
 
-/* --- the structures the ffi declarations lay out (LONG and DWORD are 32 bits there) ------------ */
+/* --- ffi structures (LONG and DWORD are 32 bits there) -------------------- */
 
 typedef struct {
 	int32_t left, top, right, bottom;
@@ -142,7 +153,7 @@ typedef struct {
 	uint32_t whql;
 } XADAPTER_IDENTIFIER8;
 
-/* --- objects -------------------------------------------------------------------------------- */
+/* --- objects -------------------------------------------------------------- */
 
 enum {
 	K_DEVICE,
@@ -175,7 +186,7 @@ typedef struct Level {
 
 typedef struct Texture {
 	Com h;
-	uint32_t id; /* the gui texture: low 32 bits of this object's address (0: none) */
+	uint32_t id; /* gui texture id: low 32 bits of our address, 0 if none */
 	uint32_t format, usage, pool, nlevels;
 	Level lv[MAX_LEVELS];
 	int locked[MAX_LEVELS];
@@ -460,11 +471,15 @@ static int valid(const void *p, int kind)
 	return c && c->magic == MAGIC && c->kind == kind;
 }
 
-/* Texture objects live in one slab mapped where every address, cut to 32 bits, is at least
- * 0x10000000 (never one of ImGui's small ids) and unique among live textures: the id Lua gets from
- * tonumber(ffi.cast('uint32_t', tex)) is the gui texture's. (Taking blocks from malloc and retrying
- * failed whenever the allocator's region sat low in its 4 GB; so did mapping it and retrying with
- * hints higher in the same 4 GB, which the guest's own reservation could fill: #76.) */
+/*
+ * Texture objects live in one slab. It is mapped so that every address,
+ * cut to 32 bits, is at least 0x10000000 and unique among live textures.
+ * That keeps ids clear of ImGui's small ones, and makes the id Lua gets
+ * from tonumber(ffi.cast('uint32_t', tex)) the gui texture's id. Blocks
+ * from malloc do not work: they fail whenever the allocator's region sits
+ * low in its 4 GB. Retrying the mapping with higher hints in the same 4 GB
+ * fails too, since the guest's own reservation can fill it (#76).
+ */
 #define TEX_SLOTS 16384u
 static uint8_t *g_slab;
 static size_t g_slot_size, g_slab_bytes, g_slab_next;
@@ -476,9 +491,12 @@ static int slab_fits(uintptr_t a, size_t n)
 	return lo >= 0x10000000u && lo + n <= 0xFFFFFFFFull;
 }
 
-/* where in [p, p + r) n bytes fit (slab_fits): p itself, else 0x10000000 into p's 4 GB (p sits below
- * that) or into the next (n bytes from p would cross into it); 0 if not inside. An r of at least
- * SLAB_RESERVE(n) always holds one. */
+/*
+ * Where in [p, p + r) n bytes fit (see slab_fits). That is p itself, else
+ * 0x10000000 into p's 4 GB (when p sits below that) or into the next 4 GB
+ * (when n bytes from p would cross into it). Returns 0 if that is not
+ * inside. An r of at least SLAB_RESERVE(n) always holds one.
+ */
 #define SLAB_RESERVE(n) (2 * (n) + 0x10000000u)
 _Static_assert(sizeof(uintptr_t) == 8,
 	       "slab_place reaches into the next 4 GB: a 64-bit host's");
@@ -492,9 +510,13 @@ static uintptr_t slab_place(uintptr_t p, size_t r, size_t n)
 	return s + n <= p + r ? s : 0;
 }
 
-/* the slab's n bytes, mapped at a place that fits: SLAB_RESERVE(n) bytes of address space reserved
- * (no memory behind them), the slab mapped where it fits inside and, on POSIX, the rest let go (Windows
- * lets a reservation go only whole: there it stays, address space alone). NULL with why logged. */
+/*
+ * Maps the slab's n bytes at an address that fits. Reserves
+ * SLAB_RESERVE(n) bytes of address space with no memory behind them, maps
+ * the slab where it fits inside, and on POSIX releases the rest. Windows
+ * can only release a whole reservation, so there the rest stays reserved
+ * as bare address space. Returns NULL and logs why on failure.
+ */
 static void *slab_map(size_t n)
 {
 	size_t r = SLAB_RESERVE(n);
@@ -615,7 +637,7 @@ static uint32_t com_addref(Com *self)
 	return (uint32_t)++self->refs;
 }
 
-/* --- the device's state --------------------------------------------------------------------- */
+/* --- the device's state --------------------------------------------------- */
 
 #define NXF 28 /* D3DTS 0..23, WORLDMATRIX(0..3) = 256..259 */
 
@@ -644,7 +666,7 @@ typedef struct Device {
 	uint32_t frame;
 	DState *blocks[256];
 	uint8_t block_full
-		[256]; /* captured whole (CreateStateBlock, CaptureStateBlock), not recorded */
+		[256]; /* captured whole (Create/CaptureStateBlock) */
 	int recording; /* a state block being recorded: its index + 1 */
 } Device;
 
@@ -661,8 +683,11 @@ static int xf_index(uint32_t ts)
 static const float IDENTITY[16] = { 1, 0, 0, 0, 0, 1, 0, 0,
 				    0, 0, 1, 0, 0, 0, 0, 1 };
 
-/* The per-frame part: render and texture stage states, transforms and the viewport go back to
- * the game's; bindings (textures, FVF, streams) are the addons' alone and stay. */
+/*
+ * The per-frame part. Render states, texture stage states, transforms and
+ * the viewport go back to the game's. Bindings (textures, FVF, streams)
+ * belong to the addons alone and stay.
+ */
 static void state_defaults(DState *s)
 {
 	DState keep = *s;
@@ -689,7 +714,7 @@ static void state_defaults(DState *s)
 	}
 }
 
-/* in the addons' pixels (xi_ui_size): what they draw the overlay scales up */
+/* In the addons' pixels (xi_ui_size). The overlay scales up what they draw. */
 static void bb_size(uint32_t *w, uint32_t *h)
 {
 	xi_ui_size(w, h);
@@ -709,7 +734,7 @@ static Device *dev_sync(void)
 	return &g_device;
 }
 
-/* --- textures ------------------------------------------------------------------------------- */
+/* --- textures ------------------------------------------------------------- */
 
 static int fmt_ok(uint32_t f)
 {
@@ -925,7 +950,7 @@ static HR tex_dirty(Texture *t, const XRECT *r)
 	return S_OK_;
 }
 
-/* --- surfaces ------------------------------------------------------------------------------- */
+/* --- surfaces ------------------------------------------------------------- */
 
 static Level *surf_level(Surface *s)
 {
@@ -1026,7 +1051,7 @@ static Surface *surf_backbuffer(int which)
 	return s;
 }
 
-/* A surface's pixels as BGRA (rect r, or all): malloc'd. */
+/* A surface's pixels in rect r, or all of it, as malloc'd BGRA. */
 static uint8_t *surf_read(Surface *s, const XRECT *r, int *w, int *h)
 {
 	Level *l = surf_level(s);
@@ -1059,7 +1084,10 @@ static uint8_t *surf_read(Surface *s, const XRECT *r, int *w, int *h)
 	return out;
 }
 
-/* BGRA pixels (sw x sh) into a surface's rect (r, or all), scaled to fit; colour key applied. */
+/*
+ * Copies sw x sh BGRA pixels into a surface's rect r (or all of it),
+ * scaled to fit, with the colour key applied.
+ */
 static HR surf_write(Surface *s, const XRECT *r, const uint8_t *bgra, int sw,
 		     int sh, uint32_t key)
 {
@@ -1110,7 +1138,7 @@ static HR surf_write(Surface *s, const XRECT *r, const uint8_t *bgra, int sw,
 	return S_OK_;
 }
 
-/* --- vertex and index buffers ------------------------------------------------------------- */
+/* --- vertex and index buffers --------------------------------------------- */
 
 static Buffer *buf_create(int kind, uint32_t size, uint32_t usage,
 			  uint32_t fvf_or_format, uint32_t pool)
@@ -1182,7 +1210,7 @@ static HR buf_desc(Buffer *b, void *out)
 	return S_OK_;
 }
 
-/* --- drawing -------------------------------------------------------------------------------- */
+/* --- drawing -------------------------------------------------------------- */
 
 typedef struct Fvf {
 	int ok, rhw, pos, diffuse, tex0, texdim, stride;
@@ -1410,7 +1438,7 @@ static uint32_t prim_verts(uint32_t type, uint32_t count)
 	}
 }
 
-/* One draw: nverts vertices at data (stride), through indices (NULL: in order). */
+/* One draw of nverts vertices at data. NULL indices means in order. */
 static HR draw(Device *d, uint32_t type, uint32_t count, const uint8_t *data,
 	       size_t data_size, uint32_t stride, const void *indices,
 	       int index32, uint32_t base_vertex)
@@ -1530,7 +1558,7 @@ static HR draw(Device *d, uint32_t type, uint32_t count, const uint8_t *data,
 	return S_OK_;
 }
 
-/* --- IDirect3DDevice8 --------------------------------------------------------------------- */
+/* --- IDirect3DDevice8 ----------------------------------------------------- */
 
 static uint32_t dev_addref(Device *d)
 {
@@ -1950,7 +1978,10 @@ static HR dev_getrs(Device *d, uint32_t rs, uint32_t *v)
 	return S_OK_;
 }
 
-/* State blocks: what an addon set (on top of the game's state) - enough to save and restore. */
+/*
+ * A state block holds what an addon set on top of the game's state. That
+ * is enough to save and restore.
+ */
 static int block_new(Device *d)
 {
 	for (int i = 0; i < 256; ++i)
@@ -2012,7 +2043,7 @@ static HR dev_applyblock(Device *d, uint32_t token)
 		d->s = *b;
 		return S_OK_;
 	}
-	/* recorded: only what was set while recording */
+	/* A recorded block holds only what was set while recording. */
 	DState *to = &d->s;
 	for (int i = 0; i < 256; ++i)
 		if (b->rs_set[i])
@@ -2045,7 +2076,7 @@ static HR dev_captureblock(Device *d, uint32_t token)
 	if (d->block_full[token - 1])
 		*b = d->s;
 	else {
-		/* a recorded block captures the current values of what it holds */
+		/* A recorded block captures the current values it holds. */
 		DState *from = &d->s;
 		for (int i = 0; i < 256; ++i)
 			if (b->rs_set[i])
@@ -2346,7 +2377,7 @@ static HR dev_getps(Device *d, uint32_t *h)
 	return S_OK_;
 }
 
-/* --- IDirect3D8 ----------------------------------------------------------------------------- */
+/* --- IDirect3D8 ----------------------------------------------------------- */
 
 static uint32_t d8_count(Com *s)
 {
@@ -2428,7 +2459,7 @@ static uint32_t d8_addref(Com *s)
 	return 1;
 }
 
-/* --- ID3DXSprite ---------------------------------------------------------------------------- */
+/* --- ID3DXSprite ---------------------------------------------------------- */
 
 static uint32_t sprite_release(Sprite *s)
 {
@@ -2456,7 +2487,10 @@ static HR sprite_ok(Sprite *s)
 	return S_OK_;
 }
 
-/* The quad (the source rect's size at the origin) through a 2D transform: x' = x*_11 + y*_21 + _41. */
+/*
+ * The quad (the source rect's size at the origin) through a 2D transform:
+ * x' = x*_11 + y*_21 + _41.
+ */
 static HR sprite_drawxf(Sprite *s, Texture *t, const XRECT *src, const float *m,
 			uint32_t color)
 {
@@ -2487,7 +2521,10 @@ static HR sprite_drawxf(Sprite *s, Texture *t, const XRECT *src, const float *m,
 	return S_OK_;
 }
 
-/* D3DXMatrixTransformation2D(NULL, 0, scaling, rotation center, rotation, translation). */
+/*
+ * D3DXMatrixTransformation2D(NULL, 0, scaling, rotation center, rotation,
+ * translation).
+ */
 static HR sprite_draw(Sprite *s, Texture *t, const XRECT *src,
 		      const XVEC2 *scale, const XVEC2 *center, float rot,
 		      const XVEC2 *trans, uint32_t color)
@@ -2504,7 +2541,7 @@ static HR sprite_draw(Sprite *s, Texture *t, const XRECT *src,
 	return sprite_drawxf(s, t, src, m, color);
 }
 
-/* --- ID3DXFont ------------------------------------------------------------------------------ */
+/* --- ID3DXFont ------------------------------------------------------------ */
 
 static uint32_t font_release(Font *f)
 {
@@ -2564,7 +2601,10 @@ static size_t put_utf8(char *o, uint32_t c)
 	       o[3] = (char)(0x80 | (c & 63)), 4;
 }
 
-/* DrawText: lines (split at \n unless DT_SINGLELINE) placed in the rect; returns the height. */
+/*
+ * DrawText. Splits lines at \n unless DT_SINGLELINE and places them in the
+ * rect. Returns the height.
+ */
 static int font_draw_utf8(Font *f, const char *s, size_t n, XRECT *r,
 			  uint32_t fmt, uint32_t color)
 {
@@ -2655,7 +2695,10 @@ static size_t wlen(const wchar_t *s)
 	return n;
 }
 
-/* wchar_t text (UTF-16 on Windows, UTF-32 elsewhere, as the ffi's wchar_t) to UTF-8: malloc'd. */
+/*
+ * wchar_t text to malloc'd UTF-8. The ffi's wchar_t is UTF-16 on Windows
+ * and UTF-32 elsewhere.
+ */
 static char *wide_utf8(const wchar_t *s, int count, size_t *out_n)
 {
 	size_t n = count < 0 ? wlen(s) : (size_t)count;
@@ -2704,7 +2747,10 @@ static Font *font_from_logfont(const XLOGFONTA *lf)
 	f->family[32] = 0;
 	if (!f->family[0])
 		snprintf(f->family, sizeof f->family, "Arial");
-	/* negative: the character height; positive: the cell height (about 1.2x the character) */
+	/*
+	 * Negative is the character height. Positive is the cell height, about
+	 * 1.2x the character.
+	 */
 	f->size = lf->height < 0 ? (float)-lf->height * 1.15f :
 		  lf->height > 0 ? (float)lf->height :
 				   16.0f;
@@ -2713,7 +2759,7 @@ static Font *font_from_logfont(const XLOGFONTA *lf)
 	return f;
 }
 
-/* --- IUnknown for the static objects -------------------------------------------------------- */
+/* --- IUnknown for the static objects -------------------------------------- */
 
 static HR static_qi(Com *self, const void *iid, void **out)
 {
@@ -2729,7 +2775,7 @@ static uint32_t tex_addref_(Com *c)
 	return com_addref(c);
 }
 
-/* --- the tables ----------------------------------------------------------------------------- */
+/* --- the tables ----------------------------------------------------------- */
 
 #define SET(k, n, f) vt_set(k, n, (void *)(f))
 
@@ -2930,7 +2976,7 @@ void *xi_d3d8_device(void)
 	return &g_device;
 }
 
-/* --- D3DX ----------------------------------------------------------------------------------- */
+/* --- D3DX ----------------------------------------------------------------- */
 
 static uint8_t *read_file(const char *path, size_t *n)
 {
@@ -3041,7 +3087,7 @@ XI_FFI HR D3DXCreateTextureFromFileExA(void *dev, const char *path, uint32_t w,
 	uint8_t *data = read_file(path, &n);
 	if (!data) {
 		*out = NULL;
-		return D3DERR_INVALIDCALL; /* D3DX: D3DERR_INVALIDCALL or D3DXERR_INVALIDDATA */
+		return D3DERR_INVALIDCALL; /* or D3DXERR_INVALIDDATA in D3DX */
 	}
 	HR hr = tex_from_memory(dev, data, (uint32_t)n, w, h, mips, usage, fmt,
 				pool, filter, mipfilter, key, info, palette,
@@ -3386,7 +3432,7 @@ void *xi_d3d_texture_bgra(const uint8_t *bgra, int w, int h)
 	return t;
 }
 
-/* --- Lua ------------------------------------------------------------------------------------ */
+/* --- Lua ------------------------------------------------------------------ */
 
 static int l_device(lua_State *L)
 {
@@ -3394,7 +3440,10 @@ static int l_device(lua_State *L)
 	return 1;
 }
 
-/* xi.d3d8_stats(): the overlay's Direct3D list this frame (commands, vertices) - tests. */
+/*
+ * xi.d3d8_stats(): commands and vertices in the overlay's Direct3D list
+ * this frame. For tests.
+ */
 static int l_stats(lua_State *L)
 {
 	uint32_t c, v;
@@ -3404,10 +3453,13 @@ static int l_stats(lua_State *L)
 	return 2;
 }
 
-/* xi.d3d8_texture_id(ptr or number): the overlay texture an IDirect3DTexture8 is (0: none). */
+/*
+ * xi.d3d8_texture_id(ptr or number): the overlay texture of an
+ * IDirect3DTexture8, or 0.
+ */
 static int l_texture_id(lua_State *L)
 {
-	/* a pointer cdata: lua_topointer gives where the pointer is held */
+	/* For a pointer cdata, lua_topointer gives where it is held. */
 	const void *p =
 		lua_type(L, 1) == 10 ?
 			*(void *const *)lua_topointer(L, 1) :

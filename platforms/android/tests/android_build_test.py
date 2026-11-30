@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""tools/build_android.py's object cache and tools/build_android_apk.py's packaging, with the host
-compiler and stub SDK tools: no NDK, game or device.
+"""Tests build_android.py's object cache and build_android_apk.py's packaging.
+
+Uses the host compiler and stub SDK tools: no NDK, game or device.
 
   python3 platforms/android/tests/android_build_test.py [-v]
 """

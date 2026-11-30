@@ -1,15 +1,23 @@
-/* Discord Rich Presence: the character, job and zone on the player's Discord profile.
+/*
+ * Discord Rich Presence: shows the character, job and zone on the
+ * player's Discord profile.
  *
- * No SDK: the Discord client listens on a local socket (discord-ipc-0..9 in $XDG_RUNTIME_DIR,
- * $TMPDIR, $TMP, $TEMP or /tmp; \\.\pipe\discord-ipc-N on Windows) for frames of
- *     u32 opcode (LE), u32 length (LE), JSON
- * Opcode 0 is the handshake ({"v":1,"client_id":...}), 1 a command, 2 close; Discord answers each
- * with a frame we read and drop. The command here is SET_ACTIVITY. Discord rate-limits it (about 5
- * per 20 s), so an activity goes out only when its text changes, and at most every few seconds.
+ * There is no SDK. The Discord client listens on a local socket
+ * (discord-ipc-0..9 in $XDG_RUNTIME_DIR, $TMPDIR, $TMP, $TEMP or /tmp;
+ * \\.\pipe\discord-ipc-N on Windows). A frame is a u32 opcode (LE), a
+ * u32 length (LE), then JSON. Opcode 0 is the handshake
+ * ({"v":1,"client_id":...}), 1 a command, 2 close. Discord answers each
+ * frame, and we read and drop the reply.
  *
- * The game state is the addon host's readers (host/addons/game.c, its Ashita memory layout): the
- * name and zone of party member 0 (the player), the jobs from player_t, the zone's name from the
- * DATs (host/addons/res.c). All read on the game's thread from the Present hook. */
+ * The only command sent is SET_ACTIVITY. Discord allows about 5 per 20 s,
+ * so an activity goes out only when its text changes, and at most every
+ * few seconds.
+ *
+ * Game state comes from the addon host's readers (host/addons/game.c and
+ * res.c): party member 0's name and zone, the jobs from player_t, and the
+ * zone name from the DATs. All reads run on the game thread from the
+ * Present hook.
+ */
 #include "discord.h"
 
 #include <stdint.h>
@@ -46,7 +54,7 @@ void discord_signin_frame(void)
 #include <unistd.h>
 #endif
 
-/* The Discord application whose name ("Final Fantasy XI") and art the profile shows. */
+/* The Discord app ("Final Fantasy XI") whose name and art the profile shows. */
 #ifndef DISCORD_APP_ID
 #define DISCORD_APP_ID "1555045037211910154"
 #endif
@@ -248,7 +256,7 @@ static int connect_discord(void)
 
 /* ---- the activity ---------------------------------------------------------------------------- */
 
-/* `s` as the inside of a JSON string, cut to at most `max` bytes (Discord's limit is 128). */
+/* `s` escaped for a JSON string, at most `max` bytes. Discord allows 128. */
 static void json_str(char *out, size_t cap, const char *s, size_t max)
 {
 	size_t o = 0;

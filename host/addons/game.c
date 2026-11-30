@@ -1,56 +1,85 @@
-/* The game-data layer: FFXiMain's live structures, found by pattern and read in place (game.h).
+/*
+ * The game-data layer: FFXiMain's live structures, found by pattern and
+ * read in place (game.h).
  *
- * Patterns and what they resolved to in our 2026-09-03 image (generated/FFXiMain.unpacked.dll,
- * image base 0x10000000); tests/addons/game_test.c checks every one of these against the image:
+ * Patterns and what they resolved to in our 2026-09-03 image
+ * (generated/FFXiMain.unpacked.dll, image base 0x10000000).
+ * tests/addons/game_test.c checks every one against the image. Each entry
+ * gives the pattern's source, its match, the offset, and what that
+ * resolves to.
  *
- *   pointer            source   match       resolves to
- *   entity map         Ashita   0x10003A17  +9  = 0x10480AF0  entity_t*[0x900] (static array)
- *   entity map size    Ashita   0x10095988  +3  = 0x900
- *   local player index ours     0x101CC4F0  +2  = 0x10485F7A  u16 target index (the game's own
- *                                                             "local player entity" getter)
- *   party              Ashita   0x10202BA4  +23 = 0x10663AD8  party_t (18 x 0x7C); every member's
- *                                                             AllianceInfo = 0x10664390
- *   party status icons Ashita   0x10098F56  +9  = 0x104809A0  partystatusicons_t (0xF0, rep movsd 0x3C)
- *   player             Ashita   0x1014735E  +28 = 0x10485638  player_t (the 2nd hit, 0x10147407,
- *                                                             reads MPMax: 0x1048563C; use hit 0)
- *   target             Ashita   0x10088BD6  +45 = 0x10578478  -> targetwindow_t*;
- *                                                0x1057876C (+0x2F4) -> target_t* (the
- *                                                auto-follow pattern's +9 reads the same global)
- *   character block    Ashita   0x100EB555  +1  = 0x104DFD98  -> char block; inventory_t at +0x9868
- *                               (+8, the lea's disp; the same code stores char+0x19304 = pItem)
- *   auto-follow        Ashita   0x1001F253  +25 = 0x10487F58  autofollow_t (static)
- *   cast bar           Ashita   0x1007B4E0  +5  = 0x1057817C  -> castbar_t* (null when no bar)
- *   key items (have)   Ashita   0x10097E50  +22 = 0x1047FEB8  u32[128]; packet 0x055 block 1
- *   key items (seen)   ours     0x10097EB0  +22 = 0x104800B8  u32[128]; packet 0x055 block 2
- *   job level          Ashita   0x100F0FB0  fn: char+0x1A628+job (job < 16), char+0x1A660+job (< 24)
- *   master level       Ashita   0x100F0FF0  fn: char+0x1A67C+job (job < 24)
- *   job master flags   ours     0x100F1020  fn: bit job of u32 char+0x1A678
- *   known spells       Ashita   0x100F00A0  (3rd hit) fn: char+0x2CF54 (0x80 bytes) if char+0x2CFD4
- *   known abilities    Ashita   0x100E6020  fn: char+0x2CDE8 (0x160 bytes) if char+0x2CF49 && +0x2CF4A
- *   ability recasts    Ashita   0x1022471B  +25 = 0x10666EC0  abilityrecast_t[31], u32 timer[31] at +0xF8
- *   spell recasts      Ashita   0x1022B290  +2  = 0x106671E0  int16_t[1025] (loop ends 0x106679E2)
- *   pet MP%            Ashita   0x100875F5  +10 = 0x10482F33  u8
- *   pet status block   Ashita   0x1009CEE0  +61 = 0x10482F28  0x18 bytes from packet 0x068 (+4):
- *                                                +8 u16 pet index, +0xB MP%, +0xC u32 TP
- *   SetTarget          Ashita   0x1007A617  (4 hits, use 0) call at +0x16 -> 0x10157B40, thiscall on
- *                                                [0x1057876C] (target_t*) with (entity_t*, 1, 0)
+ * - entity map (Ashita): 0x10003A17 +9 = 0x10480AF0.
+ *   entity_t*[0x900], a static array.
+ * - entity map size (Ashita): 0x10095988 +3 = 0x900.
+ * - local player index (ours): 0x101CC4F0 +2 = 0x10485F7A. u16 target
+ *   index, from the game's own "local player entity" getter.
+ * - party (Ashita): 0x10202BA4 +23 = 0x10663AD8. party_t (18 x 0x7C).
+ *   Every member's AllianceInfo = 0x10664390.
+ * - party status icons (Ashita): 0x10098F56 +9 = 0x104809A0.
+ *   partystatusicons_t (0xF0, rep movsd 0x3C).
+ * - player (Ashita): 0x1014735E +28 = 0x10485638. player_t. Use hit 0.
+ *   The 2nd hit, 0x10147407, reads MPMax (0x1048563C).
+ * - target (Ashita): 0x10088BD6 +45 = 0x10578478 -> targetwindow_t*.
+ *   0x1057876C (+0x2F4) -> target_t*. The auto-follow pattern's +9 reads
+ *   the same global.
+ * - character block (Ashita): 0x100EB555 +1 = 0x104DFD98 -> char block.
+ *   inventory_t is at +0x9868 (+8, the lea's disp). The same code stores
+ *   char+0x19304 = pItem.
+ * - auto-follow (Ashita): 0x1001F253 +25 = 0x10487F58. autofollow_t,
+ *   static.
+ * - cast bar (Ashita): 0x1007B4E0 +5 = 0x1057817C -> castbar_t*, NULL
+ *   when there is no bar.
+ * - key items, have (Ashita): 0x10097E50 +22 = 0x1047FEB8. u32[128],
+ *   packet 0x055 block 1.
+ * - key items, seen (ours): 0x10097EB0 +22 = 0x104800B8. u32[128],
+ *   packet 0x055 block 2.
+ * - job level (Ashita): function at 0x100F0FB0. char+0x1A628+job for
+ *   job < 16, char+0x1A660+job for job < 24.
+ * - master level (Ashita): function at 0x100F0FF0. char+0x1A67C+job for
+ *   job < 24.
+ * - job master flags (ours): function at 0x100F1020. Bit job of u32
+ *   char+0x1A678.
+ * - known spells (Ashita, 3rd hit): function at 0x100F00A0.
+ *   char+0x2CF54 (0x80 bytes) if char+0x2CFD4.
+ * - known abilities (Ashita): function at 0x100E6020. char+0x2CDE8
+ *   (0x160 bytes) if char+0x2CF49 && +0x2CF4A.
+ * - ability recasts (Ashita): 0x1022471B +25 = 0x10666EC0.
+ *   abilityrecast_t[31], u32 timer[31] at +0xF8.
+ * - spell recasts (Ashita): 0x1022B290 +2 = 0x106671E0. int16_t[1025],
+ *   the loop ends at 0x106679E2.
+ * - pet MP% (Ashita): 0x100875F5 +10 = 0x10482F33. u8.
+ * - pet status block (Ashita): 0x1009CEE0 +61 = 0x10482F28. 0x18 bytes
+ *   from packet 0x068 (+4): +8 u16 pet index, +0xB MP%, +0xC u32 TP.
+ * - SetTarget (Ashita, 4 hits, use 0): 0x1007A617. The call at +0x16 goes
+ *   to 0x10157B40, thiscall on [0x1057876C] (target_t*) with
+ *   (entity_t*, 1, 0).
  *
- * The function-shaped ones (job levels, known spells/abilities, master flags) are decoded from
- * their instruction bytes (the offsets they index with) and read directly: no guest call, no
- * side effects. If an instruction doesn't decode as expected we fall back to calling the
- * function through guest_call (unless XI_GAME_NO_GUEST_CALL, as in the standalone test).
+ * The function-shaped ones (job levels, known spells and abilities, master
+ * flags) are decoded from their instruction bytes, which hold the offsets
+ * they index with, and read directly. No guest call, no side effects. If
+ * an instruction doesn't decode as expected, we call the function through
+ * guest_call instead, unless XI_GAME_NO_GUEST_CALL is set (as in the
+ * standalone test).
  *
- * Layout checks beyond the SDK's static_asserts (all from the code in this image): entity_t
- * Render.Flags0 at +0x120, Render.Flags3 at +0x12C, MonstrosityFlag at +0x210, PetTargetIndex at
- * +0x1FA; target_t Targets[0].IsModelActor at +0x21; targetwindow_t DeathFlag at +0x65;
- * castbar_t CastType at +0x20; partymember_t stride 0x7C; inventory_t pItem at +0xFA9C and
- * ContainerMaxCapacity, TreasurePoolStatus, Equipment, ContainerUpdateCounter, SearchComment,
- * CraftStatus all appear as char-block displacements (0x9868 + field) in the code.
+ * Layout checks beyond the SDK's static_asserts, all from the code in this
+ * image:
+ * - entity_t: Render.Flags0 at +0x120, Render.Flags3 at +0x12C,
+ *   MonstrosityFlag at +0x210, PetTargetIndex at +0x1FA.
+ * - target_t: Targets[0].IsModelActor at +0x21.
+ * - targetwindow_t: DeathFlag at +0x65.
+ * - castbar_t: CastType at +0x20.
+ * - partymember_t: stride 0x7C.
+ * - inventory_t: pItem at +0xFA9C. ContainerMaxCapacity,
+ *   TreasurePoolStatus, Equipment, ContainerUpdateCounter, SearchComment
+ *   and CraftStatus all appear in the code as char-block displacements
+ *   (0x9868 + field).
  *
- * Per-frame read cache: not implemented. Every getter is a pointer walk plus a mapped check,
- * cheap enough for per-call use. Where it would matter: xi_game_entity_by_server_id (a linear
- * scan of 0x900 entries; addons that map ids every frame should cache a frame's id -> index
- * table), and Lua proxies over the entity array in render loops. */
+ * There is no per-frame read cache. Every getter is a pointer walk plus a
+ * mapped check, cheap enough per call. Where a cache would matter:
+ * xi_game_entity_by_server_id scans 0x900 entries, so addons that map ids
+ * every frame should cache a frame's id -> index table. Lua proxies over
+ * the entity array in render loops would gain too.
+ */
 #include "game.h"
 
 #include <math.h>
@@ -69,7 +98,7 @@
 #define XI_CONTAINERS XI_COUNT_inventory_Containers /* 18 */
 #define XI_CONTAINER_SLOTS XI_COUNT_items_Items /* 81 */
 
-/* --- safe guest access ----------------------------------------------------------------------- */
+/* --- safe guest access ---------------------------------------------------- */
 
 int xi_game_rd(uint32_t a, void *out, uint32_t n)
 {
@@ -108,7 +137,7 @@ uint8_t xi_game_rd8(uint32_t a)
 	return v;
 }
 
-/* --- patterns -------------------------------------------------------------------------------- */
+/* --- patterns ------------------------------------------------------------- */
 
 enum {
 	RD_U32,
@@ -122,19 +151,25 @@ typedef struct pattern_def {
 	uint32_t count;
 	int kind;
 	const char *
-		alt; /* another build's form of the same code, tried when pattern is not found */
+		alt; /* another build's form, tried if pattern misses */
 	int32_t alt_offset;
 } pattern_def;
 
-/* The key item getters bound the table index with cmp eax, imm32 (3D) where the table count does not
- * fit a signed byte (0x80 tables), and with cmp eax, imm8 (83 F8) where it does (0x70 on 2025-11-12) */
+/*
+ * The key item getters bound the table index with cmp eax, imm32 (3D) when
+ * the table count does not fit a signed byte (0x80 tables), and with
+ * cmp eax, imm8 (83 F8) when it does (0x70 on 2025-11-12).
+ */
 #define KEYITEMS_IMM32 "8B44240485C07C??3D????????7D??8B4C24088B1485"
 #define KEYITEMS_IMM8 "8B44240485C07C??83F8??7D??8B4C24088B1485"
 
 static const pattern_def patterns[XI_P_COUNT] = {
 	[XI_P_ENTITY_MAP] = { "entitymap", "8B560C8B042A8B0485", 9, 0, RD_U32 },
-	/* the 2009 client's map holds 0x800 entities (the player's from 0x400), its loop over them
-     * in esi (2009-07-09: 0x10087071, `inc esi; cmp esi, 0x800; jl; mov [g], edi`) */
+	/*
+	 * The 2009 client's map holds 0x800 entities, the player's from 0x400.
+	 * Its loop over them is in esi (2009-07-09: 0x10087071,
+	 * `inc esi; cmp esi, 0x800; jl; mov [g], edi`).
+	 */
 	[XI_P_ENTITY_COUNT] = { "entitymap.size", "4781FF????????7C??89", 3, 0,
 				RD_U32, "4681FE????????7C??893D", 3 },
 	[XI_P_PLAYER_INDEX] = { "player.index",
@@ -200,7 +235,7 @@ static struct {
 	int state;
 	uint32_t hit; /* where the pattern matched */
 	uint32_t match; /* the pattern hit plus offset */
-	uint32_t bound; /* the key item getters' table count, once read (key_bit) */
+	uint32_t bound; /* key item table count, once read (key_bit) */
 	uint32_t value;
 } ptrs[XI_P_COUNT];
 
@@ -257,7 +292,7 @@ const char *xi_game_ptr_name(int which)
 	return which >= 0 && which < XI_P_COUNT ? patterns[which].name : NULL;
 }
 
-/* --- descriptors and path lookup ------------------------------------------------------------- */
+/* --- descriptors and path lookup ------------------------------------------ */
 
 int xi_game_struct_count(void)
 {
@@ -300,7 +335,10 @@ static const xi_field *field_in(int sid, const char *name, size_t n)
 	return NULL;
 }
 
-/* Every plain path of every struct (nested non-array structs flattened with '.'), hashed. */
+/*
+ * Every plain path of every struct, hashed. Nested non-array structs are
+ * flattened with '.'.
+ */
 typedef struct path_entry {
 	char *path;
 	int16_t sid;
@@ -397,8 +435,12 @@ static int find_entry(int sid, const char *path)
 	return -1;
 }
 
-/* "A.B[3].C": walks nested structs, applying subscripts of struct arrays. A trailing "[n]" is
- * allowed on a struct array only (extra then points at element n); scalar arrays take `sub`. */
+/*
+ * Walks a path such as "A.B[3].C" through nested structs, applying the
+ * subscripts of struct arrays. A trailing "[n]" is allowed on a struct
+ * array only, and extra then points at element n. Scalar arrays take
+ * `sub`.
+ */
 static const xi_field *walk(int sid, const char *path, uint32_t *extra)
 {
 	uint32_t off = 0;
@@ -469,7 +511,7 @@ const xi_field *xi_game_path_field(int id, uint32_t *extra, int *sid)
 	return entries[id].f;
 }
 
-/* --- generic read / write -------------------------------------------------------------------- */
+/* --- generic read / write ------------------------------------------------- */
 
 static uint32_t type_size(int t)
 {
@@ -547,7 +589,10 @@ static int write_scalar(int t, uint32_t a, double v)
 		float f = (float)v;
 		memcpy(b, &f, 4);
 	} else {
-		/* integers wrap like a C cast from int64 (negative values into unsigned fields too) */
+		/*
+		 * Integers wrap like a C cast from int64, including negative
+		 * values into unsigned fields.
+		 */
 		int64_t i = isfinite(v) ? (int64_t)v : 0;
 		if (v >= 9223372036854775807.0)
 			i = (int64_t)(uint64_t)v;
@@ -690,7 +735,7 @@ int xi_game_write_str(const xi_field *f, uint32_t base, uint32_t extra,
 	return xi_game_wr(a, buf, n);
 }
 
-/* --- structures ------------------------------------------------------------------------------ */
+/* --- structures ----------------------------------------------------------- */
 
 uint32_t xi_game_entity_count(void)
 {
@@ -776,9 +821,12 @@ uint32_t xi_game_target_window(void)
 static int imm_after(uint32_t fn, uint32_t at, const uint8_t *op,
 		     uint32_t oplen, uint32_t *imm);
 
-/* target_t* lives in its own global. It sat 0x2F4 after the target window's on earlier builds, but
- * 2026-11-02 moved it (0x2F0 there; 0x2F4 now holds a code pointer), so it is read from the SetTarget
- * call site, which loads it into ecx (mov ecx, [g]) as the call's this. */
+/*
+ * target_t* lives in its own global. On earlier builds it sat 0x2F4 after
+ * the target window's. 2026-11-02 moved it to 0x2F0 and put a code pointer
+ * at 0x2F4. So it is read from the SetTarget call site, which loads it
+ * into ecx (mov ecx, [g]) as the call's this.
+ */
 static uint32_t target_global(void)
 {
 	static const uint8_t op_ecx[] = { 0x8B, 0x0D };
@@ -838,7 +886,11 @@ int xi_game_party_member_icons(uint32_t member, int16_t out[32])
 	uint32_t p = xi_game_party_icons();
 	if (p == 0 || member >= 5)
 		return 0;
-	uint8_t e[48]; /* statusiconsentry_t: ServerId, TargetIndex, u64 BitMask, u8 StatusIcons[32] */
+	/*
+	 * statusiconsentry_t: ServerId, TargetIndex, u64 BitMask,
+	 * u8 StatusIcons[32].
+	 */
+	uint8_t e[48];
 	if (!xi_game_rd(p + member * 48, e, 48))
 		return 0;
 	uint64_t mask;
@@ -876,7 +928,7 @@ int xi_game_container_max(uint32_t container)
 		       -1;
 }
 
-/* --- bit fields and function-shaped pointers ------------------------------------------------- */
+/* --- bit fields and function-shaped pointers ------------------------------ */
 
 static int bit_at(uint32_t table, uint32_t nbytes, uint32_t bit)
 {
@@ -893,7 +945,10 @@ static int key_bit(int which, uint32_t id)
 	uint32_t t = xi_game_ptr_value(which);
 	if (t == 0)
 		return -1;
-	/* the table count is the getter's own bound (KEYITEMS_IMM32/IMM8): past it is the next table */
+	/*
+	 * The table count is the getter's own bound (KEYITEMS_IMM32/IMM8). Past
+	 * it is the next table.
+	 */
 	uint32_t tables = ptrs[which].bound;
 	if (tables == 0) {
 		uint32_t hit = ptrs[which].hit;
@@ -923,7 +978,10 @@ int xi_game_key_item_seen(uint32_t id)
 	return key_bit(XI_P_KEYITEMS_SEEN, id);
 }
 
-/* An imm32 at fn+at, if the bytes before it are `op` (the instruction's opcode and ModRM/SIB). */
+/*
+ * An imm32 at fn+at, if the bytes before it are `op` (the instruction's
+ * opcode and ModRM/SIB).
+ */
 static int imm_after(uint32_t fn, uint32_t at, const uint8_t *op,
 		     uint32_t oplen, uint32_t *imm)
 {
@@ -944,7 +1002,10 @@ static uint32_t call_guest(uint32_t fn, unsigned nargs, uint32_t a0)
 }
 #endif
 
-/* The spell / ability field: {bits, nbytes} if the game says its data has arrived. */
+/*
+ * The spell or ability field as {bits, nbytes}, if the game says its data
+ * has arrived.
+ */
 static uint32_t spells_field(uint32_t *nbytes)
 {
 	uint32_t fn = xi_game_ptr_value(XI_P_SPELLS_FN), g, flag, bits;
@@ -1146,8 +1207,11 @@ int xi_game_set_target(uint32_t index)
 	if (!imm_after(site, 2, op_ecx, 2, &g) ||
 	    !imm_after(site, 0x17, op_call, 2, &rel))
 		return 0;
-	/* The game's SetTarget takes the entity's actor, not the entity: it reads the entity back from the
-     * actor's +0x70 (0x10158060 on 2025-11-12). An entity out of render range has no actor. */
+	/*
+	 * The game's SetTarget takes the entity's actor, not the entity. It
+	 * reads the entity back from the actor's +0x70 (0x10158060 on
+	 * 2025-11-12). An entity out of render range has no actor.
+	 */
 	uint32_t fn = site + 0x1B + rel, target = xi_game_rd32(g),
 		 ent = xi_game_entity(index);
 	uint32_t actor = ent ? xi_game_rd32(ent + XI_OFS_entity_ActorPointer) :
@@ -1160,8 +1224,11 @@ int xi_game_set_target(uint32_t index)
 #endif
 }
 
-/* Ashita resolves "player.loginstatus" to a manager object ([0x10621808] in this image) whose
- * status field isn't in the SDK, so we infer the same three states from what we can see. */
+/*
+ * Ashita resolves "player.loginstatus" to a manager object ([0x10621808]
+ * in this image) whose status field isn't in the SDK. We infer the same
+ * three states from what we can see.
+ */
 int xi_game_login_status(void)
 {
 	if (xi_game_char() == 0)

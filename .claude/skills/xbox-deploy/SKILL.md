@@ -39,9 +39,11 @@ Background: `docs/xbox-install.md`.
    ```
    Usually only `XIonXbox.exe` and `AppxMetadata/CodeIntegrity.cat` change. If the manifest changed (not just
    its version), tell the user. `deploy` re-registers anyway, so a manifest change still takes effect.
-5. **Deploy:** `python3 platforms/xbox/tools/xbox.py deploy "<msix>"`. It stops the app, stages the files in `build/xbox/xbox-loose`
-   with the **registered** version written into the manifest, sends every app file (the catalog keeps its size
-   between builds, so a same-size skip would miss it), re-registers, and launches.
+5. **Deploy:** `python3 platforms/xbox/tools/xbox.py deploy "<msix>"`. It:
+   - stops the app;
+   - stages the files in `build/xbox/xbox-loose`, with the **registered** version written into the manifest;
+   - sends every app file (the catalog keeps its size between builds, so a same-size skip would miss it);
+   - re-registers and launches.
 6. **Report** the new exe's size, that it registered and launched, and offer to pull logs after a run
    (`xbox-logs` skill).
 

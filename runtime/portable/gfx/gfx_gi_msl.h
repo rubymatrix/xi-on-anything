@@ -1,9 +1,14 @@
-/* The scene renderer's bounce light: the shading's side of the probes (gfx_gi_metal.inc says what they are), taken by
- * the zone's and characters' shaders and the probes' own kernels. Included by gfx_metal.m ahead of those shaders. */
+/*
+ * The shading side of the scene renderer's bounce light probes, used by the
+ * zone and character shaders and the probe kernels. gfx_gi_metal.inc explains
+ * the probes. gfx_metal.m includes this ahead of those shaders.
+ */
 #pragma once
 
-/* the shading's side, in the zone's and characters' libraries and the kernels': the probes at P (normal N): rgb the
- * bounce light (not scaled by strength), a what the ambient is multiplied by (1 outside the grid) */
+/*
+ * Probe lookup at P with normal N. rgb is the bounce light, not scaled by
+ * strength. a scales the ambient, and is 1 outside the grid.
+ */
 #define GI_MSL                                                                                                                                                                                             \
 	"struct GU { float4 org; int4 base; int4 dims; float4 k; float4 inv; float4 tr; uint4 n; float4 sun_dir, sun_col,\n"                                                                               \
 	"            sun2_dir, sun2_col, amb; float4x4 rot; };\n"                                                                                                                                          \

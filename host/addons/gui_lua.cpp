@@ -1,18 +1,23 @@
-/* Lua binding of Ashita v4's IGuiManager: the object AshitaCore:GetGuiManager() returns and Ashita's
- * libs/imgui.lua wraps (see gui_lua.h for the conventions).
+/*
+ * Lua binding of Ashita v4's IGuiManager: the object AshitaCore:GetGuiManager()
+ * returns and Ashita's libs/imgui.lua wraps. See gui_lua.h for the conventions.
  *
- * Most functions and methods are generated (tools/addons/gen_imgui_lua.py -> gui_lua_gen.inc) from Ashita's
- * annotations and our imgui.h. This file holds the runtime they use (argument conversion, live objects)
- * and the hand-written functions whose Lua shapes the generator can't derive (hand_*).
+ * Most functions and methods are generated from Ashita's annotations and our
+ * imgui.h (tools/addons/gen_imgui_lua.py -> gui_lua_gen.inc). This file holds
+ * the runtime they use (argument conversion, live objects) and the hand-written
+ * functions (hand_*) whose Lua shapes the generator cannot derive.
  *
- * Live objects: a full userdata { magic, class id, pointer, array ops } whose metatable resolves methods,
- * then fields (getters/setters generated per struct member), then numeric indices (ImVec2/ImVec4
- * components, array elements, or elements of a pointed-to array). Value results (an ImVec2 from
- * viewport:GetCenter()) carry their bytes inline after the header.
+ * Live objects are a full userdata { magic, class id, pointer, array ops }. Its
+ * metatable resolves methods first, then fields (getters and setters generated
+ * per struct member), then numeric indices (ImVec2/ImVec4 components, array
+ * elements, or elements of a pointed-to array). Value results, such as the
+ * ImVec2 from viewport:GetCenter(), carry their bytes inline after the header.
  *
- * Errors: bindings never raise Lua errors for bad arguments (wrong types take the ImGui default, like a
- * nil does); Lua callbacks (InputText, size constraints) run under lua_pcall and their errors are
- * printed, so no longjmp ever crosses ImGui's frames. */
+ * Errors: bindings never raise Lua errors for bad arguments. A wrong type takes
+ * the ImGui default, as nil does. Lua callbacks (InputText, size constraints)
+ * run under lua_pcall and their errors are printed, so no longjmp ever crosses
+ * ImGui's frames.
+ */
 #include "gui_lua.h"
 #include "xi.h" // xi_host_path
 
@@ -37,7 +42,7 @@ extern "C" {
 namespace
 {
 
-// ---------------------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Object model.
 
 constexpr uint32_t kMagic = 0x474d4958u; // 'XIMG'
@@ -82,7 +87,7 @@ constexpr int CLS_ARRAY = CLS_COUNT; // metatable slot for array proxies
 
 char g_key_meta; // registry[&g_key_meta] = { [cls + 1] = metatable }
 char g_key_mgr; // registry[&g_key_mgr] = manager table
-char g_key_sizecb; // registry[&g_key_sizecb] = pending SetNextWindowSizeConstraints callback
+char g_key_sizecb; // registry key of the pending size-constraints callback
 
 int g_visible = 1;
 
@@ -156,8 +161,9 @@ void *opt_obj(lua_State *L, int idx, int cls)
 	return (o && !o->ops && o->cls == cls) ? o->p : nullptr;
 }
 
-// ---------------------------------------------------------------------------------------------------
-// Argument conversion. Missing, nil or wrongly typed arguments take the default.
+// -----------------------------------------------------------------------------
+// Argument conversion. Missing, nil or wrongly typed arguments take the
+// default.
 
 bool is_none(lua_State *L, int idx)
 {
@@ -188,7 +194,8 @@ double opt_num(lua_State *L, int idx, double def)
 	return def;
 }
 
-// Integers/flags: bit.bor() results are signed 32-bit; 0xFFFFFFFF literals are positive. Both wrap right.
+// Integers and flags: bit.bor() results are signed 32-bit, and 0xFFFFFFFF
+// literals are positive. Both wrap correctly.
 int64_t to_i64(double d)
 {
 	if (d != d)
@@ -224,7 +231,8 @@ float tfield(lua_State *L, int t, int i, const char *k, float def)
 	return v;
 }
 
-// Reads n floats (2: ImVec2, 4: ImVec4) from a {x, y[, z, w]} table (or .x/.y/.z/.w) or a vec object.
+// Read n floats (2: ImVec2, 4: ImVec4) from a {x, y[, z, w]} table, from
+// .x/.y/.z/.w, or from a vec object.
 bool read_floats(lua_State *L, int idx, float *out, int n)
 {
 	static const char *const keys[4] = { "x", "y", "z", "w" };
@@ -271,7 +279,8 @@ const ImVec4 *opt_pvec4(lua_State *L, int idx, ImVec4 *tmp)
 	return read_floats(L, idx, &tmp->x, 4) ? tmp : nullptr;
 }
 
-// ImTextureID is a number (whatever the renderer handed out); texture refs/data objects work too.
+// ImTextureID is a number, whatever the renderer handed out. Texture ref and
+// texture data objects work too.
 ImTextureRef opt_tex(lua_State *L, int idx)
 {
 	ImTextureRef r;
@@ -308,14 +317,16 @@ void *opt_rawptr(lua_State *L, int idx)
 	case LUA_TSTRING:
 		return (void *)lua_tostring(L, idx);
 	default:
-		// cdata: lua_topointer gives where its value is held; a pointer (or 64-bit integer) is that value
+		// cdata: lua_topointer gives where its value is stored. A
+		// pointer (or 64-bit integer) is that value.
 		return lua_topointer(L, idx) ?
 			       *(void *const *)lua_topointer(L, idx) :
 			       nullptr;
 	}
 }
 
-// Pointer parameters: a table read/written at [1]. Nullable ones (p_open) are NULL without a table.
+// Pointer parameters: a table read and written at [1]. Nullable ones (p_open)
+// are NULL when no table is given.
 bool *get_pbool(lua_State *L, int idx, bool *v, bool nullable)
 {
 	if (lua_istable(L, idx)) {
@@ -402,10 +413,13 @@ template <class T> void write_arr(lua_State *L, int idx, const T *a, int n)
 	}
 }
 
-// Overload choice by Lua argument types. sig chars: s string, n number, b boolean, t table (or vec
-// object), u userdata/light userdata/cdata/object, f function, ? anything. A nil/missing argument fits
-// any parameter; a present one of the wrong type rules the overload out. The overload matching the
-// most present arguments wins; ties go to the first declared.
+// Pick an overload by Lua argument types. Sig chars: s string, n number, b
+// boolean, t table (or vec object), u userdata, light userdata, cdata or
+// object, f function, ? anything.
+//
+// A nil or missing argument fits any parameter. A present argument of the wrong
+// type rules the overload out. The overload matching the most present arguments
+// wins. Ties go to the first declared.
 bool sig_match(lua_State *L, int idx, char c)
 {
 	int t = lua_type(L, idx);
@@ -453,7 +467,7 @@ int pick_overload(lua_State *L, int base, const char *const *sigs, int n)
 	return best < 0 ? 0 : best;
 }
 
-// ---------------------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Field access (templates instantiated by the generated getters/setters).
 
 template <class T> struct ImVectorOf : std::false_type {};
@@ -589,7 +603,7 @@ template <class T> void set_ref(lua_State *L, T &f, int idx)
 		(void)L, (void)f, (void)idx;
 }
 
-// ---------------------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
 // Helpers for the hand-written functions.
 
 void log_callback_error(lua_State *L, const char *what)
@@ -610,7 +624,8 @@ ImGuiWindow *cur_window()
 	return GImGui ? GImGui->CurrentWindow : nullptr;
 }
 
-// Preconditions of the generated bindings (see PRECOND in tools/addons/gen_imgui_lua.py).
+// Preconditions of the generated bindings (see PRECOND in
+// tools/addons/gen_imgui_lua.py).
 bool range_ok(lua_State *L, int idx, int lo, int hi)
 {
 	if (is_none(L, idx))
@@ -654,7 +669,8 @@ int ret_num0(lua_State *L)
 	return 1;
 }
 
-// Strings of a Lua list (items tables for Combo/ListBox). The table keeps them alive.
+// Strings of a Lua list (items tables for Combo/ListBox). The table keeps them
+// alive.
 int read_items(lua_State *L, int idx, int count, std::vector<const char *> &out)
 {
 	if (!lua_istable(L, idx))
@@ -758,7 +774,8 @@ ImGuiDataType opt_dt(lua_State *L, int idx)
 						       (ImGuiDataType)dt;
 }
 
-// p_data table [1..n] -> slots; returns false when there's no table (the widget then edits a temp).
+// p_data table [1..n] -> slots. Returns false when there is no table, and the
+// widget then edits a temporary.
 void scalars_read(lua_State *L, int idx, ImGuiDataType dt, Scalar *s, int n)
 {
 	memset(s, 0, sizeof(Scalar) * n);
@@ -789,7 +806,8 @@ void scalars_write(lua_State *L, int idx, ImGuiDataType dt, const Scalar *s,
 		}
 }
 
-// Optional scalar bound (p_min/p_max/p_step): a table's [1] or a plain number; NULL when absent.
+// Optional scalar bound (p_min/p_max/p_step): a table's [1] or a plain number.
+// NULL when absent.
 const void *opt_scalar(lua_State *L, int idx, ImGuiDataType dt, Scalar *tmp)
 {
 	if (lua_istable(L, idx)) {
@@ -811,13 +829,14 @@ const void *opt_scalar(lua_State *L, int idx, ImGuiDataType dt, Scalar *tmp)
 
 } // namespace
 
-// =====================================================================================================
-// Hand-written IGuiManager functions (names referenced by the generated function table).
+// =============================================================================
+// Hand-written IGuiManager functions (named in the generated function table).
 
 namespace
 {
 
-// ---- Manager / context. Addons don't own the frame or the context: these are no-ops.
+// ---- Manager / context. Addons do not own the frame or the context, so these
+// do nothing.
 
 int hand_GetVisible(lua_State *L)
 {
@@ -825,8 +844,8 @@ int hand_GetVisible(lua_State *L)
 	return 1;
 }
 
-// Obsolete in ImGui 1.92 and missing from Ashita's annotations, but bound by Ashita (gen_imgui_lua.py
-// UNANNOTATED): the current window's font scale.
+// The current window's font scale. Obsolete in ImGui 1.92 and missing from
+// Ashita's annotations, but Ashita binds it (gen_imgui_lua.py UNANNOTATED).
 int hand_SetWindowFontScale(lua_State *L)
 {
 	float scale = (float)luaL_checknumber(L, 1);
@@ -838,7 +857,8 @@ int hand_SetWindowFontScale(lua_State *L)
 
 int hand_SetVisible(lua_State *L)
 {
-	// Called as mgr:SetVisible(v) (per the annotations); tolerate mgr.SetVisible(v) too.
+	// Called as mgr:SetVisible(v), per the annotations. Also accept
+	// mgr.SetVisible(v).
 	int idx = (lua_type(L, 1) == LUA_TBOOLEAN && lua_gettop(L) == 1) ? 1 :
 									   2;
 	g_visible = lua_toboolean(L, idx) ? 1 : 0;
@@ -893,7 +913,7 @@ int hand_DestroyPlatformWindows(lua_State *L)
 
 // ---- Windows.
 
-lua_State *g_sizecb_state; // state whose registry holds the pending size callback
+lua_State *g_sizecb_state; // state whose registry holds that callback
 
 void size_callback(ImGuiSizeCallbackData *d)
 {
@@ -931,7 +951,8 @@ int hand_SetNextWindowSizeConstraints(lua_State *L)
 
 // ---- Fonts.
 
-// PushFont(font, size): 1.92 semantics; a missing size keeps pre-1.92 addons working (font's own size).
+// PushFont(font, size) with 1.92 semantics. A missing size uses the font's own
+// size, so pre-1.92 addons keep working.
 int hand_PushFont(lua_State *L)
 {
 	if (guarded())
@@ -950,7 +971,7 @@ ImFontAtlas *unlocked_atlas()
 	ImFontAtlas *a = ImGui::GetIO().Fonts;
 	return (a && !a->Locked) ?
 		       a :
-		       nullptr; // locked between NewFrame and Render without RendererHasTextures
+		       nullptr; // locked mid-frame without RendererHasTextures
 }
 
 int push_font(lua_State *L, ImFont *f)
@@ -969,7 +990,7 @@ int hand_AddFontFromFileTTF(lua_State *L)
 	const char *path = opt_str(L, 1, nullptr, &n);
 	if (!a || !path)
 		return push_font(L, nullptr);
-	char host[1200]; // Windows-shaped paths, C:\Windows\Fonts\ included (a stand-in font)
+	char host[1200]; // Windows paths too; C:\Windows\Fonts\ gets a stand-in
 	path = xi_host_path(path, host, sizeof host);
 	FILE *fp = fopen(
 		path,
@@ -1006,8 +1027,9 @@ int hand_AddFontFromMemoryCompressedBase85TTF(lua_State *L)
 				    s, (float)opt_num(L, 2, 0)));
 }
 
-// ImFontAtlas:AddFontFromMemoryTTF(data, size, size_pixels, cfg, ranges): the atlas owns (and later
-// frees) the data, so a Lua string is copied into ImGui's allocator; a raw pointer is handed over.
+// ImFontAtlas:AddFontFromMemoryTTF(data, size, size_pixels, cfg, ranges). The
+// atlas owns and later frees the data, so a Lua string is copied into ImGui's
+// allocator. A raw pointer is handed over as is.
 int font_mem(lua_State *L, bool compressed)
 {
 	ImFontAtlas *a = (ImFontAtlas *)self_ptr(L, CLS_ImFontAtlas);
@@ -1048,7 +1070,8 @@ int hand_ImFontAtlas_AddFontFromMemoryCompressedTTF(lua_State *L)
 	return font_mem(L, true);
 }
 
-// ImFont:RenderText(draw_list, size, pos, col, clip_rect, text_begin, text_end, wrap_width, cpu_fine_clip)
+// ImFont:RenderText(draw_list, size, pos, col, clip_rect, text_begin, text_end,
+// wrap_width, cpu_fine_clip)
 int hand_ImFont_RenderText(lua_State *L)
 {
 	ImFont *f = (ImFont *)self_ptr(L, CLS_ImFont);
@@ -1068,7 +1091,8 @@ int hand_ImFont_RenderText(lua_State *L)
 
 // ---- Style/colour.
 
-// GetColorU32(idx[, alpha_mul]) | GetColorU32({r, g, b, a}) | GetColorU32(col_u32[, alpha_mul]).
+// GetColorU32(idx[, alpha_mul]) | GetColorU32({r, g, b, a}) |
+// GetColorU32(col_u32[, alpha_mul])
 int hand_GetColorU32(lua_State *L)
 {
 	if (!ImGui::GetCurrentContext())
@@ -1136,7 +1160,8 @@ int hand_ColorPicker4(lua_State *L)
 
 // ---- IDs.
 
-// PushID/GetID: string | (string, string) | number | userdata/table (by pointer identity).
+// PushID/GetID: string | (string, string) | number | userdata/table (by pointer
+// identity).
 template <class Fn> auto with_id(lua_State *L, Fn fn)
 {
 	switch (lua_type(L, 1)) {
@@ -1194,7 +1219,8 @@ int hand_GetID(lua_State *L)
 
 // ---- Widgets.
 
-// CheckboxFlags(label, {flags, flags_value}) or CheckboxFlags(label, {flags}, flags_value).
+// CheckboxFlags(label, {flags, flags_value}) or CheckboxFlags(label, {flags},
+// flags_value).
 int hand_CheckboxFlags(lua_State *L)
 {
 	if (guarded())
@@ -1219,7 +1245,8 @@ int hand_CheckboxFlags(lua_State *L)
 	return 1;
 }
 
-// Combo(label, {cur}, items_table, count[, popup_max]) | Combo(label, {cur}, 'a\0b\0\0'[, popup_max]).
+// Combo(label, {cur}, items_table, count[, popup_max]) | Combo(label, {cur},
+// 'a\0b\0\0'[, popup_max]).
 int hand_Combo(lua_State *L)
 {
 	if (guarded())
@@ -1364,7 +1391,8 @@ int hand_InputScalarN(lua_State *L)
 	return scalar_widget(L, 2, true, false);
 }
 
-// InputText family: buffer = { 'text' } table, buffer_size = bytes including the NUL.
+// InputText family: buffer is a { 'text' } table, buffer_size is bytes
+// including the NUL.
 struct TextCtx {
 	lua_State *L;
 	int fn; // stack index of the Lua callback, 0 when none
@@ -1472,7 +1500,8 @@ int hand_InputTextWithHint(lua_State *L)
 	return input_text(L, 2);
 }
 
-// PlotLines/PlotHistogram(label, values, count, offset, overlay, scale_min, scale_max, graph_size, stride)
+// PlotLines/PlotHistogram(label, values, count, offset, overlay, scale_min,
+// scale_max, graph_size, stride)
 int plot(lua_State *L, bool hist)
 {
 	if (guarded())
@@ -1497,7 +1526,8 @@ int plot(lua_State *L, bool hist)
 	float smin = (float)opt_num(L, 6, FLT_MAX),
 	      smax = (float)opt_num(L, 7, FLT_MAX);
 	ImVec2 gs = opt_vec2(L, 8, ImVec2(0, 0));
-	// stride (arg 9) describes C memory; a Lua list is always contiguous floats here.
+	// stride (arg 9) describes C memory. A Lua list is always contiguous
+	// floats here.
 	if (hist)
 		ImGui::PlotHistogram(label, v.data(), (int)v.size(), offset,
 				     overlay, smin, smax, gs, sizeof(float));
@@ -1516,7 +1546,8 @@ int hand_PlotHistogram(lua_State *L)
 	return plot(L, true);
 }
 
-// Value(prefix, bool) | Value(prefix, number[, float_format]) | Value(prefix, {v}).
+// Value(prefix, bool) | Value(prefix, number[, float_format]) |
+// Value(prefix, {v}).
 int hand_Value(lua_State *L)
 {
 	if (guarded())
@@ -1686,7 +1717,7 @@ int hand_ImDrawList_AddConcavePolyFilled(lua_State *L)
 
 } // namespace
 
-// =====================================================================================================
+// =============================================================================
 // Generated bindings and tables.
 
 namespace
@@ -1726,7 +1757,7 @@ int obj_index(lua_State *L)
 		} else if (i == 1)
 			lua_pushvalue(L, 1);
 		else if (o->cls ==
-			 CLS_ImGuiTableColumnSortSpecs) // sort_specs.Specs[i]: pointer to SpecsCount entries
+			 CLS_ImGuiTableColumnSortSpecs) // Specs[i]: SpecsCount entries
 			push_obj(
 				L,
 				(char *)o->p +
@@ -1827,7 +1858,8 @@ int obj_tostring(lua_State *L)
 void ensure_meta(lua_State *L)
 {
 	lua_newtable(L); // all metatables
-	// Shared metamethod function objects (Lua 5.1 __eq requires the very same function on both sides).
+	// Shared metamethod function objects. Lua 5.1 __eq needs the very same
+	// function on both sides.
 	lua_pushcfunction(L, obj_eq);
 	int eq = lua_gettop(L);
 	lua_pushcfunction(L, obj_len);
@@ -1875,7 +1907,7 @@ void ensure_meta(lua_State *L)
 
 } // namespace
 
-// =====================================================================================================
+// =============================================================================
 
 extern "C" void xi_gui_lua_push_manager(lua_State *L)
 {

@@ -11,9 +11,11 @@
 
 namespace gfxworker
 {
-// Single ordered producer (the API gate can serialize several callers), one
-// consumer. Arena bytes remain live until execute returns, including popped
-// commands. No renderer lock or per-command allocation is needed.
+/*
+ * One ordered producer (the API gate can serialize several callers) and one
+ * consumer. Arena bytes stay live until execute returns, popped commands
+ * included. So no renderer lock or per-command allocation is needed.
+ */
 class Queue {
     public:
 	using Execute = void (*)(void *, uint32_t, const void *, size_t);
@@ -64,8 +66,11 @@ class Queue {
 			if (count_ < slots_.size() &&
 			    occupied <= arena_.size() - used_) {
 				size_t offset = padding ? 0 : write_;
-				// fill must not throw after publication; on a throw no arena or
-				// header accounting has changed, so existing work is intact.
+				/*
+				 * fill must not throw after publication. If it
+				 * throws, no arena or header accounting has
+				 * changed, so existing work is intact.
+				 */
 				fill(arena_.data() + offset);
 				slots_[push_] = { op, offset, bytes, occupied };
 				push_ = (push_ + 1) % slots_.size();
@@ -152,9 +157,12 @@ class Queue {
 			used_ -= slot.occupied;
 			pop_ = (pop_ + 1) % slots_.size();
 			--count_;
-			// Reclaim otherwise unusable tail padding when drained. The live
-			// command is counted until execution ends, so no producer can reset
-			// arena positions while execute reads it.
+			/*
+			 * Reclaim unusable tail padding once drained. The
+			 * running command counts as live until it finishes, so
+			 * no producer can reset the arena while execute reads
+			 * it.
+			 */
 			if (!count_) {
 				used_ = 0;
 				write_ = 0;

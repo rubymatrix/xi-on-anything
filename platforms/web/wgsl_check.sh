@@ -1,8 +1,10 @@
 #!/bin/sh
-# Every shader key pair the game has used, as WGSL (tests/gfx/wgsl_corpus.c), checked with naga:
+# Checks every shader key pair the game has used, as WGSL
+# (tests/gfx/wgsl_corpus.c), with naga:
 #   platforms/web/wgsl_check.sh [pipelines.v1] [naga]
-# The keys come from the Metal back end's pipeline cache (~/Library/Caches/FFXI/pipelines.v1); naga is
-# the WGSL validator from `cargo install naga-cli`.
+# The keys come from the Metal back end's pipeline cache
+# (~/Library/Caches/FFXI/pipelines.v1). naga is the WGSL validator from
+# `cargo install naga-cli`.
 set -e
 cd "$(dirname "$0")/../.."
 CACHE=${1:-$HOME/Library/Caches/FFXI/pipelines.v1}

@@ -1,29 +1,47 @@
-/* The zone load's texture work in native code.
+/*
+ * The zone load's texture work in native code.
  *
- * A zone change loads a few hundred textures, and FFXiMain builds each one's mip chain with the D3DX it links
- * statically: D3DXLoadSurfaceFromSurface (f_102d5b45 in 2026-11-02) per level, box-filtering the level above. Most
- * zone textures are DXT1 or DXT3, so D3DX's block encoder compresses every 4x4 block of every level again: the
- * colours dithered to 5:6:5, then OptimizeRGB's eight Newton steps for the two end points, all x87 code. Translated,
- * the encoder was 55-60% of a zone change's 0.7 s without a frame, and the game's normal maps (heights to ARGB
- * normals) another 16%.
+ * A zone change loads a few hundred textures. FFXiMain builds each one's
+ * mip chain with its statically linked D3DX: D3DXLoadSurfaceFromSurface
+ * (f_102d5b45 in 2026-11-02) per level, box-filtering the level above. Most
+ * zone textures are DXT1 or DXT3, so D3DX's block encoder compresses every
+ * 4x4 block of every level again. It dithers the colours to 5:6:5, then
+ * runs OptimizeRGB's eight Newton steps for the two end points, all in x87
+ * code. Translated, the encoder was 55-60% of a zone change's 0.7 s without
+ * a frame. The game's normal maps (heights to ARGB normals) were another
+ * 16%.
  *
- * Here those functions are C, as wraps (recomp/meta/builds.json "wraps"):
- *   dxt_encode_rgb  D3DX's EncodeBC1: eax = the block's 16 colours (float r, g, b, a), [esp+4] the 8 bytes out,
- *                   [esp+8] nonzero for DXT1's colour key (alpha under 0.5); cdecl, returns 0.
- *   dxt_encode_bc2  D3DX's DXT3 block: (16 bytes out, colours), cdecl; the 4-bit alphas dithered, then EncodeBC1.
- *   tex_normal_map  the game's normal map, thiscall (record, D3DLOCKED_RECT*): the record's W x H heights (this
- *                   +0x34, +0x36) to one ARGB normal each, written W*H in a row from the rect's bits; ret 8.
- * The translation holds x87 values as doubles and rounds one to float where the code stores a dword (guest.h). The
- * C here rounds at the same points, in the same order, so its blocks and normals are the translation's, byte for
- * byte. FFXI_TEXLOAD=check runs both on every call and logs every difference; FFXI_TEXLOAD=0 keeps the translation.
+ * Here those functions are C wraps (recomp/meta/builds.json "wraps"):
+ *   dxt_encode_rgb  D3DX's EncodeBC1. eax = the block's 16 colours (float
+ *                   r, g, b, a), [esp+4] the 8 bytes out, [esp+8] nonzero
+ *                   for DXT1's colour key (alpha under 0.5). cdecl,
+ *                   returns 0.
+ *   dxt_encode_bc2  D3DX's DXT3 block: (16 bytes out, colours), cdecl.
+ *                   Dithers the 4-bit alphas, then runs EncodeBC1.
+ *   tex_normal_map  the game's normal map, thiscall (record,
+ *                   D3DLOCKED_RECT*). Turns the record's W x H heights
+ *                   (this +0x34, +0x36) into one ARGB normal each, written
+ *                   W*H in a row from the rect's bits. ret 8.
  *
- * Two cases go back to the translation: an x87 precision control of 24 bits, under which the translation rounds
- * every result to float (the game thread runs at 53), and a block with a point a step and a half before the first
- * end point, where OptimizeRGB's step index goes negative and D3DX reads its stack below its step table.
+ * The translation holds x87 values as doubles and rounds to float where the
+ * code stores a dword (guest.h). This C rounds at the same points in the
+ * same order, so its output matches the translation byte for byte.
+ * FFXI_TEXLOAD=check runs both on every call and logs every difference.
+ * FFXI_TEXLOAD=0 keeps the translation.
  *
- * The encoder's helper f_102f38ff, called before each run of truncating conversions, leaves the caller's control
- * word in a global its callers reload ("d3dx_fpu_cw"): the word in the low half, the high half of ecx at the call
- * in the high half. The wraps leave the value the last call would have. */
+ * Two cases go back to the translation:
+ *  - an x87 precision control of 24 bits, under which the translation
+ *    rounds every result to float (the game thread runs at 53).
+ *  - a block with a point a step and a half before the first end point.
+ *    There OptimizeRGB's step index goes negative and D3DX reads its stack
+ *    below its step table.
+ *
+ * The encoder's helper f_102f38ff, called before each run of truncating
+ * conversions, leaves the caller's control word in a global its callers
+ * reload ("d3dx_fpu_cw"). The low half is the word, the high half is ecx's
+ * high half at the call. The wraps leave the value the last call would
+ * have.
+ */
 #include "texload.h"
 
 #include <float.h>
@@ -85,7 +103,10 @@ static float F(double x)
 	return (float)x;
 }
 
-/* fistp dword with the rounding control at truncate: out of range and NaN give the integer indefinite */
+/*
+ * fistp dword with the rounding control at truncate. Out of range and NaN
+ * give the integer indefinite.
+ */
 static int32_t trunc32(double x)
 {
 	return x > -2147483649.0 && x < 2147483648.0 ? (int32_t)x : INT32_MIN;
@@ -104,7 +125,10 @@ static void put_block(uint8_t out[8], uint16_t c0, uint16_t c1, uint32_t bits)
 	memcpy(out + 4, &bits, 4);
 }
 
-/* f_102f3941: clamped to [0, 1], to 5:6:5 (in a dword: a NaN's indefinite spills over) */
+/*
+ * f_102f3941: clamp to [0, 1], then to 5:6:5. It is a dword, so a NaN's
+ * indefinite spills over.
+ */
 static uint32_t encode565(const float c[3])
 {
 	static const double scale[3] = { 31.0, 63.0, 31.0 };
@@ -116,7 +140,10 @@ static uint32_t encode565(const float c[3])
 	return ((uint32_t)q[0] << 6 | (uint32_t)q[1]) << 5 | (uint32_t)q[2];
 }
 
-/* f_102f37bf (the word's red from its low 16 bits, green and blue from the dword, as the original) */
+/*
+ * f_102f37bf. As in the original, red comes from the word's low 16 bits,
+ * green and blue from the dword.
+ */
 static void decode565(uint32_t w, float c[3])
 {
 	c[0] = F((double)((w & 0xffffu) >> 11) * K31);
@@ -124,7 +151,10 @@ static void decode565(uint32_t w, float c[3])
 	c[2] = F((double)(w & 0x1fu) * K31);
 }
 
-/* f_102f3d40, OptimizeRGB: the end points x, y of the 16 points' axis. DEFER when a step index goes negative. */
+/*
+ * f_102f3d40, OptimizeRGB: the end points x, y of the 16 points' axis.
+ * DEFER when a step index goes negative.
+ */
 static int optimize_rgb(const float pt[16][3], unsigned steps, float x[3],
 			float y[3])
 {
@@ -260,7 +290,10 @@ done:
 	return FULL;
 }
 
-/* Floyd-Steinberg onto the block's later pixels; the 1/16 share takes green and blue as rounded to float */
+/*
+ * Floyd-Steinberg onto the block's later pixels. The 1/16 share takes green
+ * and blue as rounded to float.
+ */
 static void diffuse(float e[16][3], int i, double r, double g, double b,
 		    float g16, float b16)
 {
@@ -286,7 +319,10 @@ static void diffuse(float e[16][3], int i, double r, double g, double b,
 	}
 }
 
-/* f_102f42ab, EncodeBC1 (the luminance's green weight is 1: its products are left out) */
+/*
+ * f_102f42ab, EncodeBC1. Luminance's green weight is 1, so its products are
+ * left out.
+ */
 static int encode_rgb(const Rgba pt[16], int key, uint8_t out[8])
 {
 	unsigned steps = 4;
@@ -392,7 +428,10 @@ static int encode_rgb(const Rgba pt[16], int key, uint8_t out[8])
 	return FULL;
 }
 
-/* f_102f4dc4: DXT3's alphas, 4 bits each with the error diffused along the block, then its colours */
+/*
+ * f_102f4dc4: DXT3's alphas, 4 bits each with the error diffused along the
+ * block, then its colours.
+ */
 static int encode_bc2(const Rgba pt[16], uint8_t out[16])
 {
 	uint32_t bits[2] = { 0, 0 };
@@ -418,8 +457,11 @@ static int encode_bc2(const Rgba pt[16], uint8_t out[16])
 	return encode_rgb(pt, 0, out + 8);
 }
 
-/* f_1001e0a0: a Sobel filter over the heights, wrapping at the edges, to a normal (x, y, z) in the red, green and
- * blue bytes. W and H are powers of two: the offsets wrap with W - 1 and W * H - 1. */
+/*
+ * f_1001e0a0: a Sobel filter over the heights, wrapping at the edges, to a
+ * normal (x, y, z) in the red, green and blue bytes. W and H are powers of
+ * two, so the offsets wrap with W - 1 and W * H - 1.
+ */
 static void normal_map(uint32_t heights, int32_t w, int32_t h, uint8_t *out)
 {
 	uint32_t mask = (uint32_t)w * (uint32_t)h - 1u, wm = (uint32_t)w - 1u;
@@ -451,7 +493,7 @@ static void normal_map(uint32_t heights, int32_t w, int32_t h, uint8_t *out)
 	}
 }
 
-/* FFXI_TEXLOAD=check: counts per wrap, logged when a burst of calls (a zone change) ends */
+/* FFXI_TEXLOAD=check: counts per wrap, logged when a burst of calls ends */
 typedef struct {
 	const char *name;
 	unsigned calls, differ, deferred;
@@ -495,7 +537,10 @@ static void fpu_cw_after(const Guest *g, int path, uint32_t sp)
 		put_fpu_cw(g, 0);
 }
 
-/* Runs the original after the native result was made, compares the guest's bytes and d3dx_fpu_cw with it. */
+/*
+ * Runs the original after the native result is made, and compares the
+ * guest's bytes and d3dx_fpu_cw with it.
+ */
 static void check(Guest *g, Tally *t, GuestFn orig, uint32_t out,
 		  const void *mine, size_t size, int path, uint32_t cw,
 		  uint64_t native_ns)

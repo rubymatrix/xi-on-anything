@@ -1,10 +1,14 @@
-/* A one-frame dependency trace for gfx_vulkan.cpp, as JSON lines: targets, passes, draws, clears,
- * copies, uploads and reads, with resources as small ids. CPU-side metadata only: no GPU commands,
- * waits, pixels or pointer values. Included once GfxTex is complete, outside any namespace.
+/*
+ * One-frame dependency trace for gfx_vulkan.cpp, written as JSON lines:
+ * targets, passes, draws, clears, copies, uploads and reads, with resources as
+ * small ids. CPU metadata only: no GPU commands, waits, pixels or pointer
+ * values. Included once GfxTex is complete, outside any namespace.
  *
- * FFXI_ANDROID_PASS_TRACE=<file> names the output. Creating <file>.arm traces the next frame (Present
- * to Present); the .arm file is removed, and <file> is written only once that frame is captured. A
- * traced frame's timing is not representative. */
+ * FFXI_ANDROID_PASS_TRACE=<file> names the output. Creating <file>.arm traces
+ * the next frame (Present to Present), then removes the .arm file. <file> is
+ * written only once that frame is captured. A traced frame's timing is not
+ * representative.
+ */
 #include <cstdarg>
 
 namespace
@@ -21,7 +25,10 @@ PassTrace passTrace;
 constexpr size_t PASS_TRACE_BYTE_CAP = 16u << 20;
 constexpr uint64_t PASS_TRACE_EVENT_CAP = 16384;
 
-// One record. Past the size or event cap the trace stops, and its footer says it overflowed.
+/*
+ * One record. Past the size or event cap the trace stops, and the footer says
+ * it overflowed.
+ */
 void trace_line(const char *format, ...)
 {
 	if (!passTrace.active || passTrace.overflow)
@@ -86,7 +93,10 @@ void trace_draw_active(const GfxDraw *d)
 		return;
 	uint32_t rt = trace_texture_id(g.rt), ds = trace_texture_id(g.ds),
 		 samples[8]{}, bound[8]{}, bufs[4]{};
-	// The textures draw() binds: what the draw may read (a pixel shader need not sample them all).
+	/*
+	 * Textures draw() binds: what the draw may read. A pixel shader need
+	 * not sample them all.
+	 */
 	for (unsigned i = 0; i < 8; ++i) {
 		bound[i] = trace_texture_id(d->tex[i]);
 		if (stage_texture(d, i))
@@ -143,8 +153,10 @@ void trace_pass()
 		g.rtLevel, g.passArea.offset.x, g.passArea.offset.y,
 		g.passArea.extent.width, g.passArea.extent.height);
 }
-// Resource creation and non-resource observations can flush a pass plan without
-// showing up as an upload. A boundary identifies those scheduling barriers.
+/*
+ * Resource creation and non-resource reads can flush a pass plan without
+ * showing up as an upload. A boundary marks those scheduling barriers.
+ */
 void trace_boundary(const char *reason)
 {
 	if (!passTrace.active)

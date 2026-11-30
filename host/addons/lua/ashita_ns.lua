@@ -1,12 +1,13 @@
 --[[
-The ashita.* namespaces other than events (Ashita v4's annotations: addons/libs/annotations/ashita/):
-fs, memory (+ assembler), misc, regex, tasks, time, bits; plus coroutine.kill and
-table.make_literal.
+The ashita.* namespaces other than events: fs, memory (with the assembler),
+misc, regex, tasks, time and bits. Also coroutine.kill and table.make_literal.
+Ashita v4's annotations for them are in addons/libs/annotations/ashita/.
 
     local ns = require('xi.ashita_ns')   -- { fs, memory, misc, regex, tasks, time, bits }
 
-Addresses are the host's (xi.memory: numbers below 2^32 are guest addresses). Paths are
-Windows-shaped on the way out and anything on the way in (xi.fs maps them).
+Addresses are the host's. In xi.memory, numbers below 2^32 are guest
+addresses. Paths going out are Windows-shaped. Paths coming in may be any
+shape, and xi.fs maps them.
 --]]
 
 local ffi = require('ffi')
@@ -16,9 +17,9 @@ local native = xi.ashita_native
 
 local M = {}
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.fs
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local fs = { preferred_separator = '\\' }
 
@@ -68,7 +69,8 @@ end
 function fs.get_install_directory(lang, game_id)
     game_id = tonumber(game_id) or 1
     if game_id ~= 1 then return nil end -- only Final Fantasy XI is installed here
-    -- the host path itself (no trailing slash): libs open files under it with the C library too
+    -- The host path itself, with no trailing slash. Libs also open files
+    -- under it with the C library.
     return (xi.paths.game:gsub('/+$', ''))
 end
 
@@ -106,7 +108,7 @@ end
 
 function fs.space(path)
     if not xi.fs.exists(path) then return nil end
-    -- no statvfs from Lua: a large, plausible answer
+    -- Lua has no statvfs, so give a large, plausible answer.
     local big = 256 * 1024 * 1024 * 1024
     return { available = big, capacity = big * 2, free = big }
 end
@@ -130,9 +132,9 @@ fs.get_install_dir = fs.get_install_directory
 
 M.fs = util.partial(fs, 'ashita.fs')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.memory
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local mem = {}
 local xm = xi.memory
@@ -160,11 +162,13 @@ function mem.dealloc(addr)
     return true
 end
 
--- find(name|base, size, pattern, offset, usage): base 0 (or nil) is FFXiMain.dll, like a name
+-- find(name|base, size, pattern, offset, usage). A base of 0 or nil means
+-- FFXiMain.dll, as if named.
 function mem.find(where, size, pattern, offset, usage)
     if where == nil or where == 0 then where = 'FFXiMain.dll' end
     if type(where) == 'string' then
-        -- Ashita's "a.dll;b.dll" (or comma) lists: the first that has it
+        -- Ashita's "a.dll;b.dll" lists (or comma-separated). The first
+        -- module that has the pattern wins.
         for m in where:gmatch('[^;,]+') do
             local r = xm.find(m, size or 0, pattern, offset or 0, usage or 0)
             if r and r ~= 0 then return r end
@@ -215,7 +219,8 @@ function mem.write_string(addr, s, size)
     xm.write_string(addr, s, true)
 end
 
--- The assembler writes and runs x86 code: the recompiled game never executes guest code bytes.
+-- The assembler writes and runs x86 code. The recompiled game never runs
+-- guest code bytes, so it is not supported.
 local asm = {}
 for _, k in ipairs({ 'call', 'jmp', 'nop', 'assemble', 'cave', 'release' }) do
     asm[k] = util.stub('ashita.memory.assembler.' .. k)
@@ -224,9 +229,9 @@ mem.assembler = util.partial(asm, 'ashita.memory.assembler')
 
 M.memory = util.partial(mem, 'ashita.memory')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.misc
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local misc = {}
 
@@ -240,16 +245,16 @@ function misc.play_sound(path) return native.play_sound(tostring(path)) end
 
 M.misc = util.partial(misc, 'ashita.misc')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.regex (ECMAScript patterns, via ashita_native.c)
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local regex = {}
 local find = native.regex_find
 
 local function icase(flags) return flags ~= nil and bit.band(tonumber(flags) or 0, 1) ~= 0 end
 
--- every match: { { whole, group1, ... , start=, stop= }, ... }
+-- Every match, as { { whole, group1, ..., start=, stop= }, ... }.
 local function all(s, pattern, flags)
     s = tostring(s)
     local out, init = {}, 1
@@ -288,7 +293,7 @@ local function expand(fmt, g, s)
         if k == "'" then return s:sub(g.stop + 1) end
         local n = tonumber(k)
         if n and g[n + 1] then return g[n + 1] end
-        -- $12 when there are fewer groups: $1 then '2'
+        -- $12 with fewer than 12 groups means $1, then '2'.
         local one = tonumber(k:sub(1, 1))
         if one and g[one + 1] then return g[one + 1] .. k:sub(2) end
         return ''
@@ -331,9 +336,9 @@ end
 
 M.regex = util.partial(regex, 'ashita.regex')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.tasks, coroutine.kill
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local tasks = {}
 local by_co = setmetatable({}, { __mode = 'k' })
@@ -362,7 +367,7 @@ function tasks.repeatingf(delay, repeats, repeat_delay, fn, ...)
         math.max(1, tonumber(repeat_delay) or 1), fn, ...))
 end
 
-M.tasks = tasks -- Ashita documents this as its internal registry: left open
+M.tasks = tasks -- Ashita documents this as its internal registry
 
 function coroutine.kill(co)
     local running = coroutine.running()
@@ -370,15 +375,15 @@ function coroutine.kill(co)
     local t = by_co[co]
     if t then xi.tasks.cancel(t) end
     if co == running then
-        -- stop here: a cancelled task is never resumed again
+        -- Stop here. A cancelled task is never resumed.
         if t == nil then error('coroutine.kill: not inside a task', 2) end
         coroutine.yield()
     end
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.time
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local time = {}
 local epoch_offset = os.time() - xi.clock() -- wall seconds at clock 0
@@ -420,13 +425,16 @@ time.tick = time.get_tick
 
 M.time = util.partial(time, 'ashita.time')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ashita.bits
-------------------------------------------------------------------------------------------------
--- unpack_be / pack_be: bits in the game's packet order (least significant bit of each byte first,
--- values little-endian across bytes); unpack_le / pack_le: most significant bit first.
--- (data, byte_offset, bit_offset, len) or (data, bit_offset, len); data: a uint8_t pointer (cdata,
--- userdata, an address), a string (unpack only) or a byte table (1-based, as :totable() makes).
+--------------------------------------------------------------------------------
+-- unpack_be and pack_be use the game's packet bit order: least significant
+-- bit of each byte first, values little-endian across bytes. unpack_le and
+-- pack_le put the most significant bit first.
+-- Arguments are (data, byte_offset, bit_offset, len) or
+-- (data, bit_offset, len). data is a uint8_t pointer (cdata, userdata or an
+-- address), a string (unpack only), or a 1-based byte table as :totable()
+-- makes.
 
 local function accessor(data)
     local t = type(data)
@@ -493,9 +501,9 @@ local bits = {
 
 M.bits = util.partial(bits, 'ashita.bits')
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- table.make_literal
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local function literal(v, seen)
     local t = type(v)

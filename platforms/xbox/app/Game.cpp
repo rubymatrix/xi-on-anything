@@ -22,9 +22,10 @@ std::string utf8(std::wstring const &w)
 	return to_string(w);
 }
 
-// Copies the files under from that are missing under to, folders included; never overwrites. The
-// install's USER folder (per character: cnf.dat - the Config menu, camera included - key
-// bindings, macros) seeds the app's, so a player keeps their settings. 0: nothing to copy.
+// Copies the files under from that are missing under to, folders included.
+// Never overwrites. The install's USER folder (per character: cnf.dat with
+// the Config menu and camera, key bindings, macros) seeds the app's, so a
+// player keeps their settings. Returns the number of files copied.
 unsigned copy_missing(std::wstring const &from, std::wstring const &to)
 {
 	WIN32_FIND_DATAW fd;
@@ -51,9 +52,10 @@ unsigned copy_missing(std::wstring const &from, std::wstring const &to)
 	return copied;
 }
 
-// The game's display settings (host64 --data-dir's settings.reg, which the sign-in screen leaves
-// alone once it is there): windowed (the view is the window) and the retail controller layout.
-// Written once; the resolutions are set on every start (SetGameResolution).
+// The game's display settings (host64 --data-dir's settings.reg, which the
+// sign-in screen leaves alone once it exists): windowed (the view is the
+// window) and the retail controller layout. Written once. The resolutions
+// are set on every start (SetGameResolution).
 void write_default_settings(std::wstring const &path)
 {
 	if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)

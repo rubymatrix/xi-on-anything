@@ -14,19 +14,23 @@ There are two ways to play on an iPhone or iPad:
 
 ## The XI on Anything app (Sideloadly)
 
-1. **Install it.** Open `XI-on-Anything.ipa` in Sideloadly with the iPhone connected, sign in with
-   your Apple Account (a free one works; its apps run for 7 days, then install again: your
-   accounts, installs and the game the app made stay). On the iPhone, trust the account in
+1. **Install it.** Open `XI-on-Anything.ipa` in Sideloadly with the iPhone connected and sign in
+   with your Apple Account. A free one works, but its apps run for 7 days, then you install again.
+   Your accounts, installs and the game the app made stay. On the iPhone, trust the account in
    Settings > General > VPN & Device Management, and turn on Developer Mode (Settings > Privacy &
    Security) if it asks.
-2. **Add your game.** In the app's Installs tab: download it from Square Enix (about 8 GB, then
-   updated from PlayOnline), get a private server's client from its mirror (a `.zip`, `.tar` or
-   `.tar.gz` of the game folder, or a folder served as a listing), copy a FINAL FANTASY XI folder
-   in from Files (iCloud Drive, a USB drive or card reader, On My iPhone), or put one in the app's
-   own folder with Finder (your iPhone > Files > XI on Anything) and use it where it is.
+2. **Add your game.** In the app's Installs tab, do one of these:
+   - Download it from Square Enix (about 8 GB, then updated from PlayOnline).
+   - Get a private server's client from its mirror (a `.zip`, `.tar` or `.tar.gz` of the game
+     folder, or a folder served as a listing).
+   - Copy a FINAL FANTASY XI folder in from Files (iCloud Drive, a USB drive or card reader, On My
+     iPhone).
+   - Put one in the app's own folder with Finder (your iPhone > Files > XI on Anything) and use it
+     where it is.
 3. **Add your signing certificate.** iOS runs only code signed by the Apple Account the app was
-   installed with, so the app signs the game it makes with your development certificate: Settings >
-   Game on this iPhone > Signing certificate, then pick its `.p12` in Files and give its password.
+   installed with, so the app signs the game it makes with your development certificate. Go to
+   Settings > Game on this iPhone > Signing certificate, pick its `.p12` in Files and give its
+   password.
    - A paid Apple Developer account: Keychain Access > My Certificates > "Apple Development: …" >
      Export (a `.p12` with a password of your choosing), then AirDrop it or put it in iCloud Drive.
    - A free account: Sideloadly keeps its key on your computer, so export one from a tool that
@@ -103,7 +107,7 @@ The log goes to `Documents/host64.log`, or to the terminal with `run`.
 - **A controller** hides the touch controls and takes over. Touch the screen to bring them back.
 - **The keyboard** shows on the sign-in fields and while you type in chat, with the view kept
   above it.
-- **Scene effects:** off on iPhone and iPad for now. No setting turns them on.
+- **Scene effects:** off on iPhone and iPad. No setting turns them on.
 - **Frame rate:** at most 60, even if Config > Advanced > Display > [Performance] Frame Rate is
   higher. FPS Counter, on the same page, shows the gauge.
 - **Wallpaper:** put `wallpaper.png`, `wallpaper.jpg` or `wallpaper.jpeg` in Documents to fill the

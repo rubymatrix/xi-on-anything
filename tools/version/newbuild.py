@@ -1,4 +1,4 @@
-"""Bring up a retail build recomp/meta/builds.json does not know yet.
+"""Brings up a retail build that recomp/meta/builds.json does not know yet.
 
   python tools/version/newbuild.py identify --game <FINAL FANTASY XI folder>
         hashes, PE timestamps, the build label and client version, and whether each DLL is a
@@ -19,14 +19,18 @@
         earlier, on a path that lands on the address), relocated operands marked: for checking a
         hand-mapped address or a discovery gate report
 
-The images under generated/images/ are Square Enix code (gitignored, never committed); prepare.py
-keeps one there for every build it unpacks, so the previous build is at hand for `carry`.
+The images under generated/images/ are Square Enix code (gitignored, never
+committed). prepare.py keeps one for every build it unpacks, so the previous
+build is at hand for `carry`.
 
-Mapping a code address: a byte window around it in the old .text, every dword the private .text
-relocation table relocates wildcarded, must match exactly once in the new .text; windows widen
-(both sides, then forward only, then backward only) until one does. A data address: every
-relocated dword in the old .text that points at it (or near it) is a site; each site is mapped as
-code and the new operand read there; the sites vote.
+Mapping a code address: take a byte window around it in the old .text, with
+every dword the private .text relocation table relocates as a wildcard. It
+must match exactly once in the new .text. The window widens (both sides,
+then forward only, then backward only) until one does.
+
+Mapping a data address: every relocated dword in the old .text that points
+at or near it is a site. Each site is mapped as code and the new operand is
+read there. The sites vote.
 """
 import argparse
 import datetime
@@ -109,9 +113,13 @@ def _solve(v, t, k, bit, found):
 
 
 def patch_ver_version(path):
-    """The client version string in a retail patch.ver, or None. The core's file cipher with the
-    key recovered from the file itself (the first two plaintext blocks are zero), as
-    runtime/portable/gamecore/gamecore_files.c does it; see runtime/specs/gamecore-slots.files.txt, slot 1171."""
+    """Returns the client version string in a retail patch.ver, or None.
+
+    Decrypts with the core's file cipher, using the key recovered from the
+    file itself (the first two plaintext blocks are zero), as
+    runtime/portable/gamecore/gamecore_files.c does. See
+    runtime/specs/gamecore-slots.files.txt, slot 1171.
+    """
     data = open(path, 'rb').read()
     if len(data) < 0x120:
         return None
@@ -281,9 +289,13 @@ def neighbour_hint(old, new, va):
 
 
 def map_data(old, new, va, near=0x100, sites=None):
-    """(new address, votes) for a data address, from the .text sites that reference it: those
-    naming it exactly first, then those near it; at most `sites` of them mapped (each is a search of
-    the whole new .text, and a global the game uses everywhere has hundreds)."""
+    """Maps a data address. Returns (new address, votes).
+
+    Votes come from the .text sites that reference it: those naming it
+    exactly first, then those near it. At most `sites` of them are mapped,
+    since each is a search of the whole new .text and a global the game
+    uses everywhere has hundreds.
+    """
     votes, mapped = {}, 0
     refs = [(abs(old.dword(r) - va), r) for r in sorted(old.relocs)
             if old.t0 <= r <= old.t1 - 4 and -near <= old.dword(r) - va <= near]
@@ -419,9 +431,13 @@ def carry(old_label, new_label, write, only=None):
 
 
 def map_modern(old_entry, main_old, main_new, put):
-    """host/modern.c's addresses: functions and code (mapped as code), globals, vtables and menu-table
-    entries (as data, from the code that names them). Unmapped ones stay as such: build.h then has
-    FFXI_MODERN 0 until they are filled in by hand."""
+    """Maps host/modern.c's addresses.
+
+    Functions and code are mapped as code. Globals, vtables and menu-table
+    entries are mapped as data, from the code that names them. Unmapped ones
+    stay unmapped, and build.h has FFXI_MODERN 0 until they are filled in by
+    hand.
+    """
     out = {}
     for k, v in old_entry.get('modern', {}).items():
         a = int(v, 16)
@@ -562,9 +578,12 @@ def carry_meta(old_label, new_label, module):
 
 
 def disassemble(label, module, at, before, count):
-    """Linear decode from `before` bytes earlier (x86 resynchronises within a few instructions),
-    the instruction holding `at` marked '>'. When `at` is inside an instruction, not at its start,
-    that is the evidence for a NOT_CODE verdict and the instruction's start is its REDECODE."""
+    """Decodes from `before` bytes earlier, marking `at`'s instruction '>'.
+
+    x86 resynchronises within a few instructions. When `at` falls inside an
+    instruction, not at its start, that is the evidence for a NOT_CODE
+    verdict, and the instruction's start is its REDECODE.
+    """
     import capstone
     img = Image(image(label, module))
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)

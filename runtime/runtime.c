@@ -195,10 +195,14 @@ static GuestFn lookup_uncached(uint32_t target)
 	return NULL;
 }
 
-/* The binary searches above were 5.7% of the game thread on an Xbox One X (every indirect call and
- * virtual method comes through here), so the translations found are cached: per thread (no locking),
- * direct-mapped, and dropped whenever the image or a module is placed (g_lookup_gen). A target with
- * no translation (an import, a thunk) is not cached: it keeps taking the cheap range checks. */
+/*
+ * The binary searches above cost 5.7% of the game thread on an Xbox One X
+ * (every indirect call and virtual method comes through here), so found
+ * translations are cached: per thread (no locking), direct-mapped, and dropped
+ * whenever the image or a module is placed (g_lookup_gen). A target with no
+ * translation (an import, a thunk) is not cached and keeps taking the cheap
+ * range checks.
+ */
 #if defined(_MSC_VER)
 #define LOOKUP_TLS __declspec(thread)
 #elif defined(__SWITCH__)
@@ -232,19 +236,26 @@ void watermark_probe(Guest *g,
 		     uint32_t target); /* runtime/portable/watermark.c */
 #endif
 
-/* The guest's setjmp/longjmp. The CRT's longjmp restores the registers _setjmp3 saved and ends in
- * `jmp [buf+0x14]`, an indirect jump to the instruction after the call to _setjmp3: the middle of
- * a translated function, which no table holds (D3DX's JPEG and PNG readers bail out of a file they
- * cannot read this way, and the image loader tries the JPEG reader on every format it has not
- * matched yet). So the translation follows each call to _setjmp3 with a host setjmp (guest.h
- * RT_SETJMP), recorded here under that resume address and the guest esp there; the longjmp's jump
- * finds the record (same address, and the esp longjmp restored) and longjmps the host back into
- * that frame, which reloads the registers from g and carries on as the guest would. Translated
- * frames are plain C, so the host longjmp unwinds them like kobj.c's ExitThread does.
+/*
+ * The guest's setjmp/longjmp. The CRT's longjmp restores the registers _setjmp3
+ * saved and ends in `jmp [buf+0x14]`, an indirect jump to the instruction after
+ * the call to _setjmp3. That is the middle of a translated function, which no
+ * table holds. D3DX's JPEG and PNG readers bail out of a bad file this way, and
+ * the image loader tries the JPEG reader on every format it has not matched
+ * yet.
  *
- * Records live per thread and are never removed: a setjmp's frame may return at any time without
- * telling anyone. A longjmp into a frame that has returned is undefined in the guest as well; a
- * record is only ever reused for the same (address, esp) or, when all are taken, the oldest. */
+ * So the translation follows each call to _setjmp3 with a host setjmp (guest.h
+ * RT_SETJMP), recorded here under that resume address and the guest esp there.
+ * The longjmp's jump finds the record (same address, and the esp longjmp
+ * restored) and host-longjmps back into that frame, which reloads the registers
+ * from g and continues as the guest would. Translated frames are plain C, so
+ * the host longjmp unwinds them as kobj.c's ExitThread does.
+ *
+ * Records are per thread and never removed, since a setjmp's frame may return
+ * at any time without telling anyone. A longjmp into a returned frame is
+ * undefined in the guest too. A record is only reused for the same (address,
+ * esp) or, when all are taken, the oldest.
+ */
 #define SJ_SLOTS 16u
 typedef struct {
 	uint32_t resume, esp, stamp;
@@ -363,9 +374,13 @@ void rt_log(const char *fmt, ...)
 		unlock();
 }
 
-/* A call in a function with its x87 stack in fixed locals (recomp/x87_slots.py) came back with the top where the
- * translation didn't expect it: it took the callee for one returning a float when it doesn't, or the other way. Logged
- * for the first 16 addresses; the function goes on (its x87 values may be wrong from here). */
+/*
+ * A call in a function with its x87 stack in fixed locals (recomp/x87_slots.py)
+ * came back with the top where the translation did not expect it. It took the
+ * callee for one returning a float when it does not, or the other way. Logged
+ * for the first 16 addresses. The function goes on, and its x87 values may be
+ * wrong from here.
+ */
 void rt_x87_off(Guest *g, uint32_t at)
 {
 	static uint32_t said[16];
@@ -441,9 +456,11 @@ void rt_cpuid(Guest *g)
 	g->ecx = (uint32_t)r[2];
 	g->edx = (uint32_t)r[3];
 #else
-	/* Every other host (R3: x64 and arm64) reports one fixed CPU, the same everywhere: a
-     * Pentium III-class GenuineIntel (family 6, model 8) with FPU, TSC, CX8 and CMOV, and no MMX,
-     * SSE, FXSR or extended leaves. */
+	/*
+	 * Every other host (R3: x64 and arm64) reports one fixed CPU: a Pentium
+	 * III-class GenuineIntel (family 6, model 8) with FPU, TSC, CX8 and
+	 * CMOV, and no MMX, SSE, FXSR or extended leaves.
+	 */
 	uint32_t leaf = g->eax;
 	g->eax = g->ebx = g->ecx = g->edx = 0;
 	if (leaf == 0) {

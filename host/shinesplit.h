@@ -1,7 +1,13 @@
-/* The shine batches the PC's model files lost, as the PS2 draws them: host/ps2fix.c. From portfix
- * (github.com/voetre/portfix, core/shinesplit.h, MIT License, Copyright (c) 2026 voetre), measured there from PS2
- * captures. Key: FNV-1a of (texture name, total triangles u16, material count u16, per group (material u16,
- * triangles u16), the triangle records); value: (material, triangles) per segment, in the PC's triangle order. */
+/*
+ * The shine batches the PC's model files lost, as the PS2 draws them
+ * (host/ps2fix.c). From portfix (github.com/voetre/portfix,
+ * core/shinesplit.h, MIT License, Copyright (c) 2026 voetre), measured
+ * there from PS2 captures.
+ *
+ * Key: FNV-1a of (texture name, total triangles u16, material count u16,
+ * per group (material u16, triangles u16), the triangle records).
+ * Value: (material, triangles) per segment, in the PC's triangle order.
+ */
 #ifndef XI_SHINESPLIT_H
 #define XI_SHINESPLIT_H
 #include <stdint.h>

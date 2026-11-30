@@ -1,14 +1,22 @@
-/* The SDL3 calls the runtime and the sign-in screen make (user32.c, input.c, dsound.c, host/signin/signin.c and
- * what it uses), for the Nintendo Switch build, where SDL3 has no back end: the port of sdl_web.c (itself
- * sdl_uwp.c's, the Xbox's) to libnx. Compiled against SDL3's headers for its types, linked instead of SDL3.
+/*
+ * The SDL3 calls the runtime and sign-in screen make (user32.c, input.c,
+ * dsound.c, host/signin/signin.c), for the Nintendo Switch, where SDL3 has no
+ * back end. A port of sdl_web.c (itself a port of the Xbox's sdl_uwp.c) to
+ * libnx. Compiled against SDL3's headers for its types, linked instead of
+ * SDL3.
  *
- * There is one window, the screen: 1280x720 handheld, 1920x1080 docked (nx_bridge.h's nx_set_view_size,
- * from platforms/switch/switch_main.c). Input is read from HID on the game's thread, in SDL_PollEvent: the first
- * controller (or the handheld Joy-Con) is the SDL gamepad, a tap on the touch screen a click. Text comes from
- * the system keyboard (swkbd), shown over a sign-in field with the field's text and handed back whole, as
- * the Xbox's keyboard does. Audio is a thread that makes a 10 ms block at a time for audout: dsound.c's
- * callback (which moves the DirectSound cursors and signals the game's notification events) and the
- * streams bound to the device (the sign-in screen's effects, sewave.c) mixed together. */
+ * - Window: one, the screen. 1280x720 handheld, 1920x1080 docked
+ *   (nx_set_view_size in nx_bridge.h, called from switch_main.c).
+ * - Input: read from HID on the game's thread in SDL_PollEvent. The first
+ *   controller (or the handheld Joy-Con) is the SDL gamepad. A tap on the
+ *   touch screen is a click.
+ * - Text: the system keyboard (swkbd), shown over a sign-in field with its
+ *   text and handed back whole, as on Xbox.
+ * - Audio: a thread makes 10 ms blocks for audout. It mixes dsound.c's
+ *   callback (which moves the DirectSound cursors and signals the game's
+ *   notification events) with the streams bound to the device (sign-in
+ *   effects, sewave.c).
+ */
 #include <errno.h>
 #include <malloc.h>
 #include <math.h>
@@ -126,8 +134,10 @@ void SDL_QuitSubSystem(SDL_InitFlags flags)
 void SDL_Quit(void)
 {
 }
-/* nothing is reported initialized: callers that check (modern.c's display modes, the addons' sounds) take
- * their paths for no SDL */
+/*
+ * Nothing is reported initialized. Callers that check (modern.c's display
+ * modes, the addons' sounds) take their no-SDL paths.
+ */
 SDL_InitFlags SDL_WasInit(SDL_InitFlags flags)
 {
 	(void)flags;
@@ -236,9 +246,12 @@ void nx_set_view_size(int w, int h)
 	int was_w = g_view_w, was_h = g_view_h;
 	__atomic_store_n(&g_view_w, w, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&g_view_h, h, __ATOMIC_SEQ_CST);
-	/* the game's client (1920x1080, the registry's) is presented over the whole screen: a touch, in the
-     * screen's units, is mapped to the client's pixels through it (else 1280x720 handheld touches landed at
-     * two thirds of the way, and the screen's foot was out of reach) */
+	/*
+	 * The game's client (1920x1080, from the registry) fills the screen.
+	 * Map touches from screen units to client pixels. Without this,
+	 * handheld 1280x720 touches land two thirds of the way across and
+	 * the bottom of the screen is out of reach.
+	 */
 	user32_set_view(0, 0, (float)w, (float)h);
 	memset(g_rect_last, 0,
 	       sizeof g_rect_last); /* the next present gives the picture's rectangle again */
@@ -503,8 +516,11 @@ void *SDL_GetPointerProperty(SDL_PropertiesID id, const char *name,
 }
 
 /* --- text input: the system keyboard ----------------------------------------------------------------- */
-/* The sign-in screen's SDL_EVENT_USER (host/signin/signin.h's SIGNIN_KEYBOARD_TEXT): the field's whole text,
- * malloc'd for it to free, as the Xbox's keyboard hands it back. */
+/*
+ * The sign-in screen's SDL_EVENT_USER (SIGNIN_KEYBOARD_TEXT in
+ * host/signin/signin.h): the field's whole text, malloc'd for the receiver to
+ * free, as the Xbox keyboard hands it back.
+ */
 #define SIGNIN_KEYBOARD_TEXT 0x5849
 
 static void replace_text(const char *utf8)
@@ -545,8 +561,11 @@ bool SDL_StartTextInput(SDL_Window *w)
 	return true;
 } /* text arrives only with a field (below) */
 
-/* host/signin/signin.c asks for the keyboard over a field, with its text so far; the game's chat line (host64.c)
- * asks with none: its text is typed into the line and Enter sends it */
+/*
+ * host/signin/signin.c asks for the keyboard over a field, with its text so
+ * far. The game's chat line (host64.c) asks with none: the text is typed into
+ * the line and Enter sends it.
+ */
 bool SDL_StartTextInputWithProperties(SDL_Window *w, SDL_PropertiesID id)
 {
 	(void)w;
@@ -559,8 +578,10 @@ bool SDL_StartTextInputWithProperties(SDL_Window *w, SDL_PropertiesID id)
 		replace_text(text);
 		return true;
 	}
-	/* typed, a piece at a time (an SDL text event carries at most 31 bytes; pieces end on whole UTF-8
-     * characters), then Enter */
+	/*
+	 * Typed a piece at a time, then Enter. An SDL text event carries at
+	 * most 31 bytes. Pieces end on whole UTF-8 characters.
+	 */
 	for (const char *s = text; *s;) {
 		size_t n = strlen(s) < 31 ? strlen(s) : 31;
 		while (n && (s[n] & 0xC0) == 0x80)
@@ -780,9 +801,12 @@ static void mouse_button(int button, int down)
 	push(&e);
 }
 
-/* The game putting the pointer somewhere (SetCursorPos: its menus put it on the item the D-pad selects): it
- * moves there, as a desktop's does, and says so. As a stub the game read it back where the last touch left
- * it, over another item, and the selection went back there: the D-pad couldn't move it. */
+/*
+ * The game moves the pointer (SetCursorPos): its menus put it on the item
+ * the D-pad selects. The pointer moves there, as on a desktop, and reports
+ * it. A stub would leave it where the last touch was, over another item, and
+ * the selection would jump back there, so the D-pad could not move it.
+ */
 bool SDL_WarpMouseGlobal(float x, float y)
 {
 	mouse_move(x, y);
@@ -832,8 +856,11 @@ int nx_exit_requested(void)
 	return closing;
 }
 
-/* The game's confirm is SDL's south button (Xbox A, the bottom one). Nintendo's layout: A, the right
- * one, confirms and B cancels, as everywhere on the Switch. Xbox's: by position, B (bottom) confirms. */
+/*
+ * The game's confirm is SDL's south button (Xbox A, the bottom one). In the
+ * Nintendo layout, A (the right one) confirms and B cancels, as everywhere
+ * on the Switch. In the Xbox layout it goes by position: B (bottom) confirms.
+ */
 static uint32_t map_buttons(uint64_t b)
 {
 	uint32_t out = 0;
@@ -885,10 +912,14 @@ static void gamepad_event(Uint32 type, int button, int down)
 	push(&e);
 }
 
-/* The touch screen as Android's (host/touch.c): a finger doesn't move the pointer; a quick tap (up within
- * 250 ms, moved less than 16 of 1280) is a click where it lifted - the pointer there, the left button down
- * and, 50 ms on, up (the game reads the mouse once a frame, and would miss both at once). The pointer then
- * stays where the game puts it: the D-pad's menus move it onto the item they select (SDL_WarpMouse*). */
+/*
+ * The touch screen works as on Android (host/touch.c). A finger does not
+ * move the pointer. A quick tap (lifted within 250 ms, moved less than 16 of
+ * 1280) is a click where it lifted: pointer there, left button down, and up
+ * 50 ms later. The game reads the mouse once a frame and would miss both at
+ * once. The pointer then stays where the game puts it. The D-pad menus move
+ * it onto the item they select (SDL_WarpMouse*).
+ */
 static struct {
 	int down;
 	uint64_t t0;
@@ -1071,8 +1102,10 @@ const char *SDL_GetGamepadName(SDL_Gamepad *p)
 	(void)p;
 	return "Nintendo Switch controller";
 }
-/* the Xbox face-button labels the game's and the sign-in's prompts use stay right for the Xbox layout;
- * the Nintendo layout's are Nintendo's */
+/*
+ * The game's and sign-in's prompts use Xbox face-button labels. They stay for
+ * the Xbox layout. The Nintendo layout gets Nintendo's.
+ */
 SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *p)
 {
 	(void)p;
@@ -1117,10 +1150,15 @@ void SDL_UpdateGamepads(void)
 }
 
 /* --- audio ----------------------------------------------------------------------------------------- */
-/* One device: audout, 48 kHz stereo s16, fed in blocks of FRAMES by one thread. Two clients mix into each
- * block: dsound.c's callback stream (SDL_OpenAudioDeviceStream, the game's DirectSound mix, 48 kHz stereo
- * float) and the streams bound to the device (SDL_OpenAudioDevice + SDL_CreateAudioStream + SDL_BindAudioStream:
- * sewave.c's voices, the sign-in screen's effects, s16 at the sound's own rate, resampled here). */
+/*
+ * One device: audout, 48 kHz stereo s16, fed FRAMES at a time by one
+ * thread. Two clients mix into each block:
+ * - dsound.c's callback stream (SDL_OpenAudioDeviceStream): the game's
+ *   DirectSound mix, 48 kHz stereo float.
+ * - Streams bound to the device (SDL_OpenAudioDevice, SDL_CreateAudioStream,
+ *   SDL_BindAudioStream): sewave.c's voices and the sign-in effects, s16 at
+ *   the sound's own rate, resampled here.
+ */
 #define FRAMES \
 	480 /* 10 ms at 48 kHz: dsound.c's cursors move in steps this size */
 #define OUT_RATE 48000
@@ -1153,8 +1191,11 @@ static int g_audout;
 static float g_mix[FRAMES * 2]; /* the block being made */
 static int g_mix_frames; /* of it, what dsound's callback has put */
 
-/* For the log (audio_report, on the main thread: stdio from other threads is not safe here). Underruns:
- * blocks the device had nothing for, from the clock since the first block against the blocks put. */
+/*
+ * For the log (audio_report, on the main thread, since stdio from other
+ * threads is not safe here). Underruns are blocks the device had nothing for:
+ * the clock since the first block compared with the blocks put.
+ */
 static volatile uint32_t g_aud_blocks, g_aud_under, g_aud_mix_max_us,
 	g_aud_gap_max_us;
 
@@ -1282,16 +1323,23 @@ static void audio_report(void)
 static void audio_thread(void *arg)
 {
 	(void)arg;
-	/* one step above the game's threads (plat_thread_start gives the main thread's priority, and Horizon
-     * doesn't share a core between threads of one priority): a buffer coming back takes the core from a
-     * busy thread there. Its work, a block's mix, is small. */
+	/*
+	 * One step above the game's threads. plat_thread_start gives the main
+	 * thread's priority, and Horizon does not share a core between threads
+	 * of one priority. So a returned buffer takes the core from a busy
+	 * thread there. Its work, one block's mix, is small.
+	 */
 	s32 prio = 0;
 	if (R_SUCCEEDED(svcGetThreadPriority(&prio, CUR_THREAD_HANDLE)) &&
 	    prio > 0x1C)
 		svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)(prio - 1));
-	/* on core 2 (FFXI_SWITCH_AUDIO_CORE: another, -1 where the pool put it): above the game's priority it takes
-     * the core from whatever runs there each block, and on core 1, the render thread's, that stopped it inside its
-     * GL calls for a millisecond, a few times a frame. Core 2's d3d8 worker is below the game's threads. */
+	/*
+	 * Core 2 (FFXI_SWITCH_AUDIO_CORE picks another; -1 leaves it where the
+	 * pool put it). Above the game's priority it takes the core from
+	 * whatever runs there each block. On core 1 that stalled the render
+	 * thread inside its GL calls for a millisecond, a few times a frame.
+	 * Core 2's d3d8 worker is below the game's threads.
+	 */
 	{
 		const char *e = getenv("FFXI_SWITCH_AUDIO_CORE");
 		int core = e && *e ? atoi(e) : 2;
@@ -1319,8 +1367,11 @@ static void audio_thread(void *arg)
 	}
 }
 
-/* the thread, once, for whichever client needs it first (dsound's Resume, a voice's first sound);
- * plat_thread_start puts it off the game's core */
+/*
+ * Starts the thread once, for whichever client needs it first (dsound's
+ * Resume, a voice's first sound). plat_thread_start puts it off the game's
+ * core.
+ */
 static int audio_start(void)
 {
 	static int started;
@@ -1412,8 +1463,11 @@ bool SDL_LoadWAV(const char *path, SDL_AudioSpec *spec, Uint8 **buf,
 }
 
 /* --- the device's own streams (sewave.c): s16, mono or stereo, any rate -------------------------------- */
-/* The thread is not started here: the sign-in opens the device just after the render thread is made, and a
- * thread made then can meet the start-up race (docs/platforms/switch-dev.md "Open"): a black screen on the console. */
+/*
+ * The thread is not started here. The sign-in opens the device just after
+ * the render thread is made, and a thread made then can hit the start-up race
+ * (docs/platforms/switch-dev.md "Open"): a black screen on the console.
+ */
 SDL_AudioDeviceID SDL_OpenAudioDevice(SDL_AudioDeviceID dev,
 				      const SDL_AudioSpec *spec)
 {
@@ -1511,8 +1565,11 @@ void SDL_CloseAudioDevice(SDL_AudioDeviceID dev)
 }
 
 /* --- the rest host64 and its screens use ------------------------------------------------------------- */
-/* host64's own files (the sign-in's settings, saved logins, patch.ver for an install without one):
- * FFXI_DATA_DIR, else sdmc:/switch/xi-on-anything/data/. host64's --data-dir wins over both. */
+/*
+ * host64's own files (sign-in settings, saved logins, patch.ver for an
+ * install without one): FFXI_DATA_DIR, else
+ * sdmc:/switch/xi-on-anything/data/. host64's --data-dir wins over both.
+ */
 char *SDL_GetPrefPath(const char *org, const char *app)
 {
 	(void)org, (void)app;

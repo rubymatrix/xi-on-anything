@@ -2,7 +2,11 @@
 #pragma once
 #include <stddef.h>
 
-/* One stage's GLSL (vertex 1, else fragment) to its DKSH (*dksh malloc'd, *size bytes); uam's messages, if any,
- * in *log (malloc'd, NULL when none). 1 on success. Not thread-safe: one compile at a time. */
+/*
+ * Compiles one stage's GLSL (vertex if vertex is 1, else fragment) to DKSH.
+ * *dksh is malloc'd and *size bytes long. *log gets uam's messages (malloc'd),
+ * or NULL when there are none. Returns 1 on success. Not thread safe: one
+ * compile at a time.
+ */
 int dk_uam_compile(int vertex, const char *glsl, void **dksh, size_t *size,
 		   char **log);

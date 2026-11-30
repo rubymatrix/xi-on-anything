@@ -1,5 +1,7 @@
-/* Cross-check of host/addons/res.c (the DAT resource reader) and its Lua binding against Windower's
- * generated resources (addon-deps/Resources/resources_data/<name>.lua).
+/*
+ * Cross-check of host/addons/res.c (the DAT resource reader) and its Lua
+ * binding against Windower's generated resources
+ * (addon-deps/Resources/resources_data/<name>.lua).
  *
  * Build (from the repo root):
  *   cc -std=c11 -O2 -Ihost/addons -Iruntime -Iruntime/portable -Ithird_party/luajit/src tests/addons/res_test.c \
@@ -7,8 +9,9 @@
  *      build/third_party/luajit.a -lm -lpthread -o build/res_test
  * Run:
  *   build/res_test ["<FINAL FANTASY XI folder>" [<resources_data folder>]]
- * Defaults: ../FINAL FANTASY XI and ../addon-deps/Resources/resources_data (next to the repo).
- * Exits 1 if a name check falls under 99%. */
+ * Defaults: ../FINAL FANTASY XI and ../addon-deps/Resources/resources_data
+ * (next to the repo). Exits 1 if a name check falls under 99%.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

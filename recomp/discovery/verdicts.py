@@ -1,14 +1,16 @@
 # The manual verdicts, per module and per retail build. Imported by Discover2.py, Switches.py
-# and BogusCheck.py (Jython), and read by tools/version/newbuild.py (CPython): keep it plain data, no
-# Ghidra imports at module level. A build is recognised by the PE TimeDateStamp of the imported
-# image, which the unpacker keeps from the retail DLL; the module by the image's name
-# (FFXiMain.unpacked.dll -> 'ffximain', FFXi.unpacked.dll -> 'ffxi').
+# and BogusCheck.py (Jython), and read by tools/version/newbuild.py
+# (CPython). Keep it plain data with no Ghidra imports at module level.
 #
-# The verdicts for a new build are the previous build's, carried over with an address map (a byte
-# window around each old address, relocated dwords wildcarded, must match exactly once in the new
-# .text: `tools/version/newbuild.py carry`) and then re-checked by the pipeline itself:
-# Conflicts/BogusCheck/SwitchAudit report anything the carried-over lists miss. See the build's
-# discovery notes (recomp/discovery/notes/).
+# A build is found by the PE TimeDateStamp of the imported image, which the
+# unpacker keeps from the retail DLL. The module is found by the image's
+# name (FFXiMain.unpacked.dll -> 'ffximain', FFXi.unpacked.dll -> 'ffxi').
+#
+# A new build starts from the previous build's verdicts, carried over with
+# `tools/version/newbuild.py carry`. It maps each old address by a byte
+# window around it, with relocated dwords wildcarded, that must match once
+# in the new .text. Conflicts, BogusCheck and SwitchAudit then report
+# anything the carried lists miss. See recomp/discovery/notes/.
 BUILDS = {
     # FFXiMain.dll
     0x6a7297f5: '2026-08-22',
@@ -31,8 +33,8 @@ BUILDS = {
 # instruction). REDECODE: the real decode points those false starts were hiding.
 # SWITCHES: switches whose case count cannot be read from a guard in their own function.
 VERDICTS = {
-    # 2025-11-12: a private-server install; no earlier build's images to carry from, so the
-    # verdicts start empty and come from this build's own gate reports.
+    # 2025-11-12: a private-server install. There was no earlier build to
+    # carry from, so its verdicts come from this build's own gate reports.
     ('ffximain', '2025-11-12'): {
         'NOT_CODE': [0x10007670,                          # 21-case table of the switch at 0x100063fc, after a ret
                      0x100f4290,                          # 4-entry jump table after `ret; nop` (0x100f41b7, ...)
@@ -66,31 +68,41 @@ VERDICTS = {
             0x102bad09: 6,   # cmp edx,5 / ja; Ghidra attached 1 case
         },
     },
-    # The same sites in the 2026-09-03 build (0x1015bee0: the instruction is now `mov [edi+0x14cc],esi`,
-    # still with a 0xcc byte right before the aligned address).
-    # Three false starts are new in this build (Conflicts.py): 0x100657d0 inside `mov eax,0x10353b90`
-    # at 0x100657ce (its 0x90 read as padding); 0x100f46b0, a 4-entry switch table after a nop; and
-    # 0x1015d7e0, a jump table into the function before it, right after its ret.
+    # The same sites in the 2026-09-03 build. At 0x1015bee0 the instruction
+    # is `mov [edi+0x14cc],esi`, still with a 0xcc byte right before the
+    # aligned address. Three false starts are new in this build
+    # (Conflicts.py):
+    #   0x100657d0: inside `mov eax,0x10353b90` at 0x100657ce, its 0x90
+    #     read as padding.
+    #   0x100f46b0: a 4-entry switch table after a nop.
+    #   0x1015d7e0: a jump table into the function before it, right after
+    #     its ret.
     ('ffximain', '2026-09-03'): {
         'NOT_CODE': [0x1030df40, 0x1030ef40, 0x1030efb0, 0x10310f00, 0x1030fd90, 0x1015bee0, 0x101aec08,
                      0x100657d0, 0x100f46b0, 0x1015d7e0],
         'REDECODE': [0x1015bedd, 0x101aec07, 0x10310ef8, 0x100657ce],
         'SWITCHES': {0x1022221d: 9, 0x102a72d8: 4, 0x10006412: 21, 0x10006ff7: 11, 0x102bacf9: 6},
     },
-    # FFXi.dll carries 672 11-byte stubs `mov eax,[0x10018b40]; jmp [eax+off]` (0x100057a0-0x10007480),
-    # most never referenced. A displacement byte 0x90 (`jmp [eax+0xe90]`) read as nop padding
-    # made the aligned-start heuristic start a function mid-stub. Its .text is byte-identical in
+    # FFXi.dll has 672 11-byte stubs `mov eax,[0x10018b40]; jmp [eax+off]`
+    # (0x100057a0-0x10007480), most never referenced. A displacement byte
+    # 0x90 (`jmp [eax+0xe90]`) read as nop padding made the aligned-start
+    # heuristic start a function mid-stub. Its .text is byte-identical in
     # all three builds.
     ('ffxi', '2026-08-22'): {'NOT_CODE': [0x100067d0], 'REDECODE': [0x100067c8], 'SWITCHES': {}},
     ('ffxi', '2026-09-03'): {'NOT_CODE': [0x100067d0], 'REDECODE': [0x100067c8], 'SWITCHES': {}},
-    # 2025-12-26, an older client than the two above: carried over from 2026-09-03 (the 2026-08-22
-    # carry lands on the same addresses). 0x1015ac10 inside `mov [edi+0xccc],esi` at 0x1015ac0d,
-    # as in 2026-08-22; 0x1015c510 a 4-entry jump table into the function before it, right after
-    # its ret; 0x100f42a0 the 4-entry switch table after a nop. 2026-09-03's 0x100657d0 pair is
-    # dropped: here the instruction is `mov eax,0x10351ba0` at 0x100655de, with no 0x90 byte.
-    # New in this build (Conflicts.py): 0x10007670, the 21-case table of `jmp [ecx*4+0x10007670]`
-    # at 0x100063fc right after a ret, taken as a function (its first byte 0xc0 decodes as shl;
-    # in 2026-09-03 it was 0xd6, salc, which the after-ret check rejects).
+    # 2025-12-26 is older than the two builds above. Carried over from
+    # 2026-09-03; the 2026-08-22 carry lands on the same addresses.
+    #   0x1015ac10: inside `mov [edi+0xccc],esi` at 0x1015ac0d, as in
+    #     2026-08-22.
+    #   0x1015c510: a 4-entry jump table into the function before it, right
+    #     after its ret.
+    #   0x100f42a0: the 4-entry switch table after a nop.
+    #   2026-09-03's 0x100657d0 pair is dropped. Here the instruction is
+    #     `mov eax,0x10351ba0` at 0x100655de, with no 0x90 byte.
+    #   0x10007670 (new, Conflicts.py): the 21-case table of
+    #     `jmp [ecx*4+0x10007670]` at 0x100063fc, right after a ret, taken
+    #     as a function. Its first byte 0xc0 decodes as shl. In 2026-09-03
+    #     it was 0xd6 (salc), which the after-ret check rejects.
     ('ffximain', '2025-12-26'): {
         'NOT_CODE': [0x1030c500, 0x1030d500, 0x1030d570, 0x1030f4c0, 0x1030e350, 0x1015ac10, 0x101ad368,
                      0x100f42a0, 0x1015c510, 0x10007670],
@@ -98,10 +110,13 @@ VERDICTS = {
         'SWITCHES': {0x100063fc: 21, 0x10006fe1: 11, 0x102208dd: 9, 0x102a5888: 4, 0x102b92a9: 6},
     },
     ('ffxi', '2025-12-26'): {'NOT_CODE': [0x100067d0], 'REDECODE': [0x100067c8], 'SWITCHES': {}},
-    # Carried over from 2026-09-03 by tools/version/newbuild.py carry; re-checked by the discovery pass.
-    # modern menus_conf1win/menus_display/menus_addons (recomp/meta/builds.json): no code references them;
-    # the menu table 0x10372000..0x10376400 is byte-identical to 2026-09-03's, so they keep 0x10375064,
-    # 0x10375b0c, 0x103740ec. The cexi_fx_spell_edi hook and cexi_region were read by hand the same way.
+    # Carried over from 2026-09-03 by `tools/version/newbuild.py carry`,
+    # then re-checked by the discovery pass. No code references the modern
+    # menus_conf1win, menus_display and menus_addons (recomp/meta/
+    # builds.json). The menu table 0x10372000..0x10376400 is byte-identical
+    # to 2026-09-03's, so they keep 0x10375064, 0x10375b0c and 0x103740ec.
+    # The cexi_fx_spell_edi hook and cexi_region were read by hand the same
+    # way.
     ('ffximain', '2026-10-05'): {
         'NOT_CODE': [0x1030df80, 0x1030ef80, 0x1030eff0, 0x10310f40, 0x1030fdd0, 0x1015bee0, 0x101aec08, 0x100657d0, 0x100f46b0, 0x1015d7e0],
         'REDECODE': [0x1015bedd, 0x101aec07, 0x10310f38, 0x100657ce],
@@ -112,15 +127,23 @@ VERDICTS = {
         'REDECODE': [0x100067c8],
         'SWITCHES': {},
     },
-    # Carried over from 2026-10-05 by tools/version/newbuild.py carry; re-checked by the discovery pass.
-    # Read by hand (newbuild.py dis, both builds), all in recomp/meta/builds.json, none a verdict:
-    # patches ahcolors 0x101f6acd (mov ebp,0x80808080 imm), quicksets 0x101a9132 (jne after call),
-    # statustimers 0x10229a6a (test eax,eax / je), trimspells 0x101afff6 (push 1), cexi_slots 0x101688b7,
-    # 0x1022c8c4 (cmp esi,<recast+0x802>), 0x1022c688 (mov ax,[eax*2+recast]): same instructions, neighbours'
-    # delta (+0x15b6, +0x15d0, +0x1610). frame_net 0x100fa2d0 (+0x150; same body, stores cexi_player),
-    # page_ctor 0x10197f50 (+0x15d0). The menu table grew (menus_end +0x10cc): menus_conf1win is the second
-    # "menu    conf1win" entry 0x10376130, menus_display "tkdebug dbdelsel" 0x10376bd8, menus_addons
-    # "menu    oplev" 0x10375134 (each unique). cexi_fx_spell_edi 0x100a8e9c and cexi_region unchanged.
+    # Carried over from 2026-10-05 by `tools/version/newbuild.py carry`,
+    # then re-checked by the discovery pass. These were read by hand with
+    # `newbuild.py dis` on both builds. All are in recomp/meta/builds.json,
+    # none is a verdict.
+    #   Same instructions at the neighbours' delta (+0x15b6, +0x15d0,
+    #   +0x1610): patches ahcolors 0x101f6acd (mov ebp,0x80808080 imm),
+    #   quicksets 0x101a9132 (jne after call), statustimers 0x10229a6a
+    #   (test eax,eax / je), trimspells 0x101afff6 (push 1), cexi_slots
+    #   0x101688b7, 0x1022c8c4 (cmp esi,<recast+0x802>) and 0x1022c688
+    #   (mov ax,[eax*2+recast]).
+    #   frame_net 0x100fa2d0 (+0x150, same body, stores cexi_player).
+    #   page_ctor 0x10197f50 (+0x15d0).
+    #   The menu table grew (menus_end +0x10cc). Each entry is unique:
+    #   menus_conf1win is the second "menu    conf1win" entry at 0x10376130,
+    #   menus_display "tkdebug dbdelsel" at 0x10376bd8, menus_addons
+    #   "menu    oplev" at 0x10375134.
+    #   cexi_fx_spell_edi 0x100a8e9c and cexi_region are unchanged.
     ('ffximain', '2026-11-02'): {
         'NOT_CODE': [0x1030f580, 0x10310580, 0x103105f0, 0x10312540, 0x103113d0, 0x1015d4b0, 0x101b01d8, 0x100657d0, 0x100f47f0, 0x1015edb0],
         'REDECODE': [0x1015d4ad, 0x101b01d7, 0x10312538, 0x100657ce],
@@ -131,9 +154,11 @@ VERDICTS = {
         'REDECODE': [0x100067c8],
         'SWITCHES': {},
     },
-    # 2010-03-16: a 2010 retail install (patch.ver 30100317_3), carried from 2025-11-12 and each site
-    # checked by disassembly. Two 2025-11-12 sites have no counterpart in this build: the 11-case switch
-    # (cmp edx,-5 / jb ; cmp edx,5 / ja) and the `mov [edi+0xccc],esi` false start.
+    # 2010-03-16: a 2010 retail install (patch.ver 30100317_3), carried
+    # from 2025-11-12 with each site checked by disassembly. Two 2025-11-12
+    # sites have no match in this build: the 11-case switch
+    # (cmp edx,-5 / jb ; cmp edx,5 / ja) and the `mov [edi+0xccc],esi`
+    # false start.
     ('ffximain', '2010-03-16'): {
         'NOT_CODE': [0x10006610,                          # 21-case table of the switch at 0x10005c39, after a ret
                      0x100d7960,                          # 4-entry jump table after `ret; nop` (0x100d7887, ...)
@@ -154,10 +179,12 @@ VERDICTS = {
     },
     ('ffxi', '2010-03-16'): {'NOT_CODE': [0x10006680],  # inside the 11-byte stub at 0x10006678 (jmp [eax+0xe90])
                              'REDECODE': [0x10006678], 'SWITCHES': {}},
-    # 2009-07-09: the July 2009 PC install (patch.ver 30090710_2), carried from 2010-03-16. The one site
-    # carry could not place is the first of the two `mov al,[g]; push esi; test al,al; mov esi,ecx;
-    # jne +0x1f; mov eax,[g2]` functions, which both builds have in the same order (2010-03-16 at
-    # 0x101cc480 and 0x101cda90, here at 0x101cb260 and 0x101cc9e0).
+    # 2009-07-09: the July 2009 PC install (patch.ver 30090710_2), carried
+    # from 2010-03-16. carry could not place one site: the first of two
+    # functions starting `mov al,[g]; push esi; test al,al; mov esi,ecx;
+    # jne +0x1f; mov eax,[g2]`. Both builds have them in the same order:
+    # 0x101cc480 and 0x101cda90 in 2010-03-16, 0x101cb260 and 0x101cc9e0
+    # here.
     ('ffximain', '2009-07-09'): {
         'NOT_CODE': [0x10006610,                          # 21-case table of the switch at 0x10005c39, after a ret
                      0x100d76e0,                          # 4-entry jump table after `ret; nop`

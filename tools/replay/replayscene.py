@@ -1,4 +1,6 @@
-"""Scenes for tools/replay/replayserver.py: zone visits recorded by the xireplay addon (tools/replay/xireplay).
+"""Scenes for tools/replay/replayserver.py.
+
+A scene is a zone visit recorded by the xireplay addon (tools/replay/xireplay).
 
 A recording is JSON lines, one per packet or marker:
 
@@ -6,11 +8,13 @@ A recording is JSON lines, one per packet or marker:
   {"t": <ms>, "dir": "in"|"out", "id": <packet type>, "hex": "<the packet, header included>"}
   {"t": <ms>, "mark": "start"}
 
-A scene is the server's packets ("in") from the first zone-in (0x00A) up to, not including, the
-zone-out (0x00B), each with its time from the zone-in, and the markers between. Packets are the zone
-protocol's messages as the client got them: 9-bit type and size (in 4-byte units) in the first two
-bytes, the sync number in the next two. Offsets here count from the start of that header, so they
-are 4 more than tools/replay/staticserver.py's, which count from the body.
+A scene holds the server's packets ("in") from the first zone-in (0x00A) up
+to, but not including, the zone-out (0x00B), each timed from the zone-in,
+plus the markers between. Packets are zone protocol messages as the client
+got them: 9-bit type and size (in 4-byte units) in the first two bytes, the
+sync number in the next two. Offsets here count from the start of that
+header, so they are 4 more than tools/replay/staticserver.py's, which count
+from the body.
 """
 import json
 import math
@@ -24,10 +28,14 @@ ENTITY = 0x00E
 ACTION = 0x028
 WEATHER = 0x057
 
-# Packets that only put text in the chat log: server chat and system lines (0x017, GM command replies
-# among them), standard and battle messages (0x009, 0x029, 0x02A), experience (0x02D), NPC text
-# (0x036), the server message (0x04D, the login welcome), system messages (0x053) and the treasure
-# pool (0x0D2, 0x0D3: "You find ...").
+# Packets that only put text in the chat log:
+#   0x017         server chat and system lines, including GM command replies
+#   0x009, 0x029, 0x02A  standard and battle messages
+#   0x02D         experience
+#   0x036         NPC text
+#   0x04D         the server message (the login welcome)
+#   0x053         system messages
+#   0x0D2, 0x0D3  the treasure pool ("You find ...")
 TEXT = {0x009, 0x017, 0x029, 0x02A, 0x02D, 0x036, 0x04D, 0x053, 0x0D2, 0x0D3}
 # Where the character's own id stands outside actions (offsets, header included): the zone-in, the
 # character's update (0x037) and gauges (0x0DF), and 0x067
@@ -138,10 +146,14 @@ class Scene:
         return n
 
     def renumber(self, char_id):
-        """The recorded character's id made char_id: in the fields OWN_ID names, and as an action's actor
-        or target. The replay server signs in one character for a suite, so a scene recorded by another
-        joins the others under theirs. Returns the fields changed, and how many times the old id still
-        stands anywhere (4 bytes): what this does not know to change."""
+        """Changes the recorded character's id to char_id.
+
+        Changes it in the fields OWN_ID names and as an action's actor or
+        target. The replay server signs in one character for a suite, so a
+        scene recorded by another character joins the rest under theirs.
+        Returns the fields changed, and how many times the old id (4 bytes)
+        still appears anywhere: what this does not know to change.
+        """
         old = self.character
         if not old or old == char_id:
             return 0, 0
@@ -170,18 +182,26 @@ class Scene:
 
 # --- packets -----------------------------------------------------------------------------------
 #
-# Entity updates (0x00E): +0x04 id, +0x08 index (ActIndex: 0..1023 a zone's NPCs and mobs, 1792..2303
-# dynamic entities), +0x0A update mask (0x01 position, 0x02 claim, 0x04 HP and animation, 0x08 name,
-# 0x10 model, 0x20 despawn), +0x0B direction, +0x0C x, +0x10 height, +0x14 z, +0x18 moving, +0x25 0x08
-# for a live mob, +0x30 the model (kind 0 a creature, 1 a geared character: face, race and eight
-# equipment models), +0x34 the name when the mask has it (LandSandBoat src/map/packets/entity_update.cpp).
+# Entity updates (0x00E), per LandSandBoat src/map/packets/entity_update.cpp:
+#   +0x04 id
+#   +0x08 index (ActIndex: 0..1023 a zone's NPCs and mobs, 1792..2303
+#         dynamic entities)
+#   +0x0A update mask (0x01 position, 0x02 claim, 0x04 HP and animation,
+#         0x08 name, 0x10 model, 0x20 despawn)
+#   +0x0B direction, +0x0C x, +0x10 height, +0x14 z, +0x18 moving
+#   +0x25 0x08 for a live mob
+#   +0x30 model (kind 0 a creature, 1 a geared character: face, race and
+#         eight equipment models)
+#   +0x34 name, when the mask has it
 #
-# Actions (0x028) are a bit stream from +5, least significant bit first, as LandSandBoat packs them
-# (src/map/packets/s2c/0x028_battle2.cpp): the actor's id (32 bits), the target count (6), a result
-# count the client ignores (4), the category (4), its argument (32: a spell, an ability, ...), 32 bits
-# more, then each target: its id (32), its result count (4), and each result: 3+2 bits, the animation
-# (12), 5+2+3 bits, a value (17: the damage), a message id (10), 31 bits, then an added effect (1
-# bit; if set 6+4+17 bits and a message id) and a reaction (1 bit; if set 6+4+14 bits and a message id).
+# Actions (0x028) are a bit stream from +5, least significant bit first, as
+# LandSandBoat packs them (src/map/packets/s2c/0x028_battle2.cpp):
+#   actor id (32 bits), target count (6), a result count the client ignores
+#   (4), category (4), its argument (32: a spell, an ability, ...), 32 more
+#   bits. Then each target: id (32), result count (4). Each result: 3+2
+#   bits, animation (12), 5+2+3 bits, a value (17: the damage), message id
+#   (10), 31 bits, then an added effect (1 bit; if set 6+4+17 bits and a
+#   message id) and a reaction (1 bit; if set 6+4+14 bits and a message id).
 
 ACTOR_BIT = 8 * 5
 TARGETS_BIT = ACTOR_BIT + 32
@@ -389,9 +409,13 @@ ZONE_BOUND = {CHARACTER, ENTITY, ACTION, 0x029, WEATHER}
 
 
 def _zone(s, zone, at):
-    """The scene plays in another zone, the character at (x, y, z, rotation): the zone-in names that zone
-    (+0x30, +0x42), puts the character there and plays no zone music (+0x56); the recorded zone's
-    NPCs, mobs, other players, actions and weather go. Its markers, and so its timing, stay."""
+    """Moves the scene to another zone, the character at (x, y, z, rotation).
+
+    The zone-in names that zone (+0x30, +0x42), puts the character there and
+    plays no zone music (+0x56). The recorded zone's NPCs, mobs, other
+    players, actions and weather are dropped. Its markers, and so its
+    timing, stay.
+    """
     x, y, z, rot = at
     d = s.packets[0][1]
     d[0x0B] = int(rot) & 255
@@ -431,9 +455,13 @@ def parse_hour(text):
 
 
 def _hour(s, minute):
-    """The character arrives at this Vana'diel minute of the day: the zone-in's clock (+0x3C) moves back
-    to it, never forward, within the day (as !perftime does), so the moon's phase barely moves. The
-    client runs its clock, sun and sky from there. Returns the Earth seconds moved back."""
+    """Makes the character arrive at this Vana'diel minute of the day.
+
+    The zone-in's clock (+0x3C) moves back to it within the day, never
+    forward (as !perftime does), so the moon's phase barely moves. The
+    client runs its clock, sun and sky from there. Returns the Earth seconds
+    moved back.
+    """
     d = s.packets[0][1]
     game_time = struct.unpack_from('<I', d, 0x3C)[0]
     minutes = game_time * 25 // 60 - (vana_minute(game_time) - minute) % 1440  # since the epoch, that minute
@@ -520,10 +548,14 @@ MOB_CAST_TIME = 2.0  # seconds from a mob's cast start to its finish
 
 
 def _mob_spells(s, spells, every):
-    """From a second after the start marker to the end, every mob casts spells at the next mob round
-    the character, one every every seconds, the mobs' turns spread evenly over that time so effects
-    are always under way: a cast start, then MOB_CAST_TIME later its finish. Each mob takes the spells
-    in turn, from its own place in the list. The mobs are those in place at the start marker."""
+    """Makes every mob cast spells at the next mob around the character.
+
+    Runs from a second after the start marker to the end. Each mob casts
+    once every `every` seconds, with the mobs' turns spread evenly so
+    effects are always under way: a cast start, then its finish
+    MOB_CAST_TIME later. Each mob takes the spells in turn, starting from its
+    own place in the list. The mobs are those in place at the start marker.
+    """
     start, end = mark(s, 'start') or 0, mark(s, 'end') or s.duration()
     found = mobs(s)
     cx, _, cz = struct.unpack_from('<fff', s.packets[0][1], 0x0C)
@@ -624,11 +656,15 @@ def _players(s, n, looks):
 
 
 def _echo(s, spread=0.0, spells=None):
-    """The characters _players added do what the recorded one does to itself: each action whose actor and
-    only target is the character, again from each of them (actor and target), k*0.37 s later within
-    spread, so they do not all act in one frame. With spells ((id, animation, message) each), each
-    copy of a spell cast casts one of those instead: the character's n-th spell (in the order they
-    first appear) is spells[n + k] for the k-th of them, so they cast different spells at a time."""
+    """Makes _players' characters repeat the recorded one's self-actions.
+
+    Each action whose actor and only target is the character is repeated by
+    each of them (as actor and target), k*0.37 s later within spread, so they
+    do not all act in one frame. With spells ((id, animation, message)
+    each), each copy casts one of those instead. The character's n-th spell
+    (in order of first appearance) becomes spells[n + k] for the k-th copy,
+    so they cast different spells at once.
+    """
     if not s.added:
         return 0
     order = {}  # recorded spell id -> its place among the character's spells
@@ -671,12 +707,19 @@ def _swap_spell(d, spells, order, k):
 
 
 def _weather(s, w):
-    """The zone is in weather w when the character arrives. The client starts a weather's effects (rain,
-    snow, sand) only at a zone-in; a change while in the zone moves the sky but draws none of them. So
-    the zone-in carries it: +0x68 the weather and +0x6A the one before, +0x6C when it began in
-    Vana'diel seconds, dated five minutes (25 of them an Earth second) before the zone-in's clock
-    (+0x3C) so it shows established, and +0x70, +0x74 (a transition under way) zero. The scene's own
-    weather changes (0x057) go."""
+    """Puts the zone in weather w when the character arrives.
+
+    The client starts weather effects (rain, snow, sand) only at a zone-in.
+    A change inside the zone moves the sky but draws none of them. So the
+    zone-in carries it:
+      +0x68  the weather
+      +0x6A  the weather before
+      +0x6C  when it began, in Vana'diel seconds: five minutes (25 per Earth
+             second) before the zone-in's clock (+0x3C), so it shows as
+             established
+      +0x70, +0x74  zero (a transition under way)
+    The scene's own weather changes (0x057) are dropped.
+    """
     d = s.packets[0][1]
     game_time = struct.unpack_from('<I', d, 0x3C)[0]
     struct.pack_into('<HHIII', d, 0x68, w, w, (game_time - 300 * 25) & 0xFFFFFFFF, 0, 0)
@@ -715,9 +758,12 @@ def check(a):
 
 
 def transform(s, a, base):
-    """Apply scene flags (an argparse namespace); notes on what each did. The order is fixed, whatever
-    the flags' order: --mob-spells before --mob-name, so the new casts follow the renamed mobs, and
-    --chat's silencing last, so it covers every action the others added."""
+    """Applies scene flags (an argparse namespace) and returns notes on each.
+
+    The order is fixed, whatever the flags' order: --mob-spells before
+    --mob-name, so the new casts follow the renamed mobs, and --chat's
+    silencing last, so it covers every action the others added.
+    """
     check(a)
     notes = []
     if a.length:

@@ -1,20 +1,27 @@
-/* The addons' time: every call into an addon's Lua is timed (wall clock and the thread's CPU time),
- * per addon and per kind of call, so a player can see which addon makes the game stutter.
+/*
+ * Addon profiling. Every call into an addon's Lua is timed, per addon and
+ * per kind of call, so a player can see which addon makes the game stutter.
+ * Each call records wall time and the thread's CPU time.
  *
- *   /addon prof               the addons by time spent, per second of play since the last reset
- *   /addon prof <name>        one addon's time per kind of call
- *   /addon prof reset         start counting again
- *   /addon prof slow <ms>     the slow-call log's threshold (0: off; FFXI_ADDON_SLOW sets it at start)
+ *   /addon prof             addons by time spent per second of play
+ *                           since the last reset
+ *   /addon prof <name>      one addon's time per kind of call
+ *   /addon prof reset       start counting again
+ *   /addon prof slow <ms>   the slow-call threshold (0 is off;
+ *                           FFXI_ADDON_SLOW sets it at start)
  *
- * The slow-call log (the client's log, never chat) names any single call over the threshold, and any
- * frame that came that late with the addons' share of the wait. Wall time well above CPU time means
- * the call waited (a file write, a lock); a Lua heap that shrank across a slow call means a garbage
- * collection finished inside it.
+ * The slow-call log goes to the client's log, never chat. It names any
+ * single call over the threshold, and any frame that late with the
+ * addons' share of the wait. Wall time well above CPU time means the call
+ * waited, for example on a file write or a lock. A Lua heap that shrank
+ * across a slow call means a garbage collection finished inside it.
  *
- * Calls nest (an addon's command runs another addon's handlers): each addon is charged its own time,
- * not the time of the addons it called into. Four clock reads and two heap sizes per call (about
- * 0.3 us on Linux): always on.
- * Windows counts a thread's CPU time in scheduler ticks (about 16 ms), so CPU shares there are rough. */
+ * Calls nest when one addon's command runs another addon's handlers. Each
+ * addon is charged only its own time. The cost is four clock reads and
+ * two heap sizes per call, about 0.3 us on Linux, so it is always on.
+ * Windows counts thread CPU time in scheduler ticks of about 16 ms, so CPU
+ * shares there are rough.
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +59,7 @@ static uint64_t
 static unsigned g_held;
 static const XiEvent *g_event; /* the event being raised */
 
-/* the time of the calls running inside the current one, per depth (nested calls) */
+/* Time of the nested calls inside the current one, per depth. */
 static uint64_t g_child_wall[64], g_child_cpu[64];
 static int g_depth;
 
@@ -80,7 +87,7 @@ static int slot_of(const char *where)
 	return XI_PROF_SLOTS - 1;
 }
 
-/* A threshold in ms; 0 or less: off. */
+/* A threshold in ms. 0 or less is off. */
 static uint64_t ms_to_ns(double ms)
 {
 	return ms > 0 ? (uint64_t)(ms * 1e6) : 0;
@@ -97,7 +104,10 @@ static uint64_t slow_ns(void)
 	return g_slow_ns;
 }
 
-/* The local time of day, hh:mm:ss.mmm, to line the log up with what the player saw. */
+/*
+ * The local time of day, hh:mm:ss.mmm, to line the log up with what the
+ * player saw.
+ */
 static void clock_text(char *out, size_t n)
 {
 #if defined(_WIN32)
@@ -116,7 +126,7 @@ static void clock_text(char *out, size_t n)
 #endif
 }
 
-/* A line for the slow-call log: at most one a second, saying how many it held back. */
+/* At most one line a second. Says how many lines it held back. */
 static void slow_log(uint64_t now, const char *line)
 {
 	if (g_logged_at && now - g_logged_at < 1000000000ull) {
@@ -193,7 +203,7 @@ void xi_prof_frame(void)
 {
 	uint64_t now = rt_monotonic_ns(), limit = slow_ns();
 	if (g_frame_at && limit && now - g_frame_at >= limit) {
-		/* the three addons that took longest in it */
+		/* The three addons that took longest in this frame. */
 		Addon *top[3] = { 0 };
 		for (unsigned i = 0; i < xi_addon_count(); ++i) {
 			Addon *a = xi_addon_at(i);
@@ -232,7 +242,7 @@ void xi_prof_frame_end(void)
 	g_host_ns += rt_monotonic_ns() - g_frame_at;
 }
 
-/* --- /addon prof ------------------------------------------------------------------------------ */
+/* --- /addon prof --- */
 
 /* To chat and to the log, so a bug report's log carries it. */
 static void out(const char *fmt, ...)

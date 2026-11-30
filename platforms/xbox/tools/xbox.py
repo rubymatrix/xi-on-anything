@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Install, update, and inspect XI on Xbox on an Xbox in Developer Mode through Device Portal, from any
-computer on its network (written on a Mac). Standard library only. docs/xbox-install.md says why each
-step is the way it is.
+"""Installs, updates and inspects XI on Xbox through Device Portal.
+
+Works from any computer on the console's network (the Xbox must be in
+Developer Mode). Standard library only. docs/xbox-install.md explains why
+each step works the way it does.
 
   XBOX=<console address> python3 platforms/xbox/tools/xbox.py <command> ...
 
-The app runs as a loose app: its files, and the game beside them, in D:\\DevelopmentFiles\\LooseApps\\XIonXbox
-on the console. An update replaces the exe and its catalog there; the 14 GB of game data stays put.
+The app runs as a loose app: its files and the game beside them live in
+D:\\DevelopmentFiles\\LooseApps\\XIonXbox on the console. An update replaces
+the exe and its catalog there. The 14 GB of game data stays put.
 
   status                          the XIonXbox package on the console, how it's installed, storage folders
   setup <app.msix> <game folder>  first time: the app as a loose app, then the game beside it
@@ -22,8 +25,8 @@ Lower level (<folder> is dev:<path> for DevelopmentFiles, local: for the app's L
   ls <folder> | pull <folder> <dir> | push <dir> <folder> [--all] | rm <folder> <name> | rmdir <folder> <name>
   register <LooseApps subfolder>
 
-Environment: XBOX (required; remembered in build/xbox/xbox-address after the first use), and XBOX_USER /
-XBOX_PASS if Device Portal's authentication is on.
+Environment: XBOX (required; remembered in build/xbox/xbox-address after
+first use), and XBOX_USER / XBOX_PASS if Device Portal authentication is on.
 """
 import base64
 import concurrent.futures
@@ -184,7 +187,8 @@ def cmd_launch():
         'appid': base64.b64encode(p['PackageRelativeId'].encode()).decode(),
         'package': base64.b64encode(p['PackageFullName'].encode()).decode()})
     if st != 200:
-        # 0x80070002 here was the missing CodeIntegrity.cat (the console showed "Please try again")
+        # 0x80070002 here means CodeIntegrity.cat is missing (the console
+        # shows "Please try again")
         sys.exit('launch: HTTP %d %s' % (st, data.decode('utf-8', 'replace')[:300]))
     print('launched %s' % p['PackageFullName'])
 
@@ -298,10 +302,14 @@ def cmd_uninstall(*flags):
 # --- the loose app -------------------------------------------------------------------------------------------
 
 def stage(msix, registered_version=None):
-    """Unpack the app's files from a built package into build/xbox/xbox-loose: everything but the package's own
-    signature, block map, and content types. Its catalog (AppxMetadata/CodeIntegrity.cat) stays: without it the
-    console won't start the exe. The manifest keeps the registered version, so a rebuild re-registers in place
-    (the build's own version may be lower than one registered before)."""
+    """Unpacks the app's files from a built package into build/xbox/xbox-loose.
+
+    Takes everything but the package's own signature, block map and content
+    types. The catalog (AppxMetadata/CodeIntegrity.cat) stays, since without
+    it the console will not start the exe. The manifest keeps the registered
+    version, so a rebuild re-registers in place even if the build's own
+    version is lower.
+    """
     z = zipfile.ZipFile(msix)
     names = z.namelist()
     if any(n.startswith('SquareEnix/') for n in names):

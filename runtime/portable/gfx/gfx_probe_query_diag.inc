@@ -1,8 +1,10 @@
-/* Android-only, default-off one-frame parity observer. Never supplies game pixels.
- * FFXI_ANDROID_PROBE_QUERY_DIAG=/owned/path.jsonl; create path.jsonl.arm once.
- * Query and exact CURRENT image copy share a transaction; historical async game
- * output is only labelled and is never used for the comparison. No added waits.
- * Included after texture_copy so existing allocation/submission helpers are in scope.
+/*
+ * Android-only one-frame parity observer, off by default. Never supplies game
+ * pixels. Set FFXI_ANDROID_PROBE_QUERY_DIAG=/owned/path.jsonl, then create
+ * path.jsonl.arm once. The query and an exact copy of the CURRENT image share a
+ * transaction. Older async game output is only labeled, never compared. Adds no
+ * waits. Included after texture_copy so the allocation and submission helpers
+ * are in scope.
  */
 #if defined(FFXI_ANDROID_VULKAN)
 constexpr unsigned PROBE_DIAG_CAP = 64;
@@ -68,7 +70,10 @@ void probe_diag_line(const char *format, ...)
 		probeDiag.overflow = true;
 		return;
 	}
-	// Observer output must never abort an original clear, upload or game read.
+	/*
+	 * Observer output must never abort an original clear, upload or game
+	 * read.
+	 */
 	try {
 		probeDiag.log.append(line, size_t(n));
 	} catch (...) {
@@ -256,7 +261,7 @@ bool probe_diag_quad(const GfxDraw *d, int rect[4], float &z, uint32_t color)
 			return false;
 	return true;
 }
-// The 16x16 downsample quad samples exactly the interior of the probe rectangle.
+/* The 16x16 downsample quad samples exactly the probe rectangle's interior. */
 bool probe_diag_downsample_vertices(const GfxDraw *d, const int rect[4])
 {
 	float v[4][6];
@@ -377,8 +382,11 @@ void probe_diag_draw(const GfxDraw *d)
 		return;
 	try {
 		++probeDiag.event;
-		// Bounded raw inputs also explain strict guard rejection; never treat
-		// such an observation as an admitted transaction or query result.
+		/*
+		 * Bounded raw inputs also explain strict guard rejections.
+		 * Never treat such an observation as an admitted transaction or
+		 * a query result.
+		 */
 		if (probeDiag.observations < PROBE_DIAG_CAP && g.rt &&
 		    d->vs.rhw && d->prim == GFX_TRIANGLESTRIP &&
 		    d->count == 2 && d->data[0] && !d->buf[0] &&
@@ -459,8 +467,11 @@ void probe_diag_draw(const GfxDraw *d)
 				VK_QUERY_CONTROL_PRECISE_BIT);
 		vkCmdDraw(g.cmd, 64 * 6, 1, 0, 0);
 		vkCmdEndQuery(g.cmd, probeDiag.pool, index);
-		// A diagnostic pipeline has its own static/dynamic declarations.
-		// Re-emit all production dynamic state on the next original draw.
+		/*
+		 * A diagnostic pipeline has its own static and dynamic state.
+		 * Re-emit all production dynamic state on the next original
+		 * draw.
+		 */
 		g.encodedViewportValid = g.encodedScissorValid =
 			g.encodedStencilValid = g.encodedIndexValid = false;
 		probe_diag_line(

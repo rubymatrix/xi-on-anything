@@ -13,13 +13,15 @@ extern "C" {
  * input and output memory; when this is 0 it runs its original geometry path instead. */
 int geometry_simd_supported(void);
 
-/* Each matrix is 16 column-major binary32 values (64 bytes). Outputs are XYZ binary32 values
- * (12 bytes each). Addresses need not be aligned. Every input is read before either output is
- * written, the NaN path included, so any of them may alias. Position is written first, then normal.
+/*
+ * Each matrix is 16 column-major binary32 values (64 bytes). Outputs are XYZ
+ * binary32 values (12 bytes each). Addresses need not be aligned. Every input
+ * is read before either output is written, the NaN path included, so any of
+ * them may alias. Position is written first, then normal.
  *
- * The original SSE operation order, rounded to binary32 at each step, with SSE's NaN selection.
- * Not the translated x87 path's intermediate precision: this is a different result from that path,
- * and must not replace it unannounced.
+ * Uses the original SSE operation order, rounded to binary32 at each step, with
+ * SSE's NaN selection. This differs from the translated x87 path's intermediate
+ * precision, so it must not silently replace that path.
  *
  * source: position XYZ, then normal XYZ (24 bytes).
  * position = ((x*M0 + y*M1) + z*M2) + M3

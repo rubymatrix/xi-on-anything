@@ -108,8 +108,9 @@ python3 platforms/xbox/tools/xbox.py deploy build/xbox/XIonXbox-xbox.msix
 It stops the app, sends about 45 MB, registers it again and launches it. The game stays put. It
 refuses an app installed from a package.
 
-A new game version: `prepare`, `uwp-lib`, the package, `deploy`, then `game`. `game` skips files already there at the same size, so a changed file that kept its size
-isn't sent. To send every file again (all 15 GB):
+A new game version: `prepare`, `uwp-lib`, the package, `deploy`, then `game`. `game` skips files
+already there at the same size, so a changed file that kept its size isn't sent. To send every file
+again (all 15 GB):
 `python3 platforms/xbox/tools/xbox.py push "<...>/FINAL FANTASY XI" 'dev:\LooseApps\XIonXbox\SquareEnix\FINAL FANTASY XI' --all`.
 
 ## Files on the console
@@ -139,4 +140,4 @@ In the app's LocalState (`python3 platforms/xbox/tools/xbox.py logs <folder>` co
 | The small user drive (`U:`, about 3 GB) is full | A game copy left by the first XI on Xbox: `xbox.py rmdir 'local:\LocalState' SquareEnix`. |
 | Uploads fail with HTTP 500 to LocalState | LocalState doesn't exist until the app's first run; launch it once. |
 
-Not done yet: the sign-in screen's sound effects. The game's sound works.
+Not done: the sign-in screen's sound effects. The game's sound works.

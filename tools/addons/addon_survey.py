@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Addon compatibility survey: loads every addon of a kind in the headless harness, one at a time.
+"""Addon compatibility survey.
+
+Loads every addon of a kind in the headless harness, one at a time.
 
     python3 tools/addons/addon_survey.py --kind ashita --data-dir <dir> [--game <FFXI folder>]
         [--host build/host64] [--lua host/addons/lua] [--only a,b] [--jobs 6] [--json out.json]
         [--markdown out.md] [--keep-logs <dir>]
 
-For each addon under <data dir>/<kind>/addons/<name>/<name>.lua the harness (host64
---addon-harness, host/addons/harness.c) runs a generic script: load, frames, the addon's own
-commands (read from its source: '/name' strings next to args[1], sub-commands from args[2] tests;
-Windower: its _addon.command(s)), some text, key and mouse events, a second of frames, unload.
+For each addon under <data dir>/<kind>/addons/<name>/<name>.lua, the harness
+(host64 --addon-harness, host/addons/harness.c) runs a generic script:
+load, frames, the addon's own commands, some text, key and mouse events, a
+second of frames, unload. Commands are read from the source: '/name' strings
+next to args[1] and sub-commands from args[2] tests, or for Windower its
+_addon.command(s).
 
-The table: loaded ok, Lua errors (count and the first line), "unsupported:" hits (the compat
-layers log one line per missing member), native faults. Exit status 1 if any addon failed to load.
+The table shows: loaded ok, Lua errors (count and first line),
+"unsupported:" hits (the compat layers log one line per missing member), and
+native faults. Exit status is 1 if any addon failed to load.
 
-A test fixture is loaded first (an xi addon, written into the data dir as survey_seed): it gives
-the game the few objects a running game would have that Ashita's libs read at load time (the
-CYmdb resolution object libs/scaling.lua needs). Nothing in an addon's own path is faked.
+A test fixture loads first (an xi addon written into the data dir as
+survey_seed). It gives the game the few objects of a running game that
+Ashita's libs read at load time, such as the CYmdb resolution object
+libs/scaling.lua needs. Nothing in an addon's own path is faked.
 """
 import argparse
 import concurrent.futures

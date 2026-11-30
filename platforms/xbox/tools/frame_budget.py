@@ -6,9 +6,10 @@ Reads the FFXI_PROFILE=1 output of xi-on-anything's host64: pairs of lines
     [gfx] 58.4 fps: frame 17.11 ms = game code 2.53 + API calls 14.58 (...) | GPU 7.28 ms | 753 draws, ...
     [gfx]   API time (2 s): Sleep 1497 ms/1324 IDirect3DDevice8::DrawPrimitiveUP 101 ms/77571 ...
 
-Both cover the game thread only. Busy time per frame = frame time - Sleep per frame: the
-game's own limiter (Sleep(1) loops) is idle, not work. Busy time times the slowdown factor
-is the projected frame time on the target; FFXI's retail frame rate is 30 fps (33.3 ms).
+Both cover the game thread only. Busy time per frame is frame time minus
+Sleep per frame, because the game's limiter (Sleep(1) loops) is idle, not
+work. Busy time times the slowdown factor is the projected frame time on the
+target. FFXI's retail frame rate is 30 fps (33.3 ms).
 
     python3 tools/frame_budget.py <run.log> [--factor 6.5] [--min-draws 500]
 """

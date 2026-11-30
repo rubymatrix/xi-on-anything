@@ -1,6 +1,11 @@
-/* Dear ImGui build configuration for the addon host (third_party/imgui/manifest.json points here).
- * ImGui misuse by an addon must never take the game down: a failed assertion is logged once per
- * call site (xi_imgui_assert, host/addons/gui.cpp) and ImGui carries on. */
+/*
+ * Dear ImGui build configuration for the addon host
+ * (third_party/imgui/manifest.json points here).
+ *
+ * ImGui misuse by an addon must never take the game down. A failed
+ * assertion is logged once per call site (xi_imgui_assert in gui.cpp) and
+ * ImGui carries on.
+ */
 #pragma once
 
 #ifdef __cplusplus

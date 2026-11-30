@@ -45,7 +45,10 @@ int sewave_load(const char *game_dir, uint32_t id, SeWave *out)
 		for (size_t i = 0; i < frames * ch; ++i)
 			out->pcm[i] = (int16_t)(p[2 * i] | p[2 * i + 1] << 8);
 	else {
-		/* the PS2's ADPCM filters; the history is kept as it comes, the output its low 16 bits */
+		/*
+		 * The PS2's ADPCM filters. The history is kept unclamped; the
+		 * output is its low 16 bits.
+		 */
 		static const int C0[5] = { 0, 60, 115, 98, 122 },
 				 C1[5] = { 0, 0, -52, -55, -60 };
 		int h1[2] = { 0, 0 }, h2[2] = { 0, 0 };

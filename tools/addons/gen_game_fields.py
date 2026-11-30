@@ -1,13 +1,17 @@
-"""Generate host/addons/game_fields.inc: field descriptors for the game structures, from Ashita's SDK.
+"""Generates host/addons/game_fields.inc from Ashita's SDK.
+
+The file holds field descriptors for the game structures.
 
   python3 tools/addons/gen_game_fields.py [path/to/Ashita-v4beta/plugins/sdk/ffxi]
 
-Reads the SDK's ffxi/*.h (entity.h, party.h, player.h, target.h, inventory.h, autofollow.h,
-castbar.h; enums.h for the array bounds), lays each struct out the way MSVC does for 32-bit x86
-(natural alignment, uintptr_t = 4 bytes, bitfields packed into units of their declared type),
-checks every size against the header's own static_assert, and writes one descriptor table
-(name -> offset, type, count, stride, nested struct) that host/addons/game.c walks. One generic
-getter/setter path instead of a thousand hand-written ones.
+Reads the SDK's ffxi/*.h (entity.h, party.h, player.h, target.h,
+inventory.h, autofollow.h, castbar.h; enums.h for the array bounds). Lays
+out each struct as MSVC does for 32-bit x86 (natural alignment, uintptr_t =
+4 bytes, bitfields packed into units of their declared type). Checks every
+size against the header's own static_assert. Writes one descriptor table
+(name -> offset, type, count, stride, nested struct) that host/addons/game.c
+walks: one generic getter/setter path instead of a thousand hand-written
+ones.
 
 The default SDK path is ../addon-deps/Ashita-v4beta/plugins/sdk/ffxi next to the repository.
 """

@@ -1,22 +1,28 @@
-"""Hot game loops with a native version in the runtime (runtime/native_skin.h), found by their bytes.
+"""Finds hot game loops that have a native version in the runtime.
 
-A loop is a run of the image's bytes ending where the loop exits, the address constants in it (the image's
-relocations) masked: so a game version that moved the loop, or the globals it reads, still matches; one that
-changed its code doesn't, and keeps the translation. Just after the run's first instruction (the last before the
-loop's head) the translation calls the native version; when it ran the loop (it declines at the x87's 24-bit
-precision), the function goes on at the exit with the registers it gives back. With FFXI_SKIN_CHECK=1 it only
-computes, the translated loop runs, and the exit compares the two (runtime/native_skin.h).
+The native versions live in runtime/native_skin.h. A loop is matched by a
+run of the image's bytes ending at the loop's exit, with its address
+constants (the image's relocations) masked. A game version that moved the
+loop or its globals still matches. One that changed the code does not, and
+keeps the translation.
 
-On with XI_TRANSLATE_FAST=1 (the Switch's build sets it) or XI_NATIVE_LOOPS=1; XI_NATIVE_LOOPS=0 leaves them all to
-the translation.
+The translation calls the native version right after the run's first
+instruction, the last one before the loop's head. If the native version
+ran the loop, the function goes on at the exit with the registers it gives
+back. It declines at the x87's 24-bit precision. With FFXI_SKIN_CHECK=1 it
+only computes, the translated loop runs, and the exit compares the two.
+
+On with XI_TRANSLATE_FAST=1 (the Switch's build sets it) or
+XI_NATIVE_LOOPS=1. XI_NATIVE_LOOPS=0 leaves all loops to the translation.
 """
 import hashlib
 import os
 
 ON = os.environ.get('XI_NATIVE_LOOPS', os.environ.get('XI_TRANSLATE_FAST', '0')) == '1'
 
-# FFXiMain's two-bone skinning loop (0x1002f273-0x1002f7a1 in 2025-12-26, inside f_1002efe0): 4% of the game thread
-# on the Switch in a crowd. The globals: the matrix table's pointer, and the index and count words.
+# FFXiMain's two-bone skinning loop: 0x1002f273-0x1002f7a1 in 2025-12-26,
+# inside f_1002efe0. It is 4% of the game thread on the Switch in a crowd.
+# Its globals are the matrix table's pointer and the index and count words.
 LOOPS = [
     dict(fn='rt_skin_two_bone', length=1326,
          sha256='2b70b0314b5758d2e4da33b235bfc007754e3de411976a47c0342fccc9145c1c',
@@ -27,7 +33,10 @@ LOOPS = [
 
 
 def masked(ctx, at, loop):
-    """the bytes at `at` with its relocations zeroed, or None when they aren't where the loop has them"""
+    """Returns the bytes at `at` with relocations zeroed.
+
+    Returns None when the relocations are not where the loop has them.
+    """
     n = loop['length']
     code = bytearray(ctx.read(at, n))
     rel = sorted(a - at for a in ctx.relocs if at <= a < at + n)
@@ -39,8 +48,10 @@ def masked(ctx, at, loop):
 
 
 def sites(ctx):
-    """{the address of a loop's first instruction: (the loop, its exit, its globals' static addresses)}, once per
-    translation"""
+    """Returns {first instruction: (loop, exit, globals' addresses)}.
+
+    Computed once per translation.
+    """
     if getattr(ctx, 'native_loops', None) is not None:
         return ctx.native_loops
     found = {}
@@ -50,7 +61,8 @@ def sites(ctx):
             n = loop['length']
             for fn, ranges in ctx.functions.items():
                 for lo, hi in ranges:
-                    # (a cheap first test: the loop's first instruction, mov [esp+0x3c], edx, in this range)
+                    # Cheap first test: find the loop's first instruction,
+                    # mov [esp+0x3c], edx, in this range.
                     start = lo - ctx.base
                     i = image.find(b'\x89\x54\x24\x3c', start, hi - ctx.base)
                     while i >= 0:
@@ -67,7 +79,7 @@ def sites(ctx):
 
 
 def call(loop, exit_, g):
-    """the statements after the loop's first instruction"""
+    """Returns the statements after the loop's first instruction."""
     return ['{ RtSkinOut o = %s(RT_GB, eax, ecx, edx, ebx, esp, ebp, esi, g->fcw, 0x%08Xu + RD, 0x%08Xu + RD, '
             '0x%08Xu + RD);' % (loop['fn'], g['mtx'], g['idx'], g['cnt']),
             '  if (o.ok) { eax = o.eax; ecx = o.ecx; edx = o.edx; ebx = o.ebx; ebp = o.ebp; esi = o.esi; '
@@ -75,5 +87,5 @@ def call(loop, exit_, g):
 
 
 def at_exit(loop):
-    """the statement before the instruction at the loop's exit"""
+    """Returns the statement before the instruction at the loop's exit."""
     return 'if (rt_native_check > 0) %s(RT_GB);' % loop['check']

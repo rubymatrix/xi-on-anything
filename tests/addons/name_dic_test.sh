@@ -1,15 +1,20 @@
 #!/bin/sh
-# Regression test for the name dictionary character creation checks a new name against
-# (host/host64.c, stand_in): an install without the viewer's data\dic\entryz.dic (private servers)
-# gets an empty one, written to the data folder and mounted where the game reads it. The game finds
-# it as Windows would, by FindFirstFileA (runtime/portable/winapi/k32_io.c: a file mounted on its own,
-# its folder not in the install) and CreateFileA, through FFXiMain's own imports. Without one the game
-# refuses every name itself (FFXI-3322) and asks the server nothing. An install that has its own keeps it.
+# Regression test for the name dictionary that character creation checks a
+# new name against (host/host64.c, stand_in).
+# - An install without the viewer's data\dic\entryz.dic (private servers) gets
+#   an empty one, written to the data folder and mounted where the game reads
+#   it. Without one the game refuses every name itself (FFXI-3322) and never
+#   asks the server.
+# - The game finds it as Windows would, through FFXiMain's own imports:
+#   FindFirstFileA (runtime/portable/winapi/k32_io.c: a file mounted on its
+#   own, its folder not in the install) and CreateFileA.
+# - An install that has its own keeps it.
 #
-# The game is reached through a link beside the test's own PlayOnlineViewer folder, so the test never
-# reads the machine's viewer. On Windows the link is a junction to the game folder. Elsewhere it is a
-# folder of links to the game's files: a link to the folder itself would resolve the game's ".." to the
-# real install's parent, and with it the machine's viewer.
+# The game is reached through a link beside the test's own PlayOnlineViewer
+# folder, so the test never reads the machine's viewer. On Windows the link
+# is a junction to the game folder. Elsewhere it is a folder of links to the
+# game's files: a link to the folder itself would resolve the game's ".." to
+# the real install's parent, and with it the machine's viewer.
 #
 #   tests/addons/name_dic_test.sh --game <FFXI folder> [--update]
 set -e

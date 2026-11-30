@@ -1,6 +1,8 @@
-/* Frame-time collector for the local Android performance runs (benchmark.h): one monotonic
- * timestamp and one buffered numeric record per Present. It records no credentials, arguments,
- * readbacks or per-draw data. */
+/*
+ * Frame-time collector for local Android performance runs (benchmark.h). It
+ * writes one monotonic timestamp and one buffered numeric record per
+ * Present. It records no credentials, arguments, readbacks or per-draw data.
+ */
 #include "benchmark.h"
 #include "plat.h"
 #include "runtime.h"
@@ -85,7 +87,7 @@ int benchmark_init(void)
 	if (!markers) {
 		plat_file_close(frames);
 		frames = NULL;
-		/* This invocation exclusively created this still-empty file. */
+		/* this run created the file and it is still empty */
 		plat_unlink(frame_path);
 		rt_log("[benchmark] markers.jsonl must be absent and its directory writable\n");
 		return -1;

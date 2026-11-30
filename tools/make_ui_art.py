@@ -1,11 +1,14 @@
-"""The sign-in screen's own art (host/signin/signin.c): high-resolution button pills, drawn here rather than
-cut from the game's 15-texel ones, which blur when scaled to a modern window.
+"""Draws the sign-in screen's button pills (host/signin/signin.c).
+
+They are drawn at high resolution here, not cut from the game's 15-texel
+ones, which blur when scaled to a modern window.
 
   python3 tools/make_ui_art.py      writes assets/ui/*.png and host/ui/ui_art.c (the PNGs as bytes)
 
-Each pill is drawn at 4x and filtered down: a vertical gradient, a thin border, a gloss over its upper
-half and a soft shadow below, with PAD pixels of room around it for the shadow. The screen draws it
-in three slices - two round caps (as wide as the pill is tall, halved) and a middle that stretches.
+Each pill is drawn at 4x and filtered down: a vertical gradient, a thin
+border, a gloss over its upper half and a soft shadow below, with PAD pixels
+of room for the shadow. The screen draws it in three slices: two round caps
+(each half as wide as the pill is tall) and a stretching middle.
 Needs Pillow."""
 import os
 import sys

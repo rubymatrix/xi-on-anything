@@ -1,11 +1,13 @@
 ﻿/* Guest state and primitives shared by the runtime and every generated function.
  *
- * Generated code keeps registers and flags in C locals (see REGS_DECL/REGS_LOAD/REGS_STORE) and
- * writes them back to Guest only around calls and returns, so the C compiler can keep them in
- * host registers and drop flag computations nobody reads.
+ * Generated code keeps registers and flags in C locals (see
+ * REGS_DECL/REGS_LOAD/REGS_STORE) and writes them back to Guest only around
+ * calls and returns. The C compiler can then keep them in host registers and
+ * drop flag computations nobody reads.
  *
- * Guest memory is a 4 GB window at GUEST_BASE. On the R2 target (32-bit Windows) GUEST_BASE is 0:
- * guest addresses are host addresses, and the game's own pointers work unchanged.
+ * Guest memory is a 4 GB window at GUEST_BASE. On the R2 target (32-bit
+ * Windows) GUEST_BASE is 0: guest addresses are host addresses, and the game's
+ * own pointers work unchanged.
  */
 #pragma once
 
@@ -162,8 +164,11 @@ typedef void (*GuestFn)(Guest *);
 extern RT_HOT_GLOBAL uint32_t rt_reloc_delta;
 extern uint32_t rt_image_lo, rt_image_hi; /* runtime range of the image */
 #if defined(RT_LOCAL_BASE)
-/* As the window's base above: a copy per translated function (REGS_DECL), since after every guest store the global
- * was loaded again (54 times in f_1002efe0 alone); rt_rd at file scope is the global under a second name */
+/*
+ * Like the window base above: a copy per translated function (REGS_DECL).
+ * Otherwise the global is reloaded after every guest store (54 times in
+ * f_1002efe0 alone). rt_rd at file scope is the global under a second name.
+ */
 extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
 #define RD rt_rd
 #define RT_RD_DECL                             \
@@ -213,10 +218,14 @@ extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
 	g->of = (uint8_t)of; \
 	g->df = (uint8_t)df
 
-/* Around a call and at a return (recomp/x86c.py): the registers and DF, not the arithmetic flags. No compiled
- * code leaves a flag live across a call (the callee may change them all) or reads one at a function's entry, so
- * they were 12 memory accesses a call for nothing (docs/switch.md, the game thread's profile). A tail jump into
- * another function, where flags can be live, still stores them all (REGS_STORE). */
+/*
+ * Around a call and at a return (recomp/x86c.py): the registers and DF, not the
+ * arithmetic flags. No compiled code leaves a flag live across a call (the
+ * callee may change them all) or reads one at a function's entry. Storing them
+ * cost 12 memory accesses a call for nothing (docs/switch.md, the game thread's
+ * profile). A tail jump into another function, where flags can be live, still
+ * stores them all (REGS_STORE).
+ */
 #define REGS_STORE_CALL \
 	g->eax = eax;   \
 	g->ecx = ecx;   \
@@ -238,11 +247,18 @@ extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
 	edi = g->edi;  \
 	df = g->df
 
-/* Around a direct call and at a return (recomp/regs_across_calls.py): only the registers in m (a constant: eax 1,
- * ecx 2, edx 4, ebx 8, esp 0x10, ebp 0x20, esi 0x40, edi 0x80, the arithmetic flags 0x100), and DF. A call stores what
- * its callee may use or change and reloads what it may change; a return stores what the function may have changed.
- * RT_REGS_CHECK (a test build): REGS_PUT stores everything, and RT_REGS_CHECK_CALL after a call compares each register
- * it doesn't reload with what the callee left (rt_regs_off logs a difference: the analysis was wrong there). */
+/*
+ * Around a direct call and at a return (recomp/regs_across_calls.py): only the
+ * registers in m, plus DF. m is a constant: eax 1, ecx 2, edx 4, ebx 8, esp
+ * 0x10, ebp 0x20, esi 0x40, edi 0x80, arithmetic flags 0x100. A call stores
+ * what its callee may use or change and reloads what it may change. A return
+ * stores what the function may have changed.
+ *
+ * RT_REGS_CHECK (a test build): REGS_PUT stores everything, and
+ * RT_REGS_CHECK_CALL after a call compares each register it does not reload
+ * with what the callee left. rt_regs_off logs a difference, which means the
+ * analysis was wrong there.
+ */
 #if defined(RT_REGS_CHECK)
 #define REGS_PUT_M(m) 0x1FFu
 #else
@@ -339,14 +355,18 @@ void rt_fatal(Guest *g, uint32_t addr, const char *what);
 void rt_cpuid(Guest *g);
 void rt_rdtsc(Guest *g);
 
-/* The guest-wide lock: one guest thread runs
- * translated code at a time. The platform bridge releases it around every native call and takes
- * it on every host->guest entry; a loop that never calls out would starve the other guest threads,
- * so backward jumps are safepoints that yield when another thread is waiting. The same
- * hand-off is what gives arm64 x86's memory ordering for the guest. While a thread waits, only every
- * RT_SAFEPOINT_EVERY-th back edge in a function calls out, counted in a local so the check stays in
- * registers: the call at each one cost 7-10% of the game thread, as the sound threads keep the lock
- * contended nearly all the time. */
+/*
+ * The guest-wide lock: one guest thread runs translated code at a time. The
+ * platform bridge releases it around every native call and takes it on every
+ * host->guest entry. A loop that never calls out would starve other guest
+ * threads, so backward jumps are safepoints that yield when another thread
+ * waits. The same hand-off gives arm64 x86's memory ordering for the guest.
+ *
+ * While a thread waits, only every RT_SAFEPOINT_EVERY-th back edge in a
+ * function calls out, counted in a local so the check stays in registers. A
+ * call at every back edge cost 7-10% of the game thread, since the sound
+ * threads keep the lock contended nearly all the time.
+ */
 extern RT_HOT_GLOBAL volatile uint32_t rt_lock_contended;
 void rt_safepoint(void);
 #define RT_SAFEPOINT_EVERY 64u
@@ -507,13 +527,16 @@ RT_INLINE int64_t fist64(Guest *g, double x)
 	return fist64_cw(g->fcw, x);
 }
 
-/* --- x87 in locals: what the recompiler emits for functions with x87 code (recomp/x86c.py) ------
- * g->st[(g->top + i) & 7] as the stack cannot stay in registers: every guest store goes through a
- * byte pointer that may alias g, so each ST(i) is a reload and an index computation. In these
- * functions ST(i) is the local x87_s<i> instead, always ST(0) first. A push or pop renames them
- * (the compiler's copy propagation makes the rotation free), and a pop moves the old ST(0) to
- * ST(7), as the physical register stack does, so the state written back is exact. g has it at
- * every REGS_STORE and REGS_LOAD, and around the few instructions that take all of it. */
+/*
+ * --- x87 in locals: emitted for functions with x87 code (recomp/x86c.py) ---
+ * g->st[(g->top + i) & 7] cannot stay in registers: every guest store goes
+ * through a byte pointer that may alias g, so each ST(i) is a reload and an
+ * index computation. In these functions ST(i) is the local x87_s<i> instead,
+ * ST(0) first. A push or pop renames them (copy propagation makes the rotation
+ * free). A pop moves the old ST(0) to ST(7), as the physical register stack
+ * does, so the state written back is exact. g has the full state at every
+ * REGS_STORE and REGS_LOAD, and around the few instructions that use all of it.
+ */
 #define X87_DECL                                                               \
 	double x87_s0, x87_s1, x87_s2, x87_s3, x87_s4, x87_s5, x87_s6, x87_s7, \
 		x87_t;                                                         \
@@ -559,10 +582,13 @@ RT_INLINE int64_t fist64(Guest *g, double x)
 	 x87_s3 = x87_s4, x87_s4 = x87_s5, x87_s5 = x87_s6, x87_s6 = x87_s7, \
 	 x87_s7 = x87_t, x87_top = (x87_top + 1) & 7u, x87_t)
 
-/* x87 in fixed locals by depth (recomp/x87_slots.py): x87_r<k> is the value k pushes deep from the function's entry,
- * x87_t0 the top at its entry, x87_cw the control word. A call gives the callee the top and the control word and
- * reads back ST0 when it returned a float; RT_X87_CHECK then checks the top it left is the one the translation
- * expects (rt_x87_off logs it, once an address). */
+/*
+ * x87 in fixed locals by depth (recomp/x87_slots.py). x87_r<k> is the value k
+ * pushes deep from the function's entry, x87_t0 the top at entry, x87_cw the
+ * control word. A call gives the callee the top and the control word, and reads
+ * back ST0 when it returns a float. RT_X87_CHECK then checks the top it left is
+ * the one the translation expects (rt_x87_off logs it, once per address).
+ */
 #define X87S_DECL                                                              \
 	double x87_r0, x87_r1, x87_r2, x87_r3, x87_r4, x87_r5, x87_r6, x87_r7; \
 	unsigned x87_t0, x87_cw

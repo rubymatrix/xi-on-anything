@@ -71,7 +71,7 @@ struct State {
 	std::atomic<bool> mailboxActive{ false };
 	bool mailboxRetired = false, mailboxHitLogged = false;
 	uint64_t producerFrame = 1;
-	// Updated only in diagnostic runs; bounded counters never retain samples.
+	// Set only in diagnostic runs. Bounded counters keep no samples.
 	std::atomic<uint64_t> mailboxHits{ 0 }, mailboxExact{ 0 },
 		mailboxQueued{ 0 }, mailboxPublished{ 0 }, mailboxPoisoned{ 0 },
 		mailboxBusy{ 0 };
@@ -82,8 +82,8 @@ struct State {
 		 fallbacks = 0, since = 0;
 	uint64_t workerCpuStart = 0, workerCpuEnd = 0, producerCpuStart = 0;
 };
-// A leaked process-lifetime state avoids destruction-order hazards with Vulkan
-// globals. Explicit Android entrypoint/atexit shutdown owns drain+join.
+// Leaked on purpose, so it has no destruction-order hazards with Vulkan
+// globals. Shutdown from the Android entry point or atexit drains and joins.
 State &state()
 {
 	static State *s = new State;
@@ -146,7 +146,7 @@ void poison_probe(State &s, GfxTex *t)
 	s.probeSurfaces.erase(it);
 	if (s.diagnostic)
 		++s.mailboxPoisoned;
-	// No late/lazy re-registration: this native allocation remains exact.
+	// No late re-registration: this native allocation stays exact.
 }
 void poll_mailbox(State &s)
 {
@@ -338,7 +338,8 @@ void drain(State &s, bool barrier = false)
 			s.drainNs += n;
 	}
 }
-// Drains and joins the worker and retires the mailbox; later calls run directly.
+// Drains and joins the worker and retires the mailbox. Later calls run
+// directly.
 void close_worker(State &s, const char *why)
 {
 	stop_mailbox(s, why);

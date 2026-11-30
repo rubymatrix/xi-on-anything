@@ -1,14 +1,17 @@
-/* The graphics back end under the D3D8 front end (d3d8.c): Metal on macOS (gfx_metal.m), nothing
- * elsewhere yet (gfx_null.c).
+/*
+ * The graphics back end under the D3D8 front end (d3d8.c): Metal on macOS
+ * (gfx_metal.m), nothing elsewhere yet (gfx_null.c).
  *
- * d3d8.c keeps every D3D8 semantic - objects, state, state blocks, what a lock returns - and hands
- * this layer resolved work: textures to create and fill, the render targets, clears, and draw
- * packets. A draw packet is the fixed-function (or shader) state reduced to a key that selects
- * the generated shaders and pipeline (GfxVsKey, GfxFsKey, GfxPipeKey), the values those shaders
- * read (GfxU), and the vertex and index bytes the draw touches.
+ * d3d8.c keeps every D3D8 semantic (objects, state, state blocks, what a lock
+ * returns). It hands this layer resolved work: textures to create and fill,
+ * render targets, clears and draw packets. A draw packet is the fixed-function
+ * (or shader) state reduced to keys that select the generated shaders and
+ * pipeline (GfxVsKey, GfxFsKey, GfxPipeKey), the values those shaders read
+ * (GfxU), and the vertex and index bytes the draw touches.
  *
- * Formats are D3DFORMAT values; the back end maps them. Matrices are D3D's: row vectors, row-major
- * storage, v * M. */
+ * Formats are D3DFORMAT values; the back end maps them. Matrices are D3D's: row
+ * vectors, row-major storage, v * M.
+ */
 #pragma once
 
 #include <stdint.h>
@@ -231,8 +234,11 @@ void gfx_resize(uint32_t w, uint32_t h);
  * whole when it changes (into a fresh buffer when the GPU may still read the old contents). */
 GfxBuf *gfx_buf_create(uint32_t size);
 void gfx_buf_destroy(GfxBuf *b);
-/* data stays readable, holding what was uploaded or newer, until the next upload or the destroy: a
- * back end may read it again on the CPU (Direct3D 12's sun shadows; d3d8.c passes the buffer's own memory) */
+/*
+ * data stays readable until the next upload or the destroy, holding what was
+ * uploaded or newer. A back end may read it again on the CPU (Direct3D 12's sun
+ * shadows). d3d8.c passes the buffer's own memory.
+ */
 void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size);
 
 GfxTex *gfx_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
@@ -287,19 +293,28 @@ typedef struct GfxScene {
 	float fogcolor[4];
 	float fog[4]; /* fog start, end; z = 1 when fog was on */
 	uint32_t vp[6]; /* the viewport the 3D draws used (D3DVIEWPORT8) */
-	float indoors; /* 1 while the sun has not been seen to move with the clock in this place (d3d8.c
-                          * sun_sky): a zone's fixed light, not the sky's, whose shadows are scaled as a
-                          * Mog House's are; easing to 0 once it is seen to */
+	/*
+	 * 1 until the sun moves with the clock here (d3d8.c sun_sky): a zone's
+	 * fixed light, its shadows scaled like a Mog House's. Eases to 0 once
+	 * it moves.
+	 */
+	float indoors;
 } GfxScene;
 
-/* The frame's 3D scene is finished in color (a render target's first level, drawn with depth
- * testing), before anything samples it or draws the interface over it. The back end's scene
- * effects - ambient occlusion from the depth it was drawn with, color grading - run on it in place
- * (FFXI_FX=1); back ends without them do nothing. */
+/*
+ * The frame's 3D scene is finished in color (a render target's first level,
+ * drawn with depth testing), before anything samples it or draws the interface
+ * over it. The back end's scene effects (ambient occlusion from its depth,
+ * color grading) run on it in place (FFXI_FX=1). Back ends without them do
+ * nothing.
+ */
 void gfx_scene_done(GfxTex *color, const GfxScene *s);
 /* One scene-effect setting by its key in the settings file (fx, ao, fog, bloom, rays, ...). */
 void gfx_fx_set(const char *key, float v);
-/* Its value now (the settings file reloads while the game runs); 0 for a key it does not know. */
+/*
+ * Its current value (the settings file reloads while the game runs); 0 for an
+ * unknown key.
+ */
 float gfx_fx_get(const char *key);
 /* The scene effects' last frames (what the shadows were drawn from), one line each, to a file. */
 void gfx_trace_dump(const char *path);
@@ -310,22 +325,32 @@ void gfx_set_focus(const float *pos);
 /* Whether the player is in a Mog House, where the sun's shadows are scaled by the moghouse setting
  * (0 by default: none - the room's ceiling would shade all of it). */
 void gfx_set_moghouse(int in);
-/* Whether the sun's shadows were drawn, at least a quarter as dark as by full day, within the last 30
- * frames: the game's own character shadows stand aside only then (d3d8.c game_shadow_hidden). */
+/*
+ * Whether the sun's shadows were drawn, at least a quarter as dark as at full
+ * day, within the last 30 frames. Only then do the game's own character shadows
+ * stand aside (d3d8.c game_shadow_hidden).
+ */
 int gfx_sun_shadows_shown(void);
 int gfx_sun_shadows_on(
 	void); /* the setting: effects, sun > 0, characters cast (gfx_fx.c) */
-/* Whether the sun's shadows want the zone round the camera drawn this frame, out of view as well (the
- * map renderer's culling set aside for it: host64's cull_test): the radius in world units, and in
- * center where round, or 0 for the game's own culling. A frame or two after the casters kept from
- * before were let go (a zone-in) and as the camera moves on, so what stands behind it casts. */
+/*
+ * Whether the sun's shadows want the zone around the camera drawn this frame,
+ * including out of view (the map renderer's culling set aside: host64's
+ * cull_test). Gives the radius in world units and the center, or 0 for the
+ * game's own culling. Set a frame or two after the kept casters are released (a
+ * zone-in) and as the camera moves on, so what stands behind it casts.
+ */
 float gfx_sun_prime(float *center);
 
-/* The scene renderer (host/scene.c, the scene setting): the zone drawn from the game's own data rather
- * than from its D3D8 draws, into the current targets (the game's world target and its depth), with
- * the game's lighting equation - 2 x texture x vertex colour x (ambient + sun + points), table fog -
- * per vertex (mode 1, as the game's fixed function lights it) or per pixel (mode 2). Positions,
- * normals and directions are in world space; matrices are D3D's (row vectors, row-major). */
+/*
+ * The scene renderer (host/scene.c, the scene setting) draws the zone from the
+ * game's own data instead of its D3D8 draws. It draws into the current targets
+ * (the game's world target and depth) with the game's lighting equation: 2 x
+ * texture x vertex colour x (ambient + sun + points), table fog. Per vertex in
+ * mode 1 (as the game's fixed function lights it), per pixel in mode 2.
+ * Positions, normals and directions are in world space. Matrices are D3D's (row
+ * vectors, row-major).
+ */
 enum {
 	GFX_WORLD_BLEND =
 		1, /* alpha blended (SRCALPHA, INVSRCALPHA), no depth write */
@@ -387,10 +412,14 @@ typedef struct GfxWorldFrame {
 int gfx_world_supported(void);
 /* Draws one batch into the current targets; 0 when it drew nothing (no target). */
 int gfx_world_draw(const GfxWorldFrame *f);
-/* Characters (the scene renderer, host/scene.c): skinned on the GPU from the game's bone palettes and its meshes'
- * bone-space vertices (Os2), lit with the game's fixed function per vertex (its per-actor directional lights,
- * ambient and material), then its two texture stages: 2 x texture x light, then 2 x that x the texture factor, alpha
- * 4 x 2 x texture alpha x factor alpha twice, alpha tested GREATER the reference; no culling, table fog. */
+/*
+ * Characters (scene renderer, host/scene.c). Skinned on the GPU from the game's
+ * bone palettes and its meshes' bone-space vertices (Os2). Lit with the game's
+ * fixed function per vertex (per-actor directional lights, ambient and
+ * material). Then its two texture stages: 2 x texture x light, then 2 x that x
+ * the texture factor. Alpha is 4 x 2 x texture alpha x factor alpha twice,
+ * alpha tested GREATER the reference. No culling, table fog.
+ */
 typedef struct GfxCharVertex {
 	float a[4],
 		b[4]; /* position x, y, z, weight for the first and second bone (the weight pre-applied) */
@@ -462,8 +491,11 @@ int gfx_chars_env(void);
 /* The lamps lit this frame (the light pool's point lights, world space), for the clustered lamps (scene_lamps): set
  * once a frame before its batches; n 0 none. */
 void gfx_lamps(const GfxWorldLight *l, uint32_t n);
-/* Whether the zone's light is fixed (its weather record says so: no sky, a dungeon or a room), from the scene
- * renderer each batch, for the modern fog's indoor dust. */
+/*
+ * Whether the zone's light is fixed (its weather record says no sky: a dungeon
+ * or a room). Set by the scene renderer each batch, for the modern fog's indoor
+ * dust.
+ */
 void gfx_set_fixed_light(int fixed);
 /* The zone's weather as the server last sent it (0x00A, 0x057: 0 none, 3 fog, 6 rain, 10 wind, 11 gales, ...; -1 not
  * known), for the modern fog's ground mist and its drift. */
@@ -528,7 +560,7 @@ typedef struct GfxGiFrame {
 		sun_col[4]; /* toward the light, w = 1 when there is one (as GfxWorldInst) */
 	float sun2_dir[4], sun2_col[4];
 	float ambient[4];
-	const GfxWorldLight *light; /* the lamps lit now (the light pool's) */
+	const GfxWorldLight *light; /* lamps lit this frame (light pool) */
 	uint32_t nlight;
 	float strength; /* how much of the bounce light the surfaces take */
 	float sky; /* how far the share of the sky a probe sees darkens the ambient (0 not) */
@@ -599,11 +631,14 @@ uint32_t gfx_failures(void);
 /* Frame profile (FFXI_PROFILE=1): the front end adds the time it spends turning a D3D call into
  * back-end work; the back end logs the breakdown every two seconds from Present. */
 extern int gfx_profiling;
-/* GPU time per scene-effects pass (sun maps, linz/zmip, ao, blur, temporal, gi, bloom, rays, comp,
- * fxaa, present), from timestamps at each pass's start and end: on with FFXI_PROFILE=1 (the log, every
- * two seconds) or gfx_pass_timing(1) (/fx prof). Back ends without timestamps time nothing.
- * gfx_pass_report writes the last two seconds' averages, ms a frame, a line each into out (max lines
- * at most): how many, 0 while nothing was timed. */
+/*
+ * GPU time per scene-effects pass (sun maps, linz/zmip, ao, blur, temporal, gi,
+ * bloom, rays, comp, fxaa, present), from timestamps at each pass's start and
+ * end. On with FFXI_PROFILE=1 (logged every two seconds) or gfx_pass_timing(1)
+ * (/fx prof). Back ends without timestamps time nothing. gfx_pass_report writes
+ * the last two seconds' averages, ms per frame, one line each into out (at most
+ * max lines). Returns the line count, 0 while nothing was timed.
+ */
 void gfx_pass_timing(int on);
 int gfx_pass_report(char (*out)[96], int max);
 uint64_t gfx_now_ns(void);

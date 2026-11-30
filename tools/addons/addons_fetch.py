@@ -1,23 +1,27 @@
-"""Fetch Ashita's and Windower's addons, libraries and resources into the addon host's folders.
+"""Fetches Ashita's and Windower's addons, libraries and resources.
+
+They go into the addon host's folders.
 
   python3 tools/addons/addons_fetch.py [--data-dir <folder>] [--only ashita|windower|<source>] [--list]
 
 --only takes a kind or one source by name (--only windower-resources fetches Windower's res/ alone,
 leaving the addons and libraries there as they are).
 
-The addon host (host/addons/, docs/addons.md) runs Ashita v4 and Windower 4 addons with
-those projects' own Lua libraries, unchanged. They aren't ours, so the repository never carries them:
-this downloads each project's published archive at a pinned commit (PINS) and lays it out in the
-data folder the way each project's own install is laid out:
+The addon host (host/addons/, docs/addons.md) runs Ashita v4 and Windower 4
+addons with those projects' own Lua libraries, unchanged. They are not ours,
+so the repository never carries them. This downloads each project's
+published archive at a pinned commit (PINS) and lays it out in the data
+folder as each project's own install does:
 
   <data dir>/ashita/addons/...        Ashita's addons and addons/libs
   <data dir>/ashita/config/...        Ashita's configuration files (only files missing here)
   <data dir>/windower/addons/...      Windower's addons and addons/libs
   <data dir>/windower/res/...         Windower's resources (the res library reads them)
 
-Files from the archives replace the copies here (updates), except configuration files the player
-may have changed, which are only added when missing. Nothing else in the folders is touched, so the
-player's own addons and settings stay. Needs network; uses only Python's standard library.
+Files from the archives replace the copies here, except configuration files
+the player may have changed, which are only added when missing. Nothing else
+in the folders is touched, so the player's own addons and settings stay.
+Needs network. Standard library only.
 """
 import argparse
 import io

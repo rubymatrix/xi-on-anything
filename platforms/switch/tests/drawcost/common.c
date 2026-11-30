@@ -151,9 +151,14 @@ uint64_t dc_now_ns(void)
 	return armTicksToNs(armGetSystemTick());
 }
 
-/* --- the threads pthread_create makes (Mesa's: glthread's worker, its shader queues) --------------------------
- * Linked with --wrap=__syscall_thread_create, as the game is (platforms/switch/switch_main.c). libnx's
- * struct __pthread_t begins with its Thread, whose first member is the handle. Nothing here writes stdio. */
+/*
+ * --- threads from pthread_create (Mesa's glthread worker, its shader
+ * queues) ---
+ *
+ * Linked with --wrap=__syscall_thread_create, as the game is
+ * (platforms/switch/switch_main.c). libnx's struct __pthread_t begins with
+ * its Thread, whose first member is the handle. Nothing here writes stdio.
+ */
 #define DC_MAX_THREADS 16
 struct __pthread_t;
 int __real___syscall_thread_create(struct __pthread_t **thread,

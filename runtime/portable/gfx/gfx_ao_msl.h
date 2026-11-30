@@ -1,14 +1,25 @@
-/* The scene renderer's ambient occlusion: the shading's side (gfx_ao_metal.inc says how it is made), taken by the
- * zone's and characters' shaders. Included by gfx_metal.m ahead of those shaders. */
+/*
+ * The shading side of the scene renderer's ambient occlusion, used by the zone
+ * and character shaders. gfx_ao_metal.inc makes the occlusion. gfx_metal.m
+ * includes this ahead of those shaders.
+ */
 #pragma once
 
-/* AU: the occlusion as last made. pvp: the view and projection it was made with (D3D row-major, so pvp * p in MSL is
- * D3D's p * VP); vp: its viewport's size in pixels (x, y) and the share of the texture it fills (z, w); k: the zone's
- * strength, the characters', debug, the depth test's tolerance.
- * ao_at: the occlusion at a point whose place last frame is pc (pvp * its world position): a bilinear gather of the
- * half-size texture (x the occlusion, y the distance it was made at), each tap weighted by how near its distance is to
- * the point's (so a character's occlusion stays off the ground behind it, and a place new to the view gets none); 1
- * where nothing matches. */
+/*
+ * AU holds the last occlusion made:
+ *   pvp  view-projection it was made with. D3D row-major, so pvp * p in
+ *        MSL is D3D's p * VP.
+ *   vp   viewport size in pixels (x, y), and the share of the texture
+ *        it fills (z, w).
+ *   k    zone strength, character strength, debug, depth tolerance.
+ *
+ * ao_at returns the occlusion at a point, where pc is last frame's pvp * world
+ * position. It does a bilinear gather of the half-size texture (x is the
+ * occlusion, y the distance it was made at). Each tap is weighted by how close
+ * its distance is to the point's. That keeps a character's occlusion off the
+ * ground behind it, and gives none to areas new to the view. Returns 1 where
+ * nothing matches.
+ */
 #define AO_MSL                                                                                                                                               \
 	"struct AU { float4x4 pvp; float4 vp; float4 k; };\n"                                                                                                \
 	"static float ao_at(constant AU& A, texture2d<float> ao, float4 pc) {\n"                                                                             \

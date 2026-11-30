@@ -22,7 +22,7 @@ The full reference, with the private bucket and every option, is [../web.md](../
 - Your `FINAL FANTASY XI` folder, of a [supported build](../new-client-version.md#supported-builds), and a
   LandSandBoat server.
 - **To play**: desktop Chrome or Edge with WebGPU. Safari 26 and Firefox are untested; phones and
-  tablets are out of scope for now.
+  tablets are out of scope.
 
 ## 1. Install Emscripten
 
@@ -60,7 +60,7 @@ form for your server's account comes up.
 | `--origin https://...` | The address a proxy of yours serves it under (repeatable). |
 | `--env file` | `KEY=value` lines read into the environment; `~/.config/xi-web.env` by default if it exists. |
 
-Keep the token like a password. Settings changed in game aren't kept between visits yet.
+Keep the token like a password. Settings changed in game aren't kept between visits.
 
 ## 4. Play from your other devices (privately)
 

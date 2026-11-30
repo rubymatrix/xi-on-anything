@@ -1,6 +1,8 @@
-"""The Android translation, for tools/build_android.py: FFXiMain.dll into generated/android-all with
-the occlusion probe's constructor and destructor wrapped (recomp/meta/builds.json "android_wraps"), and
-FFXi.dll into generated/ffxi as on the desktop.
+"""The Android translation, for tools/build_android.py.
+
+Translates FFXiMain.dll into generated/android-all with the occlusion
+probe's constructor and destructor wrapped (recomp/meta/builds.json
+"android_wraps"), and FFXi.dll into generated/ffxi as on the desktop.
 
 The wraps are accepted only for the validated 2025-11-12 build and unpacked image. The hashes and
 addresses checked here are metadata; no game code is embedded in this tool or the runtime.
@@ -19,9 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def android_build(original, image=None, retail=None):
-    """The desktop build configuration (buildinfo.current()) with this build's Android wraps added.
-    image and retail: the unpacked and retail FFXiMain.dll checked (this checkout's generated/ ones,
-    else the phone's: tools/phone_kit.py)."""
+    """Returns buildinfo.current() with this build's Android wraps added.
+
+    image and retail are the unpacked and retail FFXiMain.dll to check: this
+    checkout's generated/ ones, else the phone's (tools/phone_kit.py).
+    """
     if not original:
         raise ValueError('prepare the local game translation first')
     result = copy.deepcopy(original)

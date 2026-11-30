@@ -1,12 +1,17 @@
-/* The touch controls and the wallpaper on Android (docs/platforms/android-dev.md): drawn by a view over the game's
- * surface (GameActivity.Overlay), not into the frame, so they keep the display's rate whatever the
- * game's, and labels come in the system font. gfx_set_touch_shapes and gfx_set_wallpaper (gfx.h) are
- * these here, for host/touch.c and android_mobile_init; the C++ Vulkan back end only presents into
- * the rectangle display_fit.c chooses (gfx_set_present_rect), which the view is told too, for the
- * bars beside it.
+/*
+ * Android touch controls and wallpaper (docs/platforms/android-dev.md).
  *
- * Each call goes to the activity through JNI, from whichever thread makes it (SDL attaches it): the
- * view copies what it is given and redraws on its own thread. The same shapes twice are sent once. */
+ * A view over the game's surface (GameActivity.Overlay) draws them, not the
+ * frame. So they keep the display's rate and use the system font. This file
+ * implements gfx_set_touch_shapes and gfx_set_wallpaper (gfx.h) for
+ * host/touch.c and android_mobile_init. The Vulkan back end only presents
+ * into the rectangle display_fit.c picks (gfx_set_present_rect). The view is
+ * told that rectangle too, to draw the bars beside it.
+ *
+ * Each call reaches the activity through JNI from any thread (SDL attaches
+ * it). The view copies the data and redraws on its own thread. Repeated
+ * shapes are sent once.
+ */
 #include <jni.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -73,8 +78,10 @@ static int call(const char *name, const char *sig, ...)
 	return m != NULL;
 }
 
-/* Eight numbers a shape (x, y, hw, hh in the surface's pixels, kind, sym, pressed, alpha), and the
- * labels a line each */
+/*
+ * Eight numbers per shape (x, y, hw, hh in surface pixels, kind, sym,
+ * pressed, alpha), and one label per line.
+ */
 void gfx_set_touch_shapes(const GfxTouchShape *shapes, int n)
 {
 	n = n < 0 ? 0 : n > GFX_TOUCH_MAX ? GFX_TOUCH_MAX : n;
@@ -150,8 +157,11 @@ void android_overlay_present_rect(int x, int y, int w, int h)
 	call("setPresentRect", "(IIII)V", (jint)x, (jint)y, (jint)w, (jint)h);
 }
 
-/* Before the host starts (android_main.c): the touch controls, and the player's wallpaper.png or .jpg
- * from the app's files folder (beside run.args), as on iOS; none in the APK */
+/*
+ * Runs before the host starts (android_main.c). Sets up the touch controls
+ * and the player's wallpaper.png or .jpg from the app's files folder (beside
+ * run.args), as on iOS. The APK has none.
+ */
 void android_mobile_init(void)
 {
 	static const char *const NAMES[] = { "wallpaper.png", "wallpaper.jpg",

@@ -1,8 +1,11 @@
 # function discovery, pass 2: code Ghidra never disassembled.
-#   A. data -> code pointer targets that are undefined bytes (callback tables in .data/.rdata)
-#   B. 16-byte-aligned addresses right after nop/int3 padding (MSVC 6 function alignment)
-# Every candidate is disassembled; if the disassembly hits a bad instruction the candidate is
-# rolled back. Jython headless post-script; modifies the program. Run until it creates 0.
+#   A. data -> code pointer targets that are undefined bytes (callback
+#      tables in .data/.rdata)
+#   B. 16-byte-aligned addresses right after nop/int3 padding (MSVC 6
+#      function alignment)
+# Each candidate is disassembled and rolled back if it hits a bad
+# instruction. Jython headless post-script that modifies the program. Run
+# it until it creates 0.
 # @category FFXIRecomp
 from ghidra.app.cmd.disassemble import DisassembleCommand
 from ghidra.program.model.address import AddressSet
@@ -75,7 +78,8 @@ for kind, a in cands:
     body = cmd.getDisassembledAddressSet()
     bad = bm.getBookmarkCount('Error') > before
     if not bad:
-        # Also refuse candidates whose disassembly ran into non-text memory or is a single padding byte.
+        # Also refuse candidates that ran into non-text memory or are a
+        # single padding byte.
         if body is None or body.isEmpty():
             bad = True
     if bad:

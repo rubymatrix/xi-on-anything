@@ -1,14 +1,17 @@
-/* Our own gamecore, the presence group (R3): presence client, handle and character records, mail,
- * text, the Help Desk FAQ and misc slots. Each follows
- * runtime/specs/gamecore-slots.presence.txt; its section 3 is the summary this file
- * implements. All cdecl (RETC).
+/*
+ * Our own gamecore, presence group (R3): presence client, handle and character
+ * records, mail, text, the Help Desk FAQ and misc slots. Each follows
+ * runtime/specs/gamecore-slots.presence.txt, whose section 3 is the summary
+ * this file implements. All cdecl (RETC).
  *
- * The model, from that spec: the online client features (friends, mail, FAQ, server-side settings)
- * are off - slot 836 says so - and every async request FFXiMain can still start finishes at once
- * with an empty result. What world entry needs is real: a valid handle record 0 (173), the
- * presence values 195 sets (189/190/204/206/207), and slot 177's record for the selected
- * character, built from FFXiMain's own character table. Slot 1132 is the text-input conversion
- * every typed character goes through. */
+ * The online client features (friends, mail, FAQ, server-side settings) are
+ * off, as slot 836 says. Every async request FFXiMain can still start finishes
+ * at once with an empty result. What world entry needs is real: a valid handle
+ * record 0 (173), the presence values 195 sets (189/190/204/206/207), and slot
+ * 177's record for the selected character, built from FFXiMain's own character
+ * table. Slot 1132 is the text-input conversion every typed character goes
+ * through.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -319,13 +322,16 @@ static void s272_concat(Guest *g)
 	RETC(0);
 }
 
-/* --- PlayOnline messages -------------------------------------------------------------------------
- * With a PlayOnline sign-in the game's in-game message client runs as on retail (slot 836): it lists
- * the member's messages on the server (278/279), reads each new one (275/276), saves it under the
- * Viewer's pub\homeNN\msg folders through the file channels (921-931) by the name 284 makes, and
- * deletes it from the server (280/281). All of it goes to the host's request channel, the headers as
- * the game holds them: what PlayOnline does with them, and a message's file name, are the PlayOnline
- * client's (not in this repository), which answers the requests. */
+/*
+ * --- PlayOnline messages ---
+ * With a PlayOnline sign-in, the in-game message client runs as on retail (slot
+ * 836). It lists the member's messages on the server (278/279), reads each new
+ * one (275/276), saves it under the Viewer's pub\homeNN\msg folders through the
+ * file channels (921-931) by the name 284 makes, and deletes it from the server
+ * (280/281). All of it goes to the host's request channel, with headers as the
+ * game holds them. The PlayOnline client (not in this repository) answers the
+ * requests and decides what to do with headers and file names.
+ */
 static GamecoreRequestHost g_request_host;
 static int g_have_request_host;
 
@@ -418,7 +424,7 @@ static int32_t msg_poll(int32_t h, int kind)
 			       got < m->cap ? got : m->cap);
 		else if (r > 0 && kind == 175 && got == sizeof g_contents)
 			gamecore_set_contents(
-				buf); /* what 177 hands out from now on */
+				buf); /* what 177 hands out from here on */
 		else if (r == -5136 && kind == 175)
 			r = 1; /* a launcher from before "contentlist" does not know it: the table stays as it is */
 		m->id = -1;
@@ -503,8 +509,11 @@ static void s282_unread(Guest *g)
 	RETC(rd16(ARG(0) + 0x3E) >> 15);
 }
 
-/* 284-287: a message's file: GetPath 7 (received, new), 8 (received, read), 5, 6 (sent), then the
- * name the PlayOnline client gives its header (96 characters); the header is left as it was */
+/*
+ * 284-287: a message's file. GetPath 7 (received, new), 8 (received, read), 5,
+ * 6 (sent), then the name the PlayOnline client gives its header (96
+ * characters). The header is left unchanged.
+ */
 static void s28x_path(Guest *g, uint32_t dir)
 {
 	char path[1024], name[97];

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""A replay server for repeatable performance tests: recorded zone visits, played the same every time.
+"""A replay server for repeatable performance tests.
 
-It is tools/replay/staticserver.py's server (any sign-in, one character, the lobby and zone protocol) with
-recorded scenes in place of its empty zones: the NPCs, mobs, players, weather, time of day and
-effects of a zone visit the xireplay addon recorded on a server you run (tools/replay/xireplay), played
-back on their recorded timing. Nothing depends on a live server's state.
+Plays recorded zone visits the same way every time. It is
+tools/replay/staticserver.py's server (any sign-in, one character, the lobby
+and zone protocol) with recorded scenes in place of its empty zones. The
+xireplay addon (tools/replay/xireplay) records a zone visit on a server you
+run: NPCs, mobs, players, weather, time of day and effects. This plays it
+back on the recorded timing, so nothing depends on a live server's state.
 
   python3 tools/replay/replayserver.py --huffman <dir with compress.dat> --suite tools/replay/default.txt
   python3 tools/replay/replayserver.py --huffman <dir> --scene captures/markets-1.jsonl [scene flags]
@@ -21,27 +23,42 @@ scenes in chat (the "!" is optional):
   !replay weather       a group                !replay all        every scene
   !replay rain ice 2    several, in turn       !replay stop       home after this scene
 
-Each scene is reached by a zone change to this server and the next zone-in; the session goes home
-after the last one asked for. --autoplay queues scenes at the first zone-in, for unattended runs. A
-suite without a home scene plays its scenes in order.
+Each scene starts with a zone change to this server and the next zone-in.
+The session goes home after the last scene asked for. --autoplay queues
+scenes at the first zone-in, for unattended runs. A suite without a home
+scene plays its scenes in order.
 
-A suite file has one scene per line: a recording, then its scene flags; blank lines and # comments
-are skipped, and paths are relative to the suite's folder. Scene flags: --label, --group, --home,
---chat, and what reshapes a scene, applied in this order: --length (seconds after its start marker),
---zone with --at (the scene moved to another zone, empty), --turn (degrees), --my-actions (no one
-else's actions), --hold (NPCs and mobs stay put), --clone N (mobs), --mob-spells with
---mob-spells-every (the mobs cast spells at each other), --mob-name, --players N with --looks
-(geared characters around the zone-in), --echo with --echo-spread and --echo-spells (they repeat the
-character's actions on itself, with spells of their own), --hour (the Vana'diel time at the zone-in),
---weather (the zone's weather at the zone-in).
+Suite files:
+  One scene per line: a recording, then its scene flags. Blank lines and #
+  comments are skipped. Paths are relative to the suite's folder.
 
-Events travel in-band as chat lines from "xireplay" ("begin|3|rain|weather|109",
-"mark|3|rain|start", "end|3|rain", "done|3", "home", "queue|rain,ice", "list|3|rain|weather",
-"info|...", "error|..."): the xireplay addon hides them and shows each as a line of its own; a client
-without it shows them as chat. Recorded chat and other text is dropped from scenes unless --chat.
+Scene flags:
+  --label, --group, --home, --chat. Flags that reshape a scene apply in this
+  order:
+    --length              seconds after its start marker
+    --zone with --at      move the scene to another zone, empty
+    --turn                degrees
+    --my-actions          drop everyone else's actions
+    --hold                NPCs and mobs stay put
+    --clone N             mobs
+    --mob-spells with --mob-spells-every   mobs cast spells at each other
+    --mob-name
+    --players N with --looks   geared characters around the zone-in
+    --echo with --echo-spread and --echo-spells   they repeat the
+                          character's actions on itself, with their own
+                          spells
+    --hour                the Vana'diel time at the zone-in
+    --weather             the zone's weather at the zone-in
 
-Ports default to 55231 auth, 55230 data, 55001 lobby and 55232 zone, so it can run beside a
-LandSandBoat server. --huffman as for staticserver.py.
+Events travel in-band as chat lines from "xireplay"
+("begin|3|rain|weather|109", "mark|3|rain|start", "end|3|rain", "done|3",
+"home", "queue|rain,ice", "list|3|rain|weather", "info|...", "error|...").
+The xireplay addon hides them and shows each on its own line. A client
+without it shows them as chat. Recorded chat and other text is dropped from
+scenes unless --chat.
+
+Ports default to 55231 auth, 55230 data, 55001 lobby and 55232 zone, so it
+can run beside a LandSandBoat server. --huffman as for staticserver.py.
 """
 import os
 import shlex
@@ -194,8 +211,9 @@ class ReplaySession(ss.ZoneSession):
         self.start = 0.0     # when the scene began (time.monotonic())
         self.next = 0        # the scene's next packet
         self.mark = 0        # the scene's next marker
-        # playing; idle (home, played through: waiting for a request); ended (the zone change waits for
-        # what is queued to go); zoning; finished (no home: everything asked for has played)
+        # playing; idle (home, or played through and waiting for a request);
+        # ended (the zone change waits for the queue to drain); zoning;
+        # finished (no home, and everything asked for has played)
         self.state = None
 
     def on_login(self):
@@ -297,9 +315,12 @@ class ReplaySession(ss.ZoneSession):
         return super().build(client_hdr, next_id)
 
     def pack(self):
-        """As staticserver.py's, but as many messages as fit once compressed (up to MAX_MESSAGES in the 1300
-        bytes the client takes, less the header and the MD5): a zone-in's burst of recorded packets
-        reaches the client at the pace the recording had, not behind a backlog."""
+        """As staticserver.py's, but packs as many messages as fit compressed.
+
+        Up to MAX_MESSAGES fit in the 1300 bytes the client takes, less the
+        header and the MD5. So a zone-in's burst of recorded packets reaches
+        the client at the recorded pace, not behind a backlog.
+        """
         body = bytearray()
         data, nbits = self.srv.huff.compress(b'')
         zone_out = False

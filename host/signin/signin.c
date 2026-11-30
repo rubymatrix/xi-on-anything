@@ -1,16 +1,25 @@
-/* The sign-in screen. See signin.h.
+/*
+ * The sign-in screen. See signin.h.
  *
- * Two windows drawn as the game's Config pages are: Sign in (the LandSandBoat username, the
- * password, the one-time code, Sign in and Settings) and Settings (the server, remembering the
- * password, trusting this computer, the window theme, full screen). In a build with the PlayOnline
- * client (FFXI_POL, signin_pol.h) Settings also picks the method: for PlayOnline, Sign in asks for
- * the Square Enix ID and its password, the PlayOnline ID and its password, and the one-time
- * password of a Square Enix account that has one. Keys: Tab and Up/Down move between rows, Left/Right along a row's buttons, Enter or Space
- * picks, Escape goes back or quits; the mouse clicks. A controller: the D-pad moves, A picks or opens
- * the on-screen keyboard over a field, B goes back, Start signs in.
+ * Two windows, drawn like the game's Config pages:
+ *   - Sign in: LandSandBoat username, password, one-time code, and the
+ *     Sign in and Settings buttons.
+ *   - Settings: server, remember password, trust this computer, window
+ *     theme, full screen.
+ * In a build with the PlayOnline client (FFXI_POL, signin_pol.h),
+ * Settings also picks the method. For PlayOnline, Sign in asks for the
+ * Square Enix ID and password, the PlayOnline ID and password, and the
+ * one-time password if the Square Enix account has one.
  *
- * What it remembers is in signin.cfg (key=value lines) beside settings.reg, the password in the
- * keychain (keychain.h). The sign-in runs on a worker thread so the window keeps drawing. */
+ * Keys: Tab and Up/Down move between rows, Left/Right along a row's
+ * buttons, Enter or Space picks, Escape goes back or quits. The mouse
+ * clicks. On a controller the D-pad moves, A picks or opens the
+ * on-screen keyboard over a field, B goes back and Start signs in.
+ *
+ * Settings are saved in signin.cfg (key=value lines) beside settings.reg,
+ * and the password in the keychain (keychain.h). The sign-in runs on a
+ * worker thread so the window keeps drawing.
+ */
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
@@ -44,11 +53,16 @@ typedef struct Config {
 	int theme;
 	int space; /* full screen in a macOS Space of its own (1) or in place (0) */
 	uint16_t auth_port, data_port, view_port;
-	char loader_version[24]; /* "": LSB_LOADER_VERSION */
+	char loader_version[24]; /* "" for LSB_LOADER_VERSION */
 	char background
 		[1024]; /* a picture behind the screen; "": background.png/.jpg beside signin.cfg */
-	int auto_signin; /* an account sent by the launcher (import.json): sign in as it once its passwords are read (not on phones) */
-	int otp_required; /* ...unless it needs a one-time password, which can't be remembered */
+	/*
+	 * An account sent by the launcher (import.json). Sign in as it once
+	 * its passwords are read (not on phones), unless it needs a one-time
+	 * password, which cannot be remembered.
+	 */
+	int auto_signin;
+	int otp_required;
 } Config;
 
 static void config_path(const char *dir, const char *name, char *out, size_t n)
@@ -60,13 +74,18 @@ static void config_path(const char *dir, const char *name, char *out, size_t n)
 		 name);
 }
 
-/* ---- the texture pack's font ----
- * host64 --textures (default <data dir>/textures, then the packs that come with the game) can hold
- * a 4x drawing of the game's font: the pack's entry for a 1024x2048 texture (the size of font/moji and of no other texture the game
- * uploads), a DXT5 DDS whose colour is premultiplied (tools/make_texpack.py --additive). This screen
- * uses it for both its fonts: the outlined one as it is, the dark text's cores from its brightness
- * (the fill is white and the outline black, so brightness is the fill's coverage). The metrics stay
- * the DAT's: the glyphs sit in the same cells. */
+/*
+ * ---- the texture pack's font ----
+ * host64 --textures (default <data dir>/textures, then the bundled packs)
+ * can hold a 4x drawing of the game's font. It is the pack's entry for a
+ * 1024x2048 texture (the size of font/moji and of no other texture the
+ * game uploads): a DXT5 DDS with premultiplied colour
+ * (tools/make_texpack.py --additive). This screen uses it for both its
+ * fonts: the outlined one as is, and the dark text's cores from its
+ * brightness. Fill is white and outline black, so brightness is the
+ * fill's coverage. Metrics stay the DAT's, since glyphs sit in the same
+ * cells.
+ */
 static uint8_t *dxt5_decode(const uint8_t *src, uint32_t w, uint32_t h)
 {
 	uint8_t *out = malloc((size_t)w * h * 4);
@@ -121,8 +140,11 @@ static uint8_t *dxt5_decode(const uint8_t *src, uint32_t w, uint32_t h)
 	return out;
 }
 
-/* The pack's entry for an uploaded texture of w by h (its name's "_<w>x<h>"; with hash, that
- * texture's alone), decoded, at its own size (a multiple of w by h). NULL when there is none. */
+/*
+ * The pack's entry for an uploaded w by h texture (its name's
+ * "_<w>x<h>"; with hash, only that texture's), decoded at its own size
+ * (a multiple of w by h). NULL if there is none.
+ */
 static uint8_t *pack_folder_image(const char *folder, const char *hash,
 				  uint32_t w, uint32_t h, uint32_t *pw,
 				  uint32_t *ph, char *path, size_t n)
@@ -157,7 +179,7 @@ static uint8_t *pack_folder_image(const char *folder, const char *hash,
 	return px;
 }
 
-/* ... from <data dir>/textures, else the packs that come with the game (SigninSetup.textures) */
+/* ...from <data dir>/textures, else the bundled packs (SigninSetup.textures) */
 static uint8_t *pack_image(const char *dir, const char *bundled,
 			   const char *hash, uint32_t w, uint32_t h,
 			   uint32_t *pw, uint32_t *ph, char *path, size_t n)
@@ -198,8 +220,11 @@ static void hires_font(UiTexSet *set, const char *dir, const char *bundled)
 	free(px);
 }
 
-/* "menu/gauge" drawn anew (the pack's entry for its upload: the track, the bookends' bead), its
- * alpha 0-255: the fields' tracks and bookends, the title strip */
+/*
+ * "menu/gauge" redrawn from the pack's entry for its upload (the track,
+ * the bookends' bead), alpha 0-255. Used for the fields' tracks and
+ * bookends, and the title strip.
+ */
 static void hires_gauge(UiTexSet *set, const char *dir, const char *bundled)
 {
 	char path[1400];
@@ -291,7 +316,7 @@ static void keychain_key(const Config *c, char *out, size_t n)
 		snprintf(out, n, "lsb:%s:%s", c->server, c->user);
 }
 
-/* the Square Enix ID's password, kept beside a PlayOnline member's own: "" for none */
+/* The Square Enix ID password, kept beside the member's own; "" for none. */
 static void keychain_key_sqex(const Config *c, char *out, size_t n)
 {
 	if (c->method == SIGNIN_POL && c->sqex_id[0])
@@ -300,12 +325,17 @@ static void keychain_key_sqex(const Config *c, char *out, size_t n)
 		out[0] = 0;
 }
 
-/* ---- an account handed over by the launcher on a computer ----
- * The launcher's phone page puts import.json beside signin.cfg (devicectl, into the iPhone app's
- * own container, which the Files app doesn't show; on Android into the app's private files): the
- * sign-in method and IDs, which become the screen's, and the passwords, which go straight to the
- * keychain. The file is overwritten and
- * removed at once. One string member's value, JSON-unescaped (\uXXXX as UTF-8); 1 if it is there. */
+/*
+ * ---- an account handed over by the launcher on a computer ----
+ * The launcher's phone page puts import.json beside signin.cfg (via
+ * devicectl into the iPhone app's container, which the Files app does
+ * not show; on Android into the app's private files). The sign-in method
+ * and IDs become the screen's, and the passwords go straight to the
+ * keychain. The file is overwritten and removed at once.
+ *
+ * Reads one string member's value, JSON-unescaped (\uXXXX as UTF-8).
+ * Returns 1 if it is there.
+ */
 static int json_string(const char *text, const char *key, char *out, size_t n)
 {
 	char pat[80];
@@ -389,7 +419,7 @@ static void import_account(const char *dir, const char *cfg_path, Config *c)
 	char path[1100];
 	config_path(dir, "import.json", path, sizeof path);
 #ifdef __ANDROID__
-	/* Android: the launcher puts it in the app's private files (adb run-as), out of shared storage */
+	/* Android: the launcher puts it in private files (adb run-as). */
 	const char *own = SDL_GetAndroidInternalStoragePath();
 	char private_path[1100];
 	FILE *there = own && snprintf(private_path, sizeof private_path,
@@ -409,7 +439,7 @@ static void import_account(const char *dir, const char *cfg_path, Config *c)
 	size_t n = fread(text, 1, sizeof text - 1, f);
 	fclose(f);
 	text[n] = 0;
-	/* gone before anything else: whatever happens below, the passwords don't stay in a file */
+	/* Remove it first, so the passwords never stay in a file. */
 	f = fopen(path, "r+b");
 	if (f) {
 		char zero[256] = { 0 };
@@ -466,8 +496,11 @@ static void import_account(const char *dir, const char *cfg_path, Config *c)
 		saved ? ", its passwords in the keychain" : "");
 }
 
-/* The game's display settings when nothing else gives them: a window of 1920x1080, as the
- * launcher's defaults, or the app's own. Written once; the player's own edits to it stay. */
+/*
+ * The game's display settings when nothing else gives them: a 1920x1080
+ * window, like the launcher's defaults, or the app's own. Written once,
+ * so the player's own edits stay.
+ */
 static void default_settings(const char *path, const SigninSetup *su)
 {
 	FILE *f = fopen(path, "r");
@@ -490,9 +523,13 @@ static void default_settings(const char *path, const SigninSetup *su)
 		{ "0035", 1 },	  { "0036", 0 },    { "0037", 960 },
 		{ "0038", 540 },  { "0040", 0 },
 	};
-	/* the background (the square the world is drawn at before it fits the window): 2048 on a screen of
-     * 1920x1080 or less, in pixels, either way up - every effect's cost goes with its pixels, and at 4096 a
-     * ROG Ally's GPU drew Bastok Markets at 32 fps, at 2048 at 56 - else 4096, as when the screen is unknown */
+	/*
+	 * The background (the square the world is drawn at before it fits
+	 * the window): 2048 on screens up to 1920x1080 pixels, either way up,
+	 * else 4096, also when the screen is unknown. Every effect's cost
+	 * scales with its pixels: a ROG Ally's GPU drew Bastok Markets at
+	 * 32 fps at 4096, and at 56 fps at 2048.
+	 */
 	uint32_t bg = 4096;
 	const SDL_DisplayMode *dm =
 		SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
@@ -592,8 +629,11 @@ static void job_thread(void *arg)
 	int ok = 0;
 #ifdef FFXI_POL
 	if (j->method == SIGNIN_POL) {
-		/* PlayOnline's lobby takes only the newest client: the install is brought up to date
-         * first, before the sign-in, whose session value would go stale meanwhile */
+		/*
+		 * PlayOnline's lobby accepts only the newest client, so the
+		 * install is updated before the sign-in. Otherwise the session
+		 * value would go stale during the update.
+		 */
 #ifdef FFXI_SHA256
 		const char *sha = FFXI_SHA256;
 #else
@@ -640,9 +680,12 @@ static void job_thread(void *arg)
 	SDL_SetAtomicInt(&j->state, ok ? JOB_DONE : JOB_FAILED);
 }
 
-/* ---- the keychain, off the main thread: macOS asks the player whether this app may read or
- * change a saved password (again after every rebuild: an ad-hoc signature changes), and the
- * window has to keep drawing while it asks ---- */
+/*
+ * ---- the keychain, off the main thread ----
+ * macOS asks the player whether this app may read or change a saved
+ * password (again after every rebuild, since an ad-hoc signature
+ * changes). The window must keep drawing while it asks.
+ */
 
 typedef struct Keyjob {
 	SDL_AtomicInt state; /* 0 idle, 1 reading, 2 read */
@@ -704,7 +747,7 @@ static int open_dat_at(const char *host_game, const char *rel, Dat *d,
 	char path[1024];
 	snprintf(path, sizeof path, "%s/%s", host_game, rel);
 	vfs_match_case(
-		path); /* (an install may have it as rom/119/50.dat: the game's own reads find it in any case) */
+		path); /* may be rom/119/50.dat; the game's reads find either */
 	memset(d, 0, sizeof *d);
 	if (!dat_read(path, &d->file)) {
 		fprintf(stderr, "[signin] cannot read %s\n", path);
@@ -731,7 +774,7 @@ static void close_dat(Dat *d)
 enum {
 	W_TEXT,
 	W_SECRET,
-	W_CHOICE, /* a button an option, as a Config page's row */
+	W_CHOICE, /* one button per option, like a Config page row */
 	W_BUTTON,
 };
 
@@ -772,7 +815,7 @@ typedef struct Widget {
 	float x0, y0, x1, y1; /* where it was drawn, for the mouse */
 	float ox0[MAX_OPTS], ox1[MAX_OPTS];
 	float tx,
-		ts; /* W_TEXT / W_SECRET: where its first shown character was drawn, and the text scale */
+		ts; /* fields: x of first shown char, and text scale */
 	int skip; /* ... and how many characters scrolled off its left */
 } Widget;
 
@@ -783,11 +826,11 @@ typedef struct Ui {
 	int screen, focus,
 		sub; /* sub: the option of a choice the cursor is on */
 	int caret,
-		anchor; /* the focused field's caret, and the other end of its selection (= caret: none) */
+		anchor; /* caret, and selection's other end (== caret: none) */
 	int caret_id; /* the control they are for */
 	int dragging; /* a selection being dragged out with the left button */
 	int down_w,
-		down_o; /* the button or choice's option the left button went down on, else -1 */
+		down_o; /* button or option the left button pressed, or -1 */
 	Widget w[8];
 	int nw;
 	char status[512];
@@ -800,12 +843,12 @@ typedef struct Ui {
 	const char *host_game;
 	int theme_loaded;
 	Uint64 focus_time;
-	Uint64 opened; /* when the screen came up: a keychain wait says so after a moment */
+	Uint64 opened; /* screen opened; a keychain wait shows after a moment */
 	Uint64 auto_at; /* an automatic sign-in (cfg.auto_signin) starts then; 0 for none */
 	int auto_done; /* tried, stopped or failed: not again this run */
 	Uint64 anim_at; /* when the window began opening, or closing */
 	int closing,
-		close_result; /* closing: then signin_run returns close_result */
+		close_result; /* signin_run returns this once closed */
 	Uint64 press_at; /* the last button pressed: when, which control, which option */
 	int press_w, press_o;
 	SePlayer *se; /* the menus' sounds (SND_*), if there is audio */
@@ -819,7 +862,7 @@ typedef struct Ui {
 	int keyboard_id; /* the field an on-screen keyboard was opened over, else -1 */
 } Ui;
 
-/* The menus' sounds, as the game's menus play them: their effect ids (ROM/0/0.DAT's "0001".."0004") */
+/* The menus' sound effects (ROM/0/0.DAT's "0001".."0004"). */
 enum {
 	SND_MOVE, /* the cursor to another item: se000001 */
 	SND_CONFIRM, /* an item picked: se000002 */
@@ -832,7 +875,7 @@ static void sound(Ui *u, int which)
 	se_play(u->se, which, &u->snd[which], u->se_gain);
 }
 
-/* Colours at 255 = the texel as it is, as the sheets have them (0x7f of 0x80) */
+/* Colours where 255 leaves the texel as is (the sheets' 0x7f of 0x80). */
 static const uint8_t WHITE[4] = { 254, 254, 254, 254 },
 		     RED[4] = { 255, 140, 120, 254 },
 		     FIELD[4] = { 254, 254, 254, 64 },
@@ -924,7 +967,7 @@ static void build(Ui *u)
 		options(u, ID_SPACE, "Full Screen", 2, SPACE);
 		add(u, W_BUTTON, ID_BACK, "Back", NULL, 0);
 	}
-	/* add() starts each control blank, and the mouse needs where the last frame drew it */
+	/* add() resets each control; the mouse needs last frame's rects */
 	for (int i = 0; i < u->nw && i < nold; ++i)
 		if (old[i].id == u->w[i].id) {
 			Widget *n = &u->w[i], *o = &old[i];
@@ -935,7 +978,7 @@ static void build(Ui *u)
 		}
 	if (u->focus >= u->nw)
 		u->focus = u->nw - 1;
-	/* the caret is for one field: another focused, it starts at the end of its text */
+	/* A newly focused field gets the caret at the end of its text. */
 	int id = u->focus >= 0 && u->w[u->focus].text ? u->w[u->focus].id : -1;
 	if (id != u->caret_id) {
 		u->caret_id = id;
@@ -986,7 +1029,7 @@ static int index_of(const Ui *u, int id)
 	return -1;
 }
 
-/* the first field still to fill in (the one-time code may stay empty), else Sign In */
+/* The first empty field (the one-time code may stay empty), else Sign In. */
 static int first_empty(const Ui *u)
 {
 	for (int i = 0; i < u->nw; ++i)
@@ -1099,7 +1142,7 @@ static void choose(Ui *u, int id, int v)
 	}
 }
 
-/* the cursor onto control i: on a choice, at the option it is set to */
+/* Moves the cursor to control i, on a choice at its current option. */
 static void focus_on(Ui *u, int i)
 {
 	u->focus = i;
@@ -1151,7 +1194,7 @@ static void sel_range(const Ui *u, int *lo, int *hi)
 	*hi = u->caret < u->anchor ? u->anchor : u->caret;
 }
 
-/* removes [lo, hi) of the field, the caret at lo */
+/* Removes [lo, hi) of the field and puts the caret at lo. */
 static void erase(Ui *u, Widget *w, int lo, int hi)
 {
 	size_t len = strlen(w->text);
@@ -1159,7 +1202,7 @@ static void erase(Ui *u, Widget *w, int lo, int hi)
 	u->caret = u->anchor = lo;
 }
 
-/* the selection removed; whether there was one */
+/* Removes the selection. Returns whether there was one. */
 static int erase_selection(Ui *u, Widget *w)
 {
 	int lo, hi;
@@ -1189,19 +1232,26 @@ static void type(Ui *u, const char *s)
 	u->focus_time = SDL_GetTicks();
 }
 
-/* ---- the screen, as the PC lobby's first (the notice with Accept and Decline) ----
- * The lobby lays out in the menus' own 1024x576 (registry 0037/0038's 16:9, a texel of the art a
- * unit), k pixels a unit, in a 16:9 box centred on the screen; its backdrop and bar along the
- * bottom run the screen's whole width. The pieces (FFXiMain 2026-09-03, lobbywin in ROM/119/50.DAT):
- *   - the backdrop, window "ptcbgwin": lobbywin sprite 85 stretched from 640x480 over the screen,
- *     the theme's background in two halves over black, and the key art (part 2) at its top left;
- *   - the bar, window "lobyhelp": 26 units from 69 above the bottom, the screen's width, the theme's
- *     unfocused window background and frame;
- *   - the notice, window "ptc8lice": 512 wide, from 192 down, centred - the theme's focused window
- *     background, lobbywin sprite 95's shading, the theme's frame - and in it the sign-in's rows and
- *     the buttons, as Accept and Decline are (lobbywin 101, 102): a "b1n" pill added in blue, the
- *     words in "keytopHD"'s letters, the one under the cursor tinted 0x80805020 and a unit up and
- *     left. The sheets' parts keep their colours and blends (datui.h's UI_BLEND_*). */
+/*
+ * ---- the screen, like the PC lobby's first (Accept and Decline) ----
+ * The lobby lays out in the menus' own 1024x576 units (registry
+ * 0037/0038's 16:9, one art texel per unit), k pixels per unit, in a 16:9
+ * box centred on the screen. Its backdrop and bottom bar span the full
+ * screen width. The pieces (FFXiMain 2026-09-03, lobbywin in
+ * ROM/119/50.DAT):
+ *   - Backdrop, window "ptcbgwin": lobbywin sprite 85 stretched from
+ *     640x480 over the screen, the theme's background in two halves over
+ *     black, and the key art (part 2) at its top left.
+ *   - Bar, window "lobyhelp": 26 units from 69 above the bottom, screen
+ *     width, with the theme's unfocused background and frame.
+ *   - Notice, window "ptc8lice": 512 wide, from 192 down, centred, with
+ *     the theme's focused background, lobbywin sprite 95's shading and
+ *     the theme's frame. It holds the sign-in rows and the buttons, drawn
+ *     like Accept and Decline (lobbywin 101, 102): a "b1n" pill added in
+ *     blue, words in "keytopHD" letters, and the one under the cursor
+ *     tinted 0x80805020 and moved a unit up and left.
+ * The sheets' parts keep their colours and blends (datui.h's UI_BLEND_*).
+ */
 
 enum {
 	WIN_W = 512, /* the notice's */
@@ -1231,8 +1281,11 @@ static void quad(UiQuad *q, float x0, float y0, float x1, float y1, float u,
 	q->image = image;
 }
 
-/* A sheet's part at ox, oy (its own origin), sx, sy pixels a unit, its colours (0x80 = 1.0) times
- * tint (255 = 1.0) and its alpha times a */
+/*
+ * Draws a sheet part at ox, oy (its own origin), sx, sy pixels per unit.
+ * Its colours (0x80 = 1.0) are multiplied by tint (255 = 1.0) and its
+ * alpha by a.
+ */
 static void part_quad(UiQuad *q, const DatPart *p, float ox, float oy, float sx,
 		      float sy, const uint8_t tint[4], float a)
 {
@@ -1250,9 +1303,11 @@ static void part_quad(UiQuad *q, const DatPart *p, float ox, float oy, float sx,
 	q->blend = (uint8_t)ui_part_blend(p);
 }
 
-/* The theme's window at x, y, w by h pixels (k a unit): its background (focused or not) and its
- * frame, in the sheet's colours and blends, their alpha times a. Draws the background, then fill,
- * then the frame over both. */
+/*
+ * Draws the theme's window at x, y, w by h pixels (k per unit): its
+ * background (focused or not), then fill, then the frame over both, in
+ * the sheet's colours and blends with alpha times a.
+ */
 static void theme_window(Ui *u, float x, float y, float w, float h, float k,
 			 int focused, float a,
 			 void (*fill)(Ui *, float, float, float, float, float,
@@ -1285,7 +1340,10 @@ static void theme_window(Ui *u, float x, float y, float w, float h, float k,
 		uidraw_quads(&u->frame.tex, q + 1, n - 1);
 }
 
-/* the notice's shading (lobbywin sprite 95's newtex parts), its 144 lines to the window's height */
+/*
+ * The notice's shading (lobbywin sprite 95's newtex parts), its 144
+ * lines stretched to the window's height.
+ */
 static void notice_fill(Ui *u, float x, float y, float w, float h, float k,
 			float a)
 {
@@ -1304,9 +1362,12 @@ static void notice_fill(Ui *u, float x, float y, float w, float h, float k,
 	}
 }
 
-/* "keytopHD"'s proportional letters (ROM/118/111.DAT): u and width in the texture, and their row -
- * rows' tops 359, 385, 410, heights 25, 24, 26, baselines 379, 405, 432. The lobby draws them 0.7
- * units a texel, each advancing its width and a unit, a space 5. */
+/*
+ * "keytopHD"'s proportional letters (ROM/118/111.DAT): u and width in the
+ * texture, and their row. Row tops are 359, 385, 410, heights 25, 24, 26,
+ * baselines 379, 405, 432. The lobby draws them at 0.7 units per texel,
+ * each advancing its width plus a unit, a space 5.
+ */
 typedef struct KeyGlyph {
 	char c;
 	uint16_t u;
@@ -1361,8 +1422,11 @@ static float key_width(const char *s)
 	return w - 1;
 }
 
-/* s with its baseline 15 units under y, as Accept's words: each glyph a shadow taken away two units
- * down and right, then its face added, tinted */
+/*
+ * Draws s with its baseline 15 units below y, like Accept's words: each
+ * glyph's shadow subtracted two units down and right, then its face added
+ * and tinted.
+ */
 static void key_text(Ui *u, const char *s, float x, float y, float k,
 		     const uint8_t tint[4], float a)
 {
@@ -1397,21 +1461,28 @@ static void key_text(Ui *u, const char *s, float x, float y, float k,
 	uidraw_quads(&u->keytop.tex, q[1], n);
 }
 
-/* how far into a press's flash control i (option o) is, in ticks of 1/60 s left of 9; 0 when not */
+/*
+ * How far control i (option o) is into a press's flash, in 1/60 s ticks
+ * left of 9. 0 when not flashing.
+ */
 static float pressing(const Ui *u, int i, int o)
 {
 	float t = 9 - (float)(SDL_GetTicks() - u->press_at) * 60 / 1000;
 	return u->press_w == i && u->press_o == o && t > 0 ? t : 0;
 }
 
-/* The tint of the item under the cursor (0x80805020: orange), and of the rest */
+/* Tints for the item under the cursor (0x80805020, orange) and the rest. */
 static const uint8_t TINT_ON[4] = { 255, 160, 64, 255 },
 		     TINT_OFF[4] = { 255, 255, 255, 255 };
 
-/* A button as Accept and Decline: its origin at x, y (the pill from 4 units above to 20 below), w
- * wide; the "b1n" pill in three (a left end 38 units of its texels 0-96, a body from 32, a right end
- * of 32-128), its shadow two units down and right; the words centred. Under the cursor it stands a
- * unit up and left, orange with gold words; pressed, a unit down and right, flashing. */
+/*
+ * A button like Accept and Decline, its origin at x, y (the pill spans 4
+ * units above to 20 below), w wide. The "b1n" pill is drawn in three
+ * parts (a left end 38 units of texels 0-96, a body from 32, a right end
+ * of 32-128), with a shadow two units down and right, and the words
+ * centred. Under the cursor it moves a unit up and left, orange with gold
+ * words. Pressed, it moves a unit down and right and flashes.
+ */
 static void pill(Ui *u, float x, float y, float w, float k,
 		 const uint8_t tint[4], float a, int shadow)
 {
@@ -1447,8 +1518,10 @@ static void button(Ui *u, const char *s, float x, float y, float w, float k,
 	const uint8_t *tint = cursor || press > 0 ? TINT_ON : TINT_OFF;
 	pill(u, bx, by, w, k, tint, 1, 0);
 	key_text(u, s, bx + (w - key_width(s) * k) * 0.5f, by, k, tint, 1);
-	/* the press's flash, as the menus': two copies about its middle, growing to 1.3 times and
-     * fading as they do, the second a little behind */
+	/*
+	 * The press flash, like the menus': two copies around its middle
+	 * grow to 1.3 times and fade as they do, the second a little behind.
+	 */
 	for (int i = 0; press > 0 && i < 2; ++i) {
 		float ki = 20 - press - 3.75f * i;
 		if (ki < 0 || ki > 12.5f)
@@ -1476,7 +1549,7 @@ static void button(Ui *u, const char *s, float x, float y, float w, float k,
 	}
 }
 
-/* what is typed, in the game's text font, its cores alone: white, on a field */
+/* Typed text: the game's font, glyph cores only, white on a field. */
 static void typed(Ui *u, const char *s, float x, float y, float scale,
 		  const uint8_t rgba[4])
 {
@@ -1500,7 +1573,7 @@ static int row_h(const Widget *c)
 	return c->kind == W_CHOICE ? CHOICE_H : ROW_H;
 }
 
-/* the least a choice's buttons need across */
+/* minimum width a choice's buttons need */
 static int choice_need(const Widget *c)
 {
 	int w = OPTION_W;
@@ -1512,8 +1585,10 @@ static int choice_need(const Widget *c)
 
 static int top_h(const Ui *u, int mw);
 
-/* The window's size in units (WIN_W wide, or wider for a row of buttons that needs it), its
- * controls' column and right edge */
+/*
+ * The window's size in units (WIN_W wide, or wider if a row of buttons
+ * needs it), and its controls' column and right edge.
+ */
 static void measure(const Ui *u, int *pw, int *ph, int *pcx, int *pright)
 {
 	int cx = 0, cw = WIN_W - RIGHT, rows = 0;
@@ -1531,12 +1606,14 @@ static void measure(const Ui *u, int *pw, int *ph, int *pcx, int *pright)
 		if (u->w[i].kind == W_CHOICE && choice_need(&u->w[i]) > cw)
 			cw = choice_need(&u->w[i]);
 	*pw = cx + cw + RIGHT, *pcx = cx, *pright = cx + cw;
-	/* the status line, the rows, the buttons' 26 at the bottom as Accept's */
+	/* status line, rows, and the bottom buttons' 26, like Accept's */
 	*ph = top_h(u, *pw) + rows + 8 + 26;
 }
 
-/* The status line's words, and their colour: what is going on - the sign-in, a wait on the
- * keychain, what went wrong - or else where it signs in */
+/*
+ * The status line's words and colour: what is happening (the sign-in, a
+ * keychain wait, an error), or else where it signs in.
+ */
 static const uint8_t *status_text(const Ui *u, char *msg, size_t n)
 {
 	if (busy()) {
@@ -1553,8 +1630,11 @@ static const uint8_t *status_text(const Ui *u, char *msg, size_t n)
 		   SDL_GetTicks() - u->opened > 1500)
 		SDL_strlcpy(msg, "Waiting keychain...", n);
 	else if (u->screen == SCREEN_SIGNIN && u->cfg.method == SIGNIN_POL)
-		/* where the passwords go: to PlayOnline's sign-in (signin_pol.h), and keysave_thread hands
-         * remembered ones to the device's password store, never to a file of ours */
+		/*
+		 * Where the passwords go: to PlayOnline's sign-in
+		 * (signin_pol.h). keysave_thread gives remembered ones to the
+		 * device's password store, never to a file of ours.
+		 */
 		SDL_strlcpy(
 			msg,
 			keychain_available() ?
@@ -1573,8 +1653,10 @@ static const uint8_t *status_text(const Ui *u, char *msg, size_t n)
 	return WHITE;
 }
 
-/* Breaks msg into lines no wider than width, at spaces where it can: their starts and lengths.
- * Past STATUS_LINES the last is cut short. */
+/*
+ * Breaks msg into lines no wider than width, at spaces where it can, and
+ * gives their starts and lengths. Past STATUS_LINES the last is cut.
+ */
 static int status_wrap(const Ui *u, const char *msg, float width,
 		       const char *start[STATUS_LINES],
 		       size_t len[STATUS_LINES])
@@ -1601,7 +1683,7 @@ static int status_wrap(const Ui *u, const char *msg, float width,
 	return n ? n : 1;
 }
 
-/* the status line's height with the room under it: a line more for each it wraps onto */
+/* Status line height plus room under it, one more line per wrap. */
 static int top_h(const Ui *u, int mw)
 {
 	char msg[512];
@@ -1612,7 +1694,7 @@ static int top_h(const Ui *u, int mw)
 			1) * LINE_H;
 }
 
-/* How far open the window is, 0-1: the game's menus take 25 ticks of 1/60 s either way */
+/* How open the window is, 0-1. Menus take 25 ticks of 1/60 s each way. */
 enum {
 	OPEN_MS = 417,
 };
@@ -1625,7 +1707,7 @@ static float open_progress(const Ui *u)
 	return t >= 1 ? 1 : t;
 }
 
-/* the window closes; then signin_run returns result */
+/* Closes the window. signin_run then returns result. */
 static void begin_close(Ui *u, int result)
 {
 	if (!u->closing)
@@ -1633,8 +1715,11 @@ static void begin_close(Ui *u, int result)
 		u->anim_at = SDL_GetTicks();
 }
 
-/* The menus' cursor ("anc/anc_s", 1.DAT): a jewelled arrow in six frames that shimmer in turn,
- * 32 by 20, placed from 32 left and 2 above the item at x, y (its top left) */
+/*
+ * The menus' cursor ("anc/anc_s", 1.DAT): a jewelled arrow, 32 by 20, in
+ * six frames that shimmer in turn. Placed 32 left and 2 above the item
+ * at x, y (its top left).
+ */
 enum {
 	CURSOR_MS = 67, /* a frame */
 };
@@ -1674,7 +1759,7 @@ static float span(const Ui *u, const char *s, int from, int to, float ts)
 static void draw(Ui *u, int w, int h)
 {
 	static const uint8_t ONE[4] = { 255, 255, 255, 255 };
-	/* the menus' 1024x576 box: as tall as the screen, or as wide on one narrower than 16:9 */
+	/* 1024x576 box: full height, or full width below 16:9. */
 	float k = (float)h / 576.0f < (float)w / 1024.0f ? (float)h / 576.0f :
 							   (float)w / 1024.0f;
 	float bx0 = floorf((w - 1024 * k) * 0.5f),
@@ -1708,8 +1793,10 @@ static void draw(Ui *u, int w, int h)
 #define X(v) (wx + (v) * k)
 #define Y(v) (wy + (v) * k)
 
-	/* Opening or closing, as the game's menus do: the bare window zooms about its centre, and a
-     * larger copy of it, fading as it grows, over it */
+	/*
+	 * Opening or closing, like the game's menus: the bare window zooms
+	 * about its centre, with a larger copy fading as it grows over it.
+	 */
 	float p = open_progress(u);
 	if (p < 1) {
 		float mx = wx + ww * 0.5f, my = wy + wh * 0.5f, sc = p * p,
@@ -1739,15 +1826,17 @@ static void draw(Ui *u, int w, int h)
 		}
 	}
 
-	/* a row a field or choice: its caption, then the field or the choice's buttons */
+	/* Each row: a caption, then a field or a choice's buttons. */
 	Uint64 now = SDL_GetTicks();
 	int r = top_h(u, mw);
 	for (int i = 0; i < u->nw; ++i) {
 		Widget *c = &u->w[i];
 		if (c->kind == W_BUTTON)
 			continue;
-		/* the caption, a field and a button's words all on the row's line, 4 down (a pill stands 4
-         * above its words) */
+		/*
+		 * The caption, a field and a button's words all sit on the
+		 * row's line, 4 down, since a pill stands 4 above its words.
+		 */
 		int focused = i == u->focus, top = r + 4;
 		r += row_h(c);
 		text(u, c->label, X(PAD), Y(top), k, WHITE);
@@ -1768,14 +1857,19 @@ static void draw(Ui *u, int w, int h)
 				cursor(u, X(cx + u->sub * (ow + GAP)), Y(top),
 				       k);
 		} else {
-			/* a field: a slider's track between its bookends, lighter under the cursor, what is
-             * typed on it */
+			/*
+			 * A field: a slider track between its bookends, lighter
+			 * under the cursor, with the typed text on it.
+			 */
 			UiQuad f[3];
 			quad(&f[0], X(cx), Y(top), X(cx + 8), Y(top + 16), 0, 8,
 			     4, 8, WHITE, WHITE, "gauge");
 			quad(&f[1], X(right - 8), Y(top), X(right), Y(top + 16),
 			     4, 8, 4, 8, WHITE, WHITE, "gauge");
-			/* the track's texels less its ends, which fade out to meet a slider's fill */
+			/*
+			 * The track's texels minus its ends, which fade out to
+			 * meet a slider's fill.
+			 */
 			quad(&f[2], X(cx + 8), Y(top), X(right - 8),
 			     Y(top + 16), 1, 0, 62, 8,
 			     focused ? FIELD_ON : FIELD,
@@ -1787,7 +1881,7 @@ static void draw(Ui *u, int w, int h)
 			shown_text(c, shown, sizeof shown);
 			int len = (int)strlen(shown),
 			    ci = u->caret < len ? u->caret : len;
-			/* scrolled so the caret shows (an unfocused entry shows its end) */
+			/* scroll to the caret; unfocused shows the end */
 			float ts = k * 0.9375f, tx = X(cx + 14),
 			      room = (right - cx - 30) * k;
 			int skip = 0;
@@ -1835,8 +1929,10 @@ static void draw(Ui *u, int w, int h)
 		}
 	}
 
-	/* the buttons along the bottom as Accept and Decline: 26 units from it, the last ending where
-     * the controls do */
+	/*
+	 * The buttons along the bottom, like Accept and Decline: 26 units
+	 * from it, the last ending where the controls do.
+	 */
 	float by = Y(mh - 26), bx = X(right);
 	for (int i = u->nw - 1; i >= 0; --i) {
 		Widget *c = &u->w[i];
@@ -1890,7 +1986,10 @@ static int caret_at(const Ui *u, const Widget *c, float x)
 	return len;
 }
 
-/* the cursor onto what the pointer is over (a choice's pill, else the control), with its sound */
+/*
+ * Moves the cursor to what the pointer is over (a choice's pill, else
+ * the control), with its sound.
+ */
 static void hover(Ui *u, int i, int o)
 {
 	if (i < 0 ||
@@ -1904,14 +2003,18 @@ static void hover(Ui *u, int i, int o)
 		sound(u, SND_MOVE);
 }
 
-/* the left button, or the pointer moving; x, y in the window's pixels */
-/* Text input on: names and passwords, with no capital first letter and no corrections, which iOS's
- * keyboard makes */
+/*
+ * Turns text input on for names and passwords, without the capital first
+ * letter and corrections iOS's keyboard would add.
+ */
 static void start_typing(SDL_Window *win)
 {
 #ifdef __SWITCH__
-	/* the Switch's keyboard is a library applet that takes the screen until it is done (sdl_nx.c): it comes
-     * over a field when the player picks one (screen_keyboard), never at the start, before a frame is drawn */
+	/*
+	 * The Switch's keyboard is a library applet that takes the screen
+	 * until done (sdl_nx.c). It opens over a field when the player picks
+	 * one (screen_keyboard), never at the start before a frame is drawn.
+	 */
 	SDL_StartTextInput(win);
 	return;
 #endif
@@ -1925,8 +2028,11 @@ static void start_typing(SDL_Window *win)
 }
 
 #ifdef FFXI_MOBILE
-/* The focused field as the text input area: while iOS's keyboard is up, SDL slides the view up just
- * far enough to keep it above the keyboard (SDL_uikitviewcontroller.m updateKeyboard) */
+/*
+ * Sets the focused field as the text input area. While iOS's keyboard is
+ * up, SDL slides the view up just enough to keep it above the keyboard
+ * (SDL_uikitviewcontroller.m updateKeyboard).
+ */
 static void typing_area(Ui *u, SDL_Window *win)
 {
 	static SDL_Rect last;
@@ -1944,12 +2050,16 @@ static void typing_area(Ui *u, SDL_Window *win)
 }
 #endif
 
+/* The left button, or pointer motion. x, y are in window pixels. */
 static void mouse(Ui *u, const SDL_Event *e, float d)
 {
 	int o;
 	if (e->type == SDL_EVENT_MOUSE_MOTION) {
-		/* a pointer that reports where it already was (a console's, with no mouse) would hold the
-         * cursor under it against the keys and the D-pad */
+		/*
+		 * A pointer that reports where it already was (a console's,
+		 * with no mouse) would pin the cursor under it against the keys
+		 * and the D-pad.
+		 */
 		if (e->motion.x == u->mouse_x && e->motion.y == u->mouse_y)
 			return;
 		u->mouse_x = e->motion.x, u->mouse_y = e->motion.y;
@@ -1968,7 +2078,7 @@ static void mouse(Ui *u, const SDL_Event *e, float d)
 		u->dragging = 0, u->down_w = -1;
 #ifdef FFXI_MOBILE
 		{
-			/* iOS's keyboard: back with a tap on a field, away with a tap anywhere else */
+			/* iOS keyboard: a field tap shows it, others hide it */
 			SDL_Window *win =
 				SDL_GetWindowFromID(e->button.windowID);
 			int on_field = i >= 0 && u->w[i].text;
@@ -1983,7 +2093,7 @@ static void mouse(Ui *u, const SDL_Event *e, float d)
 		Widget *w = &u->w[i];
 		hover(u, i, o);
 		if (w->text) {
-			/* into a field: the caret where it was clicked, a second click selecting it all */
+			/* caret at the click; a 2nd click selects all */
 			u->caret_id = w->id;
 			u->caret = u->anchor = caret_at(u, w, e->button.x * d);
 			if (e->button.clicks >= 2)
@@ -2010,9 +2120,12 @@ static void mouse(Ui *u, const SDL_Event *e, float d)
 static void key_act(Ui *u, const SDL_KeyboardEvent *e);
 static void key(Ui *u, const SDL_KeyboardEvent *e);
 
-/* The on-screen keyboard over the focused field (a console's, a Steam Deck's), given the field's
- * text so far ("xi.textinput.text"): a host that can sends the whole text back as it changes
- * (SIGNIN_KEYBOARD_TEXT, keyboard_text), others type it as keys. */
+/*
+ * Opens the on-screen keyboard (a console's, a Steam Deck's) over the
+ * focused field, with its text so far ("xi.textinput.text"). A host that
+ * can sends the whole text back as it changes (SIGNIN_KEYBOARD_TEXT,
+ * keyboard_text). Others type it as keys.
+ */
 static void screen_keyboard(Ui *u, SDL_Window *win)
 {
 	Widget *f = field(u);
@@ -2038,7 +2151,10 @@ static void screen_keyboard(Ui *u, SDL_Window *win)
 	sound(u, SND_CONFIRM);
 }
 
-/* All of the text of the field the on-screen keyboard was opened over, wherever the cursor is now */
+/*
+ * Sets the full text of the field the on-screen keyboard was opened
+ * over, wherever the cursor is now.
+ */
 static void keyboard_text(Ui *u, const char *s)
 {
 	for (int i = 0; i < u->nw; ++i) {
@@ -2057,8 +2173,11 @@ static void keyboard_text(Ui *u, const char *s)
 	}
 }
 
-/* A controller's button, as the keys it stands for: the D-pad moves, A picks (over a field, it opens
- * the on-screen keyboard), B goes back, Start signs in. */
+/*
+ * A controller button as the keys it stands for: the D-pad moves, A picks
+ * (or opens the on-screen keyboard over a field), B goes back, Start
+ * signs in.
+ */
 static void pad_button(Ui *u, SDL_Window *win, int button)
 {
 	SDL_KeyboardEvent k;
@@ -2100,8 +2219,10 @@ static void pad_button(Ui *u, SDL_Window *win, int button)
 	key(u, &k);
 }
 
-/* The left stick as the D-pad: pushed past half way it moves once, then again every 150 ms after
- * it has been held for 400 ms. */
+/*
+ * The left stick as the D-pad. Pushed past half way it moves once, then
+ * again every 150 ms after being held 400 ms.
+ */
 static void stick(Ui *u, SDL_Window *win)
 {
 	if (!u->pad)
@@ -2126,7 +2247,7 @@ static void stick(Ui *u, SDL_Window *win)
 		u->stick_at = now + 150, pad_button(u, win, dir);
 }
 
-/* a key; the cursor's moving sounds as the game's does */
+/* Handles a key, with cursor sounds like the game's. */
 static void key(Ui *u, const SDL_KeyboardEvent *e)
 {
 	int focus = u->focus, sub = u->sub, screen = u->screen;
@@ -2150,7 +2271,7 @@ static void key_act(Ui *u, const SDL_KeyboardEvent *e)
 		if (u->screen == SCREEN_SETTINGS)
 			u->screen = SCREEN_SIGNIN, build(u), focus_on(u, 0),
 			u->anim_at = SDL_GetTicks(), sound(u, SND_CANCEL);
-#ifndef FFXI_MOBILE /* a phone app is never closed from inside it: there, nothing to go back to */
+#ifndef FFXI_MOBILE /* phone apps never close themselves */
 		else if (!busy())
 			begin_close(u, 0), sound(u, SND_CANCEL);
 #endif
@@ -2158,7 +2279,7 @@ static void key_act(Ui *u, const SDL_KeyboardEvent *e)
 		int back = k == SDLK_UP || (k == SDLK_TAB && shift);
 		focus_on(u, (u->focus + (back ? u->nw - 1 : 1)) % u->nw);
 	} else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-		/* in a field of the sign-in screen: sign in; in Settings' server: on to the next */
+		/* Sign-in field: sign in. Settings' server: next row. */
 		if (f && (f->kind == W_TEXT || f->kind == W_SECRET) &&
 		    u->screen == SCREEN_SIGNIN)
 			sound(u, SND_CONFIRM), start_signin(u);
@@ -2169,8 +2290,11 @@ static void key_act(Ui *u, const SDL_KeyboardEvent *e)
 	} else if (f && f->text &&
 		   (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_HOME ||
 		    k == SDLK_END)) {
-		/* the caret along the text; Shift holds the selection's other end, and without it a
-         * selection gives way to the end the caret goes toward */
+		/*
+		 * Move the caret along the text. Shift keeps the selection's
+		 * other end. Without Shift, a selection collapses to the end
+		 * the caret moves toward.
+		 */
 		int len = (int)strlen(f->text), lo, hi, to = u->caret;
 		sel_range(u, &lo, &hi);
 		if (k == SDLK_HOME || (cmd && k == SDLK_LEFT))
@@ -2282,11 +2406,17 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 	if (setup->loader_version)
 		SDL_strlcpy(c->loader_version, setup->loader_version,
 			    sizeof c->loader_version);
-	/* Full screen in a Space of its own (the Mac's way: it slides in, and Ctrl+arrows or a swipe
-     * move between it and the other desktops) or in place over the desktop. SDL reads this when it
-     * starts, for the whole run: the game's window (user32) keeps it. */
+	/*
+	 * Full screen in its own Space (the Mac way: it slides in, and
+	 * Ctrl+arrows or a swipe move between it and other desktops), or in
+	 * place over the desktop. SDL reads this at start for the whole run,
+	 * so the game's window (user32) keeps it.
+	 */
 	SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, c->space ? "1" : "0");
-	/* a held key repeats, not macOS's accent menu; read when SDL starts, so the game's window too */
+	/*
+	 * A held key repeats instead of opening macOS's accent menu. SDL
+	 * reads this at start, so it holds for the game's window too.
+	 */
 	SDL_SetHint(SDL_HINT_MAC_PRESS_AND_HOLD, "0");
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
 		fprintf(stderr, "[signin] SDL_Init: %s\n", SDL_GetError());
@@ -2307,9 +2437,12 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 	if (setup->otp)
 		SDL_strlcpy(u->otp, setup->otp, sizeof u->otp);
 
-	/* the window the game will make of it (settings.reg's 0034 window mode, 0001 x 0002): full
-     * screen (0) and borderless full screen (3) cover the display in its own mode, borderless (2)
-     * has no frame, windowed (1) does - so the game takes it over without a jump */
+	/*
+	 * Make the window the game will use (settings.reg's 0034 mode, 0001
+	 * x 0002), so the game takes it over without a jump. Full screen (0)
+	 * and borderless full screen (3) cover the display in its own mode.
+	 * Borderless (2) has no frame. Windowed (1) does.
+	 */
 	uint32_t mode = settings_dword(out->settings_reg, "0034", 1);
 	int ww = (int)settings_dword(out->settings_reg, "0001", 1280),
 	    wh = (int)settings_dword(out->settings_reg, "0002", 720);
@@ -2317,7 +2450,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 		ww = 1280, wh = 720;
 	int full = mode == 0 || mode == 3;
 #ifdef __ANDROID__
-	full = 1; /* an Android app fills its screen: SDL hides the system bars only for a full-screen window */
+	full = 1; /* SDL hides Android's bars only when full screen */
 #endif
 	/* a macOS Space is only for a window with a frame (full screen hides it) */
 	SDL_Window *win = SDL_CreateWindow(
@@ -2349,12 +2482,15 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 				    CURSOR);
 	ok = ok && load_theme(u);
 	ok = ok && dat_image(&u->fonts.file, "font", "moji", &moji);
-	/* the PC client's title art, when its lobby DAT is there (the English one; others have it too) */
+	/* The PC title art, if its lobby DAT is there (any language). */
 	static const char *const PC[] = { "titlwin", "b1n", NULL },
 				 *const KEYTOP_IMG[] = { "keytophd", NULL };
 	if (ok &&
 	    open_dat_at(u->host_game, "ROM/119/50.DAT", &u->pc, "menu", PC)) {
-		/* the lobby's sheet as it was: its backdrop (85) with the key art, the notice's shading (95) */
+		/*
+		 * The lobby sheet as is: its backdrop (85) with the key art,
+		 * and the notice's shading (95).
+		 */
 		u->have_art =
 			u->pc.tex.n == 2 &&
 			dat_sheet(&u->pc.file, "lobbywin", &u->lobbywin) &&
@@ -2374,8 +2510,11 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 			"[signin] no keytopHD: the buttons have no words\n");
 	if (ok) {
 		ok = ui_font(&moji, &u->font);
-		/* the glyphs' cores: the font's white (173) without its baked dark outline (under 60), as
-         * the alpha of white, so it takes any colour cleanly */
+		/*
+		 * Glyph cores: the font's white (173) without its baked dark
+		 * outline (under 60), as alpha on white, so any colour applies
+		 * cleanly.
+		 */
 		for (size_t i = 0; i < (size_t)moji.w * moji.h; ++i) {
 			uint8_t *p = moji.rgba + i * 4;
 			int a = (p[0] - 60) * 255 / (173 - 60);
@@ -2409,8 +2548,11 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 		if (!plat_thread_start(keyread_thread, &g_keyread))
 			SDL_SetAtomicInt(&g_keyread.state, 0);
 	}
-	/* The volume the game has before a character's own (cnf.dat's) is loaded: USER/tig.dat's
-     * setting 0xa8 (little-endian: a version, then that, 0..100), 100 without it */
+	/*
+	 * The game's volume before a character's own (cnf.dat) loads:
+	 * USER/tig.dat's setting 0xa8 (little-endian: a version, then the
+	 * value, 0..100). 100 without it.
+	 */
 	{
 		char tig[1100];
 		if (setup->user_dir)
@@ -2444,8 +2586,12 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 		discord_signin_frame();
 #ifdef __SWITCH__
 		{
-			/* the render thread's log lines (gfx_gl.c's or gfx_deko3d.c's), written here: its own stdio would
-             * break this thread's; in the game, host64.c's switch_fps takes them */
+			/*
+			 * The render thread's log lines (gfx_gl.c,
+			 * gfx_deko3d.c), written from here because its own
+			 * stdio would break this thread's. In the game,
+			 * host64.c's switch_fps takes them.
+			 */
 			extern int gfx_gl_prof_take(char *out, size_t n);
 			char line[4096];
 			while (gfx_gl_prof_take(line, sizeof line))
@@ -2454,7 +2600,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 #endif
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
-			/* the player's own input stops an automatic sign-in that hasn't started */
+			/* player input cancels a pending automatic sign-in */
 			if (u->auto_at &&
 			    (e.type == SDL_EVENT_KEY_DOWN ||
 			     e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
@@ -2468,7 +2614,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 			    e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
 				done = 1;
 			else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
-				/* for its buttons' events and its stick; left open for the game's input */
+				/* buttons and stick; stays open for game */
 				SDL_Gamepad *p =
 					SDL_OpenGamepad(e.gdevice.which);
 				if (p && !u->pad)
@@ -2504,7 +2650,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 		typing_area(u, win);
 #endif
 
-		/* the saved password, when macOS has let us read it: into an empty field */
+		/* Fill the saved password into an empty field. */
 		if (SDL_GetAtomicInt(&g_keyread.state) == 2) {
 			int was_empty = u->screen == SCREEN_SIGNIN &&
 					u->focus == first_empty(u);
@@ -2531,9 +2677,13 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 			SDL_SetAtomicInt(&g_keyread.state, 0);
 			if (!u->status_error)
 				set_status(u, "", 0);
-			/* an account the launcher sent: sign in as it, a moment later (any input stops it), or ask
-             * only for the one-time password. Phones never sign in by themselves: the account and its
-             * passwords are filled in, and the player taps Sign in. */
+			/*
+			 * An account the launcher sent: sign in as it a moment
+			 * later (any input stops it), or ask only for the
+			 * one-time password. Phones never sign in by
+			 * themselves. They fill in the account and passwords,
+			 * and the player taps Sign in.
+			 */
 			int pol = u->cfg.method == SIGNIN_POL;
 			int have = u->cfg.user[0] && u->password[0] &&
 				   (!pol ||
@@ -2579,7 +2729,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 			u->auto_done = 1,
 			u->auto_at = 0; /* no automatic retry */
 		} else if (state == JOB_DONE) {
-			/* remembered (or forgotten) off this thread: macOS may ask first */
+			/* save or forget off this thread; macOS may ask */
 			Keysave *ks = calloc(1, sizeof *ks);
 			if (ks) {
 				keychain_key(c, ks->key, sizeof ks->key);
@@ -2592,7 +2742,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 				if (!plat_thread_start(keysave_thread, ks))
 					free(ks);
 			}
-			/* the loader version the server asked for, sent from the start next time */
+			/* next time, send the server's loader version first */
 			if (g_job.version_used[0])
 				SDL_strlcpy(c->loader_version,
 					    g_job.version_used,

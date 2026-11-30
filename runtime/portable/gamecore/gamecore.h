@@ -1,16 +1,19 @@
-/* Our own gamecore (R3, decided 2026-09-24): what
- * the retail core library gives FFXi.dll and FFXiMain.dll, implemented natively.
+/*
+ * Our own gamecore (R3, chosen 2026-09-24): what the retail core library gives
+ * FFXi.dll and FFXiMain.dll, implemented natively.
  *
  * Two surfaces (runtime/specs/FFXI.gamecore-surface.txt):
- *   - the ICoreCom object FFXi.dll's GameStart receives. FFXi.dll calls six methods; the
- *     object answers only the US interface id, so FFXi.dll records region 1, as a retail
- *     US client does;
- *   - the 1,560-slot common function table, which FFXi.dll hands FFXiMain through the parameter
- *     block. It lives in guest memory; each slot is a thunk (thunk.h) named "gamecore!+0xDISP",
- *     so a slot with no implementation traps with its offset on first call.
+ * - The ICoreCom object FFXi.dll's GameStart receives. FFXi.dll calls six
+ *   methods. The object answers only the US interface id, so FFXi.dll records
+ *   region 1, as a retail US client does.
+ * - The 1,560-slot common function table, which FFXi.dll hands FFXiMain through
+ *   the parameter block. It lives in guest memory. Each slot is a thunk
+ *   (thunk.h) named "gamecore!+0xDISP", so a slot with no implementation traps
+ *   with its offset on first call.
  *
- * The slot implementations (gamecore_slots.c) follow the per-slot specifications in
- * runtime/specs/gamecore-slots.*.txt. */
+ * The slot implementations (gamecore_slots.c) follow the per-slot specs in
+ * runtime/specs/gamecore-slots.*.txt.
+ */
 #pragma once
 
 #include <stdint.h>

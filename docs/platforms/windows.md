@@ -4,8 +4,8 @@
 screen and Config > Advanced pages as on the Mac. There are two ways to get it:
 
 1. **The launcher.** Download
-   [XI-on-Anything-windows-x64-setup.exe](https://github.com/rubymatrix/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe)
-   from the [latest release](https://github.com/rubymatrix/xi-on-anything/releases/latest) and run
+   [XI-on-Anything-windows-x64-setup.exe](https://github.com/ff-on-anything/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe)
+   from the [latest release](https://github.com/ff-on-anything/xi-on-anything/releases/latest) and run
    it. It installs and updates the game.
 2. **Build from source**, as below.
 
@@ -41,7 +41,7 @@ screen and Config > Advanced pages as on the Mac. There are two ways to get it:
 In PowerShell or Command Prompt:
 
 ```bat
-git clone https://github.com/rubymatrix/xi-on-anything.git
+git clone https://github.com/ff-on-anything/xi-on-anything.git
 cd xi-on-anything
 python tools\prepare.py --game "C:\Program Files (x86)\PlayOnline\SquareEnix\FINAL FANTASY XI"
 ```
@@ -67,8 +67,7 @@ python tools\build_mingw.py host64
 `host64.exe`, `SDL3.dll`, `runtime.json` and the FSR DLLs land in `build\mingw` (`--out` to change
 it). This build opens no console window.
 
-Builds are incremental; run
-`prepare` again when your server hands out a new game version.
+Builds are incremental. Run `prepare` again when your server hands out a new game version.
 
 ## Run
 

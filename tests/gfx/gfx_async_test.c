@@ -1,14 +1,20 @@
-/* The Android back end's keyed delayed readback (gfx_tex_read_async_keyed) without the game,
- * offscreen: a read returns the current pixels or an earlier frame's copy of the same key's texture
- * level no older than max_age frames, and the current pixels whenever the key is unknown or 0,
- * max_age is 0, the key was already read this frame or the key table is full. Each pixel encodes
- * its color family and the frame it was drawn in, so a read shows its age. Row padding and guard
- * bytes around the destination must stay untouched.
+/*
+ * The Android back end's keyed delayed readback (gfx_tex_read_async_keyed),
+ * offscreen, without the game.
  *
- * usage: tools/build_android.py gfxtest --test gfx_async, or libmain's --android-async-test
- *        (exit status 0 when every check passes, 77 where the keyed API is not built; with
- *        FFXI_RENDER_WORKER=1 and FFXI_RENDER_WORKER_MAILBOX=1 it also requires delayed GPU
- *        copies, see docs/platforms/android-dev.md) */
+ * A read returns the current pixels, or an earlier frame's copy of the same
+ * key's texture level no older than max_age frames. It returns the current
+ * pixels when the key is unknown or 0, max_age is 0, the key was already read
+ * this frame, or the key table is full. Each pixel encodes its color family
+ * and the frame it was drawn in, so a read shows its age. Row padding and
+ * guard bytes around the destination must stay untouched.
+ *
+ * usage: tools/build_android.py gfxtest --test gfx_async, or libmain's
+ *        --android-async-test. Exit status 0 when every check passes, 77 where
+ *        the keyed API is not built. With FFXI_RENDER_WORKER=1 and
+ *        FFXI_RENDER_WORKER_MAILBOX=1 it also requires delayed GPU copies
+ *        (see docs/platforms/android-dev.md).
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

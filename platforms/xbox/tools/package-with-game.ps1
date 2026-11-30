@@ -1,11 +1,14 @@
-# The app and the game in one signed package, for an Xbox with no other way to take the install:
-# the SquareEnix folder (FINAL FANTASY XI and the viewer folder) beside the app, where it finds them.
+# Packs the app and the game into one signed package, for an Xbox with no
+# other way to get the install. The SquareEnix folder (FINAL FANTASY XI and
+# the viewer folder) goes beside the app, where it looks for them.
 #
 #   powershell -File platforms\xbox\tools\package-with-game.ps1 -Game "<SquareEnix folder>"
 #
-# Writes build\xbox\XIonXbox-with-game.msix (about the size of the install; stored, not compressed: the
-# game's files barely compress) with build\xbox\XIonXbox.cer. The game's files are read in place (a
-# mapping file), not copied. Install it with Device Portal's Add, as the app alone. Never commit it.
+# Writes build\xbox\XIonXbox-with-game.msix and build\xbox\XIonXbox.cer. The
+# package is about the size of the install: stored, not compressed, since the
+# game's files barely compress. The files are read in place through a mapping
+# file, not copied. Install it with Device Portal's Add, like the app alone.
+# Never commit it.
 param(
     [Parameter(Mandatory = $true)][string]$Game,
     [string]$Configuration = 'Release'

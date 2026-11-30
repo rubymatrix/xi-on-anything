@@ -1,10 +1,15 @@
-/* The scene effects' passes in WGSL (gfx_webgpu.c's scene_fx): FX_GLSL (gfx_vulkan.c) as WGSL, a
- * module per pass. Each pass names what it reads (FxSpec: t0..t5 as depth, filterable float or
- * unfilterable float textures, and whether it samples), and fx_wgsl builds its module from that: the
- * shared uniforms and helpers, its bindings, its fragment function. The shared vertex function draws one
- * triangle over the viewport with uv 0..1 top to bottom (as FX_GLSL's Vulkan clip space gives it).
+/*
+ * The scene effect passes in WGSL for gfx_webgpu.c's scene_fx. It is FX_GLSL
+ * (gfx_vulkan.c) ported to WGSL, one module per pass. Each pass declares what
+ * it reads (FxSpec: t0..t5 as depth, filterable float or unfilterable float
+ * textures, and whether it samples). fx_wgsl builds the module from that: the
+ * shared uniforms and helpers, the bindings, and the fragment function. The
+ * shared vertex function draws one triangle over the viewport, uv 0..1 top to
+ * bottom, as FX_GLSL's Vulkan clip space gives it.
  *
- * Not yet: the sun's maps in the occlusion pass (the contact shadows are here; sun_map is 1). */
+ * Missing: the sun maps in the occlusion pass. Contact shadows are present;
+ * sun_map is 1.
+ */
 #pragma once
 
 #include <stdio.h>
@@ -334,7 +339,7 @@ enum {
 	FX_N
 };
 
-/* a pass's whole module (malloc'd) */
+/* A pass's whole module (malloc'd). */
 static char *fx_wgsl(const FxSpec *p)
 {
 	size_t n = sizeof FX_WGSL_COMMON + strlen(p->body) + 1024;

@@ -1,11 +1,13 @@
-"""Which retail build this checkout is working on, and which version of the client it makes.
+"""Which retail build this checkout targets, and the client version it makes.
 
-recomp/meta/builds.json lists every build the recompiler knows. tools/prepare.py matches the install's
-FFXiMain.dll against it and records the choice in generated/build.json; everything after that
-(build.py, install.py) reads the choice from there, so nothing depends on the install again.
+recomp/meta/builds.json lists every build the recompiler knows.
+tools/prepare.py matches the install's FFXiMain.dll against it and records
+the choice in generated/build.json. Later steps (build.py, install.py) read
+it from there, so nothing depends on the install again.
 
-runtime.json is the client's own version. stamp() writes it, with the commit and the game build,
-beside what a build makes, so the launcher can tell a client built from older sources.
+runtime.json is the client's own version. stamp() writes it beside a build's
+output, with the commit and the game build, so the launcher can spot a
+client built from older sources.
 """
 import hashlib
 import json
@@ -45,10 +47,15 @@ def record(label, game):
 
 
 def current(required=True):
-    """{'build', 'game', 'ffximain_meta', 'ffxi_meta', 'ffximain_sha', 'ffxi_sha', 'addresses', 'offsets', 'hooks', 'crt',
-    'modern', 'modern_keys', 'features'}, ('features': buildinfo.features; 'modern_keys': every name a build's modern section has, so build.h
-    names them all whichever this build is)
-    or None if tools/prepare.py has not run and not required."""
+    """Returns the current build's record, or None.
+
+    The record has 'build', 'game', 'ffximain_meta', 'ffxi_meta',
+    'ffximain_sha', 'ffxi_sha', 'addresses', 'offsets', 'hooks', 'crt',
+    'modern', 'modern_keys' and 'features'. features is buildinfo.features.
+    modern_keys lists every name any build's modern section has, so build.h
+    names them all whichever build this is. Returns None if tools/prepare.py
+    has not run and required is false.
+    """
     try:
         with open(CHOSEN) as f:
             chosen = json.load(f)
@@ -125,9 +132,13 @@ def features(label):
 
 
 def runtime():
-    """{'version', 'commit', 'build', 'features'}: what a client built from this checkout is, and which of
-    recomp/meta/features.json's features it has (buildinfo.features). commit is None outside a git checkout,
-    build None (and features empty) before tools/prepare.py."""
+    """Describes a client built from this checkout.
+
+    Returns {'version', 'commit', 'build', 'features'}, where features are
+    the recomp/meta/features.json features it has (buildinfo.features).
+    commit is None outside a git checkout. build is None (and features
+    empty) before tools/prepare.py runs.
+    """
     with open(RUNTIME) as f:
         version = json.load(f)['version']
     try:

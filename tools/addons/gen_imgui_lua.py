@@ -1,4 +1,6 @@
-"""Generate host/addons/gui_lua_gen.inc: the Lua bindings of Ashita v4's IGuiManager (imgui.* in addons).
+"""Generates host/addons/gui_lua_gen.inc.
+
+It holds the Lua bindings of Ashita v4's IGuiManager (imgui.* in addons).
 
   python3 tools/addons/gen_imgui_lua.py [--ashita DIR] [--report]
 
@@ -9,12 +11,16 @@ Two inputs:
   - Our vendored third_party/imgui/imgui.h (the exact commit Ashita ships): C++ parameter types and
     default values, and the data members of every struct (for the live objects: io, style, fonts ...).
 
-For every annotated function the generator pairs each annotated overload with an imgui.h overload
-(position by position; C++ parameters Lua can't express, like a trailing text_end, are filled in)
-and writes a C++ binding that converts the Lua arguments, calls ImGui and pushes the results.
-Functions whose shapes need more than that (buffers, item lists, scalar data types, callbacks, fonts,
-ambiguous overloads) are hand-written in host/addons/gui_lua.cpp as hand_<Name> / hand_<Class>_<Method>;
-the generator only references them, so a missing hand function is a compile error.
+For every annotated function, the generator pairs each annotated overload
+with an imgui.h overload, position by position. C++ parameters Lua cannot
+express, like a trailing text_end, are filled in. It writes a C++ binding
+that converts the Lua arguments, calls ImGui and pushes the results.
+
+Functions that need more (buffers, item lists, scalar data types,
+callbacks, fonts, ambiguous overloads) are hand-written in
+host/addons/gui_lua.cpp as hand_<Name> / hand_<Class>_<Method>. The
+generator only references them, so a missing hand function is a compile
+error.
 
 The .inc has two parts, selected by the includer:
   XI_GUI_GEN_TRAITS  class ids + ClassOf<T> (needed by the runtime templates and the hand code)
@@ -46,9 +52,10 @@ HAND = {
     'MemAlloc', 'MemFree', 'AddFontFromFileTTF', 'AddFontFromMemoryCompressedTTF',
     'AddFontFromMemoryCompressedBase85TTF', 'BeginMenuEx', 'MenuItemEx',
 }
-# Functions Ashita binds that its annotations leave out (addons call them unguarded), also hand_<Name>:
-# SetWindowFontScale is obsolete in ImGui 1.92 but still compiled (imgui.h, IMGUI_DISABLE_OBSOLETE_FUNCTIONS
-# unset), and HXUI, XIUI, hgather and points call it every frame.
+# Functions Ashita binds but its annotations leave out (addons call them
+# unguarded), also hand_<Name>. SetWindowFontScale is obsolete in ImGui 1.92
+# but still compiled (IMGUI_DISABLE_OBSOLETE_FUNCTIONS is unset), and HXUI,
+# XIUI, hgather and points call it every frame.
 UNANNOTATED = ['SetWindowFontScale']
 # Class methods implemented in gui_lua.cpp as hand_<Class>_<Method>.
 HAND_METHODS = {

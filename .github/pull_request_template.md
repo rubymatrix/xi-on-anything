@@ -1,6 +1,4 @@
 <!--
-Thanks for the pull request! A few notes before you write it up.
-
 Write for the person reviewing this tomorrow. They know the codebase but
 not your session. Keep it short: most PRs need a few lines per section,
 not paragraphs. Delete these comments and any section that does not apply.
@@ -17,6 +15,10 @@ Avoid:
 - Filler ("This PR aims to...", "comprehensive", "robust", "seamless").
 - Long lists of every environment variable, address or constant touched.
 - Marketing tone or emoji.
+
+Title: say in plain words what this fixes or adds, as a user would see
+it. "Fix OpenGL linker error on Windows", not
+"fix(build): link plat_win.c into gfxtest-gl".
 
 Agents: follow this template exactly. Fill each section from facts you
 checked in this session. Keep the whole description under about 300 words
@@ -46,6 +48,8 @@ servers this touches. Write "Low: ..." with a reason if it is small.
 <!--
 What you ran and the result, one bullet each. Name the platform.
 Include what you could not test.
+A fix needs before and after captures: screenshots or video for anything
+visible, log or terminal output for the rest.
 Example:
 - macOS: `python3 tools/build_posix.py host64` builds; zoned twice, no errors.
 - Windows: not built.
@@ -54,6 +58,8 @@ Example:
 ## Checklist
 
 - [ ] `python3 tools/lint.py` passes (C: clang-format and checkpatch, kernel style; Python: pylint, Google style)
-- [ ] Comments follow [docs/style.md](https://github.com/rubymatrix/xi-on-anything/blob/main/docs/style.md#comments)
+- [ ] Comments follow [docs/style.md](https://github.com/ff-on-anything/xi-on-anything/blob/main/docs/style.md#comments)
 - [ ] No Square Enix files or bytes added
 - [ ] Docs updated if behaviour or options changed
+- [ ] Fixes include before and after captures
+- [ ] Title says in plain words what this fixes or adds

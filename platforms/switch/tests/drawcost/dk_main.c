@@ -1,17 +1,28 @@
-/* drawcost on deko3d: one device and queue, one big data block (uniforms, vertices, indices, descriptors, the
- * game mode's ring, command memory), one block for shader code (uam's .dksh from romfs) and one for images, a
- * command buffer recorded each frame into one of two slices of command memory.
+/*
+ * drawcost on deko3d. Memory: one device and queue; one big data block
+ * (uniforms, vertices, indices, descriptors, the game mode's ring, command
+ * memory); one block for shader code (uam's .dksh from romfs); one for
+ * images. Each frame records a command buffer into one of two slices of
+ * command memory.
  *
- * The simple modes' draw: dkCmdBufBindUniformBuffer (vertex stage, binding 0: the draw's 256-byte slice of the big
- * buffer), dkCmdBufBindTexture (fragment stage, binding 0: image i, sampler 0 from the descriptor sets),
- * dkCmdBufBindVtxBuffer (buffer 0: one of 8 places in the data block), dkCmdBufBindShaders when the program
- * changes, dkCmdBufDrawIndexed.
+ * Simple modes, per draw:
+ * - dkCmdBufBindUniformBuffer: vertex stage, binding 0, the draw's 256-byte
+ *   slice of the big buffer
+ * - dkCmdBufBindTexture: fragment stage, binding 0, image i with sampler 0
+ * - dkCmdBufBindVtxBuffer: buffer 0, one of 8 places in the data block
+ * - dkCmdBufBindShaders when the program changes
+ * - dkCmdBufDrawIndexed
  *
- * The game mode (common.h): the same frame as gl_main.c's game_frame, in deko3d's terms. Texture buffers are buffer
- * images (DkImageType_Buffer, R32_Uint) over the ring and the static buffers; a texture and its sampler are one
- * handle (dkMakeTextureHandle), so a sampler change is a texture bind here; the uniform block, read by both stages,
- * is bound to each (two calls where GL makes one); the ring's indices are the ring bound once as the index buffer
- * and a first index (GL: an offset). */
+ * Game mode (common.h) draws the same frame as gl_main.c's game_frame:
+ * - Texture buffers are buffer images (DkImageType_Buffer, R32_Uint) over
+ *   the ring and the static buffers.
+ * - A texture and its sampler are one handle (dkMakeTextureHandle), so a
+ *   sampler change is a texture bind.
+ * - The uniform block, read by both stages, is bound to each (two calls
+ *   where GL makes one).
+ * - Ring indices use the ring bound once as the index buffer plus a first
+ *   index (an offset in GL).
+ */
 #include "common.h"
 
 #include <deko3d.h>
@@ -396,8 +407,10 @@ static void viewport(DkCmdBuf cb, int w, int h)
 	dkCmdBufSetScissors(cb, 0, &sc, 1);
 }
 
-/* the simple modes: the frame's fixed state, then the draws: what the mode rebinds, per draw; the rest left at
- * draw 0's */
+/*
+ * Simple modes: set the frame's fixed state, then draw. Each draw rebinds
+ * what the mode rebinds. The rest stays as draw 0 set it.
+ */
 static void record(int slot, int n, int binds)
 {
 	DkCmdBuf cb = g_cb;

@@ -1,29 +1,41 @@
-/* The graphics back end on WebGPU (the browser build): gfx.h over Dawn's webgpu.h for Emscripten
- * (emdawnwebgpu), with the shaders as WGSL (gfx_wgsl_generate). Modelled on gfx_vulkan.c.
+/*
+ * The graphics back end on WebGPU (the browser build). It implements gfx.h over
+ * Dawn's webgpu.h for Emscripten (emdawnwebgpu), with WGSL shaders
+ * (gfx_wgsl_generate). Modeled on gfx_vulkan.c.
  *
- * Threads: every call here runs on the browser build's render thread (gfx_queue.c), a worker that goes
- * back to its event loop between frames: WebGPU only presents a canvas, and answers its callbacks
- * (the adapter, the device, a pipeline built, a buffer mapped), between a worker's tasks. The page hands
- * that worker its canvas as an OffscreenCanvas (platforms/web/web_pre.js), which is Module.canvas there.
+ * Threads: every call here runs on the browser build's render thread
+ * (gfx_queue.c), a worker that returns to its event loop between frames. WebGPU
+ * only presents a canvas and answers callbacks (adapter, device, pipeline
+ * built, buffer mapped) between a worker's tasks. The page hands the worker its
+ * canvas as an OffscreenCanvas (platforms/web/web_pre.js), which is
+ * Module.canvas there.
  *
- * What WebGPU changes from Vulkan:
- *  - no push descriptors: one bind group per draw, cached by what it holds (the uniform block is the one
- *    dynamic offset); the vertex streams are bound whole, at offset 0, and a stream's byte offset goes
- *    into GfxU.offset with the rest (the generated fetch adds it);
- *  - no dynamic state but the viewport, scissor and stencil reference: blending, depth, stencil, cull,
- *    depth bias and topology are all in the pipeline's key;
- *  - one ring for the frame's uniforms, vertices and indices, written with the queue before each submit
- *    (queue writes come after earlier submits, so one buffer serves every frame); a texture or buffer the
- *    open encoder has used is submitted before it is rewritten, as D3D's order needs;
- *  - y is up in clip space and down in the framebuffer, as D3D: no flip;
- *  - no view swizzles or 16-bit color formats: those textures are widened to BGRA8 on upload;
- *  - partial clears are a quad.
+ * How WebGPU differs from Vulkan:
+ *  - No push descriptors: one bind group per draw, cached by its contents
+ *    (the uniform block is the one dynamic offset). Vertex streams are
+ *    bound whole at offset 0, and each stream's byte offset goes into
+ *    GfxU.offset (the generated fetch adds it).
+ *  - No dynamic state except viewport, scissor and stencil reference.
+ *    Blending, depth, stencil, cull, depth bias and topology are all in
+ *    the pipeline key.
+ *  - One ring holds the frame's uniforms, vertices and indices, written
+ *    through the queue before each submit. Queue writes land after earlier
+ *    submits, so one buffer serves every frame. A texture or buffer the
+ *    open encoder used is submitted before it is rewritten, as D3D's
+ *    ordering needs.
+ *  - y is up in clip space and down in the framebuffer, as in D3D, so no
+ *    flip.
+ *  - No view swizzles or 16-bit color formats: those textures are widened
+ *    to BGRA8 on upload.
+ *  - Partial clears are a quad.
  *
- * The scene effects (gfx_scene_done): FX_GLSL's passes as WGSL (gfx_webgpu_fx.h) - occlusion, contact
- * shadows, height fog, bloom, god rays, the grade, FXAA - and the world lit per pixel.
+ * Scene effects (gfx_scene_done): FX_GLSL's passes as WGSL (gfx_webgpu_fx.h),
+ * covering occlusion, contact shadows, height fog, bloom, god rays, grading and
+ * FXAA, plus per-pixel world lighting.
  *
- * Not yet: the sun's shadow maps and water, the async read's frame-late copies (it answers zeros), the
- * pipeline cache file. */
+ * Not done yet: sun shadow maps, water, frame-late copies for async reads (they
+ * return zeros), the pipeline cache file.
+ */
 #include <emscripten/emscripten.h>
 #include <webgpu/webgpu.h>
 
@@ -62,7 +74,7 @@ enum {
 	F_D16 = 80,
 };
 
-/* how an upload's texels become the texture's */
+/* How upload texels convert to the texture's format. */
 enum {
 	CONV_NONE,
 	CONV_X8, /* XRGB8: alpha set to one */
@@ -80,7 +92,7 @@ enum {
 #define U_SIZE ((uint32_t)sizeof(GfxU))
 #define U_STRIDE ((U_SIZE + 255u) & ~255u)
 
-/* --- the frame profile (gfx_null.c's) -------------------------------------------------------------------- */
+/* --- frame profile (as in gfx_null.c) --- */
 int gfx_profiling;
 
 typedef struct Prof {
@@ -133,7 +145,7 @@ static void prof_frame(uint64_t present_start)
 	g_prof.since_ns = now;
 }
 
-/* --- a byte-keyed map (open addressing; keys are copied) ------------------------------------------------- */
+/* --- byte-keyed map (open addressing; keys are copied) --- */
 typedef struct Map {
 	uint8_t *keys;
 	void **vals;
@@ -194,7 +206,10 @@ static void map_put(Map *m, const void *key, void *val)
 	}
 }
 
-/* every value, then empty (the bind groups: dropped when the cache grows large) */
+/*
+ * Frees every value, then empties the map. Bind groups are dropped this way
+ * when the cache grows large.
+ */
 static void map_clear(Map *m, void (*release)(void *))
 {
 	for (uint32_t i = 0; i < m->cap; ++i)
@@ -205,7 +220,7 @@ static void map_clear(Map *m, void (*release)(void *))
 	m->n = 0;
 }
 
-/* --- the device ---------------------------------------------------------------------------------------------- */
+/* --- device --- */
 static WGPUInstance g_inst;
 static WGPUAdapter g_adapter;
 static WGPUDevice g_dev;
@@ -217,7 +232,9 @@ static int g_has_bc;
 static volatile uint32_t g_failures;
 static int g_errors_said;
 
-/* the page's canvas, as the render worker holds it (platforms/web/web_pre.js) */
+/*
+ * The page's canvas, as the render worker holds it (platforms/web/web_pre.js).
+ */
 EM_JS(int, web_canvas_ready, (void),
       { return (typeof Module != 'undefined' && Module['canvas']) ? 1 : 0; });
 EM_JS(void, web_canvas_size, (uint32_t w, uint32_t h), {
@@ -242,11 +259,15 @@ static void on_error(WGPUDevice const *dev, WGPUErrorType type,
 	plat_atomic_add32(&g_failures, 1);
 }
 
-/* the start-up, a step at a time from gfx_init_then and each frame (gfx_web_tick): the adapter, the
- * device, then the canvas once the page has sent it; the waiting game is told how it went */
+/*
+ * Start-up, one step at a time from gfx_init_then and each frame
+ * (gfx_web_tick): the adapter, the device, then the canvas once the page has
+ * sent it. The waiting game is told the result.
+ */
 static GfxqCall *g_init_call;
+/* 0 idle, 1/2 adapter/device asked, 3 canvas wait, 4 up, -1 failed */
 static int
-	g_init_state; /* 0 not asked, 1 adapter asked, 2 device asked, 3 waiting for the canvas, 4 up, -1 failed */
+	g_init_state;
 static int g_vsync;
 
 static void init_done(int ok)
@@ -360,7 +381,7 @@ void gfx_init_then(void *sdl_window, int vsync, GfxqCall *call)
 	(void)sdl_window;
 	g_vsync = vsync;
 	if (g_init_state == 4 ||
-	    g_init_state == -1) /* a second device (D3D Reset): the same one */
+	    g_init_state == -1) /* second device (D3D Reset): reuse it */
 	{
 		gfxq_call_result(call, g_init_state == 4);
 		gfxq_call_done(call);
@@ -395,24 +416,25 @@ uint64_t gfx_window_flags(void)
 	return 0;
 }
 
-/* --- textures -------------------------------------------------------------------------------------------- */
+/* --- textures --- */
 struct GfxTex {
 	WGPUTexture tex;
 	WGPUTextureView view; /* every level (and face), for sampling */
 	WGPUTextureView *
-		rtv; /* per face x level, as attachments (render targets and depth) */
+		rtv; /* per face x level, as attachments (targets and depth) */
 	WGPUTextureFormat wf;
 	int type, use, conv;
 	uint32_t fmt, w, h, levels, layers, block, texel, id;
 	int has_stencil;
 	uint32_t used; /* the encoder serial that last read it */
+	/* targets: depth last drawn with; by the scene's casters */
 	GfxTex *depth_seen,
-		*depth_world; /* render targets: the depth they were last drawn with; by the scene's casters */
+		*depth_world;
 };
 
 static uint32_t g_tex_ids;
 static uint32_t g_enc_serial =
-	1; /* the open encoder's (its resources compare used against it) */
+	1; /* open encoder serial; resources compare their use to it */
 
 static WGPUTextureFormat tex_format(uint32_t fmt, int use, int *conv,
 				    uint32_t *block, uint32_t *texel,
@@ -498,7 +520,7 @@ static uint32_t expand(uint32_t v, int bits)
 				   (v >> (2 * bits - 8 > 0 ? 2 * bits - 8 : 0));
 }
 
-/* one row of the D3D format into the texture's (w texels) */
+/* Converts one row of the D3D format to the texture's (w texels). */
 static void convert_row(int conv, const uint8_t *s, uint8_t *d, uint32_t w)
 {
 	for (uint32_t x = 0; x < w; ++x) {
@@ -573,7 +595,7 @@ GfxTex *gfx_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 	t->levels = levels && levels < maxl ? levels : maxl;
 	if (use != GFX_USE_SAMPLE)
 		t->levels = 1;
-	if (t->block) /* BC needs whole blocks at each level: the levels below 4x4 are dropped */
+	if (t->block) /* BC needs whole blocks: levels below 4x4 are dropped */
 		while (t->levels > 1 && (level_dim(w, t->levels - 1) % 4 ||
 					 level_dim(h, t->levels - 1) % 4))
 			t->levels--;
@@ -698,7 +720,7 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 				    level_dim(t->h, level), src, pitch);
 }
 
-/* --- buffers ------------------------------------------------------------------------------------------- */
+/* --- buffers --- */
 struct GfxBuf {
 	WGPUBuffer b;
 	uint32_t size; /* as made: a multiple of 4 */
@@ -750,12 +772,17 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	g_prof.bytes += size;
 }
 
-/* --- the ring: the frame's uniforms, vertices and indices, written before each submit ----------------------- */
+/*
+ * --- ring: the frame's uniforms, vertices, indices; written before submit ---
+ */
 static WGPUBuffer g_ring;
 static uint8_t *g_ring_cpu;
 static uint32_t g_ring_used;
 
-/* room for n bytes in one piece; 0 when the encoder had to be submitted first (the caller starts over) */
+/*
+ * Room for n bytes in one piece. 0 when the encoder had to be submitted first;
+ * the caller then starts over.
+ */
 static int ring_room(uint32_t n)
 {
 	if (g_ring_used + n <= RING_SIZE)
@@ -773,12 +800,12 @@ static uint32_t ring_put(const void *p, uint32_t n, uint32_t align)
 	return at;
 }
 
-/* --- the encoder and its passes ---------------------------------------------------------------------------- */
+/* --- encoder and passes --- */
 static WGPUCommandEncoder g_enc;
 static WGPURenderPassEncoder g_pass;
 static uint32_t g_rt_face, g_rt_level;
 static uint32_t g_clear_flags, g_clear_color,
-	g_clear_stencil; /* a whole-target clear waiting for the pass */
+	g_clear_stencil; /* whole-target clear waiting for the pass */
 static float g_clear_z;
 static WGPURenderPipeline g_bound;
 static WGPUBindGroup g_bound_bg;
@@ -826,8 +853,11 @@ static void color_size(uint32_t *w, uint32_t *h)
 	*h = g_rt ? level_dim(g_rt->h, g_rt_level) : 1;
 }
 
-/* the depth the pass gets: the game's surface when it is the target's size, a scratch one when larger
- * (WebGPU wants equal sizes; D3D draws a smaller target with a larger depth surface) */
+/*
+ * The pass's depth: the game's surface when it matches the target's size, else
+ * a larger scratch one. WebGPU wants equal sizes, but D3D draws a smaller
+ * target with a larger depth surface.
+ */
 static GfxTex *depth_attachment(void)
 {
 	uint32_t w, h;
@@ -896,14 +926,14 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 	    depth == g_ds)
 		return;
 	if (g_clear_flags &&
-	    g_rt) /* a clear of the old target nothing drew after: done now */
+	    g_rt) /* old target's clear with nothing drawn after: do it now */
 		begin_pass();
 	end_pass();
 	g_rt = color, g_rt_face = face, g_rt_level = level, g_ds = depth;
 	g_clear_flags = 0;
 }
 
-/* --- samplers ------------------------------------------------------------------------------------------- */
+/* --- samplers --- */
 static Map g_samplers = { .ksize = sizeof(GfxSampler) };
 
 static WGPUAddressMode address(uint32_t a)
@@ -955,7 +985,7 @@ static WGPUSampler sampler(const GfxSampler *k)
 	return s;
 }
 
-/* --- layouts: one bind group layout per set of texture stages (2D or cube each) --------------------------- */
+/* --- layouts: one bind group layout per set of stage kinds (2D or cube) --- */
 typedef struct Layout {
 	WGPUBindGroupLayout bgl;
 	WGPUPipelineLayout pl;
@@ -963,7 +993,7 @@ typedef struct Layout {
 
 static Map g_layouts = { .ksize = 4 };
 
-/* the stages' texture kinds, two bits each (0 none, 1 2D, 2 cube) */
+/* Stage texture kinds, two bits each (0 none, 1 2D, 2 cube). */
 static uint32_t tex_mask(const GfxFsKey *fk)
 {
 	uint32_t m = 0;
@@ -1019,7 +1049,7 @@ static Layout *layout_for(uint32_t mask)
 	return l;
 }
 
-/* --- shader modules, one per key pair ------------------------------------------------------------------------ */
+/* --- shader modules, one per key pair --- */
 typedef struct LibKey {
 	GfxVsKey vs;
 	GfxFsKey fs;
@@ -1051,12 +1081,12 @@ static WGPUShaderModule library(const LibKey *k, const uint32_t *vs,
 	return m;
 }
 
-/* --- pipelines --------------------------------------------------------------------------------------------- */
+/* --- pipelines --- */
 typedef struct PipeKey {
 	LibKey lib;
 	GfxPipeKey pipe;
 	GfxDepthKey
-		depth; /* normalized: zero where the attachment has no depth or stencil */
+		depth; /* normalized: zero where there is no depth or stencil */
 	int32_t zbias;
 	uint32_t color, ds; /* WGPUTextureFormat; ds 0: no depth attachment */
 	uint8_t topo, strip_index, cull, x8;
@@ -1308,7 +1338,7 @@ static WGPURenderPipeline pipeline(const GfxDraw *d, GfxTex *depth)
 	memset(&k, 0, sizeof k);
 	k.lib.vs = d->vs, k.lib.fs = d->fs;
 	k.lib.vs.pixel = k.lib.vs.shadow = k.lib.vs.water =
-		0; /* the scene effects' variants are not drawn here yet */
+		0; /* scene effect variants are not drawn here yet */
 	k.lib.fs.water = 0;
 	k.pipe = d->pipe;
 	k.color = (uint32_t)g_rt->wf;
@@ -1338,7 +1368,10 @@ static WGPURenderPipeline pipeline(const GfxDraw *d, GfxTex *depth)
 			k.depth.zwrite = k.depth.zfunc = 0;
 		k.zbias = d->zbias;
 	}
-	/* the world's lit draws lit per pixel (gfx_msl.c pixel_lit), by the vertex's light meanwhile */
+	/*
+	 * The world's lit draws are lit per pixel (pixel_lit in gfx_msl.c),
+	 * using vertex lighting until that program is ready.
+	 */
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat) {
 		k.lib.vs.pixel = g_fxs.light >= 2.0f ? 2 : 1;
@@ -1350,7 +1383,7 @@ static WGPURenderPipeline pipeline(const GfxDraw *d, GfxTex *depth)
 	return pipeline_for(&k, d);
 }
 
-/* --- bind groups, cached by what they hold ------------------------------------------------------------------- */
+/* --- bind groups, cached by contents --- */
 typedef struct BgKey {
 	WGPUBindGroupLayout bgl;
 	WGPUBuffer ring, sb[GFX_NSTREAMS];
@@ -1375,7 +1408,7 @@ static WGPUBindGroup bind_group(const BgKey *k, uint32_t mask,
 	if (g)
 		return g;
 	if (g_bgs.n >
-	    8192) /* the textures behind old ones may be gone: start again */
+	    8192) /* textures behind old groups may be gone: start over */
 		map_clear(&g_bgs, release_bg);
 	WGPUBindGroupEntry e[1 + GFX_NSTREAMS + 16];
 	memset(e, 0, sizeof e);
@@ -1401,7 +1434,7 @@ static WGPUBindGroup bind_group(const BgKey *k, uint32_t mask,
 	return g;
 }
 
-/* --- drawing --------------------------------------------------------------------------------------------- */
+/* --- drawing --- */
 static uint32_t vertex_count(uint32_t prim, uint32_t n)
 {
 	switch (prim) {
@@ -1422,7 +1455,7 @@ static uint32_t vertex_count(uint32_t prim, uint32_t n)
 	}
 }
 
-/* D3D's viewport, clamped to the target. 0 when nothing of it is left. */
+/* D3D's viewport, clamped to the target. 0 when nothing is left. */
 static int set_viewport(const uint32_t vp[6])
 {
 	float zmin, zmax;
@@ -1480,7 +1513,10 @@ void gfx_draw(const GfxDraw *d)
 	uint32_t n = vertex_count(d->prim, d->count);
 	if (!n)
 		return;
-	/* the ring room the draw takes, reserved at once (a submit in between would move what it wrote) */
+	/*
+	 * Reserve the draw's ring room at once, since a submit in between would
+	 * move what it wrote.
+	 */
 	uint32_t need = U_STRIDE + 256;
 	for (int s = 0; s < GFX_NSTREAMS; ++s)
 		if (!d->buf[s] && d->data[s] && d->size[s])
@@ -1492,7 +1528,7 @@ void gfx_draw(const GfxDraw *d)
 	if (need > RING_SIZE)
 		return;
 	if (!ring_room(
-		    need)) /* submitted: the next pass starts on the same target */
+		    need)) /* submitted: next pass starts on the same target */
 		;
 	if (!begin_pass()) {
 		gfx_prof_skip(GFX_SKIP_NO_TARGET);
@@ -1500,7 +1536,7 @@ void gfx_draw(const GfxDraw *d)
 	}
 	GfxTex *depth = depth_attachment();
 	if (depth && !g_rt_face &&
-	    !g_rt_level) /* the scene's depth, for the effects */
+	    !g_rt_level) /* scene depth, for the effects */
 	{
 		g_rt->depth_seen = depth;
 		if (d->caster)
@@ -1513,7 +1549,10 @@ void gfx_draw(const GfxDraw *d)
 	}
 	if (!set_viewport(d->vp))
 		return;
-	/* the uniforms, with each stream's place added to its registers' offsets (the streams are bound whole) */
+	/*
+	 * Uniforms, with each stream's offset added to its registers' offsets
+	 * (the streams are bound whole).
+	 */
 	GfxU *u = (GfxU *)(g_ring_cpu + ring_put(NULL, U_SIZE, 256));
 	uint32_t uoff = (uint32_t)((uint8_t *)u - g_ring_cpu);
 	size_t un = offsetof(GfxU, light) +
@@ -1550,7 +1589,10 @@ void gfx_draw(const GfxDraw *d)
 		if (!want)
 			continue;
 		GfxTex *t = d->tex[i];
-		/* none, the wrong kind, depth, or the target being drawn (WebGPU can't read and write it at once) */
+		/*
+		 * Missing, wrong kind, depth, or the current target (WebGPU
+		 * cannot read and write it at once).
+		 */
 		if (!t || t->use == GFX_USE_DEPTH ||
 		    (want == 2) != (t->type == GFX_TEX_CUBE) || t == g_rt ||
 		    t == depth)
@@ -1615,7 +1657,7 @@ void gfx_draw(const GfxDraw *d)
 	g_prof.render_ns += gfx_now_ns() - t0;
 }
 
-/* --- clears: whole targets as the pass's load, the rest as a quad -------------------------------------------- */
+/* --- clears: whole targets as the pass's load op, the rest as a quad --- */
 static const char CLEAR_WGSL[] =
 	"struct CU { color: vec4f, z: vec4f, };\n"
 	"@group(0) @binding(0) var<uniform> cu: CU;\n"
@@ -1754,7 +1796,7 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	g_bound = NULL, g_bound_bg = NULL, g_bound_uoff = ~0u;
 }
 
-/* --- copies and reads ----------------------------------------------------------------------------------------- */
+/* --- copies and reads --- */
 void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	      uint32_t sy, uint32_t w, uint32_t h, GfxTex *dst, uint32_t dface,
 	      uint32_t dlevel, uint32_t dx, uint32_t dy)
@@ -1783,7 +1825,7 @@ typedef struct Read {
 	GfxqCall *call;
 } Read;
 
-/* the texture's texels back into D3D's layout (BGRA8 to the format the game made it with) */
+/* Converts texels back to D3D's layout (BGRA8 to the game's format). */
 static void on_mapped(WGPUMapAsyncStatus st, WGPUStringView msg, void *u1,
 		      void *u2)
 {
@@ -1855,15 +1897,20 @@ void gfx_tex_read_then(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			   cb);
 }
 
-/* the queue always reads through gfx_tex_read_then; these answer only if called in place */
+/*
+ * The queue always reads through gfx_tex_read_then. These answer only when
+ * called in place.
+ */
 void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		  uint32_t pitch)
 {
 	(void)t, (void)face, (void)level, (void)dst, (void)pitch;
 }
 
-/* not yet a frame-late copy: the game's lens-flare probe sees nothing (the default occlusion answer is the
- * front end's) */
+/*
+ * No frame-late copy yet, so the game's lens-flare probe sees nothing. The
+ * default occlusion answer comes from the front end.
+ */
 void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			uint32_t pitch)
 {
@@ -1874,7 +1921,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	(void)face;
 }
 
-/* --- present: the back buffer onto the canvas ---------------------------------------------------------------- */
+/* --- present: back buffer to canvas --- */
 static const char BLIT_WGSL[] =
 	"@group(0) @binding(0) var src: texture_2d<f32>;\n"
 	"@group(0) @binding(1) var smp: sampler;\n"
@@ -1969,8 +2016,11 @@ static void make_statics(void)
 	g_blit_samp = wgpuDeviceCreateSampler(g_dev, &sd);
 }
 
-/* The page's fps gauge (platforms/web/hud.js): frames presented, and the longest gap between two since it last
- * asked (the worst frame), read from the page's thread. */
+/*
+ * The page's fps gauge (platforms/web/hud.js): frames presented, and the
+ * longest gap between two since the last call (the worst frame). Read from the
+ * page's thread.
+ */
 static volatile uint32_t g_hud_frames;
 static volatile uint32_t g_hud_worst_us;
 static uint64_t g_hud_last_ns;
@@ -2000,7 +2050,7 @@ void gfx_present(GfxTex *backbuffer)
 	if (g_serial % 30 == 0)
 		fx_reload();
 	if (g_clear_flags &&
-	    g_rt) /* a clear nothing drew after: still a clear */
+	    g_rt) /* cleared with nothing drawn after: still a clear */
 		begin_pass();
 	end_pass();
 	if (backbuffer && backbuffer->rtv) {
@@ -2057,7 +2107,7 @@ void gfx_resize(uint32_t w, uint32_t h)
 	surface_size(w, h);
 }
 
-/* --- the rest of gfx.h --------------------------------------------------------------------------------------- */
+/* --- rest of gfx.h --- */
 void gfx_set_focus(const float *pos)
 {
 	(void)pos;
@@ -2075,12 +2125,12 @@ float gfx_sun_prime(float *center)
 	(void)center;
 	return 0.0f;
 }
-/* the passes (gfx_webgpu_fx.h) are written; their driver comes next */
+/* The passes (gfx_webgpu_fx.h) are written; their driver is not yet. */
 void gfx_scene_done(GfxTex *color, const GfxScene *s)
 {
 	(void)color, (void)s;
 }
-/* the scene renderer is Metal's only so far: the game's own draws stay */
+/* Only Metal has the scene renderer, so the game's own draws stay. */
 int gfx_rt_supported(void)
 {
 	return 0;

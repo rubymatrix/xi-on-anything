@@ -1,13 +1,16 @@
 #!/bin/bash
-# What the iOS launcher app makes the game with on the phone, built for iOS (device and simulator):
+# Builds, for iOS device and simulator, what the iOS launcher app uses to
+# build the game on the phone:
 #
 #   build/ios-llvm/{ios,sim}      LLVM 18's clang and lld as static libraries (ios_toolchain.cpp)
 #   build/ios-python/cross-build  CPython 3.14 for iOS (its own Apple/ build): Python.xcframework
 #   build/ios-capstone/<sdk>      capstone 5 (x86 only), the translator's disassembler
 #
-# Then tools/build_ios.py toolchain --sdk <sdk> makes the launcher's bundle from them. The sources are
-# downloaded once into build/ (shared with build_android.py's on-phone build). An hour or so, most of
-# it LLVM. Usage: tools/build_ios_deps.sh [llvm|python|capstone ...] (default: all three).
+# Then tools/build_ios.py toolchain --sdk <sdk> makes the launcher's bundle
+# from them. Sources are downloaded once into build/ (shared with
+# build_android.py's on-phone build). Takes about an hour, mostly LLVM.
+#
+#   tools/build_ios_deps.sh [llvm|python|capstone ...]   (default: all three)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 B="$ROOT/build"

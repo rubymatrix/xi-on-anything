@@ -1,6 +1,7 @@
 # find where statically linked libraries begin. Library objects are linked after the game's
-# own objects and never call back into them directly, so a library region is a suffix of .text
-# that is closed under direct calls: nothing at or above the boundary calls below it.
+# own and never call back into them directly. So a library region is a
+# suffix of .text closed under direct calls: nothing at or above the
+# boundary calls below it.
 # Prints every such boundary with the tail size, plus direct-call statistics per 64 KB.
 # Jython headless post-script, read-only.
 # @category FFXIRecomp
@@ -35,9 +36,10 @@ for f in fm.getFunctions(True):
 
 entries.sort()
 
-# Down-edge profile: for candidate boundaries in the last 256 KB, how many direct call edges go
-# from at/above the boundary to below it. Unwind funclets (compiler-generated, they call the
-# game's destructors) are excluded. A library boundary shows as a sharp drop.
+# Down-edge profile: for each candidate boundary in the last 256 KB, count
+# direct calls from at or above it to below it. Unwind funclets are left
+# out, as they are compiler-generated and call the game's destructors. A
+# library boundary shows as a sharp drop.
 edges = []
 for f in fm.getFunctions(True):
     e = f.getEntryPoint()

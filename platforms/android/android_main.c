@@ -1,6 +1,9 @@
-/* SDL entry point of the Android app (docs/platforms/android-dev.md): Android defaults, the --android-* options,
- * the touch controls (android_overlay.c), then the portable host: its sign-in screen, or the
- * LandSandBoat account the arguments give. */
+/*
+ * SDL entry point of the Android app (docs/platforms/android-dev.md). Sets
+ * Android defaults, handles the --android-* options and the touch controls
+ * (android_overlay.c), then starts the portable host: its sign-in screen, or
+ * the LandSandBoat account the arguments give.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -236,9 +239,11 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char **argv)
 			"[android] visibility storage requires readback=1, worker=0, planner=0, bounded-area=0, trace/querydiag off\n");
 		return 4;
 	}
-	/* The on-screen keyboard where text is typed: the sign-in's fields, the game's chat line
-     * (host64.c chat_keyboard). Back, a gesture or a button, is Escape (host/touch.c), never the
-     * activity's end. */
+	/*
+	 * The on-screen keyboard where text is typed: the sign-in's fields and
+	 * the game's chat line (host64.c chat_keyboard). Back, by gesture or
+	 * button, is Escape (host/touch.c). It never ends the activity.
+	 */
 	SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 	SDL_SetMainReady();
 	for (int i = 1; i < argc; i++) {
@@ -267,8 +272,10 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char **argv)
 			"[android] game worker mailbox requires async readback=1\n");
 		return 4;
 	}
-	/* the sign-in screen, or a LandSandBoat account given in run.args; a session from the command
-     * line is untried here */
+	/*
+	 * The sign-in screen, or a LandSandBoat account given in run.args. A
+	 * session from the command line (--session, --auth) is refused.
+	 */
 	for (int i = 1; i + 1 < argc; ++i)
 		if (!strcmp(argv[i], "--session") ||
 		    !strcmp(argv[i], "--auth")) {

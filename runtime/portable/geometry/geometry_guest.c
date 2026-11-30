@@ -32,11 +32,14 @@ static const char *const reject_names[REJECTS] = {
 };
 static uint64_t batches[REJECTS]; /* counted under the guest lock */
 
-/* Admission for the SSE route. The original SSE code allows aliases, but a batch whose outputs
- * overwrite its own sources, matrices or metadata would carry the deliberate x87 (53-bit) versus SSE
- * rounding difference into later inputs, so such batches are rejected, before any write to Guest or
- * guest memory. What is checked stays true only while no other guest thread runs: the caller keeps
- * gt_noyield across the checks and the batch. */
+/*
+ * Admission for the SSE route. The original SSE code allows aliases. But a
+ * batch whose outputs overwrite its own sources, matrices or metadata would
+ * carry the deliberate x87 (53-bit) versus SSE rounding difference into later
+ * inputs, so such batches are rejected before any write to Guest or guest
+ * memory. The checks hold only while no other guest thread runs, so the caller
+ * keeps gt_noyield across the checks and the batch.
+ */
 typedef struct Span {
 	uint64_t begin, end;
 } Span;

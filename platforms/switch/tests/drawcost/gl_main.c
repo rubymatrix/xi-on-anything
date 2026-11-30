@@ -1,9 +1,13 @@
-/* drawcost on OpenGL 4.3 core: Mesa 26 (nouveau, the game's build), through EGL as gfx_gl.c does, glthread as
- * Mesa sets it (on by default; mesa_glthread=false in drawcost.cfg turns it off).
+/*
+ * drawcost on OpenGL 4.3 core: Mesa 26 (nouveau, the game's build) through
+ * EGL as gfx_gl.c does. glthread is on by default;
+ * mesa_glthread=false in drawcost.cfg turns it off.
  *
- * The draw: glBindBufferRange (the uniform block's slice), glBindTexture (unit 0), glBindVertexBuffer (GL 4.3's
- * vertex attribute binding, one VAO), glUseProgram when the program changes, glDrawElements. The sampler is a
- * sampler object bound once; the index buffer is the VAO's. */
+ * Each draw: glBindBufferRange (the uniform block's slice), glBindTexture
+ * (unit 0), glBindVertexBuffer (GL 4.3 vertex attribute binding, one VAO),
+ * glUseProgram when the program changes, glDrawElements. The sampler object
+ * is bound once. The index buffer is the VAO's.
+ */
 #include "common.h"
 
 #include <EGL/egl.h>
@@ -319,8 +323,11 @@ static int game_up(void)
 	gl.GenVertexArrays(
 		1,
 		&g_gvao); /* no attributes: the vertices are pulled from texture buffers */
-	/* the ring: two frames' segments, persistently mapped and coherent (gfx_gl.c's ring_make), one texture buffer
-     * of words over all of it */
+	/*
+	 * The ring: two frames' segments, persistently mapped and coherent
+	 * (gfx_gl.c's ring_make), with one texture buffer of words over all of
+	 * it.
+	 */
 	const uint32_t ring_size = 2 * DC_RING_SEG;
 	GLint tbs = 0;
 	gl.GetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &tbs);

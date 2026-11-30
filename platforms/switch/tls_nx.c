@@ -1,5 +1,9 @@
-/* What mbedtls (the LandSandBoat sign-in's TLS, host/signin/lsb_login.c) needs from the platform on the Switch
- * (platforms/switch/mbedtls_config.h): a millisecond clock and an entropy source. */
+/*
+ * What mbedtls needs from the platform on the Switch
+ * (platforms/switch/mbedtls_config.h): a millisecond clock and an entropy
+ * source. mbedtls is the TLS for the LandSandBoat sign-in
+ * (host/signin/lsb_login.c).
+ */
 #include <time.h>
 
 #include <switch.h>
@@ -14,8 +18,10 @@ mbedtls_ms_time_t mbedtls_ms_time(void)
 	return (mbedtls_ms_time_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* csrng, the system's random service; else libnx's generator, seeded from the kernel's entropy
- * (svcGetInfo RandomEntropy) */
+/*
+ * csrng, the system's random service. Else libnx's generator, seeded from the
+ * kernel's entropy (svcGetInfo RandomEntropy).
+ */
 int mbedtls_platform_get_entropy(psa_driver_get_entropy_flags_t flags,
 				 size_t *estimate_bits, unsigned char *output,
 				 size_t output_size)

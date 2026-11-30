@@ -1,36 +1,46 @@
-/* The graphics back end on OpenGL 4.3 core: gfx.h for the Nintendo Switch (Mesa's nouveau, through EGL
- * from libnx) and, so that it can be built and checked without one, any desktop with SDL3's GL context.
- * The shaders are the generator's GL dialect (gfx_gl_generate). Modelled on gfx_webgpu.c, with
- * gfx_vulkan.c as the reference.
+/*
+ * The graphics back end on OpenGL 4.3 core. It implements gfx.h for the
+ * Nintendo Switch (Mesa's nouveau, through EGL from libnx), and for any desktop
+ * with an SDL3 GL context so it can be built and tested without a Switch.
+ * Shaders come from the generator's GL dialect (gfx_gl_generate). Modeled on
+ * gfx_webgpu.c, with gfx_vulkan.c as the reference.
  *
- * Threads: the context is current on one thread, the one that called gfx_init. The game makes buffers
- * and reads its occlusion probes from threads of its own, so the game is built with the render queue
- * (GFX_QUEUE, gfx_queue.c), whose render thread makes the device and makes every call (GFXQ_OWNED).
- * gfx_test calls it directly, from one thread.
+ * Threads: the context is current only on the thread that called gfx_init. The
+ * game makes buffers and reads its occlusion probes from its own threads, so it
+ * is built with the render queue (GFX_QUEUE, gfx_queue.c). The queue's render
+ * thread makes the device and every call (GFXQ_OWNED). gfx_test calls this
+ * directly from one thread.
  *
- * What GL changes from WebGPU:
- *  - row 0 is D3D's top row in every texture and target: the vertex functions negate clip-space y
- *    (gfx_msl.c), so uploads, targets and reads need no flip, D3D's viewports and scissors are GL's as
- *    they are, and only the present flips (a blit). D3D's clockwise front faces are then GL's
- *    counter-clockwise ones. Clip-space z is D3D's 0..1 with glClipControl (GL 4.5, or the ARB
- *    extension), else the vertex functions move it to -1..1;
- *  - every D3D8 format the game uses is a GL one: BGRA uploads, the packed 16-bit types, swizzles for
- *    X8, L8, A8 and A8L8, S3TC for DXT - nothing is converted on the CPU;
- *  - state is set per draw against a cache of what is set, with one program per key pair; there are
- *    triangle fans, clears of rectangles (the scissor), border colors and copies between textures;
- *  - the vertex streams are texture buffers of words the generated functions read (texelFetch: a texture
- *    load, where Mesa makes storage buffers' reads generic loads, which Ryubing doesn't translate), each
- *    over a whole buffer - a static one's, or the ring's - with the stream's place in it added to
- *    GfxU.offset (as WebGPU binds its streams); the frame's uniforms, vertices and indices go into one
- *    ring, mapped persistently (GL 4.4's buffer storage) when the driver has it, in segments reused once
- *    a fence says the GPU is done with them.
+ * How GL differs from WebGPU:
+ *  - Row 0 is D3D's top row in every texture and target. The vertex
+ *    functions negate clip-space y (gfx_msl.c), so uploads, targets and
+ *    reads need no flip, D3D viewports and scissors carry over as is, and
+ *    only the present flips (a blit). D3D's clockwise front faces become
+ *    GL's counter-clockwise ones. Clip-space z stays 0..1 with
+ *    glClipControl (GL 4.5 or the ARB extension); otherwise the vertex
+ *    functions map it to -1..1.
+ *  - Every D3D8 format the game uses has a GL match: BGRA uploads, packed
+ *    16-bit types, swizzles for X8, L8, A8 and A8L8, S3TC for DXT. Nothing
+ *    is converted on the CPU.
+ *  - State is set per draw against a cache, with one program per key
+ *    pair. GL has triangle fans, rectangle clears (scissor), border colors
+ *    and texture-to-texture copies.
+ *  - Vertex streams are texture buffers of words read with texelFetch.
+ *    Mesa turns storage buffer reads into generic loads, which Ryubing
+ *    does not translate. Each covers a whole buffer (a static one or the
+ *    ring), and the stream's offset goes into GfxU.offset, as in WebGPU.
+ *  - The frame's uniforms, vertices and indices share one ring. It is
+ *    persistently mapped (GL 4.4 buffer storage) when the driver allows,
+ *    and its segments are reused once a fence says the GPU is done.
  *
- * The Switch: the device is brought up on the default window through EGL (switch-mesa), its surface
- * 1920x1080 and cropped to the screen's size at each present. Its log lines go out as debug strings
- * (svcOutputDebugString): stdio from a thread other than the main one corrupted the main thread's there.
+ * Switch: the device runs on the default window through EGL (switch-mesa). Its
+ * surface is 1920x1080, cropped to the screen size at each present. Log lines
+ * go out as debug strings (svcOutputDebugString), because stdio from a thread
+ * other than the main one corrupted the main thread's.
  *
- * Not yet: the scene effects (gfx_scene_done), the scene renderer, water, the sun's shadows, a
- * program cache file. */
+ * Not done yet: scene effects (gfx_scene_done), the scene renderer, water, sun
+ * shadows, a program cache file.
+ */
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -100,7 +110,7 @@ static GlApi gl;
 #define LOG(...) (fprintf(stderr, __VA_ARGS__), fflush(stderr))
 #endif
 
-/* --- the frame profile (gfx_webgpu.c's) ------------------------------------------------------------------ */
+/* --- frame profile (as in gfx_webgpu.c) --- */
 int gfx_profiling;
 
 typedef struct Prof {
@@ -110,35 +120,45 @@ typedef struct Prof {
 
 static Prof g_prof;
 
-/* FFXI_PROFILE: where the render thread's time goes (a draw's own preparation, its GL draw call - where the
- * driver's validation lands - the ring's waits for the GPU, the other calls, the present's blit and swap) and the
- * GL bindings made, by kind: the split line under prof_frame's */
+/*
+ * FFXI_PROFILE: where the render thread's time goes, and the GL binds made by
+ * kind (the split line under prof_frame's). Time is split into draw prep, the
+ * GL draw call (where driver validation lands), ring waits for the GPU, other
+ * calls, and the present's blit and swap.
+ */
 typedef struct RProf {
 	uint64_t prep_ns, call_ns, wait_ns, ring_ns, blit_ns, swap_ns,
 		op_ns[GFX_RT_N];
 	/*
-	 * the preparation: setup (ring room, target, program, viewport), streams,
-	 * uniforms, textures, state; [5] the program's lookup, [6] the ring's
-	 * room, [7] the target, in the setup
+	 * Prep: setup (ring room, target, program, viewport), streams,
+	 * uniforms, textures, state. Within setup: [5] program lookup, [6] ring
+	 * room, [7] target.
 	 */
 	uint64_t part_ns[8];
 	/*
-	 * gfx_tex_read_async: a first read, the pick-up, the queuing
-	 * (rd_poll_ns: the fence polls, in the pick-up)
+	 * gfx_tex_read_async: first read, pick-up, queuing. rd_poll_ns is the
+	 * fence polls within the pick-up.
 	 */
 	uint64_t rd_first_ns, rd_take_ns, rd_poll_ns, rd_queue_ns, rd_first;
 	uint64_t fence_ns,
 		mid_segs; /* the present's ring switch; the segments switched mid-frame */
-	/* gfx_chars_draw: its whole time, its setup (program, target, ring room, state), the items' ring writes, binds and
-     * draws; the slowest item's part (ch_max_kind 0 ring, 1 binds, 2 draw) and the items over 0.5 ms; the counts */
+	/*
+	 * gfx_chars_draw: total time; setup (program, target, ring room,
+	 * state); the items' ring writes, binds and draws; the slowest item's
+	 * part (ch_max_kind 0 ring, 1 binds, 2 draw); items over 0.5 ms;
+	 * counts.
+	 */
 	uint64_t ch_ns, ch_setup_ns, ch_ring_ns, ch_bind_ns, ch_draw_ns,
 		ch_max_ns, ch_max_kind, ch_slow;
 	uint64_t ch_items, ch_pals, ch_pal_bytes, ch_states, ch_new_tbo, ch_tex;
 	uint64_t ch_k_ns[9], ch_k_max[9],
 		ch_k_slow[9]; /* the binds by kind: blocks 0-2, vb, uv, texture, sampler, EBO; 8 none */
-	/* the draws fewer draws would make (chars_merge_count): the items drawn, the mirrored copies right after their own
-     * (one instanced draw for the two), the lists next to the one before them (the same all but the indices, which go
-     * on from its), the strips */
+	/*
+	 * Draws that merging would save (chars_merge_count): items drawn,
+	 * mirrored copies right after their own (one instanced draw for both),
+	 * lists that continue the previous one (same except for the indices),
+	 * strips.
+	 */
 	uint64_t ch_drawn, ch_pairs, ch_next, ch_strips, ch_made;
 	uint64_t ring_bytes, units, tex_stream, tex_stage, tex_other, samps,
 		ubos, ebos, progs, fixed, waits;
@@ -193,9 +213,11 @@ void gfx_prof_shim(uint64_t ns)
 } /* one thread: the game's, which presents */
 
 #if defined(__SWITCH__)
-/* The render thread's stdio would break the main thread's (docs/switch.md): the profile's line is handed to
- * the game's thread, which logs it (gfx_gl_prof_take, from host64.c). One at a time: a line not yet taken
- * keeps its place. */
+/*
+ * The render thread's stdio would break the main thread's (docs/switch.md). So
+ * the profile line goes to the game thread, which logs it (gfx_gl_prof_take,
+ * from host64.c). One at a time: a line not yet taken keeps its slot.
+ */
 static char g_prof_line[512];
 static uint32_t g_prof_ready;
 #define PROF_LOG(...)                                                         \
@@ -207,7 +229,10 @@ static uint32_t g_prof_ready;
 		}                                                             \
 	} while (0)
 
-/* a second line in a slot of its own (the render thread's split), taken after the first */
+/*
+ * A second line in its own slot (the render thread split), taken after the
+ * first.
+ */
 static char g_prof_line2[4096];
 static uint32_t g_prof_ready2;
 #define PROF_LOG2(s)                                                           \
@@ -237,10 +262,13 @@ int gfx_gl_prof_take(char *out, size_t n)
 #define PROF_LOG LOG
 #endif
 
-/* FFXI_PROFILE: the GPU's time a frame, by timestamps (GL_TIMESTAMP) at the frame's start and end and around each of
- * the characters' batches; read when their slot comes round again, GT_FRAMES presents later, long done (a result not
- * yet there would make the driver flush, as a fence's wait does on nouveau: those frames are left out, counted).
- * FFXI_GL_GPU_TIMES=0: none. */
+/*
+ * FFXI_PROFILE: GPU time per frame from GL_TIMESTAMP queries at frame start and
+ * end and around each character batch. Results are read when their slot comes
+ * round again, GT_FRAMES presents later. A result not ready yet would make the
+ * driver flush (as a fence wait does on nouveau), so those frames are skipped
+ * and counted. FFXI_GL_GPU_TIMES=0 turns this off.
+ */
 enum { GT_FRAMES = 4, GT_MAX = 512, GT_LABELS = 24 };
 static struct {
 	int on; /* -1 not read */
@@ -251,15 +279,21 @@ static struct {
 		    [GT_MAX]; /* 0 start, 1 the characters' begin, 2 their end, 3 the frame's end, 4 a target */
 	uint8_t aux[GT_FRAMES][GT_MAX]; /* kind 4: the target's label (lab) */
 	uint64_t frame_ns, chars_ns, frames, late, batches;
-	/* the targets drawn into, by size and format (screen: the window, at the present's blit): the GPU's time from a
-     * switch to one until the next mark's, and the switches */
+	/*
+	 * Targets drawn into, by size and format (screen is the window, at the
+	 * present's blit): GPU time from a switch to the next mark, and the
+	 * switch count.
+	 */
 	struct {
 		uint32_t w, h, fmt, screen, id,
 			depth; /* (id: the color texture's; depth: one attached) */
 		uint64_t ns, n;
 	} lab[GT_LABELS];
 	uint32_t nlab;
-	/* the switches by what changed: the depth attachment alone (the same color), the color, the face or level alone */
+	/*
+	 * Switches by what changed: depth attachment only (same color), color,
+	 * or face or level only.
+	 */
 	uint64_t sw_depth, sw_color, sw_other;
 	uint32_t last_cid, last_did, last_face, last_level;
 	uint64_t before_ns; /* from the frame's start to its first switch */
@@ -271,11 +305,11 @@ static void gt_mark_aux(int kind, uint32_t aux)
 		return;
 	uint32_t s = g_gt.slot, i = g_gt.n[s];
 	if (i == 0 && kind != 0)
-		return; /* (a frame begun before profiling was) */
+		return; /* a frame begun before profiling started */
 	if (i + (kind == 3 ? 1u :
 		 kind == 1 ? 3u :
 			     2u) >
-	    GT_MAX) /* (room kept for the batch's end and the frame's) */
+	    GT_MAX) /* room kept for the batch end and frame end */
 		return;
 	gl.QueryCounter(g_gt.q[s][i], GL_TIMESTAMP);
 	g_gt.kind[s][i] = (uint8_t)kind, g_gt.aux[s][i] = (uint8_t)aux,
@@ -286,7 +320,10 @@ static void gt_mark(int kind)
 	gt_mark_aux(kind, 0);
 }
 
-/* at the present, after the swap: the next slot's frame (GT_FRAMES back) read, then the next frame begun in it */
+/*
+ * At present, after the swap: read the next slot's frame (GT_FRAMES back), then
+ * begin the next frame in it.
+ */
 static void gt_present(void)
 {
 	if (g_gt.on < 0) {
@@ -353,7 +390,9 @@ static void prof_frame(uint64_t present_start)
 		(double)g_prof.skips / f, (double)g_prof.bytes / f / 1024.0,
 		(double)g_prof.programs);
 #if defined(__SWITCH__)
-	/* the render thread's split (its line handed over like the one above, the first taken) */
+	/*
+	 * The render thread split, handed over like the line above, after it.
+	 */
 	{
 		const RProf *r = &g_rp;
 		double dr = (double)r->op_ns[GFX_RT_DRAW],
@@ -411,7 +450,10 @@ static void prof_frame(uint64_t present_start)
 			(double)g_tf_reads / f, (double)g_pack_reads / f,
 			g_ring_mbs, g_mem_mbs);
 		g_tf_reads = g_pack_reads = 0;
-		/* the characters' binds by kind: ms a frame / the slowest one's ms / how many a frame over 0.5 ms */
+		/*
+		 * Character binds by kind: ms per frame / slowest bind's ms /
+		 * count per frame over 0.5 ms.
+		 */
 		static const char *const kn[9] = {
 			"item block", "state",	 "palette", "vb",  "uv",
 			"texture",    "sampler", "EBO",	    "none"
@@ -428,7 +470,10 @@ static void prof_frame(uint64_t present_start)
 					       (double)r->ch_k_ns[k] * ms,
 					       (double)r->ch_k_max[k] * 1e-6,
 					       (double)r->ch_k_slow[k] / f);
-		/* the GPU's own time (gt_present): the frames timed and those whose results weren't in yet */
+		/*
+		 * GPU time (gt_present): frames timed, and those whose results
+		 * were not ready.
+		 */
 		if (g_gt.frames && at < sizeof line)
 			at += (size_t)snprintf(
 				line + at, sizeof line - at,
@@ -494,7 +539,10 @@ static void prof_frame(uint64_t present_start)
 				(double)g_gt.sw_color / f,
 				(double)g_gt.sw_other / f);
 		g_gt.sw_depth = g_gt.sw_color = g_gt.sw_other = 0;
-		/* (the labels kept only while drawn into: a texture's id is new when it is made again) */
+		/*
+		 * Labels are kept only while drawn into, since a remade texture
+		 * gets a new id.
+		 */
 		uint32_t kept = 0;
 		for (uint32_t k = 0; k < g_gt.nlab; ++k)
 			if (g_gt.lab[k].n)
@@ -524,7 +572,7 @@ static void prof_frame(uint64_t present_start)
 	g_prof.since_ns = now;
 }
 
-/* --- a byte-keyed map (open addressing; keys are copied) ------------------------------------------------- */
+/* --- byte-keyed map (open addressing; keys are copied) --- */
 typedef struct Map {
 	uint8_t *keys;
 	void **vals;
@@ -532,7 +580,10 @@ typedef struct Map {
 	uint32_t cap, n, ksize;
 } Map;
 
-/* eight bytes a step (a draw's program key is a few hundred bytes, hashed every draw), the rest one at a time */
+/*
+ * Eight bytes a step, then the rest one at a time. A program key is a few
+ * hundred bytes, hashed every draw.
+ */
 static uint32_t hash_bytes(const void *p, size_t n)
 {
 	const uint8_t *b = (const uint8_t *)p;
@@ -594,7 +645,7 @@ static void map_put(Map *m, const void *key, void *val)
 	}
 }
 
-/* --- the context: EGL on the Switch, SDL3's elsewhere ------------------------------------------------------- */
+/* --- context: EGL on the Switch, SDL3 elsewhere --- */
 static int g_up;
 static int g_vsync;
 static volatile uint32_t g_failures;
@@ -609,11 +660,17 @@ static void *gl_proc(const char *name)
 	return (void *)eglGetProcAddress(name);
 }
 
-/* the default window (the screen), its surface 1920x1080 and cropped to the screen's size each frame */
+/*
+ * The default window (the screen). Its surface is 1920x1080, cropped to the
+ * screen size each frame.
+ */
 static int ctx_up(void *win, int debug)
 {
 	(void)win;
-	/* not MESA_NO_ERROR: a call Mesa would turn down then crashes it (a DXT upload did, on a console) */
+	/*
+	 * Not MESA_NO_ERROR: a call Mesa would reject then crashes it (a DXT
+	 * upload did, on a console).
+	 */
 	(void)debug;
 	g_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	if (g_dpy == EGL_NO_DISPLAY || !eglInitialize(g_dpy, NULL, NULL)) {
@@ -684,8 +741,10 @@ static void ctx_interval(int vsync)
 {
 	eglSwapInterval(g_dpy, vsync ? 1 : 0);
 }
-/* the part of the surface on the screen: the screen's size (sdl_nx.c's window: 1280x720 handheld, 1920x1080
- * docked), cropped from its top left */
+/*
+ * The part of the surface on screen: the screen size (sdl_nx.c's window:
+ * 1280x720 handheld, 1920x1080 docked), cropped from the top left.
+ */
 static void ctx_drawable(int *w, int *h)
 {
 	*w = 1280, *h = 720;
@@ -698,7 +757,10 @@ static void ctx_swap(int w, int h)
 	nwindowSetCrop(nwindowGetDefault(), 0, 0, w, h);
 	eglSwapBuffers(g_dpy, g_surf);
 }
-/* the surface's height, which GL's window coordinates count up from (the crop is at its top) */
+/*
+ * Surface height. GL window coordinates count up from it, and the crop is at
+ * the top.
+ */
 static int ctx_surface_h(void)
 {
 	return 1080;
@@ -709,9 +771,9 @@ uint64_t gfx_window_flags(void)
 }
 #else
 static SDL_Window
-	*g_win; /* the window presented to; NULL drawing offscreen (gfx_test) */
+	*g_win; /* window presented to; NULL when offscreen (gfx_test) */
 static SDL_Window
-	*g_own_win; /* a hidden one made for a context without a window */
+	*g_own_win; /* hidden window for a context without one */
 static SDL_GLContext g_ctx;
 
 static void *gl_proc(const char *name)
@@ -764,7 +826,10 @@ static int ctx_up(void *win, int debug)
 	return 1;
 }
 
-/* a second device on another window (the sign-in screen's, then the game's): the same context on it */
+/*
+ * A second device on another window (sign-in screen, then the game): reuse the
+ * same context.
+ */
 static int ctx_window(void *win)
 {
 	if (!win || win == g_win)
@@ -799,8 +864,10 @@ static int ctx_surface_h(void)
 	ctx_drawable(&w, &h);
 	return h;
 }
-/* the window's pixel format is chosen when it is made, so the attributes are set now (SDL is up: the
- * caller is about to make the window) */
+/*
+ * The window's pixel format is chosen when the window is made, so set the
+ * attributes now. SDL is up and the caller is about to make the window.
+ */
 uint64_t gfx_window_flags(void)
 {
 	const char *dbg = getenv("FFXI_GL_DEBUG");
@@ -810,7 +877,7 @@ uint64_t gfx_window_flags(void)
 }
 #endif
 
-/* --- the state set, cached ---------------------------------------------------------------------------------- */
+/* --- state cache --- */
 typedef struct BufBind {
 	GLuint buf;
 	GLintptr off;
@@ -859,9 +926,13 @@ static void st_unit(int u)
 							   g_rp.units++;
 }
 
-/* the texture bound on unit u, and u the active unit: uploads, reads and parameters act on the active unit's
- * binding, so a binding already in place still makes its unit active (else an upload went to another unit's
- * texture: DXT uploads failed on a console, a menu's texture was never rewritten) */
+/*
+ * Binds the texture on unit u and makes u the active unit. Uploads, reads and
+ * parameters act on the active unit's binding, so even a binding already in
+ * place must make its unit active. Otherwise an upload went to another unit's
+ * texture (DXT uploads failed on a console, and a menu texture was never
+ * rewritten).
+ */
 static void st_texture(int u, GLenum target, GLuint name)
 {
 	st_unit(u);
@@ -950,7 +1021,9 @@ static void st_program(GLuint p)
 		gl.UseProgram(p), S.program = p, g_rp.progs++;
 }
 
-/* a buffer is going: GL unbinds it everywhere, so the cache forgets it */
+/*
+ * A buffer is being deleted. GL unbinds it everywhere, so the cache forgets it.
+ */
 static void st_forget_buffer(GLuint b)
 {
 	if (S.ubo.buf == b)
@@ -966,7 +1039,7 @@ static void st_forget_texture(GLuint t)
 			S.tex[u] = ~0u, S.tex_target[u] = ~0u;
 }
 
-/* --- device limits and extensions --------------------------------------------------------------------------- */
+/* --- device limits and extensions --- */
 static GLint g_ubo_align = 256;
 static int g_has_s3tc, g_has_mirror_once, g_clip01;
 static float g_max_aniso;
@@ -997,7 +1070,7 @@ static void GLAPI_CALL on_debug(GLenum source, GLenum type, GLuint id,
 	    severity == GL_DEBUG_SEVERITY_HIGH ? "error" : "warning", msg);
 }
 
-/* --- textures -------------------------------------------------------------------------------------------- */
+/* --- textures --- */
 typedef struct AsyncSlot {
 	GLuint pbo;
 	GLsync fence;
@@ -1005,7 +1078,7 @@ typedef struct AsyncSlot {
 	const void *
 		map; /* a GPU read's buffer, mapped for good (read when its fence has passed), or NULL */
 	uint64_t frame; /* g_serial when it was queued */
-	int pending; /* a GPU read without a fence queued, its copy not taken yet */
+	int pending; /* fenceless GPU read queued, copy not taken yet */
 } AsyncSlot;
 
 typedef struct AsyncRead {
@@ -1036,8 +1109,10 @@ static uint32_t level_dim(uint32_t d, uint32_t level)
 	return d ? d : 1;
 }
 
-/* the GL format for a D3DFORMAT: its internal format, how texels are given, and the swizzle that makes
- * the channels D3D's (sw NULL: as stored) */
+/*
+ * GL format for a D3DFORMAT: internal format, how texels are given, and the
+ * swizzle that maps channels to D3D's (sw NULL: as stored).
+ */
 static GLenum tex_format(GfxTex *t, const GLint **sw)
 {
 	static const GLint X8[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ONE };
@@ -1146,7 +1221,7 @@ GfxTex *gfx_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 	return t;
 }
 
-/* --- framebuffers: one per color target (a level of a face) and depth surface, kept ----------------------- */
+/* --- framebuffers: one per color target (face level) and depth surface --- */
 typedef struct Fbo {
 	GLuint fbo;
 	uint32_t color, depth; /* GfxTex ids (0 none) */
@@ -1228,8 +1303,11 @@ static void color_size(uint32_t *w, uint32_t *h)
 	*h = g_rt ? level_dim(g_rt->h, g_rt_level) : 1;
 }
 
-/* the depth surface the draws get: the game's when it covers the target (D3D draws a smaller target with
- * a larger depth surface; GL then draws the part both cover, which is all of the target) */
+/*
+ * The depth surface draws get: the game's, when it covers the target. D3D draws
+ * a smaller target with a larger depth surface; GL then draws the overlap,
+ * which is the whole target.
+ */
 static GfxTex *depth_attachment(void)
 {
 	uint32_t w, h;
@@ -1239,8 +1317,11 @@ static GfxTex *depth_attachment(void)
 	return g_ds;
 }
 
-/* the current targets bound to draw to; 0 when there is no color target */
-/* FFXI_PROFILE: a switch of the draw target, marked for the GPU's time by target (t NULL: the window) */
+/* Binds the current targets for drawing. 0 when there is no color target. */
+/*
+ * FFXI_PROFILE: marks a draw target switch for per-target GPU time (t NULL is
+ * the window).
+ */
 static void gt_pass(const GfxTex *t, const GfxTex *d, uint32_t face,
 		    uint32_t level)
 {
@@ -1264,7 +1345,7 @@ static void gt_pass(const GfxTex *t, const GfxTex *d, uint32_t face,
 		++k;
 	if (k == g_gt.nlab) {
 		if (k == GT_LABELS)
-			k = GT_LABELS - 1; /* (the last holds the rest) */
+			k = GT_LABELS - 1; /* the last one holds the rest */
 		else
 			g_gt.lab[k].w = w, g_gt.lab[k].h = h,
 			g_gt.lab[k].fmt = fmt, g_gt.lab[k].screen = scr,
@@ -1373,14 +1454,17 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 				    level_dim(t->h, level), src, pitch);
 }
 
-/* --- buffers ------------------------------------------------------------------------------------------- */
+/* --- buffers --- */
 struct GfxBuf {
 	GLuint name;
 	GLuint tbo; /* a texture buffer of its words, for the vertex functions (made at its first draw) */
 	uint32_t size; /* as made: a multiple of 4 */
 };
 
-/* a texture buffer of 32-bit words over a whole buffer: a stream the generated functions read (texelFetch) */
+/*
+ * A texture buffer of 32-bit words over a whole buffer: a stream the generated
+ * functions read with texelFetch.
+ */
 static GLuint words_texture(GLuint buf)
 {
 	GLuint t;
@@ -1422,7 +1506,10 @@ void gfx_buf_destroy(GfxBuf *b)
 	free(b);
 }
 
-/* the whole buffer: into fresh storage (the draws already made keep reading the old) */
+/*
+ * Whole buffer: write into fresh storage, so earlier draws keep reading the old
+ * data.
+ */
 void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 {
 	if (!b || !size)
@@ -1444,7 +1531,7 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	g_prof.bytes += size;
 }
 
-/* --- the ring: the frame's uniforms, vertices and indices ----------------------------------------------------- */
+/* --- ring: the frame's uniforms, vertices and indices --- */
 static GLuint g_ring;
 static uint8_t *g_ring_cpu;
 static int
@@ -1452,8 +1539,11 @@ static int
 static uint32_t g_seg, g_seg_used;
 static GLsync g_seg_fence[RING_NSEG];
 
-/* FFXI_PROFILE: how fast the ring's memory takes the CPU's writes, against ordinary memory's (the split line), measured
- * once while nothing uses it: the draws' preparation is mostly writes into it */
+/*
+ * FFXI_PROFILE: how fast ring memory takes CPU writes compared with ordinary
+ * memory (the split line). Measured once while idle, since draw prep is mostly
+ * writes into the ring.
+ */
 static void ring_bench(void)
 {
 	const char *e = getenv("FFXI_PROFILE");
@@ -1512,9 +1602,13 @@ static void ring_make(void)
 	ring_bench();
 }
 
-/* the next segment, once the GPU is done with it. The fence behind the current one flushes the work queued so
- * far, which on Mesa's nouveau costs 5-7 ms with a frame's worth queued: so a segment a frame, the switch made
- * just after the present (gfx_present: little queued), and mid-frame only when a frame fills one. */
+/*
+ * Moves to the next segment once the GPU is done with it. The fence behind the
+ * current segment flushes all queued work, which costs 5-7 ms on Mesa's nouveau
+ * with a frame queued. So use one segment a frame, switching just after the
+ * present (gfx_present, little queued), and mid-frame only when a frame fills
+ * one.
+ */
 static void ring_next(void)
 {
 	g_seg_fence[g_seg] = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1538,8 +1632,10 @@ static void ring_next(void)
 	}
 }
 
-/* room for n bytes of one draw in the current segment: the next one when it has not (waiting for the GPU to
- * be done with it). 0 when n is more than a segment. */
+/*
+ * Reserves n bytes for one draw in the current segment, moving to the next one
+ * (and waiting for the GPU) when it lacks room. 0 when n exceeds a segment.
+ */
 static int ring_reserve(uint32_t n)
 {
 	if (n > RING_SEG)
@@ -1549,7 +1645,10 @@ static int ring_reserve(uint32_t n)
 	return 1;
 }
 
-/* n bytes at an alignment (a power of two) in the reserved room: the offset in the ring; written when p */
+/*
+ * Places n bytes at a power-of-two alignment in the reserved room and returns
+ * the ring offset. Writes them when p is set.
+ */
 static uint32_t ring_put(const void *p, uint32_t n, uint32_t align)
 {
 	uint32_t at = (g_seg_used + align - 1) & ~(align - 1);
@@ -1569,7 +1668,7 @@ static uint32_t ring_put(const void *p, uint32_t n, uint32_t align)
 	return at;
 }
 
-/* --- samplers ------------------------------------------------------------------------------------------- */
+/* --- samplers --- */
 static Map g_samplers = { .ksize = sizeof(GfxSampler) };
 
 static GLint address(uint32_t a)
@@ -1631,7 +1730,7 @@ static GLuint sampler(const GfxSampler *k)
 	return s;
 }
 
-/* --- programs, one per key pair ------------------------------------------------------------------------------- */
+/* --- programs, one per key pair --- */
 typedef struct LibKey {
 	GfxVsKey vs;
 	GfxFsKey fs;
@@ -1700,9 +1799,13 @@ static GLuint program_from(const char *text)
 	return p;
 }
 
-/* FFXI_GL_KEYLOG=<file>: every program made, recorded as "XKL1", sizeof(LibKey), the key, then the vertex and pixel
- * shaders' token counts and tokens (words) - what the deko3d back end's compiler is checked with
- * (platforms/switch/tests/uamtest). Written on the render thread through the platform's files, not stdio. */
+/*
+ * FFXI_GL_KEYLOG=<file> records every program made: "XKL1", sizeof(LibKey), the
+ * key, then the vertex and pixel shaders' token counts and tokens (words). The
+ * deko3d back end's compiler is tested with these
+ * (platforms/switch/tests/uamtest). Written on the render thread through the
+ * platform's file calls, not stdio.
+ */
 static void keylog_put(const LibKey *k, const uint32_t *vs, uint32_t nvs,
 		       const uint32_t *ps, uint32_t nps)
 {
@@ -1734,7 +1837,10 @@ static void keylog_put(const LibKey *k, const uint32_t *vs, uint32_t nvs,
 static GLuint program_for(const LibKey *k, const uint32_t *vs, uint32_t nvs,
 			  const uint32_t *ps, uint32_t nps)
 {
-	/* the last two keys asked for (most draws repeat the one before; a per-pixel draw asks for two) */
+	/*
+	 * The last two keys asked for. Most draws repeat the previous one; a
+	 * per-pixel draw asks for two.
+	 */
 	static LibKey last[2];
 	static GLuint last_p[2];
 	static int last_ok[2], last_next;
@@ -1768,9 +1874,12 @@ static GLuint program(const GfxDraw *d)
 	memset(&k, 0, sizeof k);
 	k.vs = d->vs, k.fs = d->fs;
 	k.vs.pixel = k.vs.shadow = k.vs.water =
-		0; /* the scene effects' variants are not drawn here yet */
+		0; /* scene effect variants are not drawn here yet */
 	k.fs.water = 0;
-	/* the world's lit draws lit per pixel (gfx_msl.c pixel_lit), by the vertex's light when that fails */
+	/*
+	 * The world's lit draws are lit per pixel (pixel_lit in gfx_msl.c),
+	 * falling back to vertex lighting when that fails.
+	 */
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat) {
 		k.vs.pixel = g_fxs.light >= 2.0f ? 2 : 1;
@@ -1784,7 +1893,7 @@ static GLuint program(const GfxDraw *d)
 			   d->ps_token_count);
 }
 
-/* the stages' texture kinds, two bits each (0 none, 1 2D, 2 cube) */
+/* Stage texture kinds, two bits each (0 none, 1 2D, 2 cube). */
 static uint32_t tex_mask(const GfxFsKey *fk)
 {
 	uint32_t m = 0;
@@ -1795,7 +1904,7 @@ static uint32_t tex_mask(const GfxFsKey *fk)
 	return m;
 }
 
-/* --- fixed-function state ------------------------------------------------------------------------------------- */
+/* --- fixed-function state --- */
 static GLenum blend_factor(uint32_t f, int x8)
 {
 	switch (f) {
@@ -1905,7 +2014,7 @@ static void set_blend(const GfxPipeKey *p, int x8)
 		S.bsrc = s, S.bdst = d, S.basrc = as, S.badst = ad;
 	}
 	GLenum op = blend_op(
-		p->op); /* MIN and MAX ignore the factors, as D3D's do */
+		p->op); /* MIN and MAX ignore the factors, as in D3D */
 	if (S.bop != op)
 		gl.BlendEquation(op), S.bop = op, g_rp.fixed++;
 }
@@ -1937,7 +2046,10 @@ static void set_depth(const GfxDraw *d, const GfxTex *depth)
 					       S.spass = c, g_rp.fixed++;
 		st_stencil_write(k->swrite);
 	}
-	/* depth bias is for triangles only (WebGPU's and Vulkan's numbers) */
+	/*
+	 * Depth bias applies to triangles only (same numbers as WebGPU and
+	 * Vulkan).
+	 */
 	int po = zt && d->zbias && d->prim >= GFX_TRIANGLELIST;
 	st_cap(GL_POLYGON_OFFSET_FILL, &S.poly_offset, po);
 	if (po) {
@@ -1952,7 +2064,10 @@ static void set_depth(const GfxDraw *d, const GfxTex *depth)
 
 static void set_raster(const GfxDraw *d)
 {
-	/* D3D's front faces are clockwise on its screen, counter-clockwise in GL's window (y negated) */
+	/*
+	 * D3D front faces are clockwise on its screen, which is
+	 * counter-clockwise in GL's window (y negated).
+	 */
 	st_cap(GL_CULL_FACE, &S.cull, d->cull == 2 || d->cull == 3);
 	if (d->cull == 2 || d->cull == 3) {
 		GLenum f = d->cull == 3 ? GL_BACK : GL_FRONT;
@@ -1984,7 +2099,7 @@ static void set_raster(const GfxDraw *d)
 		st_scissor(0, 0, 0, 0, 0);
 }
 
-/* D3D's viewport, as it is (GL's window has D3D's rows). 0 when it is empty. */
+/* D3D's viewport as is, since GL's window has D3D's rows. 0 when empty. */
 static int set_viewport(const uint32_t vp[6])
 {
 	if (!vp[2] || !vp[3])
@@ -2004,7 +2119,7 @@ static int set_viewport(const uint32_t vp[6])
 	return 1;
 }
 
-/* --- drawing --------------------------------------------------------------------------------------------- */
+/* --- drawing --- */
 static GLuint g_dummy_buf, g_dummy_tbo, g_ring_tbo;
 static GfxTex *g_dummy2d, *g_dummycube;
 
@@ -2053,7 +2168,9 @@ void gfx_draw(const GfxDraw *d)
 	uint32_t n = vertex_count(d->prim, d->count);
 	if (!n)
 		return;
-	/* the ring room the draw takes, reserved at once (its pieces then share a segment) */
+	/*
+	 * Reserve the draw's ring room at once, so its pieces share a segment.
+	 */
 	uint32_t need = U_SIZE + (uint32_t)g_ubo_align;
 	for (int s = 0; s < GFX_NSTREAMS; ++s)
 		if (!d->buf[s] && d->data[s] && d->size[s])
@@ -2084,8 +2201,11 @@ void gfx_draw(const GfxDraw *d)
 	if (!set_viewport(d->vp))
 		return;
 	uint64_t ta = rp_now();
-	/* the streams: texture buffers over whole buffers (a static one's, or the ring's for the draw's own
-     * vertices), the stream's place in it added to its registers' offsets */
+	/*
+	 * Streams are texture buffers over whole buffers (a static one, or the
+	 * ring for the draw's own vertices). The stream's offset is added to
+	 * its registers' offsets.
+	 */
 	GfxU u;
 	size_t un = offsetof(GfxU, light) +
 		    (size_t)d->vs.nlights * sizeof(GfxLight);
@@ -2109,7 +2229,10 @@ void gfx_draw(const GfxDraw *d)
 					u.offset[r] += (int32_t)at;
 	}
 	uint64_t tb = rp_now();
-	/* the uniforms: the part the functions read (the rest of the block's room is left as it was) */
+	/*
+	 * Uniforms: only the part the functions read. The rest of the block is
+	 * left as it was.
+	 */
 	uint32_t uoff = ring_put(NULL, U_SIZE, (uint32_t)g_ubo_align);
 	uint64_t tr = rp_now();
 	memcpy(g_ring_cpu + uoff, &u, un);
@@ -2122,7 +2245,10 @@ void gfx_draw(const GfxDraw *d)
 	}
 	st_buffer(GL_UNIFORM_BUFFER, 0, &S.ubo, g_ring, uoff, U_SIZE);
 	uint64_t tu = rp_now();
-	/* the stages' textures: none, the wrong kind, depth, or the target being drawn are the white dummy */
+	/*
+	 * Stage textures: missing, wrong kind, depth, or the current target all
+	 * use the white dummy.
+	 */
 	uint32_t mask = tex_mask(&d->fs);
 	for (int i = 0; i < 8; ++i) {
 		uint32_t want = (mask >> (2 * i)) & 3;
@@ -2173,7 +2299,7 @@ void gfx_draw(const GfxDraw *d)
 	}
 }
 
-/* --- clears: each rectangle within the viewport, scissored ------------------------------------------------------ */
+/* --- clears: each rectangle within the viewport, scissored --- */
 void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	       uint32_t color, float z, uint32_t stencil, const uint32_t vp[6])
 {
@@ -2231,7 +2357,7 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	}
 }
 
-/* --- copies and reads ----------------------------------------------------------------------------------------- */
+/* --- copies and reads --- */
 void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	      uint32_t sy, uint32_t w, uint32_t h, GfxTex *dst, uint32_t dface,
 	      uint32_t dlevel, uint32_t dx, uint32_t dy)
@@ -2247,7 +2373,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 			    (GLsizei)w, (GLsizei)h, 1);
 }
 
-/* a level's texels, tightly packed (the size its rows take), into the bound pack buffer or out */
+/* A level's texels, tightly packed, into the bound pack buffer or out. */
 static uint32_t read_rows(const GfxTex *t, uint32_t level, uint32_t *row)
 {
 	uint32_t lw = level_dim(t->w, level), lh = level_dim(t->h, level);
@@ -2305,7 +2431,7 @@ void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 }
 
 static int g_debug;
-/* FFXI_GL_DEBUG: the errors since the last check, and where */
+/* FFXI_GL_DEBUG: report errors since the last check, and where. */
 static void gl_check(const char *where)
 {
 	if (!g_debug)
@@ -2330,13 +2456,23 @@ static void async_free(GfxTex *t)
 	t->rd = NULL;
 }
 
-/* --- a texture's texels into a buffer, on the GPU alone -------------------------------------------------------------
- * A read into a pack buffer (glReadPixels, glGetTexImage) has no GPU path in the Switch's Mesa (20.1, nouveau): it
- * waits for everything queued before it - 5 to 12 ms a frame of the render thread's in the field, the sun's occlusion
- * probe read about every frame. Here a draw of a point per texel fetches each in its vertex function and writes it out
- * through transform feedback, with a tag after each: the copy waits for nothing, and is taken from a buffer mapped
- * for good once all its tags are there (gfx_tex_read_async). 4-byte BGRA levels of 2D textures (the probes' A8R8G8B8 and X8R8G8B8), read as glReadPixels reads
- * them (X8's stored alpha, not its swizzled one); other formats read as before. FFXI_GL_TF_READ=0 turns it off. */
+/*
+ * --- texture texels into a buffer, GPU only ---
+ *
+ * A read into a pack buffer (glReadPixels, glGetTexImage) has no GPU path in
+ * the Switch's Mesa (20.1, nouveau). It waits for all queued work: 5 to 12 ms
+ * of render thread time per frame in the field, since the sun occlusion probe
+ * is read about every frame.
+ *
+ * Instead, draw one point per texel. Its vertex function fetches the texel and
+ * writes it out through transform feedback, followed by a tag. The copy waits
+ * for nothing. It is taken from a permanently mapped buffer once all its tags
+ * have landed (gfx_tex_read_async).
+ *
+ * Covers 4-byte BGRA levels of 2D textures (the probes' A8R8G8B8 and X8R8G8B8),
+ * read as glReadPixels would (X8's stored alpha, not the swizzled one). Other
+ * formats use the old path. FFXI_GL_TF_READ=0 turns it off.
+ */
 static const char TF_READ_GLSL[] =
 	"layout(binding = 0) uniform sampler2D u_t;\n"
 	"layout(location = 0) uniform vec4 u_p; /* the level's width, the level, the tag */\n"
@@ -2386,8 +2522,11 @@ static int tf_readable(const GfxTex *t, uint32_t face)
 	       t->utype == GL_UNSIGNED_BYTE && tf_ready();
 }
 
-/* the level's texels, D3D's rows in order and tightly packed, into buf (size * 2 bytes): each texel with tag
- * after it (1..2^24-1, exact in the float it goes through), so the CPU sees when all of a copy has landed */
+/*
+ * Copies the level's texels into buf (size * 2 bytes), D3D row order, tightly
+ * packed. Each texel is followed by a tag (1..2^24-1, exact through a float),
+ * so the CPU can tell when the whole copy has landed.
+ */
 static uint32_t tf_tag(uint32_t serial)
 {
 	return serial % 0xFFFFFEu + 1u;
@@ -2398,7 +2537,7 @@ static void tf_read(GfxTex *t, uint32_t level, GLuint buf, uint32_t size,
 	st_texture(0, t->target, t->name);
 	st_sampler(0, 0);
 	int x8 = t->fmt ==
-		 F_X8R8G8B8; /* (its alpha swizzled to one for sampling) */
+		 F_X8R8G8B8; /* alpha swizzled to one for sampling */
 	if (x8)
 		gl.TexParameteri(t->target, GL_TEXTURE_SWIZZLE_A, GL_ALPHA);
 	st_program(g_tf_prog);
@@ -2415,11 +2554,14 @@ static void tf_read(GfxTex *t, uint32_t level, GLuint buf, uint32_t size,
 		gl.TexParameteri(t->target, GL_TEXTURE_SWIZZLE_A, GL_ONE);
 }
 
-/* a GPU read's copy (texel, tag pairs) into tight texels when every tag is the copy's: 1, else 0 */
+/*
+ * Unpacks a GPU read's (texel, tag) pairs into tight texels if every tag
+ * matches the copy. Returns 1 on success, else 0.
+ */
 static int tf_take(uint8_t *out, const void *src, uint32_t size, uint32_t tag)
 {
 	const volatile uint32_t *w = (const volatile uint32_t *)
-		src; /* (coherent memory the GPU writes) */
+		src; /* coherent memory the GPU writes */
 	uint32_t n = size / 4;
 	for (uint32_t i = 0; i < n; ++i)
 		if (w[2 * i + 1] != tag)
@@ -2431,12 +2573,16 @@ static int tf_take(uint8_t *out, const void *src, uint32_t size, uint32_t tag)
 	return 1;
 }
 
-/* the newest copy the GPU has finished, and a new one queued behind this frame's work (three in flight at
- * most); the first read of a level waits.
- * A GPU read (tf_read) into a buffer mapped for good has no fence: its copy is taken once every texel's tag
- * has landed. A fence costs a flush of the work queued so far, 5-10 ms on Mesa's nouveau with a frame's
- * worth queued, and so does waiting on one (a zero-timeout poll included). The other reads keep their fence,
- * looked at once two presents old (FFXI_GL_READ_AGE: 0 polls every frame). */
+/*
+ * Returns the newest copy the GPU has finished, and queues a new one behind
+ * this frame's work (at most three in flight). A level's first read waits.
+ *
+ * A GPU read (tf_read) into a permanently mapped buffer has no fence. Its copy
+ * is taken once every texel's tag has landed. A fence costs a flush of all
+ * queued work, 5-10 ms on Mesa's nouveau with a frame queued, and so does
+ * waiting on one (even a zero-timeout poll). Other reads keep their fence,
+ * checked once it is two presents old (FFXI_GL_READ_AGE=0 polls every frame).
+ */
 void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			uint32_t pitch)
 {
@@ -2470,7 +2616,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	int tf = tf_readable(t, face);
 	uint32_t bytes =
 		tf ? size * 2 :
-		     size; /* (a GPU read's texels each with its tag) */
+		     size; /* a GPU read's texels, each with its tag */
 	gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 	for (int i = 0; i < 3; ++i) {
 		AsyncSlot *s = &r->slot[i];
@@ -2481,7 +2627,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 				r->have_serial = s->serial, s->pending = 0;
 			else if (s->serial <= r->have_serial ||
 				 g_serial - s->frame >
-					 30) /* overtaken, or lost: reused */
+					 30) /* overtaken or lost: reuse */
 				s->pending = 0;
 			continue;
 		}
@@ -2521,13 +2667,16 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		if (!s->pbo) {
 			gl.GenBuffers(1, &s->pbo);
 			gl.BindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
-			/* a GPU read's buffer mapped once, coherent (FFXI_GL_READ_MAP=0: not): no map, and no fence */
+			/*
+			 * Maps a GPU read's buffer once, coherent.
+			 * FFXI_GL_READ_MAP=0 disables it: no map and no fence.
+			 */
 			if (tf && map_on) {
 				GLbitfield f = GL_MAP_READ_BIT |
 					       GL_MAP_PERSISTENT_BIT |
 					       GL_MAP_COHERENT_BIT;
 				void *zero =
-					calloc(1, bytes); /* (no tag yet) */
+					calloc(1, bytes); /* no tag yet */
 				gl.BufferStorage(GL_PIXEL_PACK_BUFFER, bytes,
 						 zero, f);
 				free(zero);
@@ -2558,18 +2707,28 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	rp_add(&g_rp.rd_queue_ns, tq);
 }
 
-/* --- present: the back buffer onto the window, flipped (GL's window counts rows from the bottom) ------------- */
+/*
+ * --- present: back buffer to window, flipped (GL rows count from bottom) ---
+ */
 static int g_prect[4];
 
-/* --- the CRT filter: the present through a shader of a picture tube's ------------------------------------------
- * FFXI_CRT=1 (the Switch's settings app: Scanlines): a scanline for each of the picture's rows, as an electron
- * beam draws them - brighter rows wider, the gaps between them dark. FFXI_CRT=2 (CRT): with an aperture grille
- * too, the screen's columns in red, green and blue. FFXI_CRT_CURVE=1: the glass's curve and its darker corners.
- * A row's scanline needs about two of the screen's lines to look like one: at fewer (a picture as tall as the
- * screen, or 448 rows in handheld's 720) the lines are made fainter so they don't beat against the screen's
- * rows, and a picture of half the screen's height or less is shown at a whole multiple of its height (448 rows
- * at 896 of a TV's 1080), so that every scanline is as thick as the next. Compiled once, at the first present;
- * if it doesn't compile, the present is the blit it was. */
+/*
+ * --- CRT filter: present through a picture tube shader ---
+ *
+ * FFXI_CRT=1 (Scanlines in the Switch settings app) draws a scanline per
+ * picture row, like an electron beam: brighter rows wider, dark gaps between.
+ * FFXI_CRT=2 (CRT) adds an aperture grille, the screen columns in red, green
+ * and blue. FFXI_CRT_CURVE=1 adds the glass curve and darker corners.
+ *
+ * A scanline needs about two screen lines to read as one. With fewer (a picture
+ * as tall as the screen, or 448 rows in handheld's 720) the lines are fainter
+ * so they do not beat against the screen rows. A picture half the screen height
+ * or less is shown at a whole multiple of its height (448 rows at 896 of a TV's
+ * 1080), so every scanline is equally thick.
+ *
+ * Compiled once at the first present. If it fails to compile, the present stays
+ * a plain blit.
+ */
 static const char CRT_GLSL[] =
 	"layout(location = 0) uniform vec4 u_src;  /* the picture: w, h, 1/w, 1/h */\n"
 	"layout(location = 1) uniform vec4 u_mode; /* x: 1 scanlines, 2 with the grille; y: the curve; z: the lines' depth */\n"
@@ -2621,7 +2780,7 @@ static const char CRT_GLSL[] =
 	"#endif\n";
 
 static int g_crt = -1,
-	   g_crt_curve; /* FFXI_CRT, FFXI_CRT_CURVE: -1 not read yet */
+	   g_crt_curve; /* FFXI_CRT, FFXI_CRT_CURVE: -1 until read */
 static GLuint g_crt_prog, g_crt_samp;
 
 static int crt_ready(void)
@@ -2656,7 +2815,10 @@ static int crt_ready(void)
 	return g_crt;
 }
 
-/* the picture at a whole multiple of its height when it is half the screen's or less (even scanlines) */
+/*
+ * Show the picture at a whole multiple of its height when it is half the screen
+ * or less, so scanlines are even.
+ */
 static void crt_fit(const GfxTex *b, int dw, int dh, int *rx, int *ry, int *rw,
 		    int *rh)
 {
@@ -2669,7 +2831,10 @@ static void crt_fit(const GfxTex *b, int dw, int dh, int *rx, int *ry, int *rw,
 	*rx = (dw - w) / 2, *ry = (dh - h) / 2, *rw = w, *rh = h;
 }
 
-/* the back buffer into the rectangle (window coordinates from the bottom) through the CRT shader */
+/*
+ * Draws the back buffer into the rectangle (window coordinates from the bottom)
+ * through the CRT shader.
+ */
 static void crt_present(GfxTex *b, int x, int y, int w, int h)
 {
 	st_draw_fbo(0);
@@ -2690,7 +2855,7 @@ static void crt_present(GfxTex *b, int x, int y, int w, int h)
 	if (memcmp(v, S.vp, sizeof v))
 		gl.Viewport(v[0], v[1], v[2], v[3]), memcpy(S.vp, v, sizeof v),
 			g_rp.fixed++;
-	/* the scanlines' depth: full at two of the screen's lines a row, none at one */
+	/* Scanline depth: full at two screen lines per row, none at one. */
 	float per_row = (float)h / (float)b->h;
 	float depth = per_row <= 1.0f ? 0.0f :
 		      per_row >= 2.0f ? 1.0f :
@@ -2729,8 +2894,11 @@ void gfx_present(GfxTex *backbuffer)
 			rx = g_prect[0], ry = g_prect[1], rw = g_prect[2],
 			rh = g_prect[3];
 #if defined(__SWITCH__)
-		/* a picture of another shape than the screen's (a 4:3 resolution, the settings app's 640x480 or the
-         * PS2's 512x448): as large as fits, in the middle, black beside it - not stretched */
+		/*
+		 * A picture of another shape than the screen (a 4:3 mode, the
+		 * settings app's 640x480 or the PS2's 512x448) is shown as
+		 * large as fits, centered, with black bars. Not stretched.
+		 */
 		else if (backbuffer->w && backbuffer->h) {
 			long long bw = backbuffer->w, bh = backbuffer->h;
 			if (llabs(bw * dh - bh * dw) * 50 >
@@ -2781,7 +2949,10 @@ void gfx_present(GfxTex *backbuffer)
 		rp_add(&g_rp.swap_ns, ts);
 	}
 	gt_present();
-	/* the next frame in a segment of its own (ring_next); FFXI_GL_RING_FRAME=0: only when one is full */
+	/*
+	 * Start the next frame in its own segment (ring_next).
+	 * FFXI_GL_RING_FRAME=0 switches only when one is full.
+	 */
 	static int ring_frame = -1;
 	if (ring_frame < 0) {
 		const char *e = getenv("FFXI_GL_RING_FRAME");
@@ -2799,9 +2970,9 @@ void gfx_present(GfxTex *backbuffer)
 void gfx_resize(uint32_t w, uint32_t h)
 {
 	(void)w, (void)h;
-} /* the window's size is asked at each present */
+} /* window size is queried at each present */
 
-/* --- the device ------------------------------------------------------------------------------------------- */
+/* --- device --- */
 static int gl_load(void)
 {
 	int ok = 1;
@@ -2948,7 +3119,7 @@ int gfx_init(void *sdl_window, int vsync)
 	return 1;
 }
 
-/* --- the rest of gfx.h --------------------------------------------------------------------------------------- */
+/* --- rest of gfx.h --- */
 void gfx_set_focus(const float *pos)
 {
 	(void)pos;
@@ -2974,7 +3145,7 @@ int gfx_rt_supported(void)
 {
 	return 0;
 }
-/* the scene renderer is Metal's only so far: the game's own draws stay */
+/* Only Metal has the scene renderer, so the game's own draws stay. */
 int gfx_world_supported(void)
 {
 	return 0;
@@ -3000,15 +3171,24 @@ void gfx_gi_frame(const GfxGiFrame *f)
 {
 	(void)f;
 }
-/* --- the scene renderer's characters (gfx.h's GfxCharFrame; gfx_vulkan.c's CHARS_GLSL without the effects) ----------
- * Skinned here from the game's bone palette and the meshes' bone-space vertices, lit per vertex as the game's fixed
- * function lights them, then its two texture stages, alpha tested GREATER the reference, table fog; no culling, the
- * depth tested LESSEQUAL and written. The vertices (unit 1, GfxCharVertex's 18 words) and texture coordinates (unit 2)
- * are texture buffers of words, as the generated functions read their streams (Ryubing doesn't translate Mesa's
- * storage-buffer reads); a draw's state (GfxCharState: std140's layout as it is) and its actor's palette (up to 128
- * bones) are uniform blocks in the ring (bindings 1 and 2), the alpha reference, pixel offset and mirror the draw's own
- * block (binding 0). Read per vertex from a texture buffer instead, the state cost ~130 fetches a vertex: the GPU went
- * from ~47% to ~77% busy in a town at 614 MHz. */
+/*
+ * --- scene renderer characters (GfxCharFrame in gfx.h) ---
+ *
+ * CHARS_GLSL from gfx_vulkan.c, without the effects. Skinned here from the
+ * game's bone palette and the meshes' bone-space vertices. Lit per vertex as
+ * the game's fixed-function lights do, then its two texture stages, alpha test
+ * GREATER than the reference, and table fog. No culling; depth test LESSEQUAL
+ * with writes.
+ *
+ * Vertices (unit 1, GfxCharVertex's 18 words) and texture coordinates (unit 2)
+ * are texture buffers of words, like the generated streams, since Ryubing does
+ * not translate Mesa's storage-buffer reads. A draw's state (GfxCharState,
+ * std140 layout as is) and its actor's palette (up to 128 bones) are uniform
+ * blocks in the ring (bindings 1 and 2). Alpha reference, pixel offset and
+ * mirror are in the draw's own block (binding 0). Reading the state per vertex
+ * from a texture buffer cost about 130 fetches a vertex and took the GPU from
+ * about 47% to 77% busy in a town at 614 MHz.
+ */
 static const char CHARS_GL[] =
 	"#ifdef GFX_GL_CLIP01\n#define gl_clip_z(p) (p).z\n#else\n#define gl_clip_z(p) (2.0 * (p).z - (p).w)\n#endif\n"
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
@@ -3017,7 +3197,8 @@ static const char CHARS_GL[] =
 	"layout(std140, binding = 1) uniform CSB { mat4 wvp, world; CL light[4]; vec4 ambient, md, ma, me, tf, fog, fog_col; } S;\n"
 	"layout(std140, binding = 3) uniform CEB { mat4 wv, tm; vec4 kind; } E;\n" /* GfxCharEnv; kind: 1 normal, 2 reflection; cube */
 	"#ifdef GFX_VS\n"
-	"layout(std140, binding = 2) uniform CPB { mat4 P[128]; } B;\n" /* D3D's rows: GLSL's columns */
+	/* D3D rows are GLSL columns */
+	"layout(std140, binding = 2) uniform CPB { mat4 P[128]; } B;\n"
 	"layout(binding = 1) uniform usamplerBuffer vbt;\n"
 	"layout(binding = 2) uniform usamplerBuffer uvt;\n"
 	"out vec2 o_uv;\n"
@@ -3047,7 +3228,8 @@ static const char CHARS_GL[] =
 	"  o_z = pos.w;\n"
 	"  pos.x += pos.w * D.params.y;\n"
 	"  pos.y -= pos.w * D.params.z;\n"
-	"  gl_Position = vec4(pos.x, -pos.y, gl_clip_z(pos), pos.w);\n" /* (GL's window has D3D's rows: y negated) */
+	/* GL's window has D3D's rows: y negated */
+	"  gl_Position = vec4(pos.x, -pos.y, gl_clip_z(pos), pos.w);\n"
 	"  o_uv = uintBitsToFloat(uvec2(texelFetch(uvt, 2 * vid).x, texelFetch(uvt, 2 * vid + 1).x));\n"
 	"  o_env = vec3(0.0);\n"
 	"  if (E.kind.x > 0.0) {\n" /* stage 1's coordinates: camera space, LOCALVIEWER's reflection, then D3DTS_TEXTURE1 */
@@ -3102,7 +3284,9 @@ static const char CHARS_GL[] =
 	"}\n"
 	"#endif\n";
 
-/* FFXI_PROFILE: the time since *t into the bind kind k's count, and *t moved on */
+/*
+ * FFXI_PROFILE: adds the time since *t to bind kind k's count, and advances *t.
+ */
 static void ch_kind(uint64_t *t, int k)
 {
 	if (!*t)
@@ -3116,7 +3300,10 @@ static void ch_kind(uint64_t *t, int k)
 static GLuint g_chars_prog;
 static int g_chars_failed;
 
-/* FFXI_PROFILE: two items one draw could make (all but the indices and the mirror the same) */
+/*
+ * FFXI_PROFILE: whether one draw could cover two items (same except for the
+ * indices and the mirror).
+ */
 static int chars_same(const GfxCharItem *a, const GfxCharItem *b)
 {
 	return a->vb == b->vb && a->uv == b->uv && a->ib == b->ib &&
@@ -3128,7 +3315,10 @@ static int chars_same(const GfxCharItem *a, const GfxCharItem *b)
 	       !memcmp(&a->env_samp, &b->env_samp, sizeof a->env_samp);
 }
 
-/* the item about to be drawn, against the one drawn before it and the last unmirrored one */
+/*
+ * The item about to be drawn, compared with the previous one and the last
+ * unmirrored one.
+ */
 static void chars_merge_count(const GfxCharItem *it, const GfxCharItem *prev,
 			      const GfxCharItem *prev0)
 {
@@ -3143,10 +3333,14 @@ static void chars_merge_count(const GfxCharItem *it, const GfxCharItem *prev,
 		g_rp.ch_next++;
 }
 
-/* FFXI_GL_CHARS_MERGE=0: an item a draw. Otherwise a mirrored copy right after its own is the same draw's second
- * instance (instance 1 mirrored), and lists that go on from the one before, the same in all else, one draw: on the
- * Switch a draw cost the GPU ~7 us whatever was in it (one triangle, every bind kept: as much), and these were half of a
- * crowd's ~470 draws. */
+/*
+ * FFXI_GL_CHARS_MERGE=0 draws one item per draw. Otherwise a mirrored copy
+ * right after its own item becomes that draw's second instance (instance 1
+ * mirrored), and lists that continue the previous one with all else equal
+ * become one draw. On the Switch a draw costs the GPU about 7 us whatever it
+ * holds (even one triangle with every bind kept), and these were half of a
+ * crowd's ~470 draws.
+ */
 static int chars_merge(void)
 {
 	static int on = -1;
@@ -3157,7 +3351,7 @@ static int chars_merge(void)
 	return on;
 }
 
-/* b drawn as a's mirrored copy (the item right after it) */
+/* Draw b as a's mirrored copy (the item right after it). */
 static int chars_pair(const GfxCharItem *a, const GfxCharItem *b)
 {
 	return !a->mirror && b->mirror && chars_same(a, b) &&
@@ -3182,13 +3376,16 @@ int gfx_chars_draw(const GfxCharFrame *f)
 	}
 	if (!bind_target() || !set_viewport(f->vp))
 		return 0;
-	/* the room in one segment of the ring: a state and a palette each time they change along the items (an actor's
-     * items are in a run, as are a material's), a block a draw, every one aligned as a uniform block's range is */
+	/*
+	 * Ring room in one segment: a state and a palette each time they change
+	 * across the items (an actor's items run together, as do a material's),
+	 * and a block per draw, each aligned as a uniform block range must be.
+	 */
 	const uint32_t al = (uint32_t)g_ubo_align,
 		       st_sz = (uint32_t)sizeof(GfxCharState),
 		       pal_max = 128u * 64u;
 	uint32_t nst = 0, npal = 0, nenv = 1, ls = ~0u, lp = ~0u,
-		 le = ~0u; /* (nenv: and the empty one, bound first) */
+		 le = ~0u; /* plus the empty one, bound first */
 	const uint32_t env_sz = (uint32_t)sizeof(GfxCharEnv);
 	for (uint32_t i = 0; i < f->nitem; ++i) {
 		nst += f->item[i].state != ls, ls = f->item[i].state;
@@ -3226,8 +3423,11 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		b3; /* bindings 1, 2 and 3 as set here (nothing else binds them) */
 	memset(&b1, 0xFF, sizeof b1), memset(&b2, 0xFF, sizeof b2),
 		memset(&b3, 0xFF, sizeof b3);
-	/* the environment layer's block (binding 3): an empty one for the items without it (kind 0), and stage 1's units
-     * with something of their kind in them */
+	/*
+	 * The environment layer's block (binding 3): an empty one for items
+	 * without it (kind 0), and stage 1's units holding something of their
+	 * kind.
+	 */
 	static const GfxCharEnv no_env;
 	uint32_t env_at = ring_put(&no_env, env_sz, al), last_env = 0;
 	st_buffer(GL_UNIFORM_BUFFER, 3, &b3, g_ring, env_at, env_sz);
@@ -3307,7 +3507,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		uint32_t uoff = ring_put(&u, sizeof u, al);
 		uint64_t tb = rp_now();
 		g_rp.ch_new_tbo += !it->vb->tbo + !it->uv->tbo;
-		/* (FFXI_PROFILE: each kind of bind timed, and an empty interval, where the thread being stopped would show) */
+		/*
+		 * FFXI_PROFILE: each bind kind timed, plus an empty interval
+		 * that shows when the thread is stopped.
+		 */
 		uint64_t tk = tb;
 		ch_kind(&tk, 8);
 		st_buffer(GL_UNIFORM_BUFFER, 0, &S.ubo, g_ring, uoff,
@@ -3315,7 +3518,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		ch_kind(&tk, 0);
 		st_buffer(GL_UNIFORM_BUFFER, 1, &b1, g_ring, state_at, st_sz);
 		ch_kind(&tk, 1);
-		/* (the block's whole size bound, as GL wants it backed: the room after a short palette is the segment's) */
+		/*
+		 * Bind the block's whole size, as GL wants it backed. Past a
+		 * short palette, the room is the segment's.
+		 */
 		st_buffer(GL_UNIFORM_BUFFER, 2, &b2, g_ring, pal_at, pal_max);
 		ch_kind(&tk, 2);
 		st_texture(1, GL_TEXTURE_BUFFER, buf_texture(it->vb));
@@ -3330,7 +3536,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		ch_kind(&tk, 6);
 		st_ebo(it->ib->name);
 		ch_kind(&tk, 7);
-		/* this item's draw, with its mirrored copy as its second instance and the lists going on from it (merge) */
+		/*
+		 * This item's draw, with its mirrored copy as the second
+		 * instance and the lists that continue it (merge).
+		 */
 		uint32_t count = it->count, inst = 1, used = 1;
 		if (pairs && i + 1 < f->nitem &&
 		    chars_pair(it, &f->item[i + 1]))
@@ -3421,9 +3630,12 @@ void gfx_set_sync_pipelines(int on)
 } /* programs are always built at their first draw */
 
 #if defined(GFX_QUEUE)
-#define GFX_QUEUE_IMPL /* the back end's own gfx_* names, not the queue's */
+#define GFX_QUEUE_IMPL /* use the back end's own gfx_* names */
 #include "gfx_queue.h"
-/* the render queue's hooks (gfx_queue.h), on its render thread: the read and the device at once */
+/*
+ * Render queue hooks (gfx_queue.h), on its render thread: read and device calls
+ * run at once.
+ */
 void gfx_tex_read_then(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		       uint32_t pitch, GfxqCall *call)
 {
@@ -3441,9 +3653,13 @@ void gfx_web_tick(void)
 #endif
 
 #if defined(__SWITCH__)
-/* vblanks each frame is shown for (gfx_queue.c's adaptive cap): 1 for 60 fps, 2 for an even 30. On the window itself:
- * eglSwapInterval(2) does nothing here (Mesa's maximum is 1), and the swap doesn't wait for the vblank, so pacing
- * by the clock after it gave 38 fps, a frame shown for one vblank or two */
+/*
+ * Vblanks each frame is shown for (gfx_queue.c's adaptive cap): 1 for 60 fps, 2
+ * for an even 30. Done on the window itself, since eglSwapInterval(2) does
+ * nothing here (Mesa's maximum is 1) and the swap does not wait for vblank.
+ * Pacing by the clock after the swap gave 38 fps, with frames shown for one
+ * vblank or two.
+ */
 void gfx_nx_swap_interval(int n)
 {
 	nwindowSetSwapInterval(nwindowGetDefault(), (u32)n);

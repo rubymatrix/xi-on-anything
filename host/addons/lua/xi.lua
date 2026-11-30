@@ -1,23 +1,34 @@
 --[==[
-The addon runtime, run in every addon's state before anything else (host/addons/core.c).
+The addon runtime. It runs in every addon's state before anything else
+(host/addons/core.c).
 
   local hooks = xi.lua(native, info)
 
-native is the C table (lua_xi.c), info the addon's name, path, kind and roots. It returns the hooks
-the host calls: raise(event) for every event, frame() once a frame, load() and unload(). What it
-sets up:
+native is the C table (lua_xi.c). info holds the addon's name, path, kind and
+roots. It returns the hooks the host calls: raise(event) for every event,
+frame() once a frame, load() and unload().
 
-  xi.events.on(name, fn[, key[, opts]]) / off(name, key): handlers, in registration order.
-      opts.coroutine: run the handler as a coroutine (Windower's handlers may coroutine.sleep).
-      A handler returning true, or setting e.blocked, blocks what the event is about.
-  xi.tasks: once(delay, fn, ...), oncef(frames, fn, ...), repeating(delay, reps, delay2, fn, ...),
-      spawn(fn, ...), cancel(task); coroutine.sleep(seconds), coroutine.sleepf(frames) inside any
+What it sets up:
+
+  xi.events.on(name, fn[, key[, opts]]) and off(name, key)
+      Handlers run in registration order. With opts.coroutine the handler
+      runs as a coroutine, since Windower's handlers may coroutine.sleep. A
+      handler that returns true, or sets e.blocked, blocks what the event is
+      about.
+  xi.tasks
+      once(delay, fn, ...), oncef(frames, fn, ...),
+      repeating(delay, reps, delay2, fn, ...), spawn(fn, ...), cancel(task).
+      coroutine.sleep(seconds) and coroutine.sleepf(frames) work inside any
       task or coroutine handler.
-  print: to the chat log (the layers may change it).
-  Paths: io.open, io.lines, os.remove, os.rename, loadfile, dofile, require and lfs take Windows-
-      shaped paths (backslashes, the Ashita and Windower install paths) and find the host file.
-  ffi.cast of a guest address (a number below 2^32, as read from the game's memory) to a pointer
-      type points at the guest's memory.
+  print
+      Writes to the chat log. The layers may change it.
+  Paths
+      io.open, io.lines, os.remove, os.rename, loadfile, dofile, require and
+      lfs take Windows-shaped paths (backslashes, the Ashita and Windower
+      install paths) and find the host file.
+  ffi.cast
+      Casting a guest address (a number below 2^32, as read from the game's
+      memory) to a pointer type points at the guest's memory.
 --]==]
 
 local native, info = ...
@@ -28,7 +39,7 @@ local traceback = debug.traceback
 local co_create, co_resume, co_status, co_yield, co_running =
     coroutine.create, coroutine.resume, coroutine.status, coroutine.yield, coroutine.running
 
--------------------------------------------------------------------------------- paths
+-------------------------------------------------------------------------- paths
 
 local host_path = native.fs.path
 
@@ -50,12 +61,14 @@ do
         if p == nil then return df() end
         return df(host_path(p))
     end
-    -- os.execute and io.popen would start programs on the player's machine: not from addons
+    -- os.execute and io.popen would start programs on the player's machine.
+    -- Addons may not.
     os.execute = function() return nil, 'not supported' end
     io.popen = function() return nil, 'not supported' end
 end
 
--- require: the addon's folder, then its kind's libs; Windows paths in package.path still resolve
+-- require looks in the addon's folder, then its kind's libs. Windows paths in
+-- package.path still resolve.
 package.path = table.concat({
     info.path .. '?.lua',
     info.path .. '?/init.lua',
@@ -66,7 +79,8 @@ package.path = table.concat({
 }, ';')
 package.cpath = ''
 do
-    -- a searcher that maps whatever the addon put in package.path (backslashes, drive letters)
+    -- A searcher that maps whatever the addon put in package.path
+    -- (backslashes, drive letters).
     local searchers = package.loaders or package.searchers
     local function mapped(name)
         local tried = {}
@@ -85,7 +99,8 @@ do
         return table.concat(tried)
     end
     table.insert(searchers, 2, mapped)
-    -- the host's own modules: require('xi.<name>') is host/addons/lua/<name>.lua
+    -- the host's own modules: require('xi.<name>') is
+    -- host/addons/lua/<name>.lua
     table.insert(searchers, 2, function(name)
         local short = name:match('^xi%.(.+)$')
         if not short then return nil end
@@ -111,7 +126,8 @@ do
     end
 end
 
--- SQLite (Windower's sqlite3 module): databases opened by Windows-shaped paths too
+-- SQLite (Windower's sqlite3 module). Databases open by Windows-shaped paths
+-- too.
 for _, name in ipairs({ 'sqlite3', 'lsqlite3' }) do
     local open_module = package.preload[name]
     if open_module then
@@ -129,7 +145,7 @@ for _, name in ipairs({ 'sqlite3', 'lsqlite3' }) do
     end
 end
 
--------------------------------------------------------------------------------- ffi
+---------------------------------------------------------------------------- ffi
 
 do
     local ffi = require('ffi')
@@ -137,7 +153,8 @@ do
     local base = native.memory.base()
     local rd32 = native.memory.read_uint32
 
-    -- pointer depth of a ctype ('uint8_t***' -> 3), and the ctype one level down
+    -- The pointer depth of a ctype ('uint8_t***' -> 3), and the ctype one
+    -- level down.
     local depth_of = setmetatable({}, { __mode = 'k' })
     local function pointer_depth(ct)
         local d = depth_of[ct]
@@ -151,8 +168,9 @@ do
         return d, name
     end
 
-    -- A pointer to guest pointers ('T**' onto guest memory): the guest's pointers are 4 bytes, not
-    -- 8, so [i] reads a 32-bit guest pointer and gives it back one level down, base added.
+    -- A pointer to guest pointers ('T**' onto guest memory). The guest's
+    -- pointers are 4 bytes, not 8. So [i] reads a 32-bit guest pointer and
+    -- returns it one level down, with the base added.
     local proxy
     local function down(name, guest)
         if guest == 0 then return nil end
@@ -181,8 +199,9 @@ do
     }
     proxy = function(name, guest) return setmetatable({ __name = name, __guest = guest }, proxy_mt) end
 
-    -- Function pointers onto the game's code: the addon's typedefs say how to call it (the calling
-    -- convention LuaJIT ignores off x86); a cast gives a callable that runs the recompiled function.
+    -- Function pointers onto the game's code. The addon's typedefs say how to
+    -- call it. LuaJIT ignores the calling convention off x86. A cast gives a
+    -- callable that runs the recompiled function.
     local sigs = {}
     local function ret_kind(r)
         r = r:gsub('const', ''):gsub('^%s+', ''):gsub('%s+$', '')
@@ -280,8 +299,9 @@ do
         return cast(ct, v)
     end
 
-    -- ffi.C and ffi.load: Windows paths given to the C library's file functions are mapped, and
-    -- Windows DLLs addons load by name are the host's own exports (the Win32 and D3DX stand-ins).
+    -- ffi.C and ffi.load. Windows paths given to the C library's file
+    -- functions are mapped. Windows DLLs that addons load by name are the
+    -- host's own exports (the Win32 and D3DX stand-ins).
     local C = ffi.C
     local mapped = {}
     for _, f in ipairs({ 'fopen', '_wfopen', 'freopen', 'remove', 'rename', '_access', 'access', 'CreateFileA',
@@ -315,9 +335,10 @@ do
     local windows = { kernel32 = true, user32 = true, gdi32 = true, winmm = true, shell32 = true, advapi32 = true,
                       d3d8 = true, d3dx8 = true, d3dx9 = true, msvcrt = true, ntdll = true, psapi = true, ole32 = true,
                       gdifonttexture = true }  -- gdifonts' renderer (tHotBar, tCrossBar): the host's own
-    -- fancychat's gdifonts hands its renderer the fonts beside it (SetFontFolder) in a call LuaJIT
-    -- turns down, gsub's count making a second argument; its DLL then guesses addons/fancychat/
-    -- gdifonts, and the host takes the folder the DLL was loaded from
+    -- fancychat's gdifonts passes its renderer the fonts folder
+    -- (SetFontFolder) in a call LuaJIT rejects: gsub's count becomes a
+    -- second argument. Its DLL then guesses addons/fancychat/gdifonts. The
+    -- host uses the folder the DLL was loaded from instead.
     local function gdifont_folder(path)
         local dir = tostring(path):match('^(.*)[/\\]')
         if dir and pcall(ffi.cdef, 'void SetFontFolder(const char* folder);') then pcall(C.SetFontFolder, dir) end
@@ -330,7 +351,7 @@ do
     end
 end
 
--------------------------------------------------------------------------------- events
+------------------------------------------------------------------------- events
 
 local handlers = {} -- name -> list of { key, fn, co }
 local tasks = {}    -- running coroutines: { co, wake (clock), wakef (frame), args }
@@ -384,7 +405,7 @@ function events.clear()
     handlers = {}
 end
 
--- A coroutine's yield: what it waits for.
+-- The tokens a coroutine yields to say what it waits for.
 local SLEEP, SLEEPF = {}, {}
 
 local function park(co, what, amount)
@@ -395,7 +416,8 @@ local function park(co, what, amount)
     end
 end
 
--- Runs fn as a coroutine now: its result if it finishes, nil if it sleeps (it goes on later).
+-- Runs fn as a coroutine now. Returns its result if it finishes, or nil if it
+-- sleeps (it goes on later).
 local function run_co(fn, where, ...)
     local co = co_create(fn)
     local ok, a, b = co_resume(co, ...)
@@ -419,12 +441,13 @@ local function call(fn, where, ...)
     return r
 end
 
--- Raises an event to this addon's handlers: the event table (e) is what the host passes.
+-- Raises an event to this addon's handlers. The event table (e) is what the
+-- host passes.
 local function raise(name, ...)
     local list = handlers[name]
     if not list or #list == 0 then return nil end
     local any
-    -- a copy: handlers may register or remove handlers while running
+    -- Copy the list, since handlers may add or remove handlers while running.
     local copy = { unpack(list) }
     for i = 1, #copy do
         local h = copy[i]
@@ -440,10 +463,11 @@ local function raise(name, ...)
 end
 events.raise = raise
 
--------------------------------------------------------------------------------- tasks
+-------------------------------------------------------------------------- tasks
 
--- Unload handlers run as plain calls and the addon is gone before a sleep would end, so a sleep
--- there returns at once (LuAshitacast sleeps in its unload) and the rest of the handler runs.
+-- Unload handlers run as plain calls, and the addon is gone before a sleep
+-- would end. So a sleep there returns at once and the rest of the handler
+-- runs. LuAshitacast sleeps in its unload.
 local unloading = false
 
 local function sleep(s)
@@ -464,8 +488,9 @@ local function sleepf(n)
     co_yield(SLEEPF, tonumber(n) or 1)
 end
 
--- Addons may replace coroutine.sleep / yield with their own (GearSwap's call coroutine.yield, which it
--- has replaced too, so they recurse); the scheduler below calls these locals, never the table's.
+-- Addons may replace coroutine.sleep and yield with their own. GearSwap's
+-- call coroutine.yield, which it has also replaced, so they recurse. The
+-- scheduler below calls these locals, never the table's.
 coroutine.sleep, coroutine.sleepf = sleep, sleepf
 
 local task_api = {}
@@ -566,7 +591,7 @@ local function run_tasks()
     end
 end
 
--------------------------------------------------------------------------------- print
+-------------------------------------------------------------------------- print
 
 print = function(...)
     local n = select('#', ...)
@@ -578,11 +603,12 @@ print = function(...)
     end
 end
 
--------------------------------------------------------------------------------- hooks
+-------------------------------------------------------------------------- hooks
 
 local hooks = {}
 
--- e: the host's event table (core.c push_event). The layers listen on these names.
+-- e is the host's event table (core.c push_event). The layers listen on these
+-- names.
 function hooks.raise(e)
     local r = raise(e.name, e)
     return r

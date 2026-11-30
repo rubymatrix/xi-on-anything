@@ -1,9 +1,10 @@
-# The Linux kit (platforms/linux/kit.sh) for the launcher's Linux and Steam Deck installs: built for each
-# release and republished under the kit-linux pre-release, with the commit its sources are in
-# (kit.json), which the launcher downloads beside it.
+# Builds the Linux kit (platforms/linux/kit.sh) for the launcher's Linux and
+# Steam Deck installs. Each release republishes it under the kit-linux
+# pre-release, with kit.json naming its source commit. The launcher downloads
+# both.
 name: linux-kit
-# Only a published release runs it (the launcher's release workflow publishes them here): no pull
-# requests, no pushes to main, no runs by hand.
+# Runs only on a published release, which the launcher's release workflow
+# makes. Not on pull requests, pushes to main, or by hand.
 on:
   release:
     types: [published]
@@ -35,6 +36,6 @@ jobs:
           gh release view kit-linux >/dev/null 2>&1 || \
             gh release create kit-linux --prerelease --title "Linux kit" \
               --notes "What the launcher builds the Linux client from (platforms/linux/kit.sh). Replaced with every release."
-          # kit.json beside the tarball: the launcher reads the kit's runtime version from it (Linux builds
-          # the kit's commit, so main's runtime.json can be ahead of what a rebuild gets)
+          # The launcher reads the kit's runtime version from kit.json. Linux
+          # builds the kit's commit, so main's runtime.json can be ahead.
           gh release upload kit-linux build/xi-kit-linux-x86_64.tar.gz build/kit/kit.json --clobber

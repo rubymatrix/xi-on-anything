@@ -1,9 +1,12 @@
-/* Actual production version pool with an independent byte/ownership oracle.
- * No Vulkan, generic renderer hooks, game fidelity or FPS is tested here.
+/*
+ * The real visibility-storage version pool, checked against an independent
+ * byte and ownership oracle. It does not test Vulkan, the generic renderer
+ * hooks, game fidelity or frame rate. The production route is
+ * single-threaded, so this is not a concurrency test.
+ *
  * clang++ -std=c++17 -O1 -g -fsanitize=address,undefined \
  *   -fno-omit-frame-pointer tests/gfx/gfx_visibility_storage_lifecycle_test.cpp \
  *   -o /tmp/xi-visibility-storage-lifecycle
- * The production route is single-threaded; this is not a concurrency fixture.
  */
 #define GFX_VISIBILITY_STORAGE_MODEL_ONLY
 #include "../../runtime/portable/gfx/gfx_visibility_storage.inc"

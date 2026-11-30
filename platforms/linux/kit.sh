@@ -1,8 +1,9 @@
 #!/bin/sh
-# The Linux kit for x86_64 (the Steam Deck and other distributions): SDL3 and glslang built static
-# with zig, then tools/build_posix.py kit (every library and every source that does not name a game
-# build's addresses). The launcher downloads it with this commit's sources and zig, and builds host64
-# on the player's machine from their own game files (build_posix.py host64 --kit).
+# Builds the Linux x86_64 kit (Steam Deck and other distributions): SDL3 and
+# glslang built static with zig, then tools/build_posix.py kit (every library
+# and every source that does not name a game build's addresses). The launcher
+# downloads it with this commit's sources and zig, and builds host64 on the
+# player's machine from their own game files (build_posix.py host64 --kit).
 #
 #   docker build --platform linux/amd64 -t xi-linux-amd64 platforms/linux
 #   docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src xi-linux-amd64 platforms/linux/kit.sh
@@ -16,9 +17,10 @@ DEPS="$ROOT/build/kit-deps"
 BIN="$ROOT/build/kit-bin"
 mkdir -p "$DEPS" "$BIN"
 
-# zig as the C and C++ compilers (one command each, for cmake). A -target is a cross build to zig: it
-# looks in no system folder, so the system's headers (X11, ALSA, Vulkan: what SDL loads at run time
-# and gfx_vulkan.c declares) are searched after zig's own glibc
+# zig as the C and C++ compilers (one command each, for cmake). zig treats a
+# -target build as a cross build and searches no system folder. So the
+# system's headers (X11, ALSA, Vulkan: what SDL loads at run time and
+# gfx_vulkan.c declares) are added after zig's own glibc.
 SYS="-idirafter /usr/include -idirafter /usr/include/$(uname -m)-linux-gnu"
 printf '#!/bin/sh\nexec zig cc -target %s %s "$@"\n' "$TARGET" "$SYS" > "$BIN/zcc"
 printf '#!/bin/sh\nexec zig c++ -target %s %s "$@"\n' "$TARGET" "$SYS" > "$BIN/zcxx"

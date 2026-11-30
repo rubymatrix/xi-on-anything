@@ -1,7 +1,11 @@
-/* What the runtime and the browser shell (platforms/web/) give each other, where SDL3 is not linked:
- * sdl_web.c implements the SDL calls the runtime makes (user32.c, input.c, dsound.c) over these, as
- * sdl_uwp.c does for the Xbox. The shell calls them from the page's main thread (they only queue);
- * the game reads on its own threads. All are exported to JS (Module._web_key and so on). */
+/*
+ * The interface between the runtime and the browser shell (platforms/web/),
+ * where SDL3 is not linked. sdl_web.c implements the runtime's SDL calls
+ * (user32.c, input.c, dsound.c) over these, as sdl_uwp.c does for the Xbox.
+ * The shell calls them from the page's main thread, and they only queue. The
+ * game reads on its own threads. All are exported to JS (Module._web_key and
+ * so on).
+ */
 #pragma once
 
 #include <stdint.h>
@@ -24,8 +28,11 @@ void web_view_size(
 	int w,
 	int h); /* the canvas's size in device pixels; also the "desktop" the game sees */
 
-/* A controller's state, from the Gamepad API: buttons as bit (1 << SDL_GamepadButton), axes in
- * SDL_GamepadAxis order (left x/y, right x/y, left/right trigger), SDL's ranges and signs. */
+/*
+ * A controller's state from the Gamepad API. Buttons are bits
+ * (1 << SDL_GamepadButton). Axes are in SDL_GamepadAxis order (left x/y,
+ * right x/y, left/right trigger), with SDL's ranges and signs.
+ */
 void web_gamepad(int connected, uint32_t buttons, int16_t lx, int16_t ly,
 		 int16_t rx, int16_t ry, int16_t lt, int16_t rt);
 

@@ -1,8 +1,10 @@
 #pragma once
 #include <cstdlib>
 
-// The Android renderer's FFXI_ANDROID_* switches ("1" turns one on), set by the launcher before
-// gfx_init and read once there, not per draw.
+/*
+ * The Android renderer's FFXI_ANDROID_* switches ("1" turns one on). The
+ * launcher sets them before gfx_init, which reads them once.
+ */
 namespace gfxpolicy
 {
 class LaunchPolicy {

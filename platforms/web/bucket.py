@@ -1,20 +1,27 @@
-"""The private bucket behind webserve.py --bucket: set it up and check it. Standard library only.
+"""Sets up and checks the private bucket behind webserve.py --bucket.
+
+Standard library only.
 
   python3 platforms/web/bucket.py cors  --bucket <url> --origin https://xi.example.com [--origin ...]
   python3 platforms/web/bucket.py check --bucket <url> --object '<folder>/<file>' [--origin https://xi.example.com]
   python3 platforms/web/bucket.py blocks --bucket <url> --prefix <folder> --game <install> [--dats <folder>]...
 
-The key is in XI_BUCKET_KEY / XI_BUCKET_SECRET, as for webserve.py: in the environment, ~/.config/xi-web.env,
-or the file given with --env.
-  cors   lets those page addresses read the bucket cross-origin (GET and HEAD with Range), which the page's
-         file cache needs; the bucket stays private (every read still needs a signed link)
-  check  signs a link to one object, reads its first 16 bytes the way the page does, and shows that an
-         unsigned read is refused
-  blocks uploads the install and the overlays (as webserve.py --game/--dats serve them) to <folder> in 1 MB
-         gzipped blocks, and <folder>/manifest.txt naming each file's version there; for webserve.py
-         --bucket-blocks <folder>. Then the files under 256 KB again, in gzipped packs of about 8 MB a folder
-         (<folder>/packs/<id>.gz, the id a hash of what's in it; <folder>/packs.txt lists them). Run again after the files change: it uploads only the files whose size or
-         date differ from the manifest's (the key needs write access to the bucket)
+The key is in XI_BUCKET_KEY / XI_BUCKET_SECRET, as for webserve.py: in the
+environment, ~/.config/xi-web.env, or the file given with --env.
+
+  cors   lets those page addresses read the bucket cross-origin (GET and
+         HEAD with Range), which the page's file cache needs. The bucket
+         stays private: every read still needs a signed link.
+  check  signs a link to one object, reads its first 16 bytes as the page
+         does, and shows that an unsigned read is refused.
+  blocks uploads the install and overlays (as webserve.py --game/--dats
+         serve them) to <folder> in gzipped 1 MB blocks, with
+         <folder>/manifest.txt naming each file's version, for webserve.py
+         --bucket-blocks <folder>. Files under 256 KB also go in gzipped
+         packs of about 8 MB per folder (<folder>/packs/<id>.gz, the id a
+         hash of the contents; <folder>/packs.txt lists them). Run it again
+         after the files change: it uploads only files whose size or date
+         differ from the manifest. The key needs write access.
 """
 import argparse
 import base64

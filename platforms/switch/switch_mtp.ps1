@@ -1,12 +1,14 @@
-# Copies a folder to a Switch connected over USB as an MTP device (DBI's "MTP responder", or another
-# homebrew MTP server), for tools/build_switch.py setup --mtp. Windows gives an MTP device no drive
+# Copies a folder to a Switch connected over USB as an MTP device (DBI's
+# "MTP responder" or another homebrew MTP server), for
+# tools/build_switch.py setup --mtp. Windows gives an MTP device no drive
 # letter, so this goes through the Shell's portable-device folders.
 #
 #   powershell -File platforms/switch/switch_mtp.ps1 -Source <folder> -Dest switch/xi-on-anything [-Device Switch] [-Storage "1: SD Card"]
 #
-# Only files missing on the card, or of another size, are sent: a copy that stopped part way, or a game
-# update, sends only what is missing or changed. A folder whose files are all missing goes in one Shell
-# copy (much faster over MTP than file by file). -List prints the device's storages and exits.
+# Only files that are missing on the card or differ in size are sent, so a
+# resumed copy or a game update sends only what changed. A folder whose files
+# are all missing goes in one Shell copy, much faster over MTP than file by
+# file. -List prints the device's storages and exits.
 param(
     [string]$Source,
     [string]$Dest,
@@ -89,9 +91,10 @@ function Mirror($localDir, $devFolder) {
         $secs = ((Get-Date) - $script:start).TotalSeconds
         '  {0} files checked, {1} sent ({2:N2} GB, {3:N1} MB/s)' -f $script:checked, $script:sent, ($script:bytes / 1GB), ($script:bytes / 1MB / [math]::Max($secs, 1))
     }
-    # subfolders the card has none of yet: all of them in one Shell copy (it recurses on its own), waited
-    # for together; the walk below then finds them complete. Over MTP the time goes on each round trip, not
-    # on the bytes, so this is much faster than a folder at a time.
+    # Subfolders the card lacks go in one Shell copy (it recurses by itself),
+    # waited for together. The walk below then finds them complete. Over MTP
+    # the time goes on round trips, not bytes, so this is much faster than a
+    # folder at a time.
     $subs = @(Get-ChildItem -LiteralPath $localDir -Directory)
     $absent = @($subs | Where-Object { -not (Child $devFolder $_.Name) })
     if ($absent.Count -gt 0) {

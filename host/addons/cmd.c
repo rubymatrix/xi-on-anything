@@ -1,18 +1,31 @@
-/* Command routing: every line from the command line (typed, macro, menu) and every line the host
- * or an addon runs.
+/*
+ * Command routing for every line from the command line (typed, macro,
+ * menu) and every line the host or an addon runs. In order:
  *
- *   1. aliases expand (Ashita's /alias, Windower's alias), then route again;
- *   2. the host's own commands: //addon and /addon (load, unload, reload, list, prof), Windower's //lua
- *      (load, unload, reload, list, command), //exec and /exec, //bind /bind //unbind /unbind,
- *      //alias /alias, //input (a line for the game), //echo (to the chat log), /fx set (one scene-effect setting), /fx prof (the GPU's
- *      time per scene-effects pass, gfx.h gfx_pass_report);
- *   3. the addons' command event (every addon sees the line; one may block it);
- *   4. a line nobody handled that starts with // is an error, never chat the server would see;
- *   5. otherwise text_out (addons may change the line), then the game.
+ * 1. Aliases expand (Ashita's /alias, Windower's alias), then the line
+ *    routes again.
+ * 2. The host's own commands:
+ *    - "//addon" and "/addon": load, unload, reload, list, prof.
+ *    - Windower's "//lua": load, unload, reload, list, command.
+ *    - "//exec" and "/exec", "//bind" and "/bind", "//unbind" and
+ *      "/unbind", "//alias" and "/alias".
+ *    - "//input" sends a line to the game. "//echo" writes to the chat
+ *      log.
+ *    - "/fx set" changes one scene-effect setting.
+ *    - "/fx prof" shows the GPU's time per scene-effects pass (gfx.h,
+ *      gfx_pass_report).
+ * 3. The addons' command event. Every addon sees the line; one may block
+ *    it.
+ * 4. A line nobody handled that starts with "//" is an error. It never
+ *    goes to the server as chat.
+ * 5. Otherwise text_out, where addons may change the line, then the game.
  *
- * Scripts (xi/scripts/boot.txt, ashita/scripts/default.txt, windower/scripts/init.txt on the first
- * frame; //exec <name>) run a line at a time; /wait n and //wait n delay the lines after them. A
- * Windower script's lines are console commands: those without a leading / get //. */
+ * Scripts run a line at a time. xi/scripts/boot.txt,
+ * ashita/scripts/default.txt and windower/scripts/init.txt run on the
+ * first frame; "//exec <name>" runs others. "/wait n" and "//wait n" delay
+ * the lines after them. A Windower script's lines are console commands,
+ * so those without a leading "/" get "//".
+ */
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,7 +33,8 @@
 #include <string.h>
 
 #include "build.h"
-#include "../../runtime/portable/gfx/gfx_queue.h" /* gfx.h, through the render queue where the build has one (the OpenGL host's) */
+/* gfx.h, through the render queue where the build has one (OpenGL). */
+#include "../../runtime/portable/gfx/gfx_queue.h"
 #include "host.h"
 #include "plat.h"
 
@@ -36,9 +50,12 @@ static void chatf(const char *fmt, ...)
 	xi_chat_write(CHAT_MODE, line);
 }
 
-/* --- words ------------------------------------------------------------------------------------ */
+/* --- words ---------------------------------------------------------------- */
 
-/* Splits a line into words (quotes group; "" is a literal quote). Returns the count. */
+/*
+ * Splits a line into words. Quotes group words, and "" is a literal
+ * quote. Returns the count.
+ */
 static int split(const char *s, char words[][256], int max)
 {
 	int n = 0;
@@ -99,7 +116,7 @@ static int kind_of(const char *s)
 	return -1;
 }
 
-/* --- aliases ---------------------------------------------------------------------------------- */
+/* --- aliases -------------------------------------------------------------- */
 
 typedef struct Alias {
 	char name[64];
@@ -139,7 +156,7 @@ static const Alias *alias_of(const char *word)
 	return NULL;
 }
 
-/* --- scripts ---------------------------------------------------------------------------------- */
+/* --- scripts -------------------------------------------------------------- */
 
 typedef struct Line {
 	char *text;
@@ -258,7 +275,7 @@ void xi_cmd_frame(void)
 	}
 }
 
-/* --- the host's commands ---------------------------------------------------------------------- */
+/* --- the host's commands -------------------------------------------------- */
 
 static void addon_list(void)
 {
@@ -271,7 +288,10 @@ static void addon_list(void)
 	}
 }
 
-/* //addon and /addon: load, unload, reload, list, prof (prof.c). kind_hint: Windower's //lua prefers its folder. */
+/*
+ * "//addon" and "/addon": load, unload, reload, list, prof (prof.c).
+ * kind_hint lets Windower's "//lua" prefer its own folder.
+ */
 static int addon_command(char w[][256], int n, int kind_hint)
 {
 	const char *op = n > 1 ? w[1] : "list";
@@ -323,8 +343,11 @@ static int addon_command(char w[][256], int n, int kind_hint)
 	return 1;
 }
 
-/* /fx prof: turns the GPU's time per effects pass on (it stays on), then shows the last two seconds'
- * averages each time; /fx prof off turns it off again (FFXI_PROFILE=1 keeps it on for the log) */
+/*
+ * /fx prof turns on timing of the GPU's effects passes. It stays on, and
+ * each /fx prof shows the last two seconds' averages. /fx prof off turns
+ * it off. FFXI_PROFILE=1 keeps it on for the log.
+ */
 static void fx_prof(const char *op)
 {
 	static int on;
@@ -362,7 +385,10 @@ static int host_command(const char *line)
 	if (!strcasecmp(c, "addon") || (!dbl && !strcasecmp(c, "addons")))
 		return addon_command(w, n, -1);
 	if (dbl && !strcasecmp(c, "lua")) {
-		/* Windower: lua load|l, unload|u, reload|r, list, command|c <name> <args> */
+		/*
+		 * Windower: lua load|l, unload|u, reload|r, list,
+		 * command|c <name> <args>
+		 */
 		if (n > 1 &&
 		    (!strcasecmp(w[1], "command") || !strcasecmp(w[1], "c") ||
 		     !strcasecmp(w[1], "invoke") || !strcasecmp(w[1], "i"))) {
@@ -401,7 +427,10 @@ static int host_command(const char *line)
 	if (!strcasecmp(c, "bind")) {
 		if (n < 2 || !strcasecmp(w[1], "list"))
 			return xi_bind_list(), 1;
-		/* Ashita: /bind [down|up] key command; Windower: bind key [up] command */
+		/*
+		 * Ashita: /bind [down|up] key command
+		 * Windower: bind key [up] command
+		 */
 		int arg = 1, up = 0;
 		if (!strcasecmp(w[arg], "down"))
 			++arg;
@@ -417,7 +446,10 @@ static int host_command(const char *line)
 		if (!*command)
 			return chatf("usage: bind <key> <command>"), 1;
 		char cmdline[1100];
-		/* a Windower console bind runs a console command: input /ma ... or another console line */
+		/*
+		 * A Windower console bind runs a console command: input /ma
+		 * ... or another console line.
+		 */
 		if (dbl && command[0] != '/')
 			snprintf(cmdline, sizeof cmdline, "//%s", command);
 		else
@@ -436,7 +468,10 @@ static int host_command(const char *line)
 		return 1;
 	}
 	if (!strcasecmp(c, "alias")) {
-		/* Ashita: /alias add|remove|list /name command; Windower: alias name command */
+		/*
+		 * Ashita: /alias add|remove|list /name command
+		 * Windower: alias name command
+		 */
 		int arg = 1;
 		if (n > 1 &&
 		    (!strcasecmp(w[1], "add") || !strcasecmp(w[1], "remove") ||
@@ -456,7 +491,10 @@ static int host_command(const char *line)
 			return chatf("usage: alias <name> <command>"), 1;
 		char name[256];
 		snprintf(name, sizeof name, "%s", w[arg]);
-		/* Windower's names are console words (//name); Ashita's include their slash */
+		/*
+		 * Windower's names are console words ("//name"). Ashita's
+		 * include their slash.
+		 */
 		if (dbl && name[0] != '/')
 			snprintf(name, sizeof name, "//%s", w[arg]);
 		const char *expansion = rest(body, arg + 1);
@@ -468,8 +506,11 @@ static int host_command(const char *line)
 	}
 	if (!strcasecmp(c, "fx") && n > 1 && !strcasecmp(w[1], "prof"))
 		return fx_prof(n > 2 ? w[2] : ""), 1;
-	/* /fx set <key> <value>: one scene-effect setting now, until the settings file next changes (tests: the
-     * scene renderer turned on and off between frame captures) */
+	/*
+	 * /fx set <key> <value> changes one scene-effect setting until the
+	 * settings file next changes. Tests use it to turn the scene renderer
+	 * on and off between frame captures.
+	 */
 	if (!strcasecmp(c, "fx") && n > 3 && !strcasecmp(w[1], "set")) {
 		gfx_fx_set(w[2], (float)atof(w[3]));
 		chatf("fx: %s = %g", w[2], gfx_fx_get(w[2]));
@@ -484,11 +525,15 @@ static int host_command(const char *line)
 		return 1;
 	}
 	if (dbl && !strcasecmp(c, "wait"))
-		return 1; /* only meaningful in scripts and send_command chains */
+		return 1; /* only for scripts and send_command chains */
 	if (dbl && !strcasecmp(c, "config")) {
-		/* Windower's Config plugin. FrameRateDivisor alone: 0 uncaps (FastCS, through a cutscene); any
-         * other value hands the frame rate back to the player's own (Config > Display > Frame Rate),
-         * where FastCS's default would hold it at 30 after every cutscene */
+		/*
+		 * Windower's Config plugin, FrameRateDivisor only. 0 uncaps
+		 * the frame rate (FastCS, through a cutscene). Any other value
+		 * hands it back to the player's own (Config > Display > Frame
+		 * Rate). Taking FastCS's default instead would hold it at 30
+		 * after every cutscene.
+		 */
 		if (n == 3 && !strcasecmp(w[1], "FrameRateDivisor")) {
 			char *end;
 			long d = strtol(w[2], &end, 10);
@@ -505,7 +550,7 @@ static int host_command(const char *line)
 	return 0;
 }
 
-/* --- routing ---------------------------------------------------------------------------------- */
+/* --- routing -------------------------------------------------------------- */
 
 int xi_command(const char *in, int mode, int injected)
 {
@@ -519,7 +564,7 @@ int xi_command(const char *in, int mode, int injected)
 		chatf("command: aliases nested too deeply: %s", line);
 		return 1;
 	}
-	/* aliases: the first word */
+	/* Aliases match the first word. */
 	{
 		char first[256];
 		size_t k = 0;
@@ -557,7 +602,10 @@ int xi_command(const char *in, int mode, int injected)
 		chatf("unknown command: %.200s", line);
 		return 1;
 	}
-	/* text leaving for the game (chat, or its own commands): addons may change or block it */
+	/*
+	 * Text leaving for the game (chat, or its own commands). Addons may
+	 * change or block it.
+	 */
 	static uint8_t mod[1024];
 	XiEvent t;
 	memset(&t, 0, sizeof t);
@@ -575,7 +623,10 @@ int xi_command(const char *in, int mode, int injected)
 		return 1;
 	if (t.mod_size != t.size || memcmp(t.mod, line, t.size)) {
 		mod[t.mod_size] = 0;
-		/* the changed line runs in the original's place, straight to the game (not routed again) */
+		/*
+		 * The changed line runs in the original's place, straight to
+		 * the game. It is not routed again.
+		 */
 		xi_chat_queue_game(t.mode_mod, (const char *)mod);
 		return 1;
 	}

@@ -1,4 +1,4 @@
-/* Status icon art (host/ui/vicons.c): ART(status id, SVG contents on a 64-unit square). */
+/* Icon art for host/ui/vicons.c: ART(status id, SVG on a 64-unit square). */
 
 /* 254: battlefield, confrontation - a gold medallion with a six-pointed flower */
 ART(254,

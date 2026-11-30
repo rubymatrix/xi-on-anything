@@ -159,8 +159,8 @@ Engine 0x1001db90 per call: 0x1001ebd0 (validate/timeouts, returns 1 to proceed)
         0x1001a2d0(0x104057b0, &iv, rbuf, x); 0x100135f0(0x104057b0)
                                                         <- 0x34-byte block  (read by slot 936)
    6: commit conn fields to the globals (0x1007541c handle, 0x10075420 chr, 0x10075424 openstat,
-      0x10075428 class, 0x100ac54c mode, 0x100aaac8 friendauth, 0x100ac548=1), maybe 0x1002a520
-      (presence refresh), close (0x1001fbd0), return 1.
+      0x10075428 class, 0x100ac54c mode, 0x100aaac8 friendauth, 0x100ac548=1), possibly
+      0x1002a520 (presence refresh, unconfirmed), close (0x1001fbd0), return 1.
 FFXiMain (lobby step 12, 100edb75): r=slot196(h): 0 -> poll again; >0 -> next step; <0 -> error.
 Live: lobby call polled 15x0 then 1; char-select call 15x0 then 1; later call 15x0 then 1.
 
@@ -275,7 +275,7 @@ gamecore: if [0x100740f8] < 0 (init -1): [0x100740f8] = [0x100aa31c] (set by slo
 Callers: FFXi.dll 0x10004790 -> param block +0x28; FFXiMain 0x10015841 (FFXiGameMain).
 Live: 1 call = 1.
 Native: return the configured language code; 1 for the US/English client (what retail returned
-  live). (Retail values 0..8; 0 = JP presumably, 1 = US/EN, 2 = EU - MEDIUM on the others.)
+  live). (Retail values 0..8; 0 = JP, 1 = US/EN, 2 = EU. MEDIUM on all but 1.)
 
 --------------------------------------------------------------------------------------------
 +0x0730  slot 460  gamecore 0x10044380   a flag set by the Viewer                    conf HIGH (read),
