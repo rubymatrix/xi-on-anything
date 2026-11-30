@@ -600,7 +600,7 @@ def info_plist(t):
 
 
 def app_icon(t, bundle):
-    """platforms/ios/icon-ios.png (platforms/ios/make_ios_icon.swift) as the app's icon: an asset catalog compiled into
+    """platforms/ios/icon-ios.png as the app's icon: an asset catalog compiled into
     the bundle with actool; returns the Info.plist keys that name it."""
     cat = os.path.join(t.out, 'Assets.xcassets')
     icon = os.path.join(cat, 'AppIcon.appiconset')
