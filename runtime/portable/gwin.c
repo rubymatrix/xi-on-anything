@@ -210,6 +210,45 @@ static const uint32_t CLASS_SIZE[] = {
 
 static uint32_t g_free[CLASSES], g_bump[CLASSES], g_bump_end[CLASSES];
 
+/*
+ * The heap's lock. It is off until a host thread allocates beside the
+ * game's (gheap_threaded): the d3d8 worker makes textures while the game's
+ * thread runs. Two threads on one free list can hand out the same block
+ * twice, and the game then reads our data as its own pointers.
+ * It waits rather than spins, because the worker runs at a lower priority
+ * than the game's threads.
+ */
+static uint32_t g_hlock; /* 0 free, 1 held, 2 held with waiters */
+static int g_heap_mt;
+
+void gheap_threaded(void)
+{
+	g_heap_mt = 1;
+}
+
+static void hlock(void)
+{
+	if (!g_heap_mt)
+		return;
+	uint32_t c = plat_atomic_cas32(&g_hlock, 0, 1);
+
+	while (c != 0) {
+		if (c == 2 || plat_atomic_cas32(&g_hlock, 1, 2) != 0)
+			plat_wait32(&g_hlock, 2);
+		c = plat_atomic_cas32(&g_hlock, 0, 2);
+	}
+}
+
+static void hunlock(void)
+{
+	if (!g_heap_mt)
+		return;
+	if (plat_atomic_add32(&g_hlock, (uint32_t)-1) != 1) {
+		plat_atomic_cas32(&g_hlock, 1, 0);
+		plat_wake_all32(&g_hlock);
+	}
+}
+
 static unsigned class_for(uint32_t total)
 {
 	for (unsigned c = 0; c < CLASSES; ++c)
@@ -229,26 +268,39 @@ uint32_t gheap_alloc(uint32_t size, int zero)
 		h = gwin_alloc((uint32_t)total);
 		if (!h)
 			return 0;
-	} else if (g_free[c]) {
-		h = g_free[c];
-		g_free[c] = rd32(h + 8);
-		/* A recycled block is cleared like new memory. The game sends some heap blocks it never
-         * fills (the 4 bytes after the version in the lobby login), and what our own code left
-         * in them would go out with it. */
-		zero = 1;
+		wr32(h, size);
+		wr32(h + 4, TAG | c);
 	} else {
-		if (g_bump[c] + CLASS_SIZE[c] > g_bump_end[c]) {
-			uint32_t run = gwin_alloc(RUN);
-			if (!run)
-				return 0;
-			g_bump[c] = run;
-			g_bump_end[c] = run + RUN;
+		hlock();
+		if (g_free[c]) {
+			h = g_free[c];
+			g_free[c] = rd32(h + 8);
+			/*
+			 * A recycled block is cleared like new memory. The
+			 * game sends some heap blocks it never fills (the 4
+			 * bytes after the version in the lobby login), and
+			 * what our own code left in them would go out too.
+			 */
+			zero = 1;
+		} else {
+			if (g_bump[c] + CLASS_SIZE[c] > g_bump_end[c]) {
+				uint32_t run = gwin_alloc(RUN);
+
+				if (!run) {
+					hunlock();
+					return 0;
+				}
+				g_bump[c] = run;
+				g_bump_end[c] = run + RUN;
+			}
+			h = g_bump[c];
+			g_bump[c] += CLASS_SIZE[c];
 		}
-		h = g_bump[c];
-		g_bump[c] += CLASS_SIZE[c];
+		/* The header too: freeing this block reads it. */
+		wr32(h, size);
+		wr32(h + 4, TAG | c);
+		hunlock();
 	}
-	wr32(h, size);
-	wr32(h + 4, TAG | c);
 	if (zero)
 		memset(GUEST_PTR(h + 8), 0, size);
 	return h + 8;
@@ -265,14 +317,21 @@ void gheap_free(uint32_t p)
 	if (!p || !live(p))
 		return;
 	uint32_t h = p - 8;
+
+	hlock();
+	if ((rd32(h + 4) & 0xFFFF0000u) != TAG) {
+		hunlock(); /* the other thread freed it first */
+		return;
+	}
 	unsigned c = rd32(h + 4) & 0xFFFFu;
 	wr32(h + 4, 0); /* no longer live: a double free is ignored */
-	if (c == CLASS_LARGE)
-		gwin_release(h);
-	else {
+	if (c != CLASS_LARGE) {
 		wr32(h + 8, g_free[c]);
 		g_free[c] = h;
 	}
+	hunlock();
+	if (c == CLASS_LARGE)
+		gwin_release(h);
 }
 
 uint32_t gheap_size(uint32_t p)
