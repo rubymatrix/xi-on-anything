@@ -44,7 +44,6 @@ import concurrent.futures
 import hashlib
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -54,6 +53,7 @@ from pathlib import Path
 
 import switch_toolchain as tc
 from switch_toolchain import OUT, ROOT
+import build  # gcc_out_of_date (nothing runs on import)
 
 APP_DIR = 'switch/xi-on-anything'  # on the SD card: the .nro, run.args, the game, the logs
 SETTINGS = 'xi-on-anything-settings'  # the settings app: its .nro, in switch/<it>/ on the card
@@ -106,16 +106,6 @@ def run(args, **kw):
     subprocess.run(args, check=True, env=tc.env(), **kw)
 
 
-def depfile_paths(text):
-    """The files a GCC depfile (-MMD) lists an object as built from. Its paths are the host's: on Windows
-    D:\\work\\... with a drive's colon and backslashes, which a split at the first colon and shlex both
-    mangle (every dependency missing, so every object stale: the game's code compiled again each build).
-    Only a backslash before a space escapes; one before a line's end continues it."""
-    body = text.split('.o:', 1)[-1]  # after the target (it is the .o; a drive's colon comes before)
-    body = re.sub(r'\\\r?\n', ' ', body)
-    return [t.replace('\\ ', ' ') for t in re.findall(r'(?:\\ |\S)+', body)]
-
-
 def compile_one(job):
     src, obj, extra = job
     s = ROOT / src
@@ -128,15 +118,8 @@ def compile_one(job):
         f = ['-I' + str(MESA / 'include')] + f
     key = hashlib.sha256(s.read_bytes() + json.dumps([compiler, f]).encode()).hexdigest()
     stamp, deps = obj.with_suffix('.stamp'), obj.with_suffix('.d')
-    stale = not obj.exists() or not stamp.exists() or not deps.exists() or stamp.read_text() != key
-    if not stale:
-        # a header changed since: the depfile lists every file the object was built from
-        for dep in depfile_paths(deps.read_text()):
-            p = Path(dep)
-            p = p if p.is_absolute() else ROOT / p
-            if not p.exists() or p.stat().st_mtime_ns > obj.stat().st_mtime_ns:
-                stale = True
-                break
+    # (the depfile lists every file the object was built from: a header changed since makes it stale)
+    stale = not stamp.exists() or stamp.read_text() != key or build.gcc_out_of_date(str(ROOT), str(obj), str(deps))
     if stale:
         cmd = [compiler] + f + ['-MMD', '-MF', str(deps), '-c', str(s), '-o', str(obj)]
         r = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)

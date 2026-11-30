@@ -69,12 +69,12 @@ class Target:
         self.cxx = [xcrun(sdk, '-f', 'clang++')] + self.arch
         self.ar = xcrun(sdk, '-f', 'ar')
 
-    def compile(self, sources, group, extra, generated=False):
-        """Every source whose object is missing or was built from other bytes or flags (a hash per
-        object), in parallel; returns the objects."""
+    def compile(self, sources, group, extra):
+        """Every source whose object is missing, was built with other flags (a hash per object), or is older than
+        its source or a header it read (build.gcc_out_of_date, from its -MMD depfile), in parallel; returns the
+        objects."""
         objdir = os.path.join(self.out, 'obj', group)
         os.makedirs(objdir, exist_ok=True)
-        headers = build_posix.newest_header()
         jobs, objs = [], []
         for s in sources:
             obj = os.path.join(objdir, s.replace('/', '_') + '.o')
@@ -86,13 +86,12 @@ class Target:
             elif s.endswith('.cpp'):
                 flags = [f for f in flags if f != '-std=c11'] + ['-std=c++17']
                 cc = self.cxx
-            cmd = cc + ['-c'] + flags + [s, '-o', obj]
-            src = os.path.join(ROOT, s)
+            deps = obj[:-2] + '.d'
+            cmd = cc + ['-c'] + flags + ['-MMD', '-MF', deps, s, '-o', obj]
             key = hashlib.sha256(json.dumps(cmd).encode()).hexdigest()
             stamp = obj + '.key'
-            fresh = (os.path.exists(obj) and os.path.exists(stamp) and open(stamp).read() == key
-                     and os.path.getmtime(obj) >= os.path.getmtime(src)
-                     and (generated or os.path.getmtime(obj) >= headers))
+            fresh = (os.path.exists(stamp) and open(stamp).read() == key
+                     and not build.gcc_out_of_date(ROOT, obj, deps))
             if not fresh:
                 jobs.append((cmd, stamp, key))
         if jobs:
@@ -135,10 +134,10 @@ class Target:
                 arc = [s for s in g['sources'] if s.endswith('.m')]
                 rest = [s for s in g['sources'] if not s.endswith('.m')]
                 rel = os.path.relpath(lib, ROOT)
-                objs += self.compile([os.path.join(rel, s) for s in rest], '%s-%d' % (name, n), extra, True)
+                objs += self.compile([os.path.join(rel, s) for s in rest], '%s-%d' % (name, n), extra)
                 # SDL's Objective-C counts references with ARC (ours, gfx_metal.m, by hand)
                 objs += self.compile([os.path.join(rel, s) for s in arc], '%s-%d-arc' % (name, n),
-                                     extra + ['-fobjc-arc'], True)
+                                     extra + ['-fobjc-arc'])
             if os.path.exists(archive):
                 os.remove(archive)
             subprocess.run([self.ar, 'rcs', archive] + objs, check=True)
@@ -184,7 +183,7 @@ def host(t, embed=False, split=False):
         frameworks += [x for x in f if x not in frameworks or x in ('-framework', '-weak_framework')]
     base = ['-O2', '-std=c11', '-g', '-DRT_GUEST_WINDOW', '-DFFXI_IOS', '-DFFXI_MOBILE', '-fno-strict-aliasing', '-I', 'runtime',
             '-I', 'runtime/portable', '-I', 'generated', '-I', 'third_party/stb']
-    game = {part: t.compile(build_posix.generated(part), part, base + build_posix.GEN_WARNINGS + ['-I', 'generated/' + part], True)
+    game = {part: t.compile(build_posix.generated(part), part, base + build_posix.GEN_WARNINGS + ['-I', 'generated/' + part])
             for part in ('all', 'ffxi')}
     objs = [] if split else game['all'] + game['ffxi']
     # the PlayOnline client, when XI_POL names it (build_posix.pol)

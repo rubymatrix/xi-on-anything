@@ -18,11 +18,13 @@
                                    the game (tests/gfx/gfx_test.c, tests/gfx/d3d8_test.c); needs no prepare
 
 Needs generated/FFXiMain.unpacked.dll and generated/build.json (python tools/prepare.py), which
-pick the retail build; its addresses go to generated/build.h. Incremental: the recompiler only
-rewrites C files whose text changed, and only stale objects are recompiled.
+pick the retail build; its addresses go to generated/build.h. Incremental: the recompiler rewrites
+funcs.h and funcs_NNN.c only when their text changed, and an object is compiled again when its
+source or a header it includes is newer (compile_stale).
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -149,21 +151,62 @@ def run(cmd, env=None):
 
 
 def compile_stale(env, sources, objdir, extra, cflags=CFLAGS):
+    """Compiles every source whose object is out of date: missing, older than its source or than any header cl read
+    for it, or without that list (cl /sourceDependencies writes it beside the object as <source name>.json).
+    Returns the objects."""
     os.makedirs(os.path.join(ROOT, objdir), exist_ok=True)
-    stale = []
-    for s in sources:
-        obj = os.path.join(ROOT, objdir, os.path.splitext(os.path.basename(s))[0] + '.obj')
-        src = os.path.join(ROOT, s)
-        if not os.path.exists(obj) or os.path.getmtime(obj) < os.path.getmtime(src):
-            stale.append(s)
-        elif not s.startswith('generated') and os.path.getmtime(obj) < os.path.getmtime(BUILD_H):
-            with open(src, errors='replace') as f:
-                if '"build.h"' in f.read():  # another build's addresses
-                    stale.append(s)
+    times = {}  # (the headers sources share, read once)
+
+    def newer(path, than):
+        if path not in times:
+            times[path] = os.path.getmtime(path) if os.path.exists(path) else float('inf')  # (gone: rebuild)
+        return times[path] > than
+
+    def out_of_date(s):
+        name = os.path.basename(s)
+        obj = os.path.join(ROOT, objdir, os.path.splitext(name)[0] + '.obj')
+        deps = os.path.join(ROOT, objdir, name + '.json')
+        if not os.path.exists(obj) or not os.path.exists(deps):
+            return True
+        built = os.path.getmtime(obj)
+        with open(deps) as f:
+            headers = json.load(f)['Data']['Includes']
+        return newer(os.path.join(ROOT, s), built) or any(newer(h, built) for h in headers)
+
+    stale = [s for s in sources if out_of_date(s)]
     if stale:
         print('compiling %d of %d' % (len(stale), len(sources)))
-        run(['cl', '/c', '/MP'] + cflags + extra + stale + ['/Fo:%s\\' % objdir], env)
+        run(['cl', '/c', '/MP'] + cflags + extra + ['/sourceDependencies', objdir + '\\'] + stale + ['/Fo:%s\\' % objdir],
+            env)
     return [os.path.join(objdir, os.path.splitext(os.path.basename(s))[0] + '.obj') for s in sources]
+
+
+def depfile_paths(text):
+    """The files a GCC or clang depfile (-MMD) lists an object as built from. Its paths are the host's: on Windows
+    D:\\work\\... with a drive's colon and backslashes, which a split at the first colon and shlex both mangle
+    (every dependency missing, so every object stale). Escaped as make reads them: a space or '#' after a backslash
+    (the backslashes before it doubled), '$' as "$$"; any other backslash is the path's, and one before a line's
+    end continues it."""
+    body = text.split('.o:', 1)[-1]  # after the target (it is the .o; a drive's colon comes before)
+    body = re.sub(r'\\\r?\n', ' ', body)
+    unescape = lambda m: m.group(1)[:len(m.group(1)) // 2] + m.group(2) if m.group(2) else '$'
+    return [re.sub(r'(\\+)([ #])|\$\$', unescape, t) for t in re.findall(r'(?:\\+[ #]|\S)+', body)]
+
+
+def gcc_out_of_date(root, obj, deps):
+    """compile_stale's rule for GCC and clang (build_posix.py, build_mingw.py, build_switch.py), whose compiles
+    write deps with -MMD -MF: obj is out of date when it or deps is missing (an older build's object) or any file
+    deps lists (the source and every header it read) is newer or gone. Relative paths are root's."""
+    if not os.path.exists(obj) or not os.path.exists(deps):
+        return True
+    built = os.path.getmtime(obj)
+    with open(deps, encoding='utf-8', errors='replace') as f:
+        paths = depfile_paths(f.read())
+    for p in paths:
+        p = p if os.path.isabs(p) else os.path.join(root, p)
+        if not os.path.exists(p) or os.path.getmtime(p) > built:
+            return True
+    return False
 
 
 def recomp(out, extra):
