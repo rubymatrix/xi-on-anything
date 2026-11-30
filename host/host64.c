@@ -2076,7 +2076,23 @@ int main(int argc, char** argv)
     {
         char guest_user[760];
         snprintf(guest_user, sizeof guest_user, "%s\\USER", game);
+#if defined(_WIN32) && !defined(FFXI_UWP)
+        /* main's argv is in the ANSI code page and a mount's folder is a UTF-8 host path (vfs.h). Only
+         * the mount takes it converted: the sign-in screen opens tig.dat with fopen, which takes the
+         * ANSI form. (The Xbox app passes UTF-8.) A folder that does not fit a mount in UTF-8 is longer
+         * than MAX_PATH, which host64 cannot open (its arguments lose the \\?\ prefix, plain_windows_path):
+         * it is mounted as given and logged. */
+        char host_user[VFS_MOUNT_HOST];
+        if (plat_win_arg_utf8(user_dir, host_user, sizeof host_user))
+            vfs_mount(guest_user, host_user);
+        else
+        {
+            rt_log("[recomp] USER: --user-dir is longer than a Windows path; the game will not find its USER folder\n");
+            vfs_mount(guest_user, user_dir);
+        }
+#else
         vfs_mount(guest_user, user_dir);
+#endif
         rt_log("[recomp] USER -> %s\n", user_dir);
     }
     for (unsigned i = 0; i < ndats; ++i)
