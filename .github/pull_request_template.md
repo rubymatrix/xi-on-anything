@@ -53,7 +53,7 @@ Example:
 
 ## Checklist
 
-- [ ] `python3 tools/lint.py` passes
+- [ ] `python3 tools/lint.py` passes (C: clang-format and checkpatch, kernel style; Python: pylint, Google style)
 - [ ] Comments follow [docs/style.md](https://github.com/rubymatrix/xi-on-anything/blob/main/docs/style.md#comments)
 - [ ] No Square Enix files or bytes added
 - [ ] Docs updated if behaviour or options changed

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import venv
 
@@ -29,8 +30,12 @@ REQUIREMENTS = os.path.join(ROOT, 'tools', 'lint_requirements.txt')
 
 # checkpatch.pl is GPL-2.0, so it is downloaded rather than kept in git.
 KERNEL_TAG = 'v6.12'
-KERNEL_URL = ('https://raw.githubusercontent.com/torvalds/linux/'
-              + KERNEL_TAG + '/scripts/')
+KERNEL_URLS = (
+    'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git'
+    '/plain/scripts/{name}?h=' + KERNEL_TAG,
+    'https://raw.githubusercontent.com/torvalds/linux/' + KERNEL_TAG
+    + '/scripts/{name}',
+)
 CHECKPATCH_FILES = {
     'checkpatch.pl':
         '18ea730514bf67d182aa70020e4a178ceafbbe45da5d41bdb358eb057e96dd51',
@@ -132,13 +137,29 @@ def setup():
         path = os.path.join(CHECKPATCH_DIR, name)
         if os.path.exists(path) and sha256_of(path) == digest:
             continue
-        with urllib.request.urlopen(KERNEL_URL + name) as resp:
-            data = resp.read()
+        data = download(name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit(f'{name}: checksum mismatch, not installed')
         with open(path, 'wb') as f:
             f.write(data)
     print('lint tools ready in', os.path.relpath(TOOLS_DIR, ROOT))
+
+
+def download(name):
+    """Fetches a kernel script, trying each mirror a few times."""
+    errors = []
+    for attempt in range(3):
+        for url in KERNEL_URLS:
+            url = url.format(name=name)
+            req = urllib.request.Request(
+                url, headers={'User-Agent': 'xi-on-anything-lint'})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return resp.read()
+            except OSError as e:
+                errors.append(f'{url}: {e}')
+        time.sleep(5 * (attempt + 1))
+    raise SystemExit(f'could not download {name}:\n' + '\n'.join(errors))
 
 
 def generated_files():
@@ -350,19 +371,29 @@ def main():
     def pick(exts):
         return {p: l for p, l in files.items() if p.endswith(exts)}
 
-    findings = run_clang_format(pick(CLANG_FORMAT_EXTS), args.fix)
-    findings += run_checkpatch(pick(C_EXTS))
-    findings += run_own_checks(pick(C_EXTS))
-    findings += run_pylint(pick(PY_EXTS))
+    c_like = pick(CLANG_FORMAT_EXTS)
+    c_only = pick(C_EXTS)
+    python = pick(PY_EXTS)
+    findings = run_clang_format(c_like, args.fix)
+    findings += run_checkpatch(c_only)
+    findings += run_own_checks(c_only)
+    findings += run_pylint(python)
 
     findings = sorted({str(f): f for f in findings}.values(),
                       key=lambda f: (f.path, f.line, f.tool))
     for f in findings:
         print(f)
+
+    scope = 'whole files' if args.all else 'changed lines'
+    print(f'Checked {scope}:')
+    print(f'  C/C++/ObjC layout (clang-format): {len(c_like)} file(s)')
+    print(f'  C rules (checkpatch, comments, 80 columns): '
+          f'{len(c_only)} file(s)')
+    print(f'  Python (pylint): {len(python)} file(s)')
     if findings:
         print(f'{len(findings)} problem(s). See docs/style.md.')
         return 1
-    print(f'lint: {len(files)} file(s) clean.')
+    print('No problems.')
     return 0
 
 

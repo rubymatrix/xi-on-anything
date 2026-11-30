@@ -29,7 +29,13 @@ writing code. The rules below are the ones agents most often break.
 python3 tools/lint.py
 ```
 
-It must pass. Run `python3 tools/lint.py --setup` once first.
+It must pass. Run `python3 tools/lint.py --setup` once first. It checks
+the lines you changed:
+
+- C, C++, Objective-C: clang-format with the kernel layout (`--fix`
+  rewrites the lines for you).
+- C: the kernel's `checkpatch.pl`, plus `/* */` comments and 80 columns.
+- Python: pylint with Google's rules.
 
 ## Pull requests
 
