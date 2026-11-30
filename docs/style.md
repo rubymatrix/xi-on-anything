@@ -178,3 +178,10 @@ GitHub fills new pull requests from
 [.github/pull_request_template.md](../.github/pull_request_template.md):
 why, what changed, risk, testing. The comment rules above apply to the
 description too. Keep it short, and report only what you checked.
+
+- **Title:** say in plain words what the PR fixes or adds, as a user
+  would see it. Write "Fix OpenGL linker error on Windows", not
+  "fix(build): link plat_win.c into gfxtest-gl". No type prefixes.
+- **Captures:** a fix shows the problem before and after. Use
+  screenshots or video for anything visible, and log or terminal output
+  for the rest. Put them in the Testing section.

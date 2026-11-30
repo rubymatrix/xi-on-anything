@@ -16,6 +16,10 @@ Avoid:
 - Long lists of every environment variable, address or constant touched.
 - Marketing tone or emoji.
 
+Title: say in plain words what this fixes or adds, as a user would see
+it. "Fix OpenGL linker error on Windows", not
+"fix(build): link plat_win.c into gfxtest-gl".
+
 Agents: follow this template exactly. Fill each section from facts you
 checked in this session. Keep the whole description under about 300 words
 unless the change truly needs more.
@@ -44,6 +48,8 @@ servers this touches. Write "Low: ..." with a reason if it is small.
 <!--
 What you ran and the result, one bullet each. Name the platform.
 Include what you could not test.
+A fix needs before and after captures: screenshots or video for anything
+visible, log or terminal output for the rest.
 Example:
 - macOS: `python3 tools/build_posix.py host64` builds; zoned twice, no errors.
 - Windows: not built.
@@ -55,3 +61,5 @@ Example:
 - [ ] Comments follow [docs/style.md](https://github.com/ff-on-anything/xi-on-anything/blob/main/docs/style.md#comments)
 - [ ] No Square Enix files or bytes added
 - [ ] Docs updated if behaviour or options changed
+- [ ] Fixes include before and after captures
+- [ ] Title says in plain words what this fixes or adds

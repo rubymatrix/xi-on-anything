@@ -51,6 +51,11 @@ the lines you changed:
 Use [.github/pull_request_template.md](.github/pull_request_template.md)
 for the description, including when you open a PR with `gh pr create`.
 
+- The title says in plain words what the PR fixes or adds, as a user
+  would see it. "Fix OpenGL linker error on Windows", not
+  "fix(build): link plat_win.c into gfxtest-gl". No type prefixes.
+- A fix includes before and after captures: screenshots or video for
+  anything visible, log or terminal output for the rest.
 - Same rules as comments: plain English, short, no filler.
 - Explain why and the approach. Do not walk through the diff.
 - Report only tests you ran and what they showed. Say what you did not
