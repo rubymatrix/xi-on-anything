@@ -30,3 +30,14 @@ python3 tools/lint.py
 ```
 
 It must pass. Run `python3 tools/lint.py --setup` once first.
+
+## Pull requests
+
+Use [.github/pull_request_template.md](.github/pull_request_template.md)
+for the description, including when you open a PR with `gh pr create`.
+
+- Same rules as comments: plain English, short, no filler.
+- Explain why and the approach. Do not walk through the diff.
+- Report only tests you ran and what they showed. Say what you did not
+  test.
+- About 300 words at most, unless the change needs more.

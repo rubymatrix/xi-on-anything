@@ -155,3 +155,10 @@ reports only problems on lines you added or changed.
 - Paths limit the check to those files or folders.
 
 CI runs the same check on every pull request.
+
+## Pull requests
+
+GitHub fills new pull requests from
+[.github/pull_request_template.md](../.github/pull_request_template.md):
+why, what changed, risk, testing. The comment rules above apply to the
+description too. Keep it short, and report only what you checked.
