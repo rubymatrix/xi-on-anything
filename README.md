@@ -1,4 +1,4 @@
-<a href="https://discord.gg/4vUKPgyvEp"><img src="docs/images/discord_banner.webp" alt="XI on Anything: join the community on Discord"></a>
+<a href="https://discord.gg/4vUKPgyvEp"><img src="docs/images/discord_banner_watercolor.webp" alt="XI on Anything: join the community on Discord"></a>
 
 # XI on Anything
 
