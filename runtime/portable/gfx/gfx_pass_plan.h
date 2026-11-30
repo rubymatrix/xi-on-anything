@@ -1,10 +1,11 @@
 #pragma once
-/* Dependency guard and owned packets for an opt-in, single-threaded pass plan.
- * This helper never issues Vulkan commands. The backend owns logical/physical
- * target selection and must flush before EVERY external resource mutation,
- * destruction, observation, submit and presentation. No queued resource may
- * outlive that flush. Resources are tracked as whole textures conservatively,
- * so aliases through different cube faces/mips still conflict.
+/*
+ * Dependency guard and owned packets for an opt-in, single-threaded pass plan.
+ * It never issues Vulkan commands. The back end picks logical and physical
+ * targets, and must flush before every external resource change, destroy, read,
+ * submit and present. No queued resource may outlive that flush. Resources are
+ * tracked as whole textures, so aliases through different cube faces or mips
+ * still conflict.
  */
 #include "gfx_worker_snapshot.h"
 #include <memory>
@@ -98,11 +99,12 @@ class Queue {
 		commands_.clear();
 		bytes_ = 0;
 	}
-	/* A later immediate operation must not pass an earlier deferred operation
-     * if it observes a pending result, overwrites a pending source, or writes
-     * the same target (blend/depth/stencil order). Appended commands retain their
-     * original order and therefore need no check against one another.
-     */
+	/*
+	 * A later immediate operation must not pass an earlier deferred one if
+	 * it reads a pending result, overwrites a pending source, or writes the
+	 * same target (blend, depth and stencil order). Appended commands keep
+	 * their order, so they need no check against each other.
+	 */
 	bool conflicts(Target destination, const GfxDraw *draw) const
 	{
 		for (const auto &c : commands_) {

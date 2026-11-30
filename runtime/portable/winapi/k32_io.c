@@ -208,11 +208,14 @@ static void sh_GlobalMemoryStatus(Guest *g)
 #define FILE_ATTRIBUTE_ARCHIVE 0x20u
 
 #if defined(__SWITCH__)
-/* The game's DATs kept open once closed (the Switch: an open is 6.7 ms of trips to the SD card, a close
- * 1.8 ms, and a zone change opens a hundred, many of them again): a read-only open of a .DAT that was
- * opened before gets the same file back, at its start. Only the DATs (the game never writes them), only
- * read-only opens; a parked one is closed when the game opens its path to write, deletes or moves it. The
- * table is the guest lock's, as every shim is. */
+/*
+ * The game's DATs stay open after a close. On the Switch an open costs 6.7 ms
+ * of SD card trips and a close 1.8 ms, and a zone change opens a hundred, many
+ * of them again. A read-only open of a .DAT opened before gets the same file
+ * back, at its start. Only DATs (the game never writes them) and only read-only
+ * opens. A parked file is closed when the game opens its path to write, deletes
+ * or moves it. The table is guarded by the guest lock, like every shim.
+ */
 #define DAT_KEEP 32
 typedef struct {
 	PlatFile *f;
@@ -358,7 +361,10 @@ static void sh_CreateFileA(Guest *g)
 	}
 	/* the disk without the guest lock on the Switch (10-28 ms an open on its card, the game thread waiting) */
 	IO_UNLOCK();
-	/* whether it was there: only CREATE_ALWAYS and OPEN_ALWAYS say (a trip to the disk saved otherwise) */
+	/*
+	 * whether it existed: only CREATE_ALWAYS and OPEN_ALWAYS report it,
+	 * which saves a disk trip otherwise
+	 */
 	PlatStat st;
 	int existed = (disp == 2 || disp == 4) && plat_stat(host, &st);
 	PlatFile *f = plat_file_open(host, flags);

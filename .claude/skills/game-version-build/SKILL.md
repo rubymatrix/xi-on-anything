@@ -45,7 +45,7 @@ runtime or graphics code changed too.
    - Windows needs Visual Studio (found through `vswhere`) and, for `host64`, the SDL3 VC dev
      package at `C:\Dev\SDL3\SDL3-3.4.16`, or wherever `SDL3_DIR` points.
    - `boot64` also exports the game's registry keys (from a retail install on this machine) to
-     `build/ffxi.reg`. On a machine without one that is expected to fail quietly.
+     `build/ffxi.reg`. On a machine without one, that step fails quietly, as expected.
    - If the build's `builds.json` entry has a `geometry` section without a `layout`, run
      `python3 tests/geometry/geometry_replay_test.py` (any host; needs `pefile` and `unicorn`). On a pass,
      set `"layout": 1` in that section and rebuild `host64`. On a failure, leave the layout out
@@ -61,8 +61,8 @@ runtime or graphics code changed too.
 
    If the user has a way to reach the Mac (ssh, a remote session), ask before using it.
 
-4. **Linux** (optional). `build_posix.py` works there with the null graphics back end. It's
-   useful as a translation smoke test (`boot64`), not a playable target.
+4. **Linux** (optional). `build_posix.py` works there with the null graphics back end, as a
+   translation smoke test (`boot64`), not a playable target.
 
 ## Failures
 

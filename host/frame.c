@@ -1,28 +1,38 @@
-/* FFXiMain past 60 fps.
+/*
+ * FFXiMain past 60 fps.
  *
- * The game steps its world by a frame delta in sixtieths of a second. Its frame pacer (once a
- * frame, "frame_pace") measures the frame, averages the last four, truncates the average to whole
- * sixtieths and keeps it between the frame-rate divisor and 20, at +0x28 of the game object; two
- * getters ("frame_dt", "frame_dt2") hand it out, never below 1.0. At a divisor of 1 or 2 that is
- * exact: frames are 1 or 2 sixtieths long. At 0 (no wait) every frame counts as a whole sixtieth
- * however short it was, so the world runs as fast as the frames come: 120 fps plays at double speed.
+ * The game steps its world by a frame delta in sixtieths of a second. Its
+ * frame pacer ("frame_pace", once a frame) measures the frame, averages the
+ * last four, truncates to whole sixtieths and clamps between the frame-rate
+ * divisor and 20. It stores that at +0x28 of the game object. Two getters
+ * ("frame_dt", "frame_dt2") hand it out, never below 1.0. At a divisor of 1
+ * or 2 that is exact. At 0 (no wait) every frame counts as a whole
+ * sixtieth, so the world runs as fast as the frames: 120 fps plays at
+ * double speed.
  *
- * While the player's frame rate is Uncapped, the getters' callers get the real delta instead
- * (wall-clock time since the last frame, in sixtieths, at most 20 as the game keeps it), except
- * the callers tools/version/frame_sites.py found truncating it into integer state (a countdown
- * t = (int)(t - dt), a step count n = (int)dt): a fraction there loses or gains a whole step every
- * frame, so they get the frame's whole sixtieths, the remainder carried to the next frame. Over
- * time both add up to the wall clock, as at 60 fps. The frame counter's getter ("frame_count",
- * which a few callers turn into time: an angle 16 degrees a frame) counts those sixtieths too.
+ * While the player's frame rate is Uncapped, the getters' callers get the
+ * real delta: wall-clock time since the last frame, in sixtieths, at most
+ * 20. The exception is callers that truncate it into integer state, found
+ * by tools/version/frame_sites.py (a countdown t = (int)(t - dt), a step
+ * count n = (int)dt). A fraction there gains or loses a whole step each
+ * frame. They get the frame's whole sixtieths instead, with the remainder
+ * carried over. Over time both add up to the wall clock. The frame counter's
+ * getter ("frame_count") counts those sixtieths too, since some callers
+ * turn it into time (an angle of 16 degrees a frame).
  *
- * The pacer still stores the delta for the code that reads +0x28 itself (its 60 / delta, the
- * frame rate it keeps); the hook puts the real one there. The player's cap (Frame Rate 120, 144), or
- * FFXI_FPS_LIMIT=n over it, waits out each frame to an even pace while uncapped (vsync, on unless
- * FFXI_VSYNC=0, already holds it to the display).
+ * The pacer still stores the delta for code that reads +0x28 directly (its
+ * 60 / delta, the frame rate it keeps). The hook stores the real one there.
+ * While uncapped, the player's cap (Frame Rate 120, 144) or FFXI_FPS_LIMIT=n
+ * waits out each frame to an even pace. Vsync (on unless FFXI_VSYNC=0)
+ * already holds it to the display.
  *
- * At any divisor 0, the player's or an addon's, the connection's wait for the server (a step a frame,
- * given up at 3600: FFXI-3001) steps once a sixtieth of the wall clock instead (frame_net_wait).
- * FFXI_FRAMELOG=1 logs the frame rate, the mean delta and the sixtieths handed out each second. */
+ * At any divisor of 0, the player's or an addon's, the wait for the server
+ * steps once per sixtieth of wall clock (frame_net_wait). It steps once a
+ * frame and gives up at 3600 (FFXI-3001).
+ *
+ * FFXI_FRAMELOG=1 logs the frame rate, the mean delta and the sixtieths
+ * handed out each second.
+ */
 #include "frame.h"
 
 #include <math.h>
@@ -88,8 +98,13 @@ static int g_log;
 static uint32_t g_log_frames, g_log_whole;
 static double g_log_dt;
 static uint64_t g_log_since;
-/* bisecting (FFXI_FRAME_MODE, FFXI_FRAME_FLIP, FFXI_FRAMELOG=2): every caller a float, every caller
- * whole sixtieths, or the game's own getter; callers whose kind is flipped; the callers seen each second */
+/*
+ * For bisecting:
+ *  - FFXI_FRAME_MODE: every caller gets a float, or whole sixtieths, or the
+ *    game's own getter
+ *  - FFXI_FRAME_FLIP: callers whose kind is flipped
+ *  - FFXI_FRAMELOG=2: log the callers seen each second
+ */
 enum { MODE_SPLIT, MODE_FLOAT, MODE_WHOLE, MODE_ORIG };
 static int g_mode;
 static uint32_t g_flip[64];
@@ -148,7 +163,10 @@ static void seen_report(void)
 	memset(g_seen, 0, sizeof g_seen);
 }
 
-/* the pacer, the game object in esi, after it stored its delta (+0x28) and the same at most 20 (+0x2c) */
+/*
+ * The pacer, with the game object in esi. Runs after it stored its delta
+ * (+0x28) and the same clamped to 20 (+0x2c).
+ */
 static void frame_pace(Guest *g)
 {
 	if (!g_on)
@@ -160,11 +178,14 @@ static void frame_pace(Guest *g)
 		dt = 20.0; /* a stall (loading, a dragged window) steps no further than the game's own cap */
 	if (dt < 1e-3)
 		dt = 1e-3;
-	/* A steady delta: the median of the last 15 frames' lengths, nudged by a twentieth of how far the
-     * world's time has drifted from the wall clock's. A frame's own length jitters with when the display
-     * takes it (the game waits for a drawable), while the display shows them at an even pace; handing
-     * out the raw length would move things unevenly from one shown frame to the next. Over time the
-     * world's time still is the wall clock's. */
+	/*
+	 * A steady delta: the median of the last 15 frames' lengths, nudged
+	 * by a twentieth of the world's drift from the wall clock. A frame's
+	 * own length jitters with when the display takes it (the game waits
+	 * for a drawable), but the display shows frames at an even pace. The
+	 * raw length would move things unevenly between shown frames. Over
+	 * time the world still keeps wall-clock time.
+	 */
 	static double ring[15], world, wall;
 	static unsigned at, n;
 	if (!g_dt_sum)
@@ -182,9 +203,11 @@ static void frame_pace(Guest *g)
 		}
 	double median = sorted[n / 2];
 	wall += dt;
-	/* a dropped frame (half again the usual length) moves the world the whole of it at once - one
-     * hitch - instead of the usual step now and the rest caught up over the frames after (a slow-down,
-     * then a rush) */
+	/*
+	 * A dropped frame (1.5 times the usual length) moves the world all of
+	 * it at once: one hitch. Catching up over later frames would look
+	 * like a slow-down, then a rush.
+	 */
 	if (dt <= median * 1.5) {
 		double fix = (wall - world) * 0.05;
 		if (fix > median * 0.25)
@@ -223,7 +246,7 @@ static void frame_pace(Guest *g)
 	}
 }
 
-/* a delta getter: fld [game+0x28], at least 1.0 (ecx = the game object, eax the FPU status) */
+/* fld [game+0x28], at least 1.0 (ecx the game object, eax FPU status) */
 static void frame_dt_value(Guest *g, const GuestFn orig)
 {
 	if (!g_on || g_mode == MODE_ORIG) {
@@ -233,8 +256,11 @@ static void frame_dt_value(Guest *g, const GuestFn orig)
 	uint32_t ret = rd32(g->esp);
 	if (g_log >= 2)
 		seen(ret);
-	/* the third-person camera steps once every frame (its step made the frame's length: cam_ease and the
-     * hooks after it), so it moves with the character it follows instead of a whole sixtieth at a time */
+	/*
+	 * The third-person camera steps once every frame, scaled to the
+	 * frame's length (cam_ease and the hooks after it). So it moves with
+	 * the character it follows, not a whole sixtieth at a time.
+	 */
 	if (g_mode == MODE_SPLIT &&
 	    (ret == CAM_ONCE[0] || ret == CAM_ONCE[1] || ret == CAM_ONCE[2] ||
 	     ret == CAM_ONCE[3])) {
@@ -268,13 +294,18 @@ static void frame_count(Guest *g)
 	rt_return(g, g_ticks, 0);
 }
 
-/* The lobby runs as a coroutine on its own thread, waiting a frame at a time (cdecl, one argument:
- * a flag to wait for, or 0 for one frame; -1 when the lobby is being left). Some of its loops count
- * those frames (the scene's fades and transitions, the network bar held up for so many), timed for
- * the 30 fps the game shipped at: at 60 fps and uncapped, one wait there lasts until the next
- * thirtieth of the wall clock, so they take as long as they were made to; the deadline carries
- * over, so the steps average 30 a second. Its other waits poll the network's state for a value
- * that can last a single frame, and stay a frame long. */
+/*
+ * The lobby runs as a coroutine on its own thread and waits a frame at a
+ * time. The wait is cdecl with one argument: a flag to wait for, 0 for one
+ * frame, or -1 when leaving the lobby.
+ *
+ * Some loops count those frames (fades, transitions, the network bar held
+ * up for so many), timed for the 30 fps the game shipped at. At 60 fps and
+ * uncapped, such a wait lasts until the next thirtieth of wall clock, so
+ * they take as long as intended. The deadline carries over, so the steps
+ * average 30 a second. Its other waits poll the network's state for a value
+ * that may last a single frame, so they stay a frame long.
+ */
 static uint64_t g_yield_due;
 
 static void frame_yield(Guest *g)
@@ -283,7 +314,7 @@ static void frame_yield(Guest *g)
 	int counted = 0;
 	for (unsigned i = 0; i < FFXI_FRAME_WAIT_SITE_COUNT; ++i)
 		counted |= WAIT_SITES[i] == ret;
-	/* a wait on a flag (argument nonzero) ends when the flag is set: as the game does it */
+	/* a wait on a flag (nonzero argument) ends when the flag is set */
 	if (!g_menus30 || g_mode == MODE_ORIG || rt_arg(g, 0) || !counted) {
 		rt_orig_frame_yield(g);
 		return;
@@ -305,9 +336,12 @@ static void frame_yield(Guest *g)
 	}
 }
 
-/* The zone connection's tick runs once a frame: it handles what has arrived and sends what is due
- * (its sends keep their own clock). Uncapped, it runs 30 times a second, as at the 30 fps the
- * game shipped at; the frames between return as a tick with nothing to do does (cdecl, al = 1). */
+/*
+ * The zone connection's tick runs once a frame. It handles what arrived and
+ * sends what is due (sends keep their own clock). Uncapped, it runs 30
+ * times a second, as at the shipped 30 fps. The frames between return as an
+ * idle tick does (cdecl, al = 1).
+ */
 static uint64_t g_net_due;
 static uint32_t
 	g_net_ms; /* the connection clock's milliseconds of the frames skipped */
@@ -318,8 +352,11 @@ static void frame_net(Guest *g)
 		rt_orig_frame_net(g);
 		return;
 	}
-	/* the connection clock ([frame_net_clock]: +8 the milliseconds since its last frame) is moved on every
-     * frame; its timers (when to send) add +8 up at each tick, so a tick is given the skipped frames' too */
+	/*
+	 * The connection clock ([frame_net_clock], +8 the milliseconds since
+	 * its last frame) moves on every frame. Its send timers add up +8 at
+	 * each tick, so a tick also gets the skipped frames' milliseconds.
+	 */
 	uint32_t clock = rd32(FFXI_FRAME_NET_CLOCK);
 	const uint64_t tick = 1000000000ull / 30;
 	uint64_t now = rt_monotonic_ns();
@@ -342,12 +379,16 @@ static void frame_net(Guest *g)
 extern GuestFn rt_wrap_frame_net_wait;
 extern const GuestFn rt_orig_frame_net_wait;
 
-/* The connection's wait for the server (signing in, a zone change) counts a step a call, one call a
- * frame, and gives up at 3600 steps (FFXI-3001): a minute at 60 fps, but a second on a loading screen
- * drawn at 3000. While the game's divisor is 0 - the player's uncapped, or an addon's (FastCS through
- * a zone change) - it steps once a sixtieth of the wall clock, at most once a frame, as at 60 fps; the
- * calls between return "not yet" without a step (cdecl, eax 0). At the game's own pacing, 30 and 60
- * fps, every call steps, as the game does it. */
+/*
+ * The wait for the server (signing in, a zone change) counts one step per
+ * call, one call a frame, and gives up at 3600 steps (FFXI-3001). That is a
+ * minute at 60 fps, but a second on a loading screen drawn at 3000.
+ *
+ * While the game's divisor is 0 (the player's uncapped, or an addon's such
+ * as FastCS in a zone change), it steps once per sixtieth of wall clock, at
+ * most once a frame. Calls in between return "not yet" (cdecl, eax 0). At
+ * the game's own 30 and 60 fps, every call steps.
+ */
 static uint64_t g_wait_last;
 static double g_wait_carry;
 
@@ -375,13 +416,19 @@ static void frame_net_wait(Guest *g)
 #endif
 
 #if HAVE_FRAME
-/* The scene camera (the title's, the character select's, a cutscene's) eases toward its next pose
- * by a fraction k of the way each frame, its time apart: past the frame rate it was made for, the
- * ease ends sooner. The fraction is made one for the frame's length - 1 - (1 - k)^(frames), in
- * frames of 30 a second out of the world (the pace it was made for) and of 60 in the world (the
- * pace players know from 60 fps). k is on the x87 stack and at [esp+0xc]. */
-/* how many frames of the pace being kept this frame is: of 30 a second out of the world, of 60 in it;
- * 0 when the game's own pacing is in effect (30 fps, or 60 in the world) */
+/*
+ * The scene camera (title, character select, cutscenes) eases toward its
+ * next pose by a fraction k of the way each frame, whatever the frame's
+ * length. Above the frame rate it was made for, the ease ends sooner. So k
+ * becomes 1 - (1 - k)^frames for this frame's length. frames counts at 30 a
+ * second out of the world (the pace it was made for) and 60 in the world
+ * (the pace players know). k is on the x87 stack and at [esp+0xc].
+ */
+/*
+ * This frame's length in frames of the kept pace: 30 a second out of the
+ * world, 60 in it. 0 when the game's own pacing is in effect (30 fps, or 60
+ * in the world).
+ */
 static double ease_frames(void)
 {
 	if (!g_on && !g_menus30)
@@ -389,7 +436,7 @@ static double ease_frames(void)
 	return (g_on ? g_dt : 1.0) * (g_menus30 ? 0.5 : 1.0);
 }
 
-/* a fraction k of the way a frame, made one for this frame's length */
+/* Scales a per-frame fraction k to this frame's length */
 static double ease_step(double k, double frames)
 {
 	return 1.0 - pow(1.0 - k, frames);
@@ -405,10 +452,13 @@ static void frame_ease(Guest *g)
 	wrf32(g->esp + 0xc, (float)e);
 }
 
-/* The third-person camera keeps its distance from what it looks at between 3 and 6 by a fraction of
- * the way each frame (back by half past 100, by 0.012 past 6, out by 0.125 under 3 - which is the
- * character select's opening move). Hooked before each fmul by k, with the step's other factor on the
- * x87 stack: scaled so the product is the step for this frame's length. */
+/*
+ * The third-person camera keeps its distance to its target between 3 and 6
+ * by a fraction of the way each frame: back by half past 100, by 0.012
+ * past 6, out by 0.125 under 3 (character select's opening move). Hooked
+ * before each fmul by k, with the step's other factor on the x87 stack.
+ * Scales k so the product is the step for this frame's length.
+ */
 static void cam_ease(Guest *g, double k)
 {
 	double frames = ease_frames();
@@ -433,16 +483,23 @@ static void frame_cam4(Guest *g)
 	cam_ease(g, 0.125);
 }
 
-/* the step's counter, down by 1 a step: by the frame's delta instead (before fsub [1.0], st0 the counter) */
+/*
+ * The step's counter drops by 1 a step. Make it drop by the frame's delta
+ * (before fsub [1.0], st0 the counter).
+ */
 static void frame_cam_tick(Guest *g)
 {
 	if (g_on && g_mode == MODE_SPLIT)
 		ST(0) += 1.0 - g_dt;
 }
 
-/* the step's wait after the player moves, down 1 a step (eax, about to be stored): down by the whole
- * sixtieths the frame ends instead, so it waits as long as at 60 fps - a long frame's two or more too.
- * The game puts it back to 0 when its own step went below (dec; jns): a longer one stops there too */
+/*
+ * The step's wait after the player moves drops by 1 a step (eax, about to
+ * be stored). Make it drop by the whole sixtieths this frame ends, so it
+ * waits as long as at 60 fps, even across a long frame. The game resets it
+ * to 0 when its own step goes below (dec; jns), so a bigger step stops
+ * there too.
+ */
 static void frame_cam_wait(Guest *g)
 {
 	if (!g_on || g_mode != MODE_SPLIT)
@@ -451,9 +508,12 @@ static void frame_cam_wait(Guest *g)
 	g->eax = (uint32_t)(left < 0 && (int32_t)g->eax >= 0 ? 0 : left);
 }
 
-/* The camera's look-at follows the player by a quarter, and in another state an eighth, of the way a
- * step; stepped once a frame, the fraction (the scale's argument, at [esp+4] at the call) is made
- * the one for the frame's length, so it keeps up with the player every frame */
+/*
+ * The camera's look-at follows the player by a quarter of the way a step
+ * (an eighth in another state). It steps once a frame, so the fraction (the
+ * scale's argument, at [esp+4] at the call) is scaled to the frame's
+ * length. It keeps up with the player every frame.
+ */
 static void look_ease(Guest *g, double k)
 {
 	double frames = ease_frames();
@@ -470,7 +530,10 @@ static void frame_look2(Guest *g)
 	look_ease(g, 0.125);
 }
 
-/* the step's swing behind the player, a fixed amount a step: times the frame's delta (before its last fmul) */
+/*
+ * The step's swing behind the player is a fixed amount a step. Multiply it
+ * by the frame's delta (before its last fmul).
+ */
 static void frame_cam_swing(Guest *g)
 {
 	if (g_on && g_mode == MODE_SPLIT)
@@ -535,8 +598,11 @@ void frame_setup(void)
 #endif
 }
 
-/* FFXI_MOTIONLOG=<file> (debugging): a line a frame - the time, the delta, the player's position and the
- * camera's eye - for measuring how evenly things move from frame to frame */
+/*
+ * FFXI_MOTIONLOG=<file> (debugging) writes a line a frame: the time, the
+ * delta, the player's position and the camera's eye. Use it to measure how
+ * evenly things move from frame to frame.
+ */
 static void motion_log(void)
 {
 	static FILE *f;
@@ -550,7 +616,10 @@ static void motion_log(void)
 	if (!f)
 		return;
 	int32_t pi = xi_game_player_index();
-	/* the scene (Modern's DISP_SCENE: the global the delta getters read too; 0 in a build without all of Modern's) */
+	/*
+	 * The scene: Modern's DISP_SCENE, the global the delta getters read
+	 * too. 0 in a build without all of Modern's sites.
+	 */
 	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0,
 		 game = FFXI_MODERN_DISP_SCENE ? rd32(FFXI_MODERN_DISP_SCENE) :
 						 0,
@@ -593,7 +662,7 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced)
 		g_next =
 			now; /* late by a whole frame: start again from now, not catch up */
 	else if (g_next > now) {
-		/* the guest lock let go meanwhile, as the game's own Sleep does: its network threads run */
+		/* drop the guest lock like the game's Sleep: network runs */
 		int held = gt_holds();
 		if (held)
 			gt_unlock();

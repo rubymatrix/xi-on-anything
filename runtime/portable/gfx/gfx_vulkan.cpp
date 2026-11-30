@@ -1,8 +1,12 @@
-/* The graphics back end on Vulkan 1.1 for Android (tools/build_android.py): what gfx.h asks for, on
- * one VkDevice. D3D8 object and state semantics stay in d3d8.c; the fixed-function and shader-model-1
- * programs are gfx_hlsl.c's HLSL, rebound and compiled to SPIR-V by gfx_spirv.c. No descriptor
- * indexing. Upload rings and descriptor sets live until their frame's fence signals. DXT1-5 textures
- * are decoded to BGRA8 on upload. Not here: the scene effects, the sun's shadows and ray tracing. */
+/*
+ * The Vulkan 1.1 graphics back end for Android (tools/build_android.py):
+ * what gfx.h asks for, on one VkDevice. D3D8 object and state rules stay in
+ * d3d8.c. Fixed-function and shader-model-1 programs are gfx_hlsl.c's HLSL,
+ * rebound and compiled to SPIR-V by gfx_spirv.c. No descriptor indexing.
+ * Upload rings and descriptor sets live until their frame's fence signals.
+ * DXT1-5 textures are decoded to BGRA8 on upload. Not here: the scene
+ * effects, sun shadows and ray tracing.
+ */
 #include <vulkan/vulkan.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -239,8 +243,9 @@ struct Context {
 	VkCommandBuffer cmd = VK_NULL_HANDLE;
 	bool pass = false;
 	VkPipeline boundPipeline = VK_NULL_HANDLE;
-	// Exact last-state memoization. Sets and command state are reset whenever
-	// a new command buffer starts, before a frame's descriptor pool is reused.
+	// Exact last-state memoization. Sets and command state reset whenever a
+	// new command buffer starts, before a frame's descriptor pool is
+	// reused.
 	GfxSampler encodedSamplerKeys[8]{};
 	VkSampler encodedSamplers[8]{};
 	PipeKey encodedPipelineKey{};
@@ -297,7 +302,7 @@ bool SDLCALL android_lifecycle(void *, SDL_Event *e)
 #endif
 }
 
-/* Opaque frontend objects own their D3D representation and native Vulkan data. */
+/* Opaque front end objects own their D3D form and native Vulkan data. */
 struct GfxBuf {
 	Slot allocation;
 	uint32_t size = 0;
@@ -322,8 +327,9 @@ struct GfxTex {
 	uint32_t readCount = 0;
 	VisibilityRef visibility;
 #if defined(FFXI_ANDROID_VULKAN)
-	// Keyed readback histories, created on first use (at most KEYED_HISTORIES). They
-	// belong to this texture, so a destroyed texture's reused pointer starts with none.
+	// Keyed readback histories, made on first use (at most
+	// KEYED_HISTORIES). They belong to this texture, so a reused pointer of
+	// a destroyed texture starts with none.
 	std::vector<std::unique_ptr<KeyedHistory>> keyed;
 #endif
 };
@@ -335,8 +341,9 @@ int stage_kind(const GfxDraw *d, unsigned stage)
 {
 	return (d->fs.prog || stage < d->fs.nstages) ? d->fs.st[stage].tex : 0;
 }
-// The texture a stage samples, or null. As in the HLSL reference, unused stages, mismatched texture
-// types, missing textures and the current render target (feedback) sample the zero null view.
+// The texture a stage samples, or null. As in the HLSL reference, unused
+// stages, mismatched texture types, missing textures and the current render
+// target (feedback) sample the zero null view.
 GfxTex *stage_texture(const GfxDraw *d, unsigned stage)
 {
 	int kind = stage_kind(d, stage);
@@ -905,8 +912,8 @@ GfxTex *texture_create(int type, uint32_t fmt, uint32_t w, uint32_t h,
 					       VK_IMAGE_VIEW_TYPE_CUBE :
 					       VK_IMAGE_VIEW_TYPE_2D,
 				       0, t->faces, 0, levels, true);
-	// D3D leaves newly allocated contents undefined; deterministic initialization
-	// prevents accidental sampling of stale driver memory before the first upload.
+	// D3D leaves new contents undefined. Initialize them so nothing samples
+	// stale driver memory before the first upload.
 	for (uint32_t face = 0; face < t->faces; ++face)
 		for (uint32_t level = 0; level < levels; ++level)
 			transition(t.get(), face, level,
@@ -936,9 +943,9 @@ void texture_destroy(GfxTex *t)
 	probe_diag_mutation(t, "destroy");
 	trace_texture_destroy(t);
 	end_pass();
-	// A synchronous mid-frame submission may release these views before the
-	// descriptor pools reset. Do not let recycled numeric handles match stale
-	// cached descriptor contents; existing in-flight sets remain untouched.
+	// A synchronous mid-frame submit may release these views before the
+	// descriptor pools reset. Recycled handles must not match stale cached
+	// descriptor contents. In-flight sets stay untouched.
 	for (auto &frame : g.frames)
 		frame.sets.clear();
 	if (g.rt == t)
@@ -1246,7 +1253,8 @@ VkRenderPass render_pass(GfxTex *color, GfxTex *depth, bool colorDontCare,
 		a[1].initialLayout = a[1].finalLayout =
 			VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	}
-	// The visibility mask loads and stores; ordinary shaders write only color 0.
+	// The visibility mask loads and stores. Ordinary shaders write only
+	// color 0.
 	if (mask) {
 		a[2] = a[0];
 		a[2].format = k.mask;
@@ -1267,9 +1275,10 @@ VkRenderPass render_pass(GfxTex *color, GfxTex *depth, bool colorDontCare,
 	VkSubpassDependency deps[2]{};
 	const bool fastSync =
 		launchPolicy.get(gfxpolicy::LaunchPolicy::FastSync);
-	// ALL_COMMANDS by default. FFXI_ANDROID_FAST_SYNC narrows the external dependencies to the
-	// stages that touch attachments and makes them by-region (tile-local); the explicit image
-	// barriers order everything else. Load and store ops are the same either way.
+	// ALL_COMMANDS by default. FFXI_ANDROID_FAST_SYNC narrows the external
+	// dependencies to the stages that touch attachments and makes them
+	// by-region (tile-local). Explicit image barriers order everything
+	// else. Load and store ops are the same either way.
 	VkPipelineStageFlags externalStages =
 		fastSync ? (VK_PIPELINE_STAGE_TRANSFER_BIT |
 			    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
@@ -1370,7 +1379,8 @@ VkRect2D draw_area(const GfxDraw *d)
 	VkRect2D full = full_area(g.rt);
 	if (!bounded_area_enabled() || !d->vp[2] || !d->vp[3])
 		return full;
-	// Points and lines can rasterize outside the clipped viewport: only filled triangles are bounded.
+	// Points and lines can rasterize outside the clipped viewport. Only
+	// filled triangles are bounded.
 	if (d->fill != 3 || d->prim < GFX_TRIANGLELIST ||
 	    d->prim > GFX_TRIANGLEFAN || d->vp[0] > 16777216 ||
 	    d->vp[1] > 16777216 || uint64_t(d->vp[0]) + d->vp[2] > 16777216 ||
@@ -1443,8 +1453,8 @@ bool begin_pass(bool colorDontCare = false, bool depthDontCare = false,
 		 h = mip_size(g.rt->h, g.rtLevel);
 	if (g.ds && (g.ds->w < w || g.ds->h < h))
 		fail("depth attachment smaller than color target");
-	// A depth surface larger than the color target is bound as it is: Vulkan allows attachments
-	// larger than the framebuffer.
+	// A depth surface larger than the color target is bound as is. Vulkan
+	// allows attachments larger than the framebuffer.
 	transition(g.rt, g.rtFace, g.rtLevel,
 		   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 	if (g.ds)
@@ -1458,8 +1468,8 @@ bool begin_pass(bool colorDontCare = false, bool depthDontCare = false,
 	if (!requested.extent.width || !requested.extent.height ||
 	    !bounded_area_enabled())
 		requested = { { 0, 0 }, { w, h } };
-	// Round outward to the render-pass tile granularity. Contents outside the
-	// region retain LOAD/STORE semantics and are never discarded.
+	// Round out to the render pass tile granularity. Contents outside the
+	// region keep LOAD/STORE and are never discarded.
 	VkExtent2D granularity{};
 	vkGetRenderAreaGranularity(g.device, rp, &granularity);
 	if (granularity.width && granularity.height) {
@@ -1638,8 +1648,8 @@ ShaderPair shaders(const GfxDraw *d)
 bool encode_cache_enabled()
 {
 #if defined(FFXI_ANDROID_VULKAN)
-	// FFXI_ANDROID_ENCODE_CACHE, read once on first use (android_main has set the launch
-	// options by then) rather than per draw.
+	// FFXI_ANDROID_ENCODE_CACHE, read once on first use, not per draw.
+	// android_main has set the launch options by then.
 	static const bool enabled = [] {
 		const char *value = std::getenv("FFXI_ANDROID_ENCODE_CACHE");
 		const bool on = value && value[0] == '1' && !value[1];
@@ -1884,9 +1894,9 @@ VkDescriptorPool descriptor_pool()
 VkDescriptorSet descriptors(const DescriptorKey &key)
 {
 	const bool cache = encode_cache_enabled();
-	// Command-local only: submit/command() invalidates this before retired
-	// image handles can be reused or a descriptor pool can be reset. Clearing
-	// f.sets on a resource release does not free its still-live descriptor sets.
+	// Command-local only. submit/command() clears this before retired image
+	// handles can be reused or a descriptor pool reset. Clearing f.sets on
+	// a resource release does not free its live descriptor sets.
 	if (cache && g.encodedDescriptor &&
 	    !std::memcmp(&key, &g.encodedDescriptorKey, sizeof key))
 		return g.encodedDescriptor;
@@ -2188,8 +2198,8 @@ void clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	bool tileLoads = false;
 	if (launchPolicy.get(gfxpolicy::LaunchPolicy::DontCareLoads) &&
 	    !g.pass) {
-		// DONT_CARE is valid only when this new pass's clear covers its entire
-		// attachment before any draw. Partial clears retain LOAD semantics.
+		// DONT_CARE is valid only when this new pass's clear covers the
+		// whole attachment before any draw. Partial clears keep LOAD.
 		tileLoads = (r.size() == 1 && r[0].rect.offset.x == 0 &&
 			     r[0].rect.offset.y == 0 &&
 			     r[0].rect.extent.width == w &&
@@ -2240,9 +2250,9 @@ void clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 		g.ds->sampledReady = false;
 	}
 }
-// Keep logical D3D target selection separate from the attachment currently
-// open in Vulkan. Only independent no-depth work is deferred; all resource
-// observations/mutations flush it before they can change a queued packet.
+// Keep the logical D3D target apart from the attachment open in Vulkan. Only
+// independent no-depth work is deferred. Every resource read or change flushes
+// it before it can alter a queued packet.
 void physical_target(gfxplan::Target target)
 {
 	if (target.color == g.rt && target.face == g.rtFace &&
@@ -2263,10 +2273,12 @@ void flush_pass_plan()
 	const auto &commands = passPlan.commands();
 	for (size_t i = 0; i < commands.size(); ++i) {
 		const auto &c = commands[i];
-		// At the start of a run of commands on one color target, move every texture the run
-		// samples to its read layout before the first clear opens the pass, so no barrier splits
-		// it (a probe's clear and downsample share one pass). A run writes only its own color
-		// attachment; feedback still samples the null view, and nothing else runs during replay.
+		// At the start of a run of commands on one color target, move
+		// every texture the run samples to its read layout before the
+		// first clear opens the pass. Then no barrier splits it (a
+		// probe's clear and downsample share one pass). A run writes
+		// only its own color attachment, feedback still samples the
+		// null view, and nothing else runs during replay.
 		auto sameColor = [](const gfxplan::Target &a,
 				    const gfxplan::Target &b) {
 			return a.color == b.color && a.face == b.face &&
@@ -2289,7 +2301,8 @@ void flush_pass_plan()
 								sampled(t);
 			});
 		}
-		// As in immediate mode, a failed command does not stop the ones after it.
+		// As in immediate mode, a failed command does not stop later
+		// ones.
 		guarded([&] {
 			physical_target(c.target);
 			if (const auto *d = c.draw())
@@ -2320,7 +2333,8 @@ void planned_draw(const GfxDraw *d)
 	}
 	if (!logicalTarget.depth && passPlan.try_draw(logicalTarget, *d))
 		return;
-	// Unsupported/budget-limited side draws must not pass earlier side work.
+	// Unsupported or over-budget side draws must not pass earlier side
+	// work.
 	if (!logicalTarget.depth || passPlan.conflicts(logicalTarget, d))
 		flush_pass_plan();
 	physical_target(logicalTarget);
@@ -2377,9 +2391,9 @@ void queue_readback(GfxTex *t, uint32_t face, uint32_t level, Readback &r)
 		r.b = make_buffer(need, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 	}
 	transition(t, face, level, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-	// An unchanged TRANSFER_SRC layout emits no barrier. A previous read may
-	// already have submitted the command buffer, or another target may have
-	// an open render pass; the copy needs recording outside either case.
+	// An unchanged TRANSFER_SRC layout emits no barrier. A previous read
+	// may have submitted the command buffer, or another target may have an
+	// open render pass. The copy must be recorded outside both.
 	end_pass();
 	command();
 	VkBufferImageCopy copy{};
@@ -2419,7 +2433,8 @@ void readback_bytes(GfxTex *t, uint32_t level, const Buffer &b, void *dst,
 		if (t->fmt == 60 || t->fmt == 80)
 			std::memcpy(target, src, w * 2);
 		else if (t->use == GFX_USE_DEPTH) {
-			// D24X8 is the only lockable 24-bit depth form in this frontend.
+			// D24X8 is the only lockable 24-bit depth format in
+			// this front end.
 			if (t->fmt == 75)
 				fail("stencil-bearing depth readback needs a separate stencil copy");
 			for (uint32_t x = 0; x < w; ++x) {
@@ -2528,8 +2543,9 @@ void texture_read_keyed(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			break;
 		}
 	if (!history) {
-		// Reassign only an expired logical key whose every copy is complete.
-		// Buffers are retained, but no unfinished GPU destination is reused.
+		// Reassign only an expired logical key whose copies are all
+		// complete. Buffers are kept, but no unfinished GPU destination
+		// is reused.
 		for (auto &item : t->keyed) {
 			bool complete = true;
 			for (auto &slot : item->slots)
@@ -2571,8 +2587,9 @@ void texture_read_keyed(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	}
 	history->lastReadFrame = g.frameNumber;
 	history->maxAge = maxAge ? maxAge : 16;
-	// Exact age0/CPU-current reads also consume this key's request in the frame;
-	// a later GPU write cannot turn a duplicate request into delayed pixels.
+	// Exact age0 or CPU-current reads also use up this key's request for
+	// the frame, so a later GPU write cannot turn a duplicate request into
+	// delayed pixels.
 	if (!maxAge || t->shadowValid[i]) {
 		++g.prof.keyedExact;
 		texture_read(t, face, level, dst, pitch, false);
@@ -2590,7 +2607,8 @@ void texture_read_keyed(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			    (serial && freeSerial && serial < freeSerial))
 				freeSlot = &slot;
 		}
-		// A finished copy from an earlier frame is either too old or a candidate for the newest.
+		// A finished copy from an earlier frame is either too old or a
+		// candidate for the newest.
 		if (!hasBytes || !serial || serial > g.completedSerial ||
 		    slot.issuedFrame >= g.frameNumber)
 			continue;
@@ -2601,14 +2619,16 @@ void texture_read_keyed(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			  serial > keyed_serial(*newest)))
 			newest = &slot;
 	}
-	// Snapshot CPU bytes before reusing a completed buffer that may be newest.
+	// Snapshot CPU bytes before reusing a completed buffer that may be
+	// newest.
 	if (newest) {
 		++g.prof.keyedLate;
 		keyed_bytes(t, level, *newest, dst, pitch);
 	}
 	if (!freeSlot) {
-		// A busy ring never induces a wait when bounded, same-key history exists.
-		// No usable history means current exact pixels, not an ordinal substitute.
+		// A busy ring never forces a wait when bounded same-key history
+		// exists. With no usable history, return current exact pixels,
+		// never a substitute.
 		++g.prof.keyedBusy;
 		if (!newest) {
 			++g.prof.keyedExact;
@@ -2645,8 +2665,8 @@ void texture_copy(GfxTex *src, uint32_t sf, uint32_t sl, uint32_t sx,
 	    w > dw - dx || h > dh - dy)
 		fail("texture copy format or rectangle mismatch");
 	if (src->image == dst->image && si == di) {
-		// Self-copy regions may overlap; snapshot through a staging buffer rather
-		// than issue Vulkan's forbidden overlapping same-image copy.
+		// Self-copy regions may overlap. Copy through a staging buffer,
+		// since Vulkan forbids overlapping copies within one image.
 		uint32_t block = block_bytes(src->fmt), bpp = d3d_bpp(src->fmt);
 		if (block && ((sx | sy | dx | dy) & 3))
 			fail("compressed self-copy block alignment");
@@ -2758,10 +2778,11 @@ bool android_window_ready(void *&native, uint64_t &generation)
 void android_reset_wsi()
 {
 	if (g.surface || g.swap) {
-		// Failed acquire leaves its semaphore unaffected. A successful acquire
-		// is always consumed by Present's final GPU submit before this helper.
-		// Close ordinary pending work once; Present errors have already closed
-		// their frame and must not cause a second final submit/frame advance.
+		// A failed acquire leaves its semaphore alone. A successful
+		// acquire is always consumed by Present's final GPU submit
+		// before this helper. Close ordinary pending work once. Present
+		// errors have already closed their frame and must not cause a
+		// second final submit or frame advance.
 		if (g.device) {
 			if (g.frameOpen)
 				submit(false, true);
@@ -2794,9 +2815,9 @@ bool android_create_surface()
 		android_wsi_retry("window-property lock unavailable");
 		return false;
 	}
-	// SDL surfaceDestroyed clears this property before releasing native_window.
-	// Holding its property lock therefore prevents release during SDL surface
-	// creation. Never hold it over event pumping or GPU waits.
+	// SDL's surfaceDestroyed clears this property before releasing
+	// native_window, so holding its lock prevents release during surface
+	// creation. Never hold it across event pumping or GPU waits.
 	void *locked = nullptr;
 	VkSurfaceKHR surface = VK_NULL_HANDLE;
 	bool created = false;
@@ -2865,7 +2886,7 @@ void android_defer_present(uint64_t started)
 	if (g.frameOpen)
 		submit(false, true);
 	// SDL normally blocks its Android pump while paused. Bound the fallback
-	// loop when the native window/capabilities have not become available yet.
+	// loop for when the native window or capabilities are not ready yet.
 	SDL_Delay(16);
 	profile_frame(started);
 }
@@ -2875,9 +2896,10 @@ void android_defer_present(uint64_t started)
 bool compositor_suboptimal(const VkSurfaceCapabilitiesKHR &caps, int width,
 			   int height)
 {
-	// Android reports SUBOPTIMAL whenever our intentionally unrotated IDENTITY
-	// swapchain differs from its native transform hint. That stable compositor
-	// path is usable; rebuilding it would reproduce the mismatch every frame.
+	// Android reports SUBOPTIMAL whenever our deliberately unrotated
+	// IDENTITY swapchain differs from its transform hint. That compositor
+	// path is stable and usable. Rebuilding would hit the same mismatch
+	// every frame.
 	if (caps.currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
 	    !(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
 		return false;
@@ -3017,8 +3039,9 @@ void fit_swap_current()
 	ci.imageArrayLayers = 1;
 	ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	// The backbuffer and letterbox are in the window's orientation, not pre-rotated: IDENTITY lets
-	// the presentation engine rotate them for the display, so a surface without it is refused.
+	// The back buffer and letterbox are in window orientation, not
+	// pre-rotated. IDENTITY lets the presentation engine rotate them for
+	// the display, so a surface without it is refused.
 	if (!(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
 		fail("surface lacks identity transform for unrotated presentation");
 	ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -3134,8 +3157,9 @@ void init(void *window, int vsync)
 				     SDL_GetError());
 			g.androidWatchInstalled = true;
 		}
-		// A window that starts in the background or at zero size gets its surface at a later
-		// Present; the device is created with the swapchain extension regardless.
+		// A window that starts in the background or at zero size gets
+		// its surface at a later Present. The device gets the swapchain
+		// extension regardless.
 		try {
 			android_create_surface();
 		} catch (const AndroidSurfaceLost &) {
@@ -3605,8 +3629,8 @@ float gfx_fx_get(const char *key)
 	return 0;
 }
 #if defined(FFXI_ANDROID_VULKAN) && defined(FFXI_RENDER_WORKER_BUILD)
-// gfx_fx_get is always 0 here and gfx_fx_set does nothing, so the render worker may answer
-// gfx_fx_get itself (gfx_worker.cpp).
+// gfx_fx_get is always 0 here and gfx_fx_set does nothing, so the render worker
+// may answer gfx_fx_get itself (gfx_worker.cpp).
 int gfx_backend_fx_constant(float *value)
 {
 	if (!value)
@@ -3715,7 +3739,7 @@ void gfx_finish(void)
 		collect();
 	});
 }
-// No bounce light and no sun's shadows here: the game's own shadows stay on
+// No bounce light or sun shadows here; the game's own shadows stay on.
 void gfx_gi_zone(const GfxGiZone *z)
 {
 	(void)z;
@@ -3763,8 +3787,9 @@ void gfx_present(GfxTex *backbuffer)
 		for (unsigned attempt = 0; attempt < 2; ++attempt) {
 			begin_frame();
 			acquired = g.frames[g.frame].acquired;
-			// A lifecycle transition can race the ready check. A finite wait
-			// keeps that race from indefinitely blocking the Android thread.
+			// A lifecycle change can race the ready check. A finite
+			// wait keeps the race from blocking the Android thread
+			// forever.
 			result = vkAcquireNextImageKHR(g.device, g.swap,
 						       100000000ull, acquired,
 						       VK_NULL_HANDLE, &index);
@@ -3845,7 +3870,8 @@ void gfx_present(GfxTex *backbuffer)
 			gfx_present_rect(g.extent.width, g.extent.height,
 					 backbuffer->w, backbuffer->h);
 		{
-			// The rectangle display_fit.c chose (the safe area), when it is on this surface
+			// The rectangle display_fit.c chose (the safe area),
+			// when on this surface.
 			std::lock_guard<std::mutex> lock(presentRectLock);
 			if (presentRect.w &&
 			    presentRect.x + presentRect.w <= g.extent.width &&
@@ -3897,8 +3923,9 @@ void gfx_present(GfxTex *backbuffer)
 		result = vkQueuePresentKHR(g.queue, &present);
 #if defined(FFXI_ANDROID_VULKAN)
 		if (result == VK_ERROR_SURFACE_LOST_KHR) {
-			// Even failed Present enqueues its rendered-semaphore wait. Do not
-			// wait it a second time; the final frame was already submitted.
+			// Even a failed Present enqueues its rendered-semaphore
+			// wait. Do not wait on it again; the final frame was
+			// already submitted.
 			g.androidSurfaceLost = true;
 			android_wsi_retry("vkQueuePresentKHR lost surface");
 			android_reset_wsi();

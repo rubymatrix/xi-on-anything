@@ -30,30 +30,39 @@ Objects go to `build/ios-<sdk>/obj`; the desktop objects in `build/` are left al
 
 ## The launcher's app: making the game on the phone
 
-The launcher (xi-on-mac-launcher's iOS app) carries no game code. It makes the game on the phone
-the way Android's does (build_android.py `--split-game`), with what iOS allows: no program of an
-app's may be started, and no code loaded that isn't signed.
+The launcher (xi-on-anything-launcher's iOS app) carries no game code. It makes the game on the
+phone as Android's does (build_android.py `--split-game`), within iOS's rules: an app may not start
+another program or load unsigned code.
 
-- `tools/build_ios.py kit --sdk <sdk>` (`game_kit`): `build/ios-<sdk>/kit`, the host without the
-  game and without the sources that name a build's addresses (`libxi.a` and the libraries'
-  archives), the SDK headers and stubs (`.tbd`) those compiles and the link need, LLVM 18's own
-  headers, `host.json` (the 15 build.h sources and their flags), `cflags.txt`, `link.json`; and
-  `build/ios-<sdk>/phone`, the translator. Every kit source is syntax-checked against the kit's
-  headers. `XIGame.dylib` beside them is the same library linked on the Mac: the check that the
-  kit links, and what a player's Mac can inject instead.
+- `tools/build_ios.py kit --sdk <sdk>` (`game_kit`) makes two folders:
+  - `build/ios-<sdk>/kit`: the host without the game and without the sources that name a build's
+    addresses (`libxi.a` and the libraries' archives), the SDK headers and stubs (`.tbd`) those
+    compiles and the link need, LLVM 18's own headers, `host.json` (the 15 build.h sources and
+    their flags), `cflags.txt` and `link.json`.
+  - `build/ios-<sdk>/phone`: the translator.
+
+  Every kit source is syntax-checked against the kit's headers. `XIGame.dylib` beside them is the
+  same library linked on the Mac. It proves the kit links, and a player's Mac can inject it
+  instead.
 - `tools/build_ios_deps.sh`: LLVM 18 (clang and lld as static libraries), CPython 3.14 for iOS
   (its own `Apple/` build) and capstone, for device and simulator, in `build/` (an hour or so).
 - `tools/build_ios.py toolchain --sdk <sdk>`: `build/ios-<sdk>/bundle`, what the launcher's Xcode
-  project links and copies in: `libxitoolchain.a` (`platforms/ios/ios_toolchain.cpp`: clang's cc1
-  and lld called in the app's process; `ios_sign.c`: the CodeDirectory and CMS signature with the
-  player's `.p12`, Apple's public chain in `apple_certs.h`; `ios_python.c`: CPython run in the
-  process), `Python.xcframework` (its tests and GUI left out), `site/` (pefile, capstone's
-  binding), `libcapstone.dylib`, and the kit and translator as `xi/`.
-- On the phone (the launcher's `ios_build.rs`): `phone_kit.py --target ios` translates into the
-  app's data folder (its steps run in the same interpreter), the sources compile on up to six
-  threads, lld links `XIGame.dylib` (`-adhoc_codesign`, the signature then replaced), and the
-  launcher `dlopen`s it and calls `xi_ios_play`. A later Play in the same run loads a fresh copy of
-  the file: the host keeps state of its own that a second run in the same image trips over.
+  project links and copies in:
+  - `libxitoolchain.a`: `platforms/ios/ios_toolchain.cpp` (clang's cc1 and lld called in the app's
+    process), `ios_sign.c` (the CodeDirectory and CMS signature with the player's `.p12`, Apple's
+    public chain in `apple_certs.h`) and `ios_python.c` (CPython run in the process)
+  - `Python.xcframework` (without its tests and GUI), `site/` (pefile, capstone's binding) and
+    `libcapstone.dylib`
+  - the kit and translator, as `xi/`
+- On the phone (the launcher's `ios_build.rs`):
+  1. `phone_kit.py --target ios` translates into the app's data folder (its steps run in the same
+     interpreter).
+  2. The sources compile on up to six threads.
+  3. lld links `XIGame.dylib` (`-adhoc_codesign`, the signature then replaced).
+  4. The launcher `dlopen`s it and calls `xi_ios_play`.
+
+  A later Play in the same run loads a fresh copy of the file, because the host keeps state that a
+  second run in the same image trips over.
 - `ios_main.c` reads `Documents/run.args` only as the standalone app, never when the launcher starts
   the game.
 
@@ -83,16 +92,20 @@ others. `app --sdk iphoneos` builds and signs without installing.
     and automatic signing to the connected device, so Xcode registers the device to the team. A
     profile made before that won't install on it.
 
-The app's icon is `platforms/ios/icon-ios.png` (the painted crystal, full bleed; iOS rounds the corners), compiled into the
-bundle with `actool`.
+The app's icon is `platforms/ios/icon-ios.png` (the painted crystal, full bleed; iOS rounds the
+corners), compiled into the bundle with `actool`.
 
-On iOS the guest's memory is a 2 GB reserved window (`runtime/portable/gwin.c`), a 32-bit process's
-address space; the desktop reserves 4 GB. The game is told it has 2 GB (`GetSystemInfo`), nothing
-is handed out above it, and the thunks above it are call targets, never memory. The aim is a window
-an app can reserve without the **Extended Virtual Addressing** entitlement, which may need a paid
-account. That is untested on a device. The build still asks for that entitlement and **Increased
-Memory Limit**, signs with the ones the profile grants, and drops the rest. The log shows the guest's memory every
-ten seconds when it grows ("guest memory: ... top ...").
+Guest memory:
+
+- On iOS it is a 2 GB reserved window (`runtime/portable/gwin.c`), a 32-bit process's address
+  space. The desktop reserves 4 GB.
+- The game is told it has 2 GB (`GetSystemInfo`) and nothing is handed out above it. The thunks
+  above it are call targets, never memory.
+- The aim is a window an app can reserve without the **Extended Virtual Addressing** entitlement,
+  which may need a paid account. This is untested on a device.
+- The build still asks for that entitlement and **Increased Memory Limit**, signs with the ones the
+  profile grants, and drops the rest.
+- The log shows the guest's memory every ten seconds when it grows ("guest memory: ... top ...").
 
 ## Game files and arguments
 
@@ -167,11 +180,15 @@ gamepad, so the game sees an Xbox pad and uses its own button mapping.
 - **Mouse:** the simulator's mouse and an iPad's trackpad work the controls like a finger.
 - **Keyboard up:** the controls dim.
 
-**Keyboard:** the on-screen keyboard shows on the sign-in fields, and in game only while typing in
-the chat line. A tap outside the text hides it, and the next brings it back. An iPad's hide-keyboard
-key works too. While it is up, the view slides up just enough to keep the focused field or chat line
-visible. The game's own soft keyboard (the PS2 client's) is off: its pad button, the 26th value of
-`padsin000`, is set to none.
+**Keyboard:**
+
+- The on-screen keyboard shows on the sign-in fields, and in game only while typing in the chat
+  line.
+- A tap outside the text hides it, and the next brings it back. An iPad's hide-keyboard key works
+  too.
+- While it is up, the view slides up just enough to keep the focused field or chat line visible.
+- The game's own soft keyboard (the PS2 client's) is off: its pad button, the 26th value of
+  `padsin000`, is set to none.
 
 ## Differences from macOS
 

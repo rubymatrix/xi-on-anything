@@ -1,4 +1,4 @@
-"""Build the iPhone host (an .app with host64 inside) with Xcode's clang, for arm64.
+"""Builds the iPhone host (an .app with host64 inside) with Xcode's clang.
 
   python3 tools/build_ios.py app [--sdk iphonesimulator|iphoneos] [--sign-identity name]
         [--profile file.mobileprovision] [--wallpaper picture]
@@ -10,12 +10,16 @@
         the simulator build installed on a simulator (booted, else the named or first iPhone) and
         started with its log on this terminal; arguments after -- go to host64 (--game, --server ...)
 
-The same sources as build_posix.py's host64, compiled for iOS into build/ios-<sdk>/obj (the desktop
-objects in build/ are not touched), with SDL3's UIKit tree (third_party/sdl3-ios, tools/vendor.py)
-and platforms/ios/ios_main.c as the entry. Generated game code stays in generated/ (ignored by git). A
-simulator build is signed ad hoc; a device build needs a signing identity and a provisioning
-profile whose app id allows the entitlements below (extended virtual addressing: the guest's 4 GB
-window, guest.h). See docs/platforms/ios-dev.md.
+Compiles the same sources as build_posix.py's host64 for arm64 iOS into
+build/ios-<sdk>/obj, leaving the desktop objects in build/ alone. Uses
+SDL3's UIKit tree (third_party/sdl3-ios, tools/vendor.py) and
+platforms/ios/ios_main.c as the entry. Generated game code stays in
+generated/ (ignored by git).
+
+A simulator build is signed ad hoc. A device build needs a signing identity
+and a provisioning profile whose app id allows the entitlements below
+(extended virtual addressing, for the guest's 4 GB window in guest.h). See
+docs/platforms/ios-dev.md.
 """
 import argparse
 import concurrent.futures
@@ -70,9 +74,12 @@ class Target:
         self.ar = xcrun(sdk, '-f', 'ar')
 
     def compile(self, sources, group, extra):
-        """Every source whose object is missing, was built with other flags (a hash per object), or is older than
-        its source or a header it read (build.gcc_out_of_date, from its -MMD depfile), in parallel; returns the
-        objects."""
+        """Compiles out-of-date sources in parallel and returns the objects.
+
+        An object is out of date when it is missing, was built with other
+        flags (a hash per object), or is older than its source or a header it
+        read (build.gcc_out_of_date, from its -MMD depfile).
+        """
         objdir = os.path.join(self.out, 'obj', group)
         os.makedirs(objdir, exist_ok=True)
         jobs, objs = [], []
@@ -166,9 +173,13 @@ class Target:
 
 
 def host(t, embed=False, split=False):
-    """host64 for iOS: build/ios-<sdk>/host64. embed: instead the game as a library for the launcher's
-    app (its Play calls xi_ios_play, platforms/ios/ios_main.c): build/ios-<sdk>/embed/libxi.a, with
-    embed/link.json, what else the app links (the libraries' archives and the frameworks)."""
+    """Builds host64 for iOS: build/ios-<sdk>/host64.
+
+    With embed, builds the game as a library for the launcher app instead
+    (its Play calls xi_ios_play, platforms/ios/ios_main.c):
+    build/ios-<sdk>/embed/libxi.a, plus embed/link.json listing what else
+    the app links (the libraries' archives and the frameworks).
+    """
     if build.BUILD is None:
         raise SystemExit('run: python3 tools/build_posix.py prepare --game <folder>')
     build_posix.translate()
@@ -212,9 +223,10 @@ def host(t, embed=False, split=False):
     hidden = ['-Wl,-load_hidden,' + a for a in pol_libs]  # the crate's symbols, not exported
     sim = []
     if t.sdk == 'iphonesimulator':
-        # The simulator reads an app's entitlements from this section, as Xcode links them; an ad-hoc
-        # signature can't carry them. Without an application-identifier the keychain refuses every item
-        # (errSecMissingEntitlement), so Remember Password saved nothing.
+        # The simulator reads an app's entitlements from this section, as
+        # Xcode links them. An ad-hoc signature cannot carry them. Without an
+        # application-identifier the keychain refuses every item
+        # (errSecMissingEntitlement), and Remember Password saves nothing.
         path = os.path.join(t.out, 'simulator-entitlements.plist')
         with open(path, 'wb') as f:
             plistlib.dump({'application-identifier': 'SIMULATOR.' + t.bundle_id}, f)
@@ -242,9 +254,11 @@ LLVM_RESOURCE = os.path.join(ROOT, 'build', 'ios-llvm', 'ios', 'lib', 'clang', '
 
 
 def tbd_for_arm64(text):
-    """An SDK stub (.tbd) that lists arm64 wherever it lists arm64e: iOS 27's SDK stubs name only arm64e
-    (and arm64e.x1, which LLVM 18 doesn't know), which Xcode's linker accepts for an arm64 link and lld
-    doesn't."""
+    """Rewrites an SDK stub (.tbd) to list arm64 wherever it lists arm64e.
+
+    iOS 27's SDK stubs name only arm64e (and arm64e.x1, which LLVM 18 does
+    not know). Xcode's linker accepts that for an arm64 link. lld does not.
+    """
     import re
 
     def fix(m):
@@ -258,17 +272,28 @@ def tbd_for_arm64(text):
 
 
 def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flags):
-    """kit: what the phone needs to make the game library (XIGame.dylib) itself, none of it game code.
+    """kit: what the phone needs to build the game library (XIGame.dylib).
 
-    build/ios-<sdk>/kit: lib/ (libxi.a, the host without the game and without the sources that name a
-    build's addresses, and the libraries' archives), sdk/ (the SDK headers those compiles include and
-    the stubs the link reads), resource/ (LLVM 18's own headers: the phone's compiler is LLVM 18),
-    tree/ and inc/ (our headers and the build.h sources, as in this checkout), cflags.txt (the
-    translation's), host.json (the build.h sources and their flags), link.json, kit.id; the phone's
-    translation writes gen/build.h and src/. build/ios-<sdk>/phone: the translator (recomp/, unpack.py,
-    phone_kit.py and what it imports, recomp/meta). build/ios-<sdk>/XIGame.dylib: the same library linked
-    here from this checkout's translation, which checks that the kit links, and is what a player's Mac
-    puts in the app instead (Sideloadly's dylib injection, docs/platforms/ios.md)."""
+    None of it is game code.
+
+    build/ios-<sdk>/kit:
+      lib/        libxi.a (the host without the game and without the
+                  sources that name a build's addresses) and the libraries'
+                  archives
+      sdk/        the SDK headers those compiles include and the stubs the
+                  link reads
+      resource/   LLVM 18's own headers (the phone's compiler is LLVM 18)
+      tree/, inc/ our headers and the build.h sources, as in this checkout
+      cflags.txt (the translation's), host.json (the build.h sources and
+      their flags), link.json, kit.id
+      The phone's translation writes gen/build.h and src/.
+    build/ios-<sdk>/phone: the translator (recomp/, unpack.py, phone_kit.py
+      and what it imports, recomp/meta).
+    build/ios-<sdk>/XIGame.dylib: the same library linked here from this
+      checkout's translation. It checks that the kit links, and a player's
+      Mac can put it in the app instead (Sideloadly's dylib injection,
+      docs/platforms/ios.md).
+    """
     import re
     import shlex
     kit = os.path.join(t.out, 'kit')
@@ -488,12 +513,19 @@ CAPSTONE = os.path.join(ROOT, 'build', 'ios-capstone')
 
 
 def toolchain(t):
-    """What the launcher's app needs to make the game on the phone, none of it game code, in
-    build/ios-<sdk>/bundle: libxitoolchain.a (platforms/ios/ios_toolchain.cpp, ios_sign.c,
-    ios_python.c) and toolchain.json (the LLVM archives and the rest it links), Python.xcframework
-    (CPython for iOS, build/ios-python: CPython's Apple/ build), site/ (pefile and capstone's binding),
-    libcapstone.dylib, and the kit and the translator (game_kit) as xi/. The launcher's Xcode project
-    links and copies them in (its scripts/ios-bundle.sh)."""
+    """Bundles what the launcher app needs to build the game on the phone.
+
+    None of it is game code. Written to build/ios-<sdk>/bundle:
+    - libxitoolchain.a (platforms/ios/ios_toolchain.cpp, ios_sign.c,
+      ios_python.c) and toolchain.json (the LLVM archives and the rest it
+      links)
+    - Python.xcframework (CPython for iOS from build/ios-python, CPython's
+      Apple/ build)
+    - site/ (pefile and capstone's binding) and libcapstone.dylib
+    - the kit and the translator (game_kit) as xi/
+    The launcher's Xcode project links and copies them in
+    (scripts/ios-bundle.sh).
+    """
     llvm = os.path.join(ROOT, 'build', 'ios-llvm', 'sim' if t.sdk == 'iphonesimulator' else 'ios')
     if not os.path.isdir(os.path.join(llvm, 'lib')):
         raise SystemExit('no %s: build LLVM for iOS first (build/ios-llvm/build%s.sh)' % (llvm, '-sim' if t.sdk == 'iphonesimulator' else ''))

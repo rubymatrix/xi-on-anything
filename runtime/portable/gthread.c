@@ -14,9 +14,12 @@ static RT_TLS int t_noyield;
 /* --- the guest lock: a FIFO ticket lock with a quantum (bridge.c has the history) ----------- */
 static volatile uint32_t g_next_ticket, g_now_serving;
 static uint64_t g_acquired_at;
-/* How long a thread keeps the lock while others wait. The game thread (the one that called gt_init,
- * which runs GameStart) keeps it longest: each time it yields it waits out every other waiting
- * thread's turn, which on slow cores (an Xbox One's) was 15% of its time with equal turns. */
+/*
+ * How long a thread keeps the lock while others wait. The game thread (the one
+ * that called gt_init, which runs GameStart) keeps it longest. Each time it
+ * yields it waits out every other waiting thread's turn. On slow cores (an Xbox
+ * One's), equal turns cost it 15% of its time.
+ */
 #define QUANTUM_NS 1000000ull
 #define GAME_QUANTUM_NS 8000000ull
 static RT_TLS uint64_t t_quantum_ns;
@@ -122,10 +125,13 @@ void gt_restore(const GtSaved *s)
 		gt_lock();
 }
 
-/* Called from loops' back edges while another thread waits, one in RT_SAFEPOINT_EVERY of a function's.
- * The clock is read only every 4th call: reading it at each was 8% of the game thread's time where the
- * clock is slow (a virtual machine's QueryPerformanceCounter), and 256 back edges are far shorter than
- * the quantum. */
+/*
+ * Called from loop back edges while another thread waits, one in
+ * RT_SAFEPOINT_EVERY of a function's. The clock is read only every 4th call.
+ * Reading it every time cost 8% of the game thread where the clock is slow (a
+ * virtual machine's QueryPerformanceCounter), and 256 back edges are far
+ * shorter than the quantum.
+ */
 static void yield_if_due(void)
 {
 	static RT_TLS unsigned t_skip;

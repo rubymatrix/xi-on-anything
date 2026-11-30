@@ -1,4 +1,4 @@
-/* The screens' drawing on the graphics back end. See uidraw.h. */
+/* Draws the screens on the graphics back end. See uidraw.h. */
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 enum {
 	FMT_A8R8G8B8 = 21,
 	FMT_X8R8G8B8 = 22,
-	MAX_BATCH = 256, /* quads a draw */
+	MAX_BATCH = 256, /* quads per draw */
 };
 
 /* XYZRHW | DIFFUSE | TEX1, the game's own UI vertex */
@@ -134,8 +134,11 @@ static void identity(float *m)
 	m[0] = m[5] = m[10] = m[15] = 1;
 }
 
-/* The fixed-function state of a UI draw: pre-transformed vertices, the texel times the vertex
- * colour (or the colour alone), source-over blending, no depth. */
+/*
+ * Fixed-function state for a UI draw: pre-transformed vertices, texel
+ * times vertex colour (or the colour alone), source-over blending, no
+ * depth.
+ */
 static void setup(GfxDraw *d, const UiTex *t, int shape, int blend)
 {
 	memset(d, 0, sizeof *d);
@@ -159,15 +162,21 @@ static void setup(GfxDraw *d, const UiTex *t, int shape, int blend)
 	d->u.offset[GFX_R_TEXCOORD0] = 20;
 	d->fs.nstages = 1;
 	if (t) {
-		/* D3DTOP_MODULATE (4) of TEXTURE (2) and DIFFUSE (0), colour and alpha; a shape only
-         * takes the texture's alpha, its colour SELECTARG1 (2) of DIFFUSE */
+		/*
+		 * D3DTOP_MODULATE (4) of TEXTURE (2) and DIFFUSE (0) for
+		 * colour and alpha. A shape takes only the texture's alpha.
+		 * Its colour is SELECTARG1 (2) of DIFFUSE.
+		 */
 		d->fs.st[0] = shape ? (GfxStage){ 2, 0, 1, 1, 4, 2,
 						  0, 1, 1, 1, 0, 2 } :
 				      (GfxStage){ 4, 2, 0, 1, 4, 2,
 						  0, 1, 1, 1, 0, 2 };
 		d->tex[0] = t->gpu;
-		/* the game's art wraps (the frame's edges and backgrounds repeat their texels), point
-         * sampled; a picture is filtered, clamped at its edges */
+		/*
+		 * The game's art wraps (frame edges and backgrounds repeat
+		 * their texels) and is point sampled. A picture is filtered
+		 * and clamped.
+		 */
 		d->samp[0] = t->smooth ?
 				     (GfxSampler){ 3, 3, 3, 2, 2, 0, 1, 0, 0 } :
 				     (GfxSampler){ 1, 1, 1, 1, 1, 0, 1, 0, 0 };
@@ -175,7 +184,10 @@ static void setup(GfxDraw *d, const UiTex *t, int shape, int blend)
 		d->fs.st[0] = (GfxStage){
 			2, 0, 1, 1, 2, 0, 1, 1, 1, 0, 0, 2
 		}; /* SELECTARG1(DIFFUSE) */
-	/* SRCALPHA, then INVSRCALPHA ADD (over), ONE ADD (added) or ONE REVSUBTRACT (taken away) */
+	/*
+	 * SRCALPHA, then INVSRCALPHA ADD (over), ONE ADD (added) or
+	 * ONE REVSUBTRACT (subtracted).
+	 */
 	d->pipe.blend = 1, d->pipe.src = 5,
 	d->pipe.dst = blend == UI_BLEND_ALPHA ? 6 : 2;
 	d->pipe.op = blend == UI_BLEND_SUBTRACT ? 3 : 1;
@@ -201,9 +213,11 @@ static uint32_t argb(const uint8_t c[4])
 	       (uint32_t)c[1] << 8 | c[2];
 }
 
-/* A quad as two triangles: TL TR BL, TR BR BL, its top edge skew pixels to the right. D3D puts
- * pixel centres on whole coordinates, so the corners move half a pixel back for texels to land one
- * to a pixel. */
+/*
+ * A quad as two triangles (TL TR BL, TR BR BL), its top edge skew pixels
+ * to the right. D3D puts pixel centres on whole coordinates, so corners
+ * move back half a pixel to map texels one to a pixel.
+ */
 static void emit(Vert *v, float x0, float y0, float x1, float y1, float u0,
 		 float v0, float u1, float v1, const uint32_t c[4], float skew)
 {

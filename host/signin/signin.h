@@ -1,14 +1,22 @@
-/* The sign-in screen host64 shows before the game (signin.c): the game's own UI art, a Settings
- * screen to pick the sign-in method (a LandSandBoat server, or PlayOnline in a build that has its
- * client: signin_pol.h), the server, whether to remember the password, and the window theme. It signs in on a worker thread; what it opened (the window,
- * the graphics back end on it, the sign-in's connections) carries on into the game. */
+/*
+ * The sign-in screen host64 shows before the game (signin.c), drawn with
+ * the game's own UI art. A Settings screen picks the sign-in method (a
+ * LandSandBoat server, or PlayOnline in builds with its client:
+ * signin_pol.h), the server, whether to remember the password, and the
+ * window theme. It signs in on a worker thread. What it opens (the
+ * window, the graphics back end, the sign-in's connections) carries on
+ * into the game.
+ */
 #pragma once
 
 #include <stdint.h>
 
-/* An SDL_EVENT_USER the host may send while an on-screen keyboard it opened is up: code
- * SIGNIN_KEYBOARD_TEXT, data1 the whole of the field's text (malloc'd; the screen frees it). The
- * screen sets the field the keyboard was opened over to it. The UWP build's sdl_uwp.c sends it. */
+/*
+ * An SDL_EVENT_USER the host may send while its on-screen keyboard is
+ * up: code SIGNIN_KEYBOARD_TEXT, data1 the field's full text (malloc'd,
+ * the screen frees it). The screen sets the field under the keyboard to
+ * it. The UWP build's sdl_uwp.c sends it.
+ */
 #define SIGNIN_KEYBOARD_TEXT 0x5849 /* "XI" */
 
 enum {
@@ -21,25 +29,28 @@ typedef struct SigninSetup {
 	const char *host_game; /* the FINAL FANTASY XI folder */
 	const char *
 		data_dir; /* where signin.cfg and settings.reg live; NULL: the user's app data */
-	/* from the command line, over what was saved; 0 / NULL for none */
+	/* command-line values override saved ones; 0 / NULL for none */
 	const char *server;
 	const char *user;
 	const char *password;
 	const char *otp;
 	uint16_t auth_port, data_port, view_port;
 	const char *loader_version; /* "major.minor.patch" sent at sign-in */
-	/* first-run defaults (an app bundle's, appdefaults.h), under what the player saved; 0 / NULL
-     * for the built-in ones (LandSandBoat on 127.0.0.1, a 1920x1080 window) */
+	/*
+	 * First-run defaults (an app bundle's, appdefaults.h), overridden by
+	 * what the player saved. 0 / NULL for the built-in ones (LandSandBoat
+	 * on 127.0.0.1, a 1920x1080 window).
+	 */
 	const char *default_server;
 	int default_mode; /* settings.reg's 0034, -1 for none */
 	int default_w, default_h; /* 0001 x 0002 */
 	int default_menu_w, default_menu_h; /* 0037 x 0038 */
 	const char *default_background; /* a picture, when the player has none */
-	int default_space; /* full screen in a macOS Space of its own: 1, 0, -1 for none */
+	int default_space; /* own macOS Space when full screen: 1, 0, -1 none */
 	const char *
 		user_dir; /* the game's USER folder (host64 --user-dir); NULL: the install's */
 	const char *
-		textures; /* the texture packs that come with the game; NULL: none */
+		textures; /* bundled texture packs; NULL for none */
 } SigninSetup;
 
 typedef struct SigninResult {
@@ -50,10 +61,13 @@ typedef struct SigninResult {
 		[16]; /* PlayOnline: the session value V, as --session gives it */
 	uint8_t auth[0x34]; /* PlayOnline: the authCode block, as --auth gives it */
 	char settings_reg
-		[1024]; /* the display settings host64 loads when given none (--reg-final) */
-	char data_dir[1024]; /* the folder those live in: host64's --data-dir when given none */
+		[1024]; /* settings host64 loads by default (--reg-final) */
+	char data_dir[1024]; /* their folder: host64's default --data-dir */
 } SigninResult;
 
-/* Shows the screen until the player signs in (1) or quits (0). -1 when there is nothing to draw
- * with: host64 then signs in from its command line as before. */
+/*
+ * Shows the screen until the player signs in (1) or quits (0). Returns -1
+ * when there is nothing to draw with, and host64 signs in from its
+ * command line.
+ */
 int signin_run(const SigninSetup *setup, SigninResult *out);

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""runtime/portable/gfx/gfx_visibility_storage.inc's SPIR-V arrays from their GLSL sources beside it
-(gfx_visibility_storage_*.vert/.frag), compiled with glslang for Vulkan 1.1 (SPIR-V 1.3). The arrays
-were made with glslang 16.5.0, the version tools/android_deps.py pins; another version may emit
-different words.
+"""Builds gfx_visibility_storage.inc's SPIR-V arrays from their GLSL sources.
+
+The sources sit beside it in runtime/portable/gfx/
+(gfx_visibility_storage_*.vert/.frag) and compile with glslang for Vulkan
+1.1 (SPIR-V 1.3). Use glslang 16.5.0, the version tools/android_deps.py
+pins. Other versions can emit different words.
 
   python3 tools/visibility_storage_spv.py --glslang <glslang> [--write]
 

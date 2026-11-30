@@ -1,8 +1,12 @@
-/* vfs.c's guest paths on a POSIX host: a mounted install whose files differ from the game's names
- * only in case (a private-server install's "ROM/119/50.dat" for the game's "ROM\119\50.DAT") is
- * found as Windows would find it; a path that is not there in any case keeps the game's name. A
- * mounted folder is a host path and is used as it is, whatever its name (a USER folder under
- * "Jürgen"); only the rest of the path is the game's, in code page 1252.
+/*
+ * vfs.c's guest paths on a POSIX host.
+ * - A mounted install whose file names differ from the game's only in case
+ *   (a private-server install's "ROM/119/50.dat" for the game's
+ *   "ROM\119\50.DAT") is found as Windows would find it.
+ * - A path that is not there in any case keeps the game's name.
+ * - A mounted folder is a host path and is used as it is, whatever its name
+ *   (a USER folder under "Jürgen"). Only the rest of the path is the game's,
+ *   in code page 1252.
  *
  *   python3 tools/build_posix.py vfstest
  */

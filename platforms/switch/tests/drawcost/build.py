@@ -1,10 +1,13 @@
-"""Build drawcost's two .nro files into build/drawcost/ (py -3.12 platforms/switch/tests/drawcost/build.py):
+"""Builds drawcost's two .nro files into build/drawcost/.
 
-  drawcost-gl.nro  OpenGL 4.3 core on Mesa 26 (the game's build in build/switch/mesa/<MESA_NAME>), through EGL
-  drawcost-dk.nro  deko3d, with its shaders compiled by uam into romfs:/shaders/
+  py -3.12 platforms/switch/tests/drawcost/build.py [gl|dk] [clean]
 
-The flags and libraries are tools/build_switch.py's (ARCH, link_nro, the Mesa folder and GFX_LIBS), copied here so
-that script and build/switch/ are not touched. Options: gl, dk (one of them), clean.
+  drawcost-gl.nro  OpenGL 4.3 core on Mesa 26 (the game's build in
+                   build/switch/mesa/<MESA_NAME>), through EGL
+  drawcost-dk.nro  deko3d, with shaders compiled by uam into romfs:/shaders/
+
+Flags and libraries are copied from tools/build_switch.py (ARCH, link_nro,
+the Mesa folder, GFX_LIBS) so that script and build/switch/ stay untouched.
 """
 
 import os

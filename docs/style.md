@@ -9,6 +9,22 @@ matters most here and where we differ.
 [kernel]: https://www.kernel.org/doc/html/latest/process/coding-style.html
 [google]: https://google.github.io/styleguide/pyguide.html
 
+## Writing
+
+These rules cover every piece of text in the project: comments,
+docstrings, docs, READMEs, agent skills, commit messages, pull requests,
+and log and UI messages. People read it, so write for people.
+
+- Plain English. Short sentences, simple words, one idea per sentence.
+- Say it once. Do not over-explain, repeat a point in other words, or
+  explain what the reader can already see.
+- No walls of text. Keep paragraphs to a few lines. When a block grows
+  long, cut it, or split it into a list or a section with a heading.
+- Lead with what the reader needs. Background comes after, if at all.
+- No filler ("note that", "basically", "in order to", "it is worth
+  noting"), no hedging, no jargon chains.
+- Cut until removing more would lose a fact.
+
 ## Comments
 
 Comments are for people reading the code later. Write them so a new

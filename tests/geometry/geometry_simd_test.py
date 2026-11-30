@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""runtime/portable/geometry/geometry_simd.c, built twice (SIMD, and GEOMETRY_SIMD_SCALAR) with
-tests/geometry/geometry_simd_test.c into a temporary folder: each must match the test's own per-lane
-reference, and the two must produce the same digest of every output byte. No game data. CC and
-CFLAGS choose the compiler.
+"""Builds and runs the geometry SIMD kernel test.
+
+Builds runtime/portable/geometry/geometry_simd.c twice (SIMD, and
+GEOMETRY_SIMD_SCALAR) with tests/geometry/geometry_simd_test.c in a temporary
+folder. Each build must match the test's own per-lane reference, and both must
+give the same digest of every output byte. No game data. CC and CFLAGS choose
+the compiler.
 
   python3 tests/geometry/geometry_simd_test.py
   CC='clang -arch x86_64' python3 tests/geometry/geometry_simd_test.py

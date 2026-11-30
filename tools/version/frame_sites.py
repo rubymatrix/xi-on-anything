@@ -1,12 +1,16 @@
-"""Find what host/frame.c needs to run FFXiMain past 60 fps in this build, and record it in recomp/meta/builds.json.
+"""Finds the sites host/frame.c needs to run FFXiMain past 60 fps.
+
+Records them for this build in recomp/meta/builds.json.
 
   python3 tools/version/frame_sites.py [--dry-run] [--list]
 
-FFXiMain steps its world by a frame delta in sixtieths of a second. The frame pacer (once a frame)
-measures the frame, averages the last four, truncates the average to whole sixtieths and keeps it
-between the frame-rate divisor and 20 at +0x28 of the game object; two getters hand it out, never
-below 1. So past 60 fps every frame counts as a whole sixtieth and the game runs fast. host/frame.c
-gives the delta's users the real one instead, and needs:
+FFXiMain steps its world by a frame delta in sixtieths of a second. Once a
+frame, the pacer measures the frame and averages the last four. It truncates
+the average to whole sixtieths, clamps it between the frame-rate divisor and
+20, and stores it at +0x28 of the game object. Two getters return it, never
+below 1. So past 60 fps every frame counts as a whole sixtieth and the game
+runs fast. host/frame.c gives the delta's users the real value instead. It
+needs:
 
   frame_pace          (hooks) the pacer, just after it stores the delta, before it takes 60 over it
   frame_dt, frame_dt2 (wraps) the two getters (fld [obj+0x28], at least 1.0)
@@ -43,7 +47,8 @@ gives the delta's users the real one instead, and needs:
                       a counter down by 1 a step (made the frame's delta), and a swing behind the
                       player by a fixed amount a step (multiplied by it)
   frame_cam_wait      (hooks) and the step's wait after the player moves (4 steps before it follows again,
-                      dec a step): counted in whole sixtieths, not steps, now that a step is a frame
+                      dec a step): counted in whole sixtieths, not steps,
+                      since a step is a frame
   frame_look_once     the third-person camera's two eases toward the player (n = (int)dt steps of a
                       quarter / an eighth of the way): past 60 fps one step every frame
   frame_look1, frame_look2 (hooks) and their fractions (pushed for the scale), made one for the frame's length
@@ -55,12 +60,14 @@ gives the delta's users the real one instead, and needs:
                       Every other caller keeps the delta as a float (positions, angles, animation
                       time) and gets it as it is.
 
-A caller is told apart from the x87 stack after the call, followed until the delta (or a value
-made from it) is stored as a float, compared, or truncated by the CRT's _ftol. A delta stored whole
-into a local (fstp [esp+x]) is followed to where the function loads it back: an int site when every
-load is truncated. XiControlActor::CheckContactActor does that (its 30-frame hold before the player
-walks through a mob: counter -= (int)dt), and so does XiControlActor::OnMove (an actor's 1800-frame
-"moved lately" countdown); given a fraction they never count down past 60 fps (issue #98).
+Callers are classified by following the x87 stack after the call until the
+delta (or a value made from it) is stored as a float, compared, or truncated
+by the CRT's _ftol. A delta stored whole into a local (fstp [esp+x]) is
+followed to where the function loads it back. It is an int site when every
+load is truncated. XiControlActor::CheckContactActor does this (its 30-frame
+hold before the player walks through a mob: counter -= (int)dt). So does
+XiControlActor::OnMove (an actor's 1800-frame "moved lately" countdown).
+Given a fraction, neither counts down past 60 fps (issue #98).
 """
 import argparse
 import json
@@ -92,7 +99,7 @@ YIELD = re.compile(re.escape(bytes.fromhex('568b742408e8')) + b'....' + re.escap
 EASE = re.compile(re.escape(bytes.fromhex('db44240cd80d')) + b'....' + re.escape(bytes.fromhex('d954240cd81d')), re.S)
 # the third-person camera's distance ease: (fsub [100]; fmul [0.5]), (fsub [6]; push ecx; fmul [0.012]),
 # (fsub [esp+0x10]; push ecx; lea eax,[esp+0x2c]; fmul [-0.125]), (fmul st(1); push edx; push ebp; push eax;
-# fmul [0.125]) - hooked at each fmul
+# fmul [0.125]). Hooked at each fmul.
 CAM_EASES = [  # (pattern, offset of the fmul, the constant before the fmul, the constant multiplied by)
     (re.compile(re.escape(bytes.fromhex('d825')) + b'(....)' + re.escape(bytes.fromhex('d80d')) + b'(....)', re.S), 6, 100.0, 0.5),
     (re.compile(re.escape(bytes.fromhex('d825')) + b'(....)' + re.escape(bytes.fromhex('51d80d')) + b'(....)', re.S), 7, 6.0, 0.012),
@@ -156,13 +163,18 @@ def callee_pops(md, read, va):
 
 
 def reloads(md, read, spill, at, slot, ftol, getters):
-    """The delta stored whole into a local ([esp + slot], fstp at spill): 'int' when every load of it back
-    later in the function is truncated into integer state, 'float' otherwise. CheckContactActor keeps the
-    delta so, and only later takes whole frames off its contact counter: n -= (int)dt.
+    """Classifies a delta stored into a local ([esp + slot]) by fstp at spill.
 
-    A linear walk from the store to the function's end, keeping how far esp has moved since (push, pop,
-    sub/add esp, a callee's ret n) and carrying it over a forward branch to its target; after a ret or jmp
-    it is unknown until such a target. Any other use of the slot (read whole, its address taken) is a float."""
+    Returns 'int' when every later load of it in the function is truncated
+    into integer state, else 'float'. CheckContactActor stores the delta this
+    way and later takes whole frames off its contact counter: n -= (int)dt.
+
+    Walks linearly from the store to the function's end, tracking how far esp
+    has moved (push, pop, sub/add esp, a callee's ret n). The offset carries
+    over a forward branch to its target. After a ret or jmp it is unknown
+    until such a target. Any other use of the slot (read whole, address
+    taken) counts as float.
+    """
     depth, known, at_target, found = 0, True, {}, []
     end = at + 0x1000
     while at < end:

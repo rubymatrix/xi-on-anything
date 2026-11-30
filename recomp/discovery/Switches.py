@@ -1,8 +1,10 @@
 # bound the `jmp [reg*4 + table]` switches Ghidra left unresolved, from the MSVC 6 guard
-#   cmp reg, N ; ja default ; [mov/movzx reg, byte ptr [reg + index_table]] ; jmp [reg*4 + table]
-# Adds computed-jump references to every case, disassembles them and extends the function body.
-# Prints one line per switch; this is the switch section of the per-build metadata.
-# Jython headless post-script; modifies the program.
+#   cmp reg, N ; ja default ;
+#   [mov/movzx reg, byte ptr [reg + index_table]] ; jmp [reg*4 + table]
+# Adds computed-jump references to every case, disassembles them and
+# extends the function body. Prints one line per switch, which is the
+# switch section of the per-build metadata.
+# Jython headless post-script that modifies the program.
 # @category FFXIRecomp
 import re
 from ghidra.app.cmd.disassemble import DisassembleCommand
@@ -22,8 +24,9 @@ SCALED = re.compile(r'JMP dword ptr \[(E[A-Z]{2})\*0x4 \+ (0x[0-9a-f]+)\]')
 CMP = re.compile(r'CMP (E[A-Z]{2}),(0x[0-9a-f]+|\d+)$')
 IDX = re.compile(r'(?:MOV|MOVZX) (?:[A-Z]{2,3}),byte ptr \[(E[A-Z]{2}) \+ (0x[0-9a-f]+)\]')
 
-# Switches with no guard in their own function (the caller bounds the index), and signed
-# two-sided guards: case counts read by hand, per module and build (verdicts.py).
+# Case counts read by hand, per module and build (verdicts.py), for
+# switches with no guard in their own function (the caller bounds the
+# index) and for signed two-sided guards.
 import os, sys
 sys.path.insert(0, os.path.dirname(getSourceFile().getAbsolutePath()))
 import verdicts as manual
@@ -37,10 +40,10 @@ while it.hasNext():
     if not text.contains(ins.getAddress()):
         break
     ft = ins.getFlowType()
-    # Every scaled-index switch, including ones Ghidra "resolved": its own bounds miss cases
-    # (e.g. 0x10002226 had 2 of 4), and a switch it resolved to one case may no longer carry a
-    # jump flow type at all (0x102bad09 became a computed-call terminator), so match on the
-    # mnemonic and operand form alone.
+    # Every scaled-index switch, including ones Ghidra "resolved". Its
+    # bounds miss cases (0x10002226 had 2 of 4). A switch it resolved to one
+    # case may lose its jump flow type (0x102bad09 became a computed-call
+    # terminator). So match on the mnemonic and operand form alone.
     if ins.getMnemonicString() == 'JMP':
         m = SCALED.match(ins.toString())
         if m:
@@ -78,8 +81,8 @@ for ins, reg, table in todo:
     for i in range(n):
         v = mem.getInt(space.getAddress(table + 4 * i)) & 0xFFFFFFFF
         a = space.getAddress(v)
-        # Cases live near their jump; anything far away means the guard we found is not this
-        # switch's guard.
+        # Cases live near their jump. One far away means the guard found is
+        # not this switch's.
         if not text.contains(a) or abs(a.subtract(ins.getAddress())) > 0x10000:
             ok = False
             break

@@ -1,4 +1,4 @@
-/* Status icon art (host/ui/vicons.c): ART(status id, SVG contents on a 64-unit square). */
+/* Icon art for host/ui/vicons.c: ART(status id, SVG on a 64-unit square). */
 
 /* 34: blaze spikes, damage spikes - a jagged orange flame burst */
 ART(34,

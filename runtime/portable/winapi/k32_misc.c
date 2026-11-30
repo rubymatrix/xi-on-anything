@@ -325,12 +325,15 @@ static void sh_CompareStringW(Guest *g)
 	compare_common(g, 1);
 }
 
-/* --- structured exception handling --------------------------------------------------------------- *
- * The CRT's __global_unwind2 calls RtlUnwind to run the __finally/cleanup handlers on the SEH
- * chain (fs:[0], in the TEB) down to a target frame. That works here: handlers are guest
- * functions. What does not yet is RaiseException dispatching to a handler that resumes somewhere
- * else (a C++ catch, an __except block): that needs guest SEH support in the translation (R3 open
- * item), so it stops with the exception code rather than running on wrongly. */
+/*
+ * --- structured exception handling ---
+ * The CRT's __global_unwind2 calls RtlUnwind to run the __finally/cleanup
+ * handlers on the SEH chain (fs:[0], in the TEB) down to a target frame. That
+ * works here, since handlers are guest functions. RaiseException dispatching to
+ * a handler that resumes elsewhere (a C++ catch, an __except block) does not.
+ * That needs guest SEH support in the translation (R3 open item), so it stops
+ * with the exception code instead of running on wrongly.
+ */
 #define EH_UNWINDING 2u
 #define EH_EXIT_UNWIND 4u
 

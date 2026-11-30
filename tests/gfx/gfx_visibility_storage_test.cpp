@@ -1,11 +1,17 @@
-/* Real gfx API regression fixture for the opt-in full-pixel visibility route.
- * Compile -Dmain=xi_visibility_storage_test_main for the Android dispatcher.
- * Reference black/white draws are equivalent six-vertex TRIANGLELIST geometry,
- * outside the production four-vertex-strip recognizer. Candidate draws use
- * synthetic rectangles with the observed D3D8 state shape. Full pixels, padding, mask history,
- * aliases and later generic observations are compared; no timing/game claim.
- * When FFXI_ANDROID_VISIBILITY_STORAGE=1, every supported candidate must raise
- * the production commit counter. Exact fallback alone can never pass that run.
+/*
+ * Regression fixture, on the real gfx API, for the opt-in full-pixel
+ * visibility route. Compile with -Dmain=xi_visibility_storage_test_main for
+ * the Android dispatcher.
+ *
+ * - Reference black/white draws are six-vertex TRIANGLELIST geometry, which
+ *   the production four-vertex-strip recognizer does not match.
+ * - Candidate draws are synthetic rectangles with the D3D8 state shape seen
+ *   in the game.
+ * - It compares full pixels, padding, mask history, aliases and later generic
+ *   observations. It makes no timing or in-game claim.
+ * - With FFXI_ANDROID_VISIBILITY_STORAGE=1, every supported candidate must
+ *   raise the production commit counter, so the exact fallback alone cannot
+ *   pass that run.
  */
 extern "C" {
 #include "gfx.h"

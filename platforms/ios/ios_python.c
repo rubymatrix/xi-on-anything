@@ -1,13 +1,19 @@
-/* The phone's Python, for the translator (tools/phone_kit.py): CPython for iOS (its Python.xcframework,
- * linked into the launcher's app), run in the app's own process, as iOS starts no program of an app's.
- * Android runs the same script with its own python (BuildActivity); here phone_kit.py runs each step
- * in this interpreter too (its sys.platform is 'ios').
+/*
+ * The phone's Python for the translator (tools/phone_kit.py).
  *
- *   xi_py_run(home, script, argc, argv, log): runs script as __main__ with sys.argv [script, argv...],
- *       its output (stdout and stderr) appended to log. home: the app's python/ (lib/python3.14, as
- *       CPython's own iOS build installs it); site: folders put first on sys.path (pefile, capstone's
- *       binding), ':' between them. Returns the script's exit code (0, or 1 for an exception, its
- *       traceback in the log). One at a time; the interpreter stays for the next run. */
+ * CPython for iOS (Python.xcframework, linked into the launcher app) runs in
+ * the app's own process, because iOS lets an app start no programs. Android
+ * runs the same script with its own python (BuildActivity). Here phone_kit.py
+ * runs each step in this interpreter too (sys.platform is 'ios').
+ *
+ * xi_py_run(home, site, script, argc, argv, log) runs script as __main__ with
+ * sys.argv [script, argv...]. Its stdout and stderr are appended to log.
+ * home is the app's python/ folder (lib/python3.14, laid out as CPython's iOS
+ * build installs it). site lists folders to put first on sys.path (pefile,
+ * capstone's binding), separated by ':'. Returns the script's exit code: 0,
+ * or 1 for an exception, with the traceback in the log. Runs one script at a
+ * time. The interpreter stays loaded for the next run.
+ */
 
 #include <Python.h>
 #include <pthread.h>

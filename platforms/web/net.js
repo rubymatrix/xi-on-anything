@@ -1,7 +1,9 @@
-// The browser build's network (runtime/portable/net_web.c): one WebSocket to the local server's /net,
-// on the main thread, carrying every socket's frames. C hands frames over with wn_js_send (proxied
-// here); frames from the server go back with _wn_deliver. The URL: Module.netUrl, else XI_NET_URL
-// (Node), else /net on the page's own server with the page's token (#t=...).
+// The browser build's network (runtime/portable/net_web.c). One WebSocket
+// to the local server's /net, on the main thread, carries every socket's
+// frames. C hands frames over with wn_js_send (proxied here). Frames from
+// the server go back with _wn_deliver. The URL is Module.netUrl, else
+// XI_NET_URL (Node), else /net on the page's own server with the page's
+// token (#t=...).
 addToLibrary({
   $wnNet: {
     ws: null,

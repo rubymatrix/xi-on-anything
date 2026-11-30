@@ -1,6 +1,7 @@
-// The browser build's graphics plumbing (gfx_queue.c): the page's <canvas id="canvas"> handed to the render
-// thread's worker as an OffscreenCanvas, once, on the page's thread. The worker may not exist yet when this
-// runs (pthread_create starts it from the page's thread too), so it waits for it.
+// The browser build's graphics plumbing (gfx_queue.c). Hands the page's
+// <canvas id="canvas"> to the render thread's worker as an OffscreenCanvas,
+// once, on the page's thread. The worker may not exist yet when this runs
+// (pthread_create also starts it from the page's thread), so this waits.
 addToLibrary({
   web_give_canvas__proxy: 'async',
   web_give_canvas__deps: ['$PThread'],

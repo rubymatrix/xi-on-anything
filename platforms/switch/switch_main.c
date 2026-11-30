@@ -1,11 +1,16 @@
-/* Entry point of the Nintendo Switch build (docs/platforms/switch.md): libnx's main. It brings up the
- * system services the game needs (sockets for the servers, the screen's size), adds the arguments in
- * sdmc:/switch/xi-on-anything/run.args, finds the game folder tools/build_switch.py setup copied beside
- * them, sends the log to host64.log there, then starts the portable host (host64.c, built with main
- * renamed to xi_host_main), as platforms/ios/ios_main.c and platforms/android/android_main.c do.
+/*
+ * Entry point of the Nintendo Switch build (docs/platforms/switch.md).
  *
- * Switch-only options, taken out before host64 sees the command line:
- *   --switch-layout nintendo|xbox   the face buttons (sdl_nx.c): A confirms (the default), or B by position
+ * libnx's main brings up the system services the game needs (sockets, the
+ * screen size) and adds the arguments in
+ * sdmc:/switch/xi-on-anything/run.args. It finds the game folder that
+ * tools/build_switch.py setup copied beside them and logs to host64.log
+ * there. Then it starts the portable host (host64.c, with main renamed to
+ * xi_host_main), as ios_main.c and android_main.c do.
+ *
+ * Switch-only options, removed before host64 sees the command line:
+ *   --switch-layout nintendo|xbox   face buttons (sdl_nx.c): A confirms
+ *                                   (the default), or B by position
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,16 +29,25 @@ extern int xi_host_game_started; /* host64.c */
 #define APP_DIR "sdmc:/switch/xi-on-anything"
 #define MAX_ARGS 64
 
-/* --- back to the sign-in screen ------------------------------------------------------------------------
- * The game ends by itself after a lost connection (and its own logout): on a PC the launcher is still
- * there, here the app would close. Started from its HOME menu icon (a forwarder: an installed application
- * whose hbloader loads this .nro), it restarts instead (appletRestartProgram): a new process, which the
- * forwarder starts at the sign-in screen again (Remember password signs in again in a press). A new
- * process, not this .nro loaded again by hbloader (envSetNextLoad): the game's threads (the thread pool,
- * the render thread) outlive its end, and nothing stops them but the process's end. Started with R held
- * over a game, a restart would start that game, so the app closes as before. Not when the player closed
- * the app (HOME), nor when the sign-in screen was left without a game (B); FFXI_SWITCH_RELOGIN=0
- * (run.args) turns it off. Run when main returns and when the game calls exit(). */
+/*
+ * --- back to the sign-in screen ---
+ *
+ * The game exits by itself after a lost connection or a logout. On a PC the
+ * launcher is still there, but here the app would close. When started from
+ * its HOME menu icon (a forwarder: an installed application whose hbloader
+ * loads this .nro), the app restarts instead (appletRestartProgram). The
+ * forwarder opens the sign-in screen again, and Remember password signs in
+ * with one press.
+ *
+ * It must be a new process, not this .nro reloaded by hbloader
+ * (envSetNextLoad). The game's threads (thread pool, render thread) outlive
+ * the game, and only the process exit stops them.
+ *
+ * No restart when started with R held over a game (it would start that game
+ * again), when the player closed the app (HOME), or when the sign-in screen
+ * was left without a game (B). FFXI_SWITCH_RELOGIN=0 (run.args) turns it
+ * off. Runs when main returns and when the game calls exit().
+ */
 #define TITLE \
 	"XI on Anything" /* the .nro's name (tools/build_switch.py), which a forwarder made of it has */
 
@@ -86,8 +100,10 @@ static void back_to_signin(void)
 	fflush(stderr);
 }
 
-/* The sockets' buffers: the game keeps a few TCP connections (lobby, map, sign-in) and one UDP socket;
- * libnx's defaults are for a couple of small transfers. */
+/*
+ * Socket buffers. The game keeps a few TCP connections (lobby, map, sign-in)
+ * and one UDP socket. libnx's defaults suit a couple of small transfers.
+ */
 static const SocketInitConfig SOCKETS = {
 	.tcp_tx_buf_size = 0x8000,
 	.tcp_rx_buf_size = 0x10000,
@@ -100,15 +116,23 @@ static const SocketInitConfig SOCKETS = {
 	.bsd_service_type = BsdServiceType_Auto,
 };
 
-/* --- the CPU's clock -----------------------------------------------------------------------------------
- * The game's own thread is what limits the frame rate (26 ms a frame at the 1020 MHz games run at;
- * docs/switch.md). Two ways past it, both undone when the app ends:
- *   - a zone change (no frame for 300 ms: a watcher thread, as the load is one long frame) turns on the
- *     system's boost for loading (appletSetCpuBoostMode FastLoad: the CPU at 1785 MHz, the GPU at its least),
- *     off again after 5 frames (the GPU's least must not last into play); FFXI_SWITCH_LOADBOOST=0 leaves it off
- *   - FFXI_SWITCH_CPU=<MHz> (run.args, e.g. FFXI_SWITCH_CPU=1785) holds the CPU at that clock through clkrst
- *     (sys-clk's way; Atmosphère's homebrew loader has the permission), set again every few seconds as the
- *     system's performance modes (dock, sleep) put theirs back. More frames, less battery, a warmer console. */
+/*
+ * --- the CPU clock ---
+ *
+ * The game's own thread limits the frame rate: 26 ms a frame at the
+ * 1020 MHz games run at (docs/switch.md). Two ways past it, both undone when
+ * the app ends:
+ *
+ * - Load boost. A watcher thread sees a zone change (no frame for 300 ms,
+ *   since the load is one long frame) and turns on appletSetCpuBoostMode
+ *   FastLoad (CPU at 1785 MHz, GPU at its lowest). It turns off after 5
+ *   frames so the low GPU clock does not last into play.
+ *   FFXI_SWITCH_LOADBOOST=0 disables it.
+ * - FFXI_SWITCH_CPU=<MHz> (run.args, e.g. 1785) holds the CPU at that clock
+ *   through clkrst, as sys-clk does (Atmosphère's homebrew loader has the
+ *   permission). It is set again every few seconds, since dock and sleep
+ *   modes reset it. More frames, less battery, a warmer console.
+ */
 static int g_clk_mhz;
 static ClkrstSession g_clk;
 static int g_clk_open;
@@ -139,10 +163,14 @@ static void clock_start(void)
 		now / 1000000u, g_clk_was / 1000000u, rc);
 }
 
-/* FFXI_SWITCH_GPU=<MHz> (run.args, e.g. FFXI_SWITCH_GPU=614): the GPU held at that clock in handheld mode, as
- * FFXI_SWITCH_CPU holds the CPU (docked, the system's 768 MHz is left alone; it is set again when undocked). In a
- * busy town at 307 MHz the GPU is ~72% busy at 25 fps: ~88% at 30, no room for work moved onto it. Not while the
- * loading boost runs (it puts the GPU at its least on purpose). */
+/*
+ * FFXI_SWITCH_GPU=<MHz> (run.args, e.g. 614) holds the GPU at that clock in
+ * handheld mode, as FFXI_SWITCH_CPU does for the CPU. Docked, the system's
+ * 768 MHz is left alone, and the clock is set again when undocked. In a busy
+ * town at 307 MHz the GPU is ~72% busy at 25 fps and ~88% at 30, leaving no
+ * room for work moved onto it. Skipped while the loading boost runs, which
+ * sets the GPU to its lowest on purpose.
+ */
 static int g_gclk_mhz;
 static ClkrstSession g_gclk;
 static int g_gclk_open;
@@ -185,8 +213,11 @@ static void gpu_clock_start(void)
 		handheld() ? "handheld" : "docked: left to the system", rc);
 }
 
-/* the loading boost's watcher: it logs nothing (another thread's stdio breaks the main thread's); the game's
- * thread logs its turns (switch_clock_frame) */
+/*
+ * The loading boost's watcher. It logs nothing, because stdio from another
+ * thread breaks the main thread's. The game's thread logs its changes
+ * (switch_clock_frame).
+ */
 static Thread g_watch;
 static volatile int g_watch_run, g_boost_on;
 static volatile uint64_t g_last_present_ns;
@@ -254,17 +285,27 @@ static void clock_end(void)
 	}
 }
 
-/* FFXI_PROFILE: the CPU's, GPU's and memory's clocks every 10 s (what the system, sys-clk or Horizon OC set
- * them to: a GPU held low shows as Present's wait in the profile) */
-/* FFXI_PROFILE: how idle each of the application's cores (0-2) is - what a thread moved off the game's core
- * would find. The kernel tells a core's idle time only to a thread on that core, so one sleeping thread per core
- * at the lowest priority reads it each second (a core with no idle time never runs it: its reading goes stale,
- * shown as busy); the game thread logs them (clock_report: another thread's stdio breaks the main thread's). */
+/*
+ * FFXI_PROFILE: logs the CPU, GPU and memory clocks every 10 s, as set by
+ * the system, sys-clk or Horizon OC. A GPU held low shows as Present's wait
+ * in the profile.
+ */
+/*
+ * FFXI_PROFILE: how idle each application core (0-2) is, i.e. what a thread
+ * moved off the game's core would find. The kernel reports a core's idle
+ * time only to a thread on that core. So one lowest-priority thread per core
+ * reads it each second. A core with no idle time never runs its thread, so
+ * the reading goes stale and shows as busy. The game thread does the logging
+ * (clock_report), because stdio from another thread breaks the main one's.
+ */
 static volatile uint32_t g_idle_pm[3]; /* idle in the last second, per mille */
 static volatile uint64_t g_idle_at[3]; /* when read, ns */
 static Thread g_idle_t[3];
-/* ... and the GPU's load (busy per mille, the GPU's own counter: what sys-clk shows), read ten times a second by
- * core 2's reader and averaged between reports - whether the GPU has room for work moved to it */
+/*
+ * ... and the GPU's load: busy per mille from the GPU's own counter (what
+ * sys-clk shows). Core 2's reader reads it ten times a second and averages
+ * it between reports. It shows whether the GPU has room for more work.
+ */
 static u32 g_gpu_fd;
 static int g_gpu_ok;
 static volatile uint32_t g_gpu_sum, g_gpu_n;
@@ -329,11 +370,15 @@ static void idle_start(void)
 	}
 }
 
-/* The threads pthread_create makes (Mesa's: glthread's, its shader queue's), which libnx makes on the process's
- * default core at a priority of its own: their core and priority as made, logged by idle_report (another thread's
- * stdio breaks the main one's); FFXI_SWITCH_PTHREAD_CORE=<0-2> moves them to that core at the game's priority
- * (linked with --wrap=__syscall_thread_create, tools/build_switch.py). libnx's struct __pthread_t begins with its Thread,
- * whose first member is the handle. */
+/*
+ * Threads from pthread_create (Mesa's glthread and shader queue). libnx puts
+ * them on the process's default core at its own priority. idle_report logs
+ * their core and priority, since stdio from another thread breaks the main
+ * one's. FFXI_SWITCH_PTHREAD_CORE=<0-2> moves them to that core at the
+ * game's priority (linked with --wrap=__syscall_thread_create,
+ * tools/build_switch.py). libnx's struct __pthread_t begins with its Thread,
+ * whose first member is the handle.
+ */
 struct __pthread_t;
 int __real___syscall_thread_create(struct __pthread_t **thread,
 				   void *(*func)(void *), void *arg,
@@ -355,8 +400,10 @@ int __wrap___syscall_thread_create(struct __pthread_t **thread,
 	u64 mask = 0;
 	svcGetThreadCoreMask(&core, &mask, h);
 	svcGetThreadPriority(&prio, h);
-	/* glthread's worker is the one the render thread makes (it alone runs on core 1): FFXI_SAMPLE_THREAD=glthread
-     * samples it */
+	/*
+	 * glthread's worker is the thread the render thread makes (the only
+	 * one on core 1). FFXI_SAMPLE_THREAD=glthread samples it.
+	 */
 	if (svcGetCurrentProcessorNumber() == 1) {
 		extern void sampler_thread_handle(const char *role,
 						  unsigned handle);
@@ -369,8 +416,12 @@ int __wrap___syscall_thread_create(struct __pthread_t **thread,
 	}
 	int moved = 0;
 	if (want >= 0) {
-		/* (their own priority kept, below the game's: at the game's on core 2, glthread's took the d3d8 worker's time
-         * there, 0x2d, and a busy town went from ~53 to ~37 fps; FFXI_SWITCH_PTHREAD_PRIO=main that again) */
+		/*
+		 * Keep their own priority, below the game's. At the game's
+		 * priority on core 2, glthread took the d3d8 worker's time
+		 * there (0x2d) and a busy town dropped from ~53 to ~37 fps.
+		 * FFXI_SWITCH_PTHREAD_PRIO=main gives them the game's priority.
+		 */
 		moved = R_SUCCEEDED(
 			svcSetThreadCoreMask(h, want, 1ull << want));
 		const char *pe = getenv("FFXI_SWITCH_PTHREAD_PRIO");
@@ -507,8 +558,11 @@ void switch_clock_frame(void)
 		if (R_SUCCEEDED(clkrstGetClockRate(&g_clk, &hz)) &&
 		    hz / 1000000u != (u32)g_clk_mhz) {
 			clkrstSetClockRate(&g_clk, (u32)g_clk_mhz * 1000000u);
-			/* put back at every check: another tool holds the clocks (sys-clk re-applies its profile within a
-             * moment, and ours never lasts) - say so once */
+			/*
+			 * Reset at every check: another tool holds the clocks.
+			 * sys-clk re-applies its profile within a moment, so
+			 * ours never lasts. Say so once.
+			 */
 			if (++undone >= 3 && !said_undone) {
 				said_undone = 1;
 				fprintf(stderr,
@@ -555,8 +609,12 @@ static int read_args(const char *path, char **out, int room)
 		     !strncmp(line, "MESA_", 5) ||
 		     !strncmp(line, "NOUVEAU_", 8)) &&
 		    strchr(line, '=')) {
-			/* FFXI_NAME=value: an environment variable (there is no shell to set one); Mesa's own too (mesa_glthread=false:
-             * its driver work on the render thread, not a thread of its own) */
+			/*
+			 * FFXI_NAME=value sets an environment variable, since
+			 * there is no shell to set one. Mesa's too
+			 * (mesa_glthread=false runs its driver work on the
+			 * render thread, not a thread of its own).
+			 */
 			char *eq = strchr(line, '=');
 			*eq = 0;
 			setenv(line, eq + 1, 1);
@@ -589,8 +647,11 @@ static void view_size(void)
 	nx_set_view_size(docked ? 1920 : 1280, docked ? 1080 : 720);
 }
 
-/* docked and undocked while the game runs (the applet's messages come to this hook, on the thread that
- * runs appletMainLoop: sdl_nx.c's input polling calls it through appletMainLoop's hook list) */
+/*
+ * Docking and undocking while the game runs. Applet messages reach this hook
+ * on the thread that runs appletMainLoop. sdl_nx.c's input polling calls it
+ * through appletMainLoop's hook list.
+ */
 static AppletHookCookie g_hook;
 static void applet_hook(AppletHookType type, void *param)
 {
@@ -604,9 +665,12 @@ int main(int argc, char **argv)
 	mkdir("sdmc:/switch", 0777);
 	mkdir(APP_DIR, 0777);
 	chdir(APP_DIR);
-	/* emptied, then both streams opened to append: with stderr at its own offset ("w"), its lines and
-     * stdout's (OutputDebugString) wrote over each other */
-	/* the run before's log kept (a crash's would be gone at the next start) */
+	/*
+	 * Empty the log, then open both streams to append. With stderr at its
+	 * own offset ("w"), its lines and stdout's (OutputDebugString)
+	 * overwrite each other. Keep the previous run's log, so a crash's log
+	 * survives the next start.
+	 */
 	remove(APP_DIR "/host64.prev.log");
 	rename(APP_DIR "/host64.log", APP_DIR "/host64.prev.log");
 	FILE *empty = fopen(APP_DIR "/host64.log", "w");
@@ -645,9 +709,13 @@ int main(int argc, char **argv)
 			n -= 2;
 			continue;
 		}
-		/* an environment setting, NAME=VALUE (FFXI_FRAMELOG=1: the frame rate in host64.log each second). A
-         * line FFXI_NAME=value alone does the same (read_args); a --switch-env left without its setting (its
-         * FFXI_ line taken by read_args) is dropped, not handed to host64, which stops at an unknown option */
+		/*
+		 * --switch-env NAME=VALUE sets an environment variable
+		 * (FFXI_FRAMELOG=1 logs the frame rate in host64.log each
+		 * second). A line FFXI_NAME=value alone does the same
+		 * (read_args). A --switch-env whose FFXI_ line read_args took
+		 * is dropped, since host64 stops at an unknown option.
+		 */
 		if (!strcmp(args[i], "--switch-env")) {
 			int has = i + 1 < n && strchr(args[i + 1], '=') &&
 				  args[i + 1][0] != '-';
@@ -664,10 +732,14 @@ int main(int argc, char **argv)
 		++i;
 	}
 
-	/* Unless run.args says otherwise: uncapped when this build has frame delta sites (tools/frame_sites.py),
-     * so the world keeps the wall clock's speed at whatever rate the console draws (the screen's 60 at most),
-     * else 30, which the console holds: at 60 without the sites the world runs slow when the frames don't come
-     * 60 a second - its time is counted in frames (docs/switch.md, Performance) */
+	/*
+	 * Default frame rate, unless run.args sets one. Uncapped when this
+	 * build has frame delta sites (tools/frame_sites.py), so the world
+	 * keeps wall-clock speed at whatever rate the console draws (60 at
+	 * most). Otherwise 30, which the console holds. Without the sites the
+	 * game counts time in frames, so at 60 the world runs slow whenever
+	 * frames drop (docs/switch.md, Performance).
+	 */
 	if (!has_arg(n, args, "--fps-divisor") &&
 	    !has_arg(n, args, "--fps-limit")) {
 		args[n++] = "--fps-divisor";
@@ -695,8 +767,11 @@ int main(int argc, char **argv)
 	if (!has_arg(n, args, "--reg") && stat(reg, &st) == 0) {
 		args[n++] = "--reg";
 		args[n++] = reg;
-		/* the Switch's defaults over the desktop's (platforms/switch/switch.reg: the screen's size, windowed), still
-         * under what the player saves (the overlay) */
+		/*
+		 * The Switch's defaults (platforms/switch/switch.reg: screen
+		 * size, windowed) override the desktop's, but not what the
+		 * player saves (the overlay).
+		 */
 		static char sw_reg[] = APP_DIR "/switch.reg";
 		if (stat(sw_reg, &st) == 0) {
 			args[n++] = "--reg";
@@ -712,19 +787,28 @@ int main(int argc, char **argv)
 		args[n++] = "--data-dir";
 		args[n++] = data;
 	}
-	/* no Discord to talk to; the scene effects and the frame-rate gauge off by default, as on iOS
-     * (Config > Modern still turns them on) */
-	/* Mesa's disk shader cache (a Mesa with one: XI_SWITCH_MESA's, docs/switch.md), the game's own folder
-     * rather than sdmc:/.mesa, the other homebrew's; a program compiled once is read back at the next start */
+	/*
+	 * Mesa's disk shader cache (only in a Mesa that has one: see
+	 * XI_SWITCH_MESA in docs/switch.md) goes in the game's own folder,
+	 * not sdmc:/.mesa, which other homebrew uses. A program compiled once
+	 * is read back at the next start.
+	 *
+	 * No Discord to talk to. Scene effects and the frame-rate gauge are
+	 * off by default, as on iOS (Config > Modern still turns them on).
+	 */
 	static char cache[] = APP_DIR "/shader-cache";
 	mkdir(cache, 0777);
 	setenv("MESA_SHADER_CACHE_DIR", cache, 0);
 	setenv("FFXI_DISCORD", "0", 0);
 	setenv("FFXI_FX", "0", 0);
 	setenv("FFXI_FPS", "0", 0);
-	/* the game's thread is what limits a busy town: its D3D calls run on a worker thread (core 2), and its characters
-     * are skinned and drawn on the GPU where the build has their addresses (docs/platforms/switch.md, Performance);
-     * run.args' FFXI_D3D_WORKER=0, FFXI_SCENE_CHARS=0 turn them off */
+	/*
+	 * The game's thread limits a busy town. So its D3D calls run on a
+	 * worker thread (core 2), and its characters are skinned and drawn on
+	 * the GPU where the build has their addresses
+	 * (docs/platforms/switch.md, Performance). FFXI_D3D_WORKER=0 and
+	 * FFXI_SCENE_CHARS=0 in run.args turn them off.
+	 */
 	setenv("FFXI_D3D_WORKER", "1", 0);
 	setenv("FFXI_SCENE_CHARS", "1", 0);
 	args[n] = NULL;

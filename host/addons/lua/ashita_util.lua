@@ -3,19 +3,26 @@ Shared helpers for the Ashita v4 layer (ashita.lua and its ashita_* modules).
 
     local util = require('xi.ashita_util')
 
-  util.unsupported(name)         logs "unsupported: <name>" (once per name) and raises
-                                 "<name> is not supported yet" at the caller
-  util.class(name, methods, nils) a metatable holding `methods` as raw fields (Ashita's libs look
-                                 methods up with rawget(getmetatable(obj), k)); any other string key
-                                 raises through unsupported(), except keys in `nils` (feature tests)
-  util.object(mt[, state])        setmetatable(state or {}, mt)
-  util.partial(tbl, name, nils)   the same for a plain namespace table (ashita.memory, ...)
-  util.win_path(host_path)        '/a/b/' -> '\a\b\' (Ashita hands out Windows-shaped paths)
-  util.u32(v)                     a colour or flag number as an unsigned 32-bit value
-  util.bytes(tbl_or_str)          a byte table (1-based) or string as a string
-  util.ptr(v)                     an ffi uint8_t* for cdata, lightuserdata or an address
-  util.report(err, where)         an error from an addon's callback, to the chat log and the log
-  util.dik / util.vk              DirectInput and virtual-key tables (names, conversions)
+  util.unsupported(name)
+      Logs "unsupported: <name>" once per name and raises
+      "<name> is not supported yet" at the caller.
+  util.class(name, methods, nils)
+      A metatable holding `methods` as raw fields, because Ashita's libs look
+      methods up with rawget(getmetatable(obj), k). Any other string key
+      raises through unsupported(), except keys in `nils` (feature tests).
+  util.object(mt[, state])       setmetatable(state or {}, mt)
+  util.partial(tbl, name, nils)  the same for a plain namespace table
+                                 (ashita.memory, ...)
+  util.win_path(host_path)       '/a/b/' -> '\a\b\'. Ashita hands out
+                                 Windows-shaped paths.
+  util.u32(v)                    a colour or flag number as unsigned 32-bit
+  util.bytes(tbl_or_str)         a 1-based byte table or a string, as a string
+  util.ptr(v)                    an ffi uint8_t* for cdata, lightuserdata or
+                                 an address
+  util.report(err, where)        reports an error from an addon's callback to
+                                 the chat log and the log
+  util.dik, util.vk              DirectInput and virtual-key tables (names,
+                                 conversions)
 --]]
 
 local ffi = require('ffi')
@@ -33,13 +40,15 @@ function util.unsupported(name, level)
     error(name .. ' is not supported yet', (level or 2) + 1)
 end
 
--- keys the Lua runtime itself probes on any value (never an addon's call)
+-- Keys the Lua runtime itself probes on any value. They are never an addon's
+-- call, so they stay quiet.
 local quiet = { __index = true, __newindex = true, __call = true, __tostring = true, __len = true, __gc = true,
     __metatable = true, __name = true, __type = true, __eq = true, __mode = true, __close = true, __pairs = true,
     __ipairs = true, __concat = true }
 
 function util.class(name, methods, nils)
-    -- the methods table itself: methods defined after this call are found too
+    -- The methods table itself, so methods defined after this call are found
+    -- too.
     local mt = methods or {}
     mt.__index = function(_, k)
         local v = rawget(mt, k)
@@ -65,7 +74,7 @@ function util.partial(tbl, name, nils)
     })
 end
 
--- a stub that exists (so feature tests pass) but fails loudly when called
+-- A stub that exists, so feature tests pass, but fails loudly when called.
 function util.stub(name)
     return function() return util.unsupported(name, 2) end
 end
@@ -103,9 +112,10 @@ function util.report(err, where)
     xi.error(tostring(err), where)
 end
 
-------------------------------------------------------------------------------------------------
--- keys: DirectInput codes, their names (DIK_ without the prefix) and Windows virtual keys
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- keys: DirectInput codes, their names (DIK_ without the prefix) and Windows
+-- virtual keys
+--------------------------------------------------------------------------------
 
 local DIK = {
     [0x01] = { 'ESCAPE', 0x1B }, [0x02] = { '1', 0x31 }, [0x03] = { '2', 0x32 }, [0x04] = { '3', 0x33 },
@@ -150,7 +160,7 @@ for code, v in pairs(DIK) do
     if not by_vk[v[2]] or code < by_vk[v[2]] then by_vk[v[2]] = code end
 end
 for k, code in pairs(ALIASES) do by_name[k] = code end
--- the left/right virtual keys map to their left scan code
+-- Each left and right virtual key maps to its own side's scan code.
 by_vk[0xA0], by_vk[0xA1], by_vk[0xA2], by_vk[0xA3], by_vk[0xA4], by_vk[0xA5] = 0x2A, 0x36, 0x1D, 0x9D, 0x38, 0xB8
 
 util.dik = {

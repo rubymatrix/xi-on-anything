@@ -1,13 +1,16 @@
-/* The D3D8 front end (d3d8.c) on the graphics back end, without the game (R3.2): the same COM
- * objects and thunks FFXiMain calls, driven from here the way the game drives them - a device on no
- * window (offscreen), then clears, locks of the back buffer, textures filled through LockRect,
- * vertex and index buffers, FVF and declared layouts, the ...UP draws, CopyRects from the back
- * buffer into a render-target texture - with the pixels read back through the back buffer's own
+/*
+ * The D3D8 front end (d3d8.c) on the graphics back end, without the game
+ * (R3.2). It drives the same COM objects and thunks FFXiMain calls, the way
+ * the game does: a device on no window (offscreen), clears, back buffer locks,
+ * textures filled through LockRect, vertex and index buffers, FVF and declared
+ * layouts, the ...UP draws, and CopyRects from the back buffer into a
+ * render-target texture. Pixels are read back through the back buffer's own
  * LockRect.
  *
  * No translated code is linked: the generated tables are empty stubs below.
  *
- * usage: d3d8_test      (exit status 0 when every check passes) */
+ * usage: d3d8_test      exit status 0 when every check passes
+ */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -654,11 +657,15 @@ static void test_button_rims(void)
 	call(tex, D_Release, 0);
 }
 
-/* A summon's halo (d3d8.c halo_quad, after portfix): the model drawn into a silhouette target the screen's size, copied
- * down to 256x256 with one quad, then the copy drawn over the scene as quads nudged by a few PS2 pixels. Fixed, a quad
- * reading the copy samples the silhouette instead, its nudge times the target's width / 640 (here 32 / 640): the
- * square stays where the silhouette has it (within a pixel). As the PC draws it, the copy lands the whole nudge, 8
- * pixels, right. */
+/*
+ * A summon's halo (d3d8.c halo_quad, after portfix). The model is drawn into
+ * a screen-sized silhouette target, copied down to 256x256 with one quad, and
+ * the copy is drawn over the scene as quads nudged by a few PS2 pixels.
+ * - Fixed: a quad reading the copy samples the silhouette instead, its nudge
+ *   scaled by the target's width / 640 (here 32 / 640). The square stays where
+ *   the silhouette has it, within a pixel.
+ * - As the PC draws it: the copy lands the whole nudge, 8 pixels, right.
+ */
 static void test_summon_halos(void)
 {
 	call(g_dev, D_SetRenderState, 2, 7, 0); /* ZENABLE off */
@@ -886,12 +893,18 @@ static void test_shine_spot(void)
 	call(cube, D_Release, 0);
 }
 
-/* Disintegrate (d3d8.c dis_draw, after portfix): a part of two triangles (positions only, stride 12, as the game skins
- * them) drawn indexed after an effect marked a sphere on a corner of the first (d3d8_disint_sphere, then Present) and
- * the part was skinned with that actor's palette (d3d8_disint_part). The first triangle is taken from the body and
- * drawn as a piece before the next interface draw: the body's white is gone from its centre, and the piece is there,
- * the white texture x the unlit piece colour x 2 (624052). The second triangle is drawn as it was. As the PC draws it,
- * both are the body's white. */
+/*
+ * Disintegrate (d3d8.c dis_draw, after portfix). A part of two triangles
+ * (positions only, stride 12, as the game skins them) is drawn indexed, after
+ * an effect marked a sphere on a corner of the first (d3d8_disint_sphere, then
+ * Present) and the part was skinned with that actor's palette
+ * (d3d8_disint_part).
+ * - Fixed: the first triangle is taken from the body and drawn as a piece
+ *   before the next interface draw. The body's white is gone from its centre,
+ *   and the piece is the white texture x the unlit piece colour x 2 (624052).
+ *   The second triangle is drawn unchanged.
+ * - As the PC draws it: both are the body's white.
+ */
 static void test_disintegrate(void)
 {
 	call(g_dev, D_SetRenderTarget, 2, g_bb, g_ds);

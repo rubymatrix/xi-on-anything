@@ -1,15 +1,18 @@
 """Build uamtest.nro into build/uamtest/ (py -3.12 platforms/switch/tests/uamtest/build.py).
 
-The deko3d back end's first step: uam, devkitPro's GLSL-to-Maxwell compiler (third_party/uam), as a library on the
-console, checked against uam.exe on the PC. Two sets of shaders:
+Checks uam, devkitPro's GLSL-to-Maxwell compiler (third_party/uam), as a
+library on the console against uam.exe on the PC. Two sets of shaders:
 
-- drawcost's (py -3.12 platforms/switch/tests/drawcost/build.py dk first): their GLSL (build/drawcost/glsl/) and
-  the DKSH uam.exe made of it (build/drawcost/romfs/shaders/) go into this program's romfs;
-- the game's, recorded on the console with FFXI_GL_KEYLOG=sdmc:/switch/uamtest/keys.bin: generated in the
-  deko3d dialect (gfx_dk_generate) and compiled on the console, their GLSL and DKSH written to the card.
+- drawcost's (run drawcost/build.py dk first): their GLSL
+  (build/drawcost/glsl/) and the DKSH uam.exe made from it
+  (build/drawcost/romfs/shaders/) go into this program's romfs.
+- The game's, recorded on the console with
+  FFXI_GL_KEYLOG=sdmc:/switch/uamtest/keys.bin: generated in the deko3d
+  dialect (gfx_dk_generate), compiled on the console, and their GLSL and
+  DKSH written to the card.
 
-uam comes from tools/build_switch.py's uam_archive (thirdparty.py's build, its output calls renamed to
-runtime/portable/gfx/dk_uam.c's).
+uam comes from tools/build_switch.py's uam_archive (thirdparty.py's build,
+with its output calls renamed to those in runtime/portable/gfx/dk_uam.c).
 """
 
 import importlib.util

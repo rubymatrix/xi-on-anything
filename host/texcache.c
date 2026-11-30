@@ -1,28 +1,43 @@
-/* D3DX's surface loads, kept on disk: a zone the player has been to before skips building its mip chains.
+/*
+ * D3DX's surface loads, kept on disk. A zone the player has visited before
+ * skips building its mip chains.
  *
- * FFXiMain fills a zone texture's surfaces with D3DXLoadSurfaceFromMemory (f_102d3e98 in 2026-11-02, which
- * D3DXLoadSurfaceFromSurface calls too): decode, filter, and for DXT1 and DXT3 the block encoder again
- * (host/texload.c). With the native encoder that is still about 110 ms of a zone change, over 70 to 110
- * calls. The output is a function of the input, so the wrap here (recomp/meta/builds.json
- * "d3dx_load_surface") keys each call on a hash of its source bytes and everything else that decides the
- * result (formats, rectangles, sizes, filter, colour key, the x87 control word) and keeps the surface's
- * bytes in <data dir>/texcache.pack. A later call with the same key writes them through the surface's
- * LockRect and UnlockRect, as D3DX would, and puts back the d3dx_fpu_cw global D3DX would leave.
+ * FFXiMain fills a zone texture's surfaces with D3DXLoadSurfaceFromMemory
+ * (f_102d3e98 in 2026-11-02, also called by D3DXLoadSurfaceFromSurface). It
+ * decodes, filters, and for DXT1 and DXT3 runs the block encoder again
+ * (host/texload.c). With the native encoder that is still about 110 ms of a
+ * zone change, over 70 to 110 calls.
  *
- * Only whole surfaces of known formats that the game owns (no render target, depth or D3DPOOL_DEFAULT
- * surface, no palette out) are kept; every other call runs D3DX as before.
+ * The output depends only on the input. So the wrap here
+ * (recomp/meta/builds.json "d3dx_load_surface") keys each call on a hash of
+ * its source bytes and everything else that decides the result: formats,
+ * rectangles, sizes, filter, colour key and the x87 control word. It keeps
+ * the surface's bytes in <data dir>/texcache.pack. A later call with the
+ * same key writes them through the surface's LockRect and UnlockRect, as
+ * D3DX would, and restores the d3dx_fpu_cw global D3DX would leave.
  *
- * The pack: a 16-byte header (magic and a hash of the FFXiMain build and texload's TEXLOAD_VERSION; another
- * build or encoder starts it over), then batches, each the misses of one burst of loads (a zone change),
- * written when the next burst starts or the game ends: a batch header (count, payload bytes, the index's
- * hash), count index records (key, payload hash, size, d3dx_fpu_cw), then the payloads. Opening reads the
- * headers and indexes only. A batch cut short or damaged ends the pack there: the file is cut at its start,
- * and its loads run D3DX again and are written again. A payload whose hash does not match is a miss,
- * written again in the next batch. The pack holds at most FFXI_TEXCACHE_MB (1024) megabytes: a batch that
- * would pass it starts the pack over.
+ * Only whole surfaces of known formats that the game owns are kept: no
+ * render target, depth or D3DPOOL_DEFAULT surface, no palette out. Every
+ * other call runs D3DX.
  *
- * FFXI_TEXCACHE=0 runs D3DX alone. FFXI_TEXCACHE=check runs D3DX on every hit too and logs each
- * difference from the pack's bytes. Each burst logs its hits, misses and time. */
+ * The pack layout:
+ *  - a 16-byte header: magic, and a hash of the FFXiMain build and
+ *    texload's TEXLOAD_VERSION. Another build or encoder starts it over.
+ *  - batches. Each holds the misses of one burst of loads (a zone change),
+ *    written when the next burst starts or the game ends. A batch is a
+ *    header (count, payload bytes, the index's hash), count index records
+ *    (key, payload hash, size, d3dx_fpu_cw), then the payloads.
+ *
+ * Opening reads the headers and indexes only. A short or damaged batch ends
+ * the pack: the file is cut at its start, and its loads run D3DX and are
+ * written again. A payload whose hash does not match is a miss, written
+ * again in the next batch. The pack holds at most FFXI_TEXCACHE_MB (1024)
+ * megabytes. A batch that would pass that starts the pack over.
+ *
+ * FFXI_TEXCACHE=0 runs D3DX alone. FFXI_TEXCACHE=check also runs D3DX on
+ * every hit and logs each difference from the pack. Each burst logs its
+ * hits, misses and time.
+ */
 #include "texcache.h"
 
 #include <stdio.h>
@@ -546,9 +561,12 @@ typedef struct {
 	size_t size;
 } Load;
 
-/* D3DXLoadSurfaceFromMemory's arguments: pDestSurface, pDestPalette, pDestRect, pSrcMemory, SrcFormat, SrcPitch,
- * pSrcPalette, pSrcRect, Filter, ColorKey. 0 for a load not kept: part of a surface, one the game doesn't own, a
- * format not kept. */
+/*
+ * a[] holds D3DXLoadSurfaceFromMemory's arguments: pDestSurface,
+ * pDestPalette, pDestRect, pSrcMemory, SrcFormat, SrcPitch, pSrcPalette,
+ * pSrcRect, Filter, ColorKey. Returns 0 for a load not kept: part of a
+ * surface, one the game does not own, or a format not kept.
+ */
 static int load_key(const Guest *g, const uint32_t a[10], Load *l)
 {
 	uint32_t desc = g_scratch;
@@ -596,9 +614,13 @@ static const uint8_t *lookup(const Load *l, Entry **out)
 	return NULL;
 }
 
-/* FFXI_TEXCACHE=check: D3DX's bytes against the pack's, and the d3dx_fpu_cw it left against the one the hit puts
- * back. That global is dead between D3DX calls (each reader in the encoder runs after f_102f38ff writes it), and its
- * high half is ecx at that call, which can differ from one session to the next: counted apart. */
+/*
+ * FFXI_TEXCACHE=check: compares D3DX's bytes with the pack's, and the
+ * d3dx_fpu_cw D3DX left with the one the hit restores. That global is dead
+ * between D3DX calls (each reader in the encoder runs after f_102f38ff
+ * writes it). Its high half is ecx at that call, which can differ between
+ * sessions, so those differences are counted apart.
+ */
 static void check(uint32_t surf, const Load *l, const uint8_t *bytes,
 		  uint32_t cw, uint32_t after)
 {

@@ -1,23 +1,31 @@
-/* d3d8's command ring: the D3D calls the game's thread makes, recorded for a d3d8 worker thread that runs them
- * (builds the draws, records them for the render thread: gfx_queue.c), so the game's thread only records.
- * Included once, by d3d8.c.
+/*
+ * d3d8's command ring. The game's thread records its D3D calls, and a d3d8
+ * worker thread runs them (builds the draws and records them for the render
+ * thread: gfx_queue.c). Included once, by d3d8.c.
  *
  * FFXI_D3D_WORKER:
- *   0 (the default)  every call runs as it always has: no records;
- *   inline           the calls d3d8.c defers are recorded and each runs at once, on the calling thread - the
- *                    worker's path without the thread (a test of the records alone);
- *   1                they run on a worker thread; any other d3d8 call waits for it first (thunk_pre_rule).
+ *   0 (the default)  every call runs directly; no records.
+ *   inline           the calls d3d8.c defers are recorded and each runs at
+ *                    once on the calling thread: the worker's path without
+ *                    the thread, to test the records alone.
+ *   1                they run on a worker thread. Any other d3d8 call waits
+ *                    for it first (thunk_pre_rule).
  *
- * - A record is an op and a body the caller fills (d3dw_rec), then d3dw_done. Everything a record needs is in its
- *   body or in the guest ring (d3dw_guest): the game may change its memory as soon as the call returns.
- * - The guest ring is guest memory, so a deferred call's arguments and what they point at, copied there, are read
- *   by the shim's own code (ARG, ARGP, GUEST_PTR) when the worker runs it. A record says how far into the ring it
- *   reaches (gend): once it has run, the ring is free up to there.
- * - d3dw_sync: everything recorded has run, and the worker is idle (before a call that needs its results, its work
- *   done, or the guest heap).
+ * - A record is an op and a body the caller fills (d3dw_rec), then d3dw_done.
+ *   Everything a record needs is in its body or in the guest ring (d3dw_guest),
+ *   since the game may change its memory as soon as the call returns.
+ * - The guest ring is guest memory. A deferred call's arguments, and what they
+ *   point at, are copied there and read by the shim's own code (ARG, ARGP,
+ *   GUEST_PTR) when the worker runs it. A record says how far into the ring it
+ *   reaches (gend). Once it has run, the ring is free up to there.
+ * - d3dw_sync: everything recorded has run and the worker is idle. Call it
+ *   before a call that needs the worker's results, its work done, or the guest
+ *   heap.
  *
- * Batches of records go over as gfx_queue.c's do: a ring of batch slots one way, the batches back the other for
- * reuse; plat_wait32/plat_wake_all32 to wait. The worker's side is d3d8.c's d3dw_run(op, body, bytes). */
+ * Batches move like gfx_queue.c's: a ring of batch slots one way, the batches
+ * back the other way for reuse, plat_wait32/plat_wake_all32 to wait. The
+ * worker's side is d3d8.c's d3dw_run(op, body, bytes).
+ */
 #pragma once
 
 #include <stdint.h>
@@ -135,9 +143,13 @@ static void d3dw_worker(void *arg)
 		}
 		D3dwBatch *b = g_w.slots[g_w.tail % D3DW_NSLOTS];
 		d3dw_run_batch(b);
-		/* back for reuse, if the free ring has room: there can be more batches than it holds (all the slots full,
-         * one being filled, more made while the worker fell behind) - one put in a full ring overwrote one not yet
-         * taken, and the game's thread was then handed the same batch twice (records lost or garbled) */
+		/*
+		 * Back for reuse, if the free ring has room. There can be more
+		 * batches than it holds (all slots full, one being filled, more
+		 * made while the worker fell behind). Putting one into a full
+		 * ring overwrote one not yet taken, and the game's thread got
+		 * the same batch twice (records lost or garbled).
+		 */
 		if (g_w.fhead - g_w.ftail < D3DW_NSLOTS) {
 			g_w.free[g_w.fhead % D3DW_NSLOTS] = b;
 			plat_atomic_add32(&g_w.fhead, 1);
@@ -164,8 +176,10 @@ static void d3dw_log_unlock(void)
 	plat_wake_all32(&g_w_log);
 }
 
-/* the mode, read at the first d3d8 call (on the game's thread); `can` 0 keeps it off (d3d8.c: what the worker can't
- * do yet is in use) */
+/*
+ * The mode, read at the first d3d8 call (on the game's thread). `can` 0 keeps
+ * it off (d3d8.c: something the worker cannot do is in use).
+ */
 static void d3dw_start(int can)
 {
 	if (g_w.mode >= 0)
@@ -293,7 +307,10 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 	return r + 1;
 }
 
-/* after a record's body is filled: inline, it runs now; threaded, the batch may go over */
+/*
+ * After a record's body is filled. Inline mode runs it here; threaded mode may
+ * send the batch.
+ */
 static void d3dw_done(void)
 {
 	D3dwBatch *b = g_w.cur;

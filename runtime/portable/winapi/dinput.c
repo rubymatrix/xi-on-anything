@@ -1,11 +1,14 @@
-/* DirectInput 8 for 64-bit hosts (R3.1), over input.c (SDL3).
+/*
+ * DirectInput 8 for 64-bit hosts (R3.1), over input.c (SDL3).
  *
- * FFXiMain reads the keyboard, the mouse and gamepads through DirectInput, not window messages.
- * The devices here are the three kinds it can create: the system keyboard (DIK-indexed state and
- * buffered key events), the system mouse (relative motion, buttons) and one joystick per SDL
- * gamepad. A device's data format (SetDataFormat) is honoured object by object, so the game's own
- * c_dfDIKeyboard / c_dfDIMouse / c_dfDIJoystick(2) - compiled into it from dinput8.lib - lay out
- * the state exactly as they would on Windows. */
+ * FFXiMain reads the keyboard, mouse and gamepads through DirectInput, not
+ * window messages. The devices here are the three kinds it can create: the
+ * system keyboard (DIK-indexed state and buffered key events), the system mouse
+ * (relative motion, buttons), and one joystick per SDL gamepad. SetDataFormat
+ * is honoured object by object, so the game's own c_dfDIKeyboard / c_dfDIMouse
+ * / c_dfDIJoystick(2) (compiled in from dinput8.lib) lay out the state exactly
+ * as on Windows.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

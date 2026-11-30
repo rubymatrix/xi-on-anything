@@ -1,7 +1,8 @@
 #!/bin/bash
-# Build XI on Anything for the Nintendo Switch and put it on an SD card: platforms/switch/setup-switch.sh opens the setup's
-# window (with a display and tkinter); with tools/setup_switch.py's options (--game, --sd, --server; --help),
-# or --console, it asks in the terminal instead.
+# Builds XI on Anything for the Nintendo Switch and puts it on an SD card.
+# Opens the setup window (with a display and tkinter). With
+# tools/setup_switch.py's options (--game, --sd, --server; --help) or
+# --console, it asks in the terminal instead.
 # Needs Python 3.12+ and devkitPro (docs/platforms/switch.md, Quick start).
 cd "$(dirname "$0")/../.." || exit 1
 

@@ -1,16 +1,21 @@
-/* DirectSound 8 for 64-bit hosts (R3.1), on SDL3 audio (decided 2026-09-24: SDL3 for window,
- * input and audio).
+/*
+ * DirectSound 8 for 64-bit hosts (R3.1), on SDL3 audio (chosen 2026-09-24 for
+ * window, input and audio).
  *
- * FFXiMain plays everything through DirectSound secondary buffers - PCM in a ring it refills from
- * its own sound thread, positioned by the play and write cursors. Those cursors have to move in
- * real time, so this is a software mixer and not a stub: SDL pulls 48 kHz stereo float from us,
- * and we mix every playing buffer into it (linear resampling to the buffer's frequency, volume and
- * pan in DirectSound's hundredths of a decibel), advancing its play cursor, looping or stopping at
- * the end, and signalling the IDirectSoundNotify events the cursor crosses.
+ * FFXiMain plays everything through DirectSound secondary buffers: PCM in a
+ * ring it refills from its own sound thread, positioned by the play and write
+ * cursors. Those cursors must move in real time, so this is a software mixer,
+ * not a stub. SDL pulls 48 kHz stereo float from us, and we mix every playing
+ * buffer into it: linear resampling from the buffer's frequency, volume and pan
+ * in DirectSound's hundredths of a decibel. Each buffer's play cursor advances,
+ * loops or stops at the end, and signals the IDirectSoundNotify events it
+ * crosses.
  *
- * Buffer memory lives in the guest window, where the game's Lock pointers point; the mixer reads
- * it from SDL's audio thread, as the Windows mixer reads a locked-and-written buffer. Buffer state
- * is shared with that thread under one mutex. */
+ * Buffer memory lives in the guest window, where the game's Lock pointers
+ * point. The mixer reads it from SDL's audio thread, as the Windows mixer reads
+ * a locked-and-written buffer. Buffer state is shared with that thread under
+ * one mutex.
+ */
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>

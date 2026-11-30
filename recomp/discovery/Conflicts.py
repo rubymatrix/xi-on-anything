@@ -1,7 +1,8 @@
 # find decode conflicts: an instruction that falls through to an address where no instruction
-# starts. Each one means some other decode (usually a false function start) overlaps real code.
-# With FIX=1 as the second script argument, clears the overlapping code units and functions and
-# re-disassembles from the fall-through, so the real decode wins.
+# starts. Each means another decode, usually a false function start,
+# overlaps real code. With FIX=1 as the second script argument, it clears
+# the overlapping code units and functions and re-disassembles from the
+# fall-through, so the real decode wins.
 # Jython headless post-script.
 # @category FFXIRecomp
 from ghidra.app.cmd.disassemble import DisassembleCommand
@@ -40,7 +41,8 @@ if fix:
     for a, ft in conflicts:
         if listing.getInstructionAt(ft) is not None:
             continue
-        # Remove bogus decodes in the next 16 bytes (the false start is at most one alignment slot away).
+        # Remove bogus decodes in the next 16 bytes. The false start is at
+        # most one alignment slot away.
         end = ft.add(15)
         for f in list(fm.getFunctionsOverlapping(prog.getAddressFactory().getAddressSet(ft, end))):
             if f.getEntryPoint().compareTo(ft) > 0:

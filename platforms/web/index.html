@@ -44,9 +44,12 @@
 <div id="status">Starting…</div>
 <pre id="log"></pre>
 <script>
-// The page (docs/web.md): the game drawn into #canvas by its render thread (WebGPU), its log below. The
-// hash carries the server's token (#t=...), and options: &profile=1, and the overlays' (hud.js: &fps &dl &log &status =0 or =1). The sign-in is a form: the
-// password goes to the game in its environment (the TLS to the server runs in the game), never in the address.
+// The page (docs/web.md). The render thread draws the game into #canvas
+// (WebGPU), with its log below. The hash carries the server's token (#t=...)
+// and options: &profile=1, and the overlays' (hud.js: &fps &dl &log &status
+// =0 or =1). The sign-in is a form. The password goes to the game in its
+// environment, never in the address, since the TLS to the server runs in the
+// game.
 // Development (the static test servers): &server=<ip>&user=..&pass=..&authport=..&dataport=..&viewport=..&enter=<s>
 const hash = new URLSearchParams(location.hash.slice(1));
 const logEl = document.getElementById('log'), statusEl = document.getElementById('status');
@@ -65,11 +68,13 @@ const args = ['--game', '/game', '--data-dir', '/xi-data', '--reg', '/app/ffxi.r
 let password = '';
 for (const k of ['server', 'user', 'pass', 'authport', 'dataport', 'viewport'])
   if (hash.get(k)) args.push('--' + k, hash.get(k));
-// the interface's shape on a wide window (#shape=16:9, 4:3 or off; Config > Modern > Interface Shape, which the
-// browser doesn't keep between visits yet)
+// The interface's shape on a wide window (#shape=16:9, 4:3 or off). Config >
+// Modern > Interface Shape sets it too, but the browser does not keep that
+// between visits.
 if (hash.get('shape')) args.push('--ui-aspect', hash.get('shape'));
-// every file of a build is asked for as name?v=<build> (tools/build_web.py fills it in), so a browser or a
-// proxy's cache can't pair a new page with an old script or wasm
+// Every file of a build is requested as name?v=<build> (tools/build_web.py
+// fills it in), so a browser or proxy cache cannot pair a new page with an
+// old script or wasm.
 const XI_BUILD = '__XI_BUILD__';
 let xiCfg = {}; // webserve.py's /config
 var Module = {

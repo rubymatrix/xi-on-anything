@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""A tiny FFXI server with fixed data: sign in, pick the one character, be in a zone.
+"""A tiny FFXI server with fixed data, for performance testing.
 
-It is for performance testing. There is no database, no NPCs, no mobs and no game logic: one
-account with a fixed session hash, one simulated character, and enough of the lobby and the zone
-protocol to log in, stand in a zone and change zones.
+Sign in, pick the one character, stand in a zone. There is no database, no
+NPCs, no mobs and no game logic: one account with a fixed session hash, one
+simulated character, and enough of the lobby and zone protocol to log in,
+stand in a zone and change zones.
 
   python3 tools/replay/staticserver.py --huffman <dir with compress.dat> [--zone 246] [--name Tester]
                                 [--config char.json] [--sql <dir with zonelines.sql, zone_settings.sql>]
@@ -25,9 +26,10 @@ FFXI_STATIC_DEBUG=1 logs every zone packet the client sends.
 Zone lines work when --sql points at a LandSandBoat sql/ folder (zonelines.sql); its
 zone_settings.sql adds each zone's music.
 
-The zone protocol's compression is a fixed Huffman code that the client builds in memory. It is
-not shipped here: --huffman (or FFXI_HUFFMAN) names a folder holding it as compress.dat, the 2048
-byte table every LandSandBoat install has in res/.
+The zone protocol's compression is a fixed Huffman code that the client
+builds in memory. It is not shipped here. --huffman (or FFXI_HUFFMAN) names a
+folder holding it as compress.dat, the 2048-byte table every LandSandBoat
+install has in res/.
 
 Protocol layouts follow atom0s's XiPackets documentation and the LandSandBoat server.
 """
@@ -310,10 +312,11 @@ class Server:
         self.hash = bytes.fromhex(args.session_hash)
         hour = getattr(args, 'hour', None)
         self.clock = vana_offset(hour) if hour is not None else 0  # added to the game clock (--hour, !time)
-        # The key the client's zone cipher starts from: 16 bytes of the account service's session
-        # value, md5(session hash) as LSB's profile service gives it, then the view key with the
-        # client's own adjustment (+9).
-        # A login data connection that sends 0xA2 replaces it with what the client said.
+        # The key the client's zone cipher starts from: 16 bytes of the
+        # account service's session value (md5(session hash), as LSB's
+        # profile service gives it), then the view key with the client's own
+        # adjustment (+9). A login data connection that sends 0xA2 replaces
+        # it with what the client said.
         self.key = bytearray(md5(self.hash)) + struct.pack('<I', (VIEW_KEY + 9) & M32)
         self.sessions = {}  # (ip, port) -> ZoneSession
         self.by_char = {}   # char id -> ZoneSession waiting for its next 0x00A

@@ -1,4 +1,4 @@
-/* The game's size for the screen it is on (iOS and Android). See display_fit.h. */
+/* Sizes the game for its screen on iOS and Android. See display_fit.h. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,10 +8,10 @@
 
 enum {
 	MIN_UI_W =
-		640, /* the web port's floor; the game lays its windows out in at least 512x448 */
+		640, /* web port's floor. Game windows need at least 512x448. */
 	MIN_UI_H = 480,
 	MAX_UI_H =
-		1200, /* past this the interface's text is too small to read */
+		1200, /* above this, interface text is too small to read */
 };
 
 void display_policy(const DisplayIn *in, DisplayOut *out)
@@ -22,14 +22,14 @@ void display_policy(const DisplayIn *in, DisplayOut *out)
 		sx = 0, sy = 0, sw = in->win_w, sh = in->win_h;
 	if (sw <= 0 || sh <= 0)
 		sw = 1280, sh = 720;
-	/* the back buffer: the safe area's pixels, scaled down to the budget */
+	/* Back buffer: the safe area's pixels, scaled down to the budget. */
 	double px = d;
 	if (in->max_pixels > 0 && (double)sw * sh * d * d > in->max_pixels)
 		px = sqrt(in->max_pixels / ((double)sw * sh));
 	int w = (int)lround(sw * px), h = (int)lround(sh * px);
 	out->w = (w < 320 ? 320 : w) & ~1;
 	out->h = (h < 240 ? 240 : h) & ~1;
-	/* the interface: ui_points points a pixel, kept within MIN_UI to MAX_UI_H lines */
+	/* Interface: ui_points points per pixel, within the size limits. */
 	double u = in->ui_points > 0.0f ? in->ui_points : 1.0;
 	if (sh / u > MAX_UI_H)
 		u = (double)sh / MAX_UI_H;
@@ -37,7 +37,7 @@ void display_policy(const DisplayIn *in, DisplayOut *out)
 		u = fmin((double)sw / MIN_UI_W, (double)sh / MIN_UI_H);
 	out->menu_w = (int)lround(sw / u) & ~1;
 	out->menu_h = (int)lround(sh / u) & ~1;
-	/* the player's UI Scale, while the interface still has its 640x480 */
+	/* The player's UI Scale wins if the interface keeps 640x480. */
 	if (in->ui_scale > 0.0f) {
 		int mw = (int)lround(out->w / in->ui_scale) & ~1,
 		    mh = (int)lround(out->h / in->ui_scale) & ~1;
@@ -67,12 +67,15 @@ void android_overlay_present_rect(int x, int y, int w,
 static SDL_Window *g_window;
 static DisplayIn g_last;
 static float g_coords =
-	1.0f; /* the window's coordinates a point: iOS's are points, Android's pixels */
-static float g_scale; /* the player's UI Scale: display_fit_scale */
+	1.0f; /* window units per point: iOS uses points, Android pixels */
+static float g_scale; /* the player's UI Scale, set by display_fit_scale */
 
-/* What the window is now. FFXI_MAX_PIXELS and FFXI_UI_POINTS override the defaults: a phone (under
- * 600 points high) about 2.4 MP, two thirds of its native pixels, as it runs hot and on battery; an
- * iPad 4 MP. */
+/*
+ * Reads the window's current state. FFXI_MAX_PIXELS and FFXI_UI_POINTS
+ * override the defaults. A phone (under 600 points high) gets about
+ * 2.4 MP, two thirds of its native pixels, since it runs hot and on
+ * battery. An iPad gets 4 MP.
+ */
 static int read_window(SDL_Window *win, DisplayIn *in)
 {
 	memset(in, 0, sizeof *in);
@@ -83,7 +86,7 @@ static int read_window(SDL_Window *win, DisplayIn *in)
 		return 0;
 #ifdef __ANDROID__
 	float k = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(
-		win)); /* a point: a dp, the display's density */
+		win)); /* a point is a dp */
 	g_coords = k > 0.0f ? k : 1.0f;
 #endif
 	in->win_w = (int)lroundf((float)cw / g_coords),
@@ -92,8 +95,7 @@ static int read_window(SDL_Window *win, DisplayIn *in)
 	SDL_Rect safe;
 	if (SDL_GetWindowSafeArea(
 		    win,
-		    &safe)) /* across only: the full height, the home indicator over the
-                                                * game's foot as in any full-screen game, bars only beside it */
+		    &safe)) /* sides only; home bar overlaps */
 		in->safe_x = (int)lroundf((float)safe.x / g_coords),
 		in->safe_y = 0,
 		in->safe_w = (int)lroundf((float)safe.w / g_coords),
@@ -139,13 +141,13 @@ void display_fit_frame(void)
 	display_policy(&in, &o);
 	modern_window_size(o.w, o.h, o.menu_w, o.menu_h);
 	gfx_set_present_rect(o.rect_x, o.rect_y, o.rect_w, o.rect_h);
-	/* the pointer, in the window's coordinates, through the same rectangle */
+	/* Map the pointer through the same rectangle. */
 	float c = g_coords / in.density;
 	user32_set_view((float)o.rect_x * c, (float)o.rect_y * c,
 			(float)o.rect_w * c, (float)o.rect_h * c);
 #ifdef __ANDROID__
 	android_overlay_present_rect(o.rect_x, o.rect_y, o.rect_w,
-				     o.rect_h); /* the wallpaper beside it */
+				     o.rect_h); /* wallpaper around it */
 #endif
 	fprintf(stderr,
 		"[display] presented into %dx%d at %d,%d of the drawable; the game %dx%d, the interface %dx%d\n",

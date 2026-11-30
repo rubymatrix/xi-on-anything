@@ -1,13 +1,17 @@
-/* D3D8 shader token streams to HLSL: gfx_msl_shaders.c's translation for the Direct3D 12 back end -
- * vs.1.0/1.1 (the five programmable vertex shaders FFXiMain creates) and ps.1.0-1.3 (its one pixel
- * shader, ps.1.1), instruction by instruction onto float4 registers. What is not here returns 0,
- * and the draw is skipped with a log line naming the opcode.
+/*
+ * D3D8 shader token streams to HLSL: gfx_msl_shaders.c's translation for the
+ * Direct3D 12 back end. Covers vs.1.0/1.1 (the five programmable vertex shaders
+ * FFXiMain creates) and ps.1.0-1.3 (its one pixel shader, ps.1.1), instruction
+ * by instruction onto float4 registers. Anything missing returns 0, and the
+ * draw is skipped with a log line naming the opcode.
  *
- * Token layout (D3D8): an instruction token holds the opcode in bits 0-15 and no length, so the
- * parameter count comes from the opcode. A parameter token holds the register number in bits 0-10
- * and the type in bits 28-30; a destination adds the write mask (16-19), the result modifier
- * (20-23: saturate) and the shift (24-27); a source adds the swizzle (16-23), the source modifier
- * (24-27) and, in a vertex shader, relative addressing (bit 13) through a0.x. */
+ * D3D8 token layout. An instruction token holds the opcode in bits 0-15 and no
+ * length, so the parameter count comes from the opcode. A parameter token holds
+ * the register number in bits 0-10 and the type in bits 28-30. A destination
+ * adds the write mask (16-19), result modifier (20-23: saturate) and shift
+ * (24-27). A source adds the swizzle (16-23), source modifier (24-27) and, in
+ * vertex shaders, relative addressing through a0.x (bit 13).
+ */
 #include <stdio.h>
 #include <string.h>
 
@@ -325,7 +329,9 @@ static int arith(Sb *b, uint32_t op, const uint32_t *p, int ps)
 	return 1;
 }
 
-/* m4x4 / m4x3 / m3x4 / m3x3 / m3x2: dot products against consecutive constant rows */
+/*
+ * m4x4 / m4x3 / m3x4 / m3x3 / m3x2: dot products with consecutive constant rows
+ */
 static int matrix_op(Sb *b, uint32_t op, const uint32_t *p)
 {
 	int rows = op == 20 ? 4 :

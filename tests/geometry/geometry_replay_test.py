@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""The geometry parent with FFXI_NATIVE_GEOMETRY's wrappers against the game's own x86/SSE code run
-in Unicorn, over synthetic animated meshes: --frames per single/dual stream, with and without bone
-remapping. Every page the original touches must match, as must the general registers and flags.
+"""Compares the native geometry wrappers with the game's own skinning code.
 
-Needs your own prepared build (generated/all, generated/FFXiMain.unpacked.dll), pefile and unicorn,
-and the build's geometry addresses in recomp/meta/builds.json (its geometry_* wraps and "geometry" globals,
-from tools/version/newbuild.py carry). A build without a layout yet is run as layout 1: a pass is what lets
-it have one. The translated functions are copied into a temporary folder only; nothing from the
-game is written anywhere else. Checks geometry, not gameplay or frame rate.
+Runs the geometry parent with FFXI_NATIVE_GEOMETRY's wrappers against the
+game's own x86/SSE code in Unicorn, over synthetic animated meshes: --frames
+per single/dual stream, with and without bone remapping. Every page the
+original touches must match, and so must the general registers and flags.
+Checks geometry, not gameplay or frame rate.
+
+Needs:
+- your own prepared build (generated/all, generated/FFXiMain.unpacked.dll);
+- pefile and unicorn;
+- the build's geometry addresses in recomp/meta/builds.json (its geometry_*
+  wraps and "geometry" globals, from tools/version/newbuild.py carry).
+
+A build without a layout is run as layout 1: a pass is what lets it have one.
+The translated functions are copied into a temporary folder only. Nothing from
+the game is written anywhere else.
 
   python3 tests/geometry/geometry_replay_test.py
 """
@@ -60,10 +68,13 @@ def layout_of(config):
 
 
 def check_named(config, image):
-    """The adapter reads the globals only for its guards and the SSE feature flag; the skinning runs
-    the game's parent, which reads its own. So the comparison cannot catch a wrong but harmless global
-    address. Each must be an operand of the code that uses it: info in both feature getters, the rest
-    in the parent."""
+    """Checks that each named global is an operand of the code that uses it.
+
+    The adapter reads the globals only for its guards and the SSE feature flag.
+    The skinning runs the game's parent, which reads its own. So the comparison
+    cannot catch a wrong but harmless global address. info must be an operand in
+    both feature getters, the rest in the parent.
+    """
     functions = {f['entry']: f['ranges'] for f in json.load(open(config['ffximain_meta']))['functions']}
     for wrap in WRAPS:
         if int(config['wraps'][wrap], 16) not in functions:

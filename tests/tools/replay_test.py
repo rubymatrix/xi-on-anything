@@ -1,7 +1,11 @@
-"""tools/replay/replayserver.py and tools/replay/replayscene.py: recordings read into scenes, what the scene flags
-do to them, and the server's events and requests; tools/replay/replayreport.py's phases and tools/replay/replay.py's
-frame-log reading and capture conversion. The recordings are made up here, except the committed ones
-in tools/replay/scenes/.
+"""Tests the replay tools.
+
+Covers tools/replay/replayserver.py and tools/replay/replayscene.py
+(recordings read into scenes, what the scene flags do to them, the server's
+events and requests), tools/replay/replayreport.py's phases, and
+tools/replay/replay.py's frame-log reading and capture conversion. The
+recordings are made up here, except the committed ones in
+tools/replay/scenes/.
 
   python3 tests/tools/replay_test.py [-v]
 """

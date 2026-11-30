@@ -1,15 +1,19 @@
-/* Files over HTTP for the browser build: the game install and host64's own files, read from the local
- * server (platforms/web/webserve.py) as the game asks for them. plat_posix.c sends paths under the mounts
- * here when XI_HTTP_URL is set (the page sets it; the Node build reads the disk instead):
+/*
+ * Files over HTTP for the browser build: the game install and host64's own
+ * files, read from the local server (platforms/web/webserve.py) on demand.
+ * plat_posix.c sends paths under these mounts here when XI_HTTP_URL is set (the
+ * page sets it; the Node build reads the disk instead):
  *
  *   /game/...  the install (the server's /dat/), read only
  *   /app/...   ffxi.reg and the texture packs (the server's /app/)
- *   /dats/N/.. the DAT overlay folders (the server's /dats/), for host64's --dats
+ *   /dats/N/.. the DAT overlay folders (the server's /dats/), for --dats
  *
- * Each mount's index (every file with its size, every folder) is fetched once: lookups, FindFirstFile
- * and stat need no request, and names match without case, as on Windows. Reads go through a cache of
- * 1 MB blocks, each block one Range request (a synchronous XMLHttpRequest: the game's threads are
- * workers, where that is allowed). */
+ * Each mount's index (every file with its size, every folder) is fetched once,
+ * so lookups, FindFirstFile and stat need no request. Names match without case,
+ * as on Windows. Reads go through a cache of 1 MB blocks, each block one Range
+ * request. That is a synchronous XMLHttpRequest, allowed because the game's
+ * threads are workers.
+ */
 #include "httpfs_web.h"
 
 #include <emscripten/emscripten.h>

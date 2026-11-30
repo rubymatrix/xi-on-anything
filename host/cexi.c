@@ -1,58 +1,79 @@
-/* --cexi: client changes for a CatsEyeXI-style server, whose content runs past the retail ids.
+/*
+ * --cexi: client changes for a CatsEyeXI-style server, whose content runs
+ * past the retail ids.
  *
- * --cexi items: custom item ids 0x7800-0xDFFF and gear model ids up to 4095. The server sends the
- * ids (its MAX_ITEMID is 0xE000); the player's DAT overlay (--dats) carries the extended Monstrosity
- * item DAT (ROM/288/80.DAT English, 79.DAT Japanese: 0xC00-byte records, record n is id 0x7400 + n,
- * the custom ones from record 1024) and the expanded FTABLE/VTABLE with the gear files. Four changes,
- * found in each build by tools/version/cexi_sites.py (recomp/meta/builds.json, 2026-09-03's in the comments):
+ * --cexi items: custom item ids 0x7800-0xDFFF and gear model ids up to 4095.
+ * The server sends the ids (its MAX_ITEMID is 0xE000). The player's DAT
+ * overlay (--dats) carries:
+ *  - the extended Monstrosity item DAT (ROM/288/80.DAT English, 79.DAT
+ *    Japanese). Records are 0xC00 bytes, record n is id 0x7400 + n, and the
+ *    custom ones start at record 1024.
+ *  - the expanded FTABLE/VTABLE with the gear files.
  *
- *  - The item range table (cexi_item_ranges, 0x10372150): 20-byte entries {file, first id, end id, 0,
- *    handler}, the first an id falls in wins. Monstrosity's 0x7400-0x7800 becomes 0x7400-0xE000, so
- *    the custom ids read its (extended) DAT, with the general items' handler.
- *  - That handler (wrap cexi_item_general, 0x1015c0a0; cdecl, the item at [esp+4], its record from
- *    +0xb0, the id first) sends a custom id to the handler of its kind by sub-range: 0x7800 general,
- *    0x8800 usable, 0x9800 armour, 0xB800 weapon, 0xD800-0xDFFF furnishing. The handlers are the
- *    table's own (the entries from 0, 0x1000, 0x2800, 0x4000 and 0x7000).
- *  - Two code constants (patch group cexi_items): the inventory's gate (0x101bb112), which hid ids
- *    0x7400-0xFFFE, hides 0xE000-0xFFFE; and the auction house list (0x101d848f) compares its last
- *    item id unsigned, so the cursor stays on an item of 0x8000 or up.
- *  - The gear groups (cexi_gear_groups, 0x1035d878): 8 races x 9 slots (face, head, body, hands,
- *    legs, feet, main, sub, ranged) x 6 groups of {base file id, count}; a model id is counted off
- *    group by group. The last group of head..sub becomes the rest of 4096 models, at
- *    128240 + (race * 9 + slot) * 4096 + model id (the file ids the expanded tables give them).
+ * tools/version/cexi_sites.py finds four sites in each build
+ * (recomp/meta/builds.json). Addresses below are 2026-09-03's.
+ *  - The item range table (cexi_item_ranges, 0x10372150). Entries are 20
+ *    bytes: {file, first id, end id, 0, handler}. The first match wins.
+ *    Monstrosity's 0x7400-0x7800 becomes 0x7400-0xE000, so custom ids read
+ *    its extended DAT with the general items' handler.
+ *  - That handler (wrap cexi_item_general, 0x1015c0a0). It is cdecl, with
+ *    the item at [esp+4] and its record from +0xb0, id first. It sends a
+ *    custom id to its kind's handler by sub-range: 0x7800 general, 0x8800
+ *    usable, 0x9800 armour, 0xB800 weapon, 0xD800-0xDFFF furnishing. Those
+ *    handlers are the table's own (the entries from 0, 0x1000, 0x2800,
+ *    0x4000 and 0x7000).
+ *  - Two code constants (patch group cexi_items). The inventory gate
+ *    (0x101bb112) hides ids 0x7400-0xFFFE on retail, and 0xE000-0xFFFE
+ *    with the patch. The auction house list (0x101d848f) compares its last
+ *    item id unsigned, so the cursor stays on items from 0x8000 up.
+ *  - The gear groups (cexi_gear_groups, 0x1035d878): 8 races x 9 slots
+ *    (face, head, body, hands, legs, feet, main, sub, ranged) x 6 groups of
+ *    {base file id, count}. A model id is counted off group by group. The
+ *    last group of head..sub covers the rest of 4096 models, at
+ *    128240 + (race * 9 + slot) * 4096 + model id, the file ids the
+ *    expanded tables give them.
  *
- * --cexi full: those, and the spell and job-ability ceilings (0x400 spells, 0xB00 commands) raised to
- * 0x1000, so the records the server's menu DAT (ROM/118/114.DAT, enlarged) adds past retail show in
- * the menus, resolve by name and keep recasts, with effects and weapon-skill motions from file ids
- * past the retail ones. The sites come from cexislots' site list (tools/version/cexi_sites.py --slots):
+ * --cexi full: the above, plus the spell and job-ability ceilings (0x400
+ * spells, 0xB00 commands) raised to 0x1000. The server's enlarged menu DAT
+ * (ROM/118/114.DAT) adds records past retail. With this they show in the
+ * menus, resolve by name and keep recasts, and their effects and
+ * weapon-skill motions load from file ids past retail's. The sites come
+ * from tools/version/cexi_sites.py --slots.
+ *  - Patch group cexi_slots: every loop bound, size and list layout
+ *    constant the ceilings move. That covers the known-spell list (bitmap
+ *    0x200, ids from +0x200, count at +0x2200; the same for commands), the
+ *    record decode loops (the game decodes the whole tables at start), the
+ *    recast array's references, the known-bits getters' operands and the
+ *    /ja name search's end. All point at host buffers at a fixed guest
+ *    address (cexi_region, reserved here).
+ *  - The list objects. The game builds retail-size ones and registers them
+ *    with its user-file manager, which loads and saves the menu order
+ *    through them (USER/<id>/mix.dat, aix.dat). As each is stored (hooks
+ *    cexi_spell_list, cexi_cmd_list), a larger one replaces it. Each frame
+ *    the two are synced: an order the manager loaded into the retail one is
+ *    taken, and our retail band is written back for its next save.
+ *  - The known bits come from packets 0x0AA (spells) and 0x0AC (commands)
+ *    as on retail, and from the server's 0x1A5 for ids past retail. The
+ *    client sends a 0x1A5 hello at each zone-in to say it takes them. The
+ *    command list's fill (wrap cexi_cmd_fill) uses the host's bits.
+ *  - The /ja search (hook cexi_ja_search) skips 0x600-0xAFF on its way to
+ *    the custom band. Those are instincts and mounts, many named like
+ *    player abilities.
+ *  - Effects (hooks cexi_fx_*). A spell animation from 1612 is file
+ *    423152 + n. A job ability's from 1024 is 427248 + n. Retail numbers
+ *    keep their arithmetic. A weapon skill's from 272 (hooks cexi_ws_bank,
+ *    cexi_ws_join) has its body at 431344 + (n - 272) * 24 + race, and its
+ *    waist packs 8 and 16 on.
+ *  - The file tables (hook cexi_file_tables, at the end of their loader)
+ *    grow to 437488 entries. The DAT overlays' ROM<n> registrations past
+ *    the retail count are merged in.
+ *  - Each frame the recast array and the retail band of the known bits are
+ *    copied back to where the game keeps them, for addons that read them.
  *
- *  - Patch group cexi_slots: every loop bound, size and list layout constant the ceilings move
- *    (the known-spell list: bitmap 0x200, ids from +0x200, count at +0x2200; the same for commands),
- *    the record decode loops (the game decodes the whole enlarged tables at start), the recast
- *    array's references and the known-bits getters' operands, all aimed at the host's buffers at a
- *    fixed guest address (cexi_region, reserved here), and the /ja name search's end.
- *  - The list objects: the game builds its retail-size ones and registers them with its user-file
- *    manager, which loads and saves the menu order through them (USER/<id>/mix.dat, aix.dat). As
- *    each is stored (hooks cexi_spell_list, cexi_cmd_list) a larger one takes its place, and each
- *    frame the two are kept in step: an order the manager loaded into the retail one is taken, and
- *    the retail band of ours is written back for its next save.
- *  - The known bits: from packets 0x0AA (spells) and 0x0AC (commands) as retail, and from the
- *    server's 0x1A5 for the ids past retail; the client says it can take them with a 0x1A5 hello at
- *    each zone-in. The command list's fill (wrap cexi_cmd_fill) works on the host's bits.
- *  - The /ja search (hook cexi_ja_search) skips 0x600-0xAFF on its way to the custom band: those
- *    are instincts and mounts, many named like player abilities.
- *  - Effects (hooks cexi_fx_*): a spell animation from 1612 is file 423152 + n, a job ability's from
- *    1024 is 427248 + n; retail numbers keep their arithmetic. A weapon skill's from 272 (hooks
- *    cexi_ws_bank, cexi_ws_join) has its body at 431344 + (n - 272) * 24 + race, its waist packs 8
- *    and 16 on.
- *  - The file tables (hook cexi_file_tables, at the end of their loader) grow to 437488 entries, and
- *    the DAT overlays' ROM<n> tables' registrations past the retail count are merged in.
- *  - Each frame the recast array and the retail band of the known bits are copied back where the
- *    game keeps them, for addons that read them there.
- *
- * Each part checks the game holds what the retail client does (or already the change) and is left
- * alone otherwise, with a line in the log saying why; full needs the enlarged menu DAT, and stays at
- * items without it. */
+ * Each part first checks that the game holds what the retail client does
+ * (or the change already). If not, it is left alone and the log says why.
+ * full needs the enlarged menu DAT and falls back to items without it.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -251,7 +272,7 @@ extern GuestFn rt_hook_cexi_spell_list, rt_hook_cexi_cmd_list,
 #define SPELLS 0x400u /* retail */
 #define COMMANDS 0xB00u /* retail */
 #define BITS (CEILING / 8)
-/* The region (tools/version/cexi_sites.py writes the code that names it; keep the two in step) */
+/* The region. tools/version/cexi_sites.py must stay in step with it. */
 #define R_SPELL_PLAYER (FFXI_CEXI_REGION + 0x0)
 #define R_CMD_PLAYER (FFXI_CEXI_REGION + 0x4)
 #define R_SPELL_BITS (FFXI_CEXI_REGION + 0x100)
@@ -259,7 +280,7 @@ extern GuestFn rt_hook_cexi_spell_list, rt_hook_cexi_cmd_list,
 #define R_RECAST (FFXI_CEXI_REGION + 0x1000)
 #define R_SIZE 0x30000u
 
-/* effect file ids: from these numbers, past the retail files (the server's DATs put them there) */
+/* Effect file ids from these numbers, past retail's (the server's DATs) */
 #define FX_SPELL_RETAIL 0xAF0u
 #define FX_SPELL_FIRST 1612u
 #define FX_SPELL_BASE 423152u
@@ -274,7 +295,7 @@ static int g_slots; /* applied */
 static uint32_t g_spell_disp,
 	g_cmd_disp; /* the known bits' place in the player, as the getters had it */
 
-/* ---- the 114.DAT check: the enlarged tables, each record past retail empty or its own id ---- */
+/* ---- the 114.DAT check: records past retail are empty or their own id ---- */
 static int popcount8(uint8_t v)
 {
 	int n = 0;
@@ -283,7 +304,7 @@ static int popcount8(uint8_t v)
 	return n;
 }
 
-/* a menu record as the game decodes it: every byte but 0x02, 0x0B and 0x0C rotated left */
+/* Decodes as the game does: every byte but 0x02, 0x0B, 0x0C rotated left */
 static void decode_record(uint8_t *r, uint32_t stride)
 {
 	static const uint8_t amount[5] = { 1, 7, 2, 6, 3 };
@@ -369,7 +390,11 @@ static int menu_dat_ok(const char *game)
 	return ok;
 }
 
-/* ---- the list objects: retail {bitmap, ids, count}, ours {bitmap 0x200, ids from +0x200, count} ---- */
+/*
+ * ---- the list objects ----
+ * retail: {bitmap, ids, count}
+ * ours: {bitmap 0x200, ids from +0x200, count}
+ */
 typedef struct List {
 	const char *what;
 	uint32_t retail_count,
@@ -389,8 +414,11 @@ static uint32_t retail_size(const List *l)
 	return l->retail_ids_at + l->retail_count * 2 + 4;
 }
 
-/* The game just built and registered its retail object: ours takes its place, its contents moved
- * into our layout. The game's malloc, so the game's free at its end works on it. */
+/*
+ * The game just built and registered its retail object. Ours replaces it,
+ * with the contents moved into our layout. It uses the game's malloc, so
+ * the game's free works on it at the end.
+ */
 static uint32_t swap_list(List *l, uint32_t retail)
 {
 	if (!retail)
@@ -421,8 +449,11 @@ static void cmd_list(Guest *g)
 	g->eax = swap_list(&g_cmds, g->eax);
 }
 
-/* The order the user-file manager loaded into the retail object becomes ours; our custom ids keep
- * theirs, after it. The bitmap copy follows the ids (the game's reconcile expects bit set == listed). */
+/*
+ * The order the user-file manager loaded into the retail object becomes
+ * ours. Our custom ids keep their order, after it. The bitmap follows the
+ * ids, because the game's reconcile expects bit set == listed.
+ */
 static void take_order(const List *l, const uint8_t *r, uint8_t *n)
 {
 	uint16_t *ids = (uint16_t *)(n + OURS_IDS);
@@ -482,7 +513,10 @@ static void sync_order(List *l, uint32_t global)
 /* ---- the known bits ---- */
 static void cmd_fill(Guest *g)
 {
-	/* the game's: cdecl (player, ids, count); the bits of 0x700..0xAFF cleared, one set per listed id */
+	/*
+	 * The game's is cdecl (player, ids, count). It clears the bits of
+	 * 0x700..0xAFF and sets one per listed id.
+	 */
 	uint32_t ids = rt_arg(g, 1), count = rt_arg(g, 2) & 0xFFFF;
 	uint8_t *bits = GUEST_PTR(R_CMD_BITS);
 	memset(bits + 0xE0, 0, 0x160 - 0xE0);
@@ -524,13 +558,16 @@ static void packet_in(const uint8_t *p, size_t n)
 /* ---- the /ja search, effects and weapon-skill motions ---- */
 static void ja_search(Guest *g)
 {
-	/* before cmp ebp,0x30000 (ebp the next record's offset, ebx its index): past the retail second
-     * pass (0x600 * 0x30) straight on to the custom band */
+	/*
+	 * Runs before cmp ebp,0x30000 (ebp is the next record's offset, ebx
+	 * its index). Past the retail second pass (0x600 * 0x30), jump to the
+	 * custom band.
+	 */
 	if (g->ebp >= 0x600 * 0x30 && g->ebp < COMMANDS * 0x30)
 		g->ebp = COMMANDS * 0x30, g->ebx = COMMANDS;
 }
 
-/* before add edi/eax, retail base: a number from the first custom one lands at base + n */
+/* Before add edi/eax, retail base: custom numbers land at base + n */
 static void fx_spell_edi(Guest *g)
 {
 	if (g->edi >= FX_SPELL_FIRST)
@@ -555,9 +592,12 @@ static void fx_dispatch(Guest *g)
 		g->ebx = FX_JA_BASE;
 }
 
-/* Weapon-skill motions: before cmp ecx,0x100 (eax the race, ecx the number, dl the waist pack), and
- * where the bank paths meet again. A custom number takes the extended bank's path with 0x100 (its
- * first, harmless reads) and gets its own ids at the join. */
+/*
+ * Weapon-skill motions. One hook runs before cmp ecx,0x100 (eax the race,
+ * ecx the number, dl the waist pack), the other where the bank paths join.
+ * A custom number takes the extended bank's path as 0x100, whose reads are
+ * harmless, and gets its own ids at the join.
+ */
 static int g_ws_pending;
 static uint32_t g_ws_body, g_ws_waist;
 static void ws_bank(Guest *g)
@@ -581,10 +621,14 @@ static void ws_join(Guest *g)
 /* ---- the file tables ---- */
 static const char *g_game;
 
-/* At the end of their loader (esi the file manager: +0xbc the volume byte per file id, +0xc0 their
- * count, +0xc4 the file word per id, +0xc8 their count, +0xcc its size in bytes): both grow to
- * FILE_IDS, and the overlays' ROM<n> registrations past the old count (the loader read only as far
- * as VTABLE.DAT goes) are merged in, as the loader does below it. */
+/*
+ * Runs at the end of the tables' loader. esi is the file manager:
+ *   +0xbc volume byte per file id, +0xc0 their count
+ *   +0xc4 file word per id, +0xc8 their count, +0xcc its size in bytes
+ * Both tables grow to FILE_IDS. The overlays' ROM<n> registrations past the
+ * old count are merged in, as the loader does below this point. The loader
+ * read only as far as VTABLE.DAT goes.
+ */
 static void file_tables(Guest *g)
 {
 	uint32_t m = g->esi, count = rd32(m + 0xc8), vbuf = rd32(m + 0xbc),
@@ -641,7 +685,7 @@ static int setup_slots(const char *game)
 		       FFXI_CEXI_REGION);
 		return 0;
 	}
-	/* the getters' bits displacements, from the code before the patch rewrites their operands */
+	/* read the getters' bit offsets before the patch rewrites them */
 	g_spell_disp = rd32(FFXI_CEXI_SPELL_GETTER + 0x18);
 	g_cmd_disp = rd32(FFXI_CEXI_CMD_GETTER + 0x1E);
 	if (!setup_patch("cexi_slots"))
@@ -673,8 +717,10 @@ void cexi_frame(void)
 	if (!g_slots)
 		return;
 	if (g_hello) {
-		/* the server learns the client takes ids to the ceiling (sent from here, the game's thread,
-         * where the addons' own packets are queued too) */
+		/*
+		 * Tell the server the client takes ids up to the ceiling. Sent
+		 * from the game's thread, where addons queue their packets too.
+		 */
 		g_hello = 0;
 		uint8_t hello[8] = { 0xA5,
 				     0x01 | (8 / 4) << 1,
@@ -686,10 +732,10 @@ void cexi_frame(void)
 				     CEILING >> 8 };
 		addons_packet_send(hello, sizeof hello);
 	}
-	/* the order the user-file manager loads and saves; the hooks are on mov [global],eax */
+	/* the menu order; the hooks are on mov [global],eax */
 	sync_order(&g_spells, rd32(FFXI_HOOK_CEXI_SPELL_LIST + 1));
 	sync_order(&g_cmds, rd32(FFXI_HOOK_CEXI_CMD_LIST + 1));
-	/* where addons read them: the recasts, and the retail band of the known bits */
+	/* copy back where addons read them: recasts, retail known bits */
 	memcpy(GUEST_PTR(FFXI_CEXI_SPELL_RECAST), GUEST_PTR(R_RECAST),
 	       SPELLS * 2);
 	uint32_t player = rd32(FFXI_CEXI_PLAYER);

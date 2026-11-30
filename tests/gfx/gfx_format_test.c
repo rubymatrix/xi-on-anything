@@ -1,11 +1,15 @@
-/* The Vulkan back end's texture formats without the game, offscreen: every value of the 16-bit
- * color formats, the other uncompressed formats, DXT1-5 blocks and mips, cube faces, partial uploads
- * and copies (overlapping ones too), texture and buffer lifetimes, the row-vector matrix convention,
- * culling, clears, depth and stencil. Expected pixels come from the D3D format definitions, not
- * from the back end's conversion code. gfx_state_test.c includes this file for its helpers.
+/*
+ * The Vulkan back end's texture formats, offscreen, without the game. Covers
+ * every value of the 16-bit color formats, the other uncompressed formats,
+ * DXT1-5 blocks and mips, cube faces, partial uploads and copies (overlapping
+ * ones too), texture and buffer lifetimes, the row-vector matrix convention,
+ * culling, clears, depth and stencil. Expected pixels come from the D3D format
+ * definitions, not from the back end's conversion code. gfx_state_test.c
+ * includes this file for its helpers.
  *
- * usage: tools/build_android.py gfxtest --test gfx_format, or libmain's --android-format-test
- *        (exit status 0 when every check passes) */
+ * usage: tools/build_android.py gfxtest --test gfx_format, or libmain's
+ *        --android-format-test. Exit status 0 when every check passes.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

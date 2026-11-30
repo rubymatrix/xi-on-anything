@@ -1,14 +1,15 @@
 --[==[
-windower.text and windower.prim over xi.ui's text objects and primitives: what Windower's texts
-and images libraries drive.
+windower.text and windower.prim, over xi.ui's text objects and primitives.
+Windower's texts and images libraries drive them.
 
     require('xi.windower_ui')(windower, helpers)
 
-Objects are named by the addon (Windower's API takes names, ours ids). Font sizes are points in
-Windower (96 dpi: 4/3 of a pixel), pixels in xi.ui. Positions are the addons' pixels (the back
-buffer's over Config > Interface > Addon Scale), which is what get_windower_settings reports as the
-UI resolution. A right-justified text's x is its right
-edge, as in Windower.
+The addon names its objects, because Windower's API takes names where ours
+takes ids. Windower's font sizes are points (at 96 dpi, 4/3 of a pixel).
+xi.ui's are pixels. Positions are the addons' pixels: the back buffer's, over
+Config > Interface > Addon Scale. That is the UI resolution
+get_windower_settings reports. A right-justified text's x is its right edge,
+as in Windower.
 --]==]
 
 local ui = xi.ui
@@ -21,7 +22,7 @@ return function(windower, h)
         return c(a) * 16777216 + c(r) * 65536 + c(g) * 256 + c(b)
     end
 
-    ------------------------------------------------------------------------------ text
+    ----------------------------------------------------------------------- text
 
     local texts = {} -- name -> id
 
@@ -37,7 +38,8 @@ return function(windower, h)
         local id = ui.text_new()
         texts[name] = id
         ui.text_set(id, 'font', 'Arial')
-        -- sizes are Windows' (points to an em of pt * 4/3 px), not ImGui's ascent-to-descent
+        -- Sizes are Windows' (an em of pt * 4/3 px), not ImGui's
+        -- ascent-to-descent.
         ui.text_set(id, 'em', 1)
         ui.text_set(id, 'size', 12 * 4 / 3)
         ui.text_set(id, 'color', argb(255, 255, 255, 255))
@@ -84,25 +86,27 @@ return function(windower, h)
 
     windower.text = partial(text, 'windower.text')
 
-    ------------------------------------------------------------------------------ prim
+    ----------------------------------------------------------------------- prim
 
-    -- Windower primitives: a coloured rectangle, optionally textured. fit_to_texture makes the
-    -- primitive the texture's size and maps the texture one texel to a pixel, so a later set_size
-    -- crops it (xivbar fills its bars this way: the full bar, sized down to the part to show);
-    -- without it the texture stretches over the primitive. repeat(x, y) tiles the texture x by y
-    -- times over it.
+    -- A Windower primitive is a coloured rectangle, optionally textured.
+    -- fit_to_texture sizes the primitive to the texture, one texel to a
+    -- pixel, so a later set_size crops it. xivbar fills its bars this way:
+    -- the full bar, sized down to the part to show. Without fit_to_texture
+    -- the texture stretches over the primitive. repeat(x, y) tiles the
+    -- texture x by y times.
     local prims = {} -- name -> { id, w, h, fit, tex, tw, th, rx, ry }
 
     local function pr(name)
         return prims[name] or { id = 0, w = 0, h = 0, tw = 0, th = 0, rx = 1, ry = 1 }
     end
 
-    -- the xi primitive's size and texture mapping from the Windower state
+    -- Sets the xi primitive's size and texture mapping from the Windower state.
     local function apply(p)
         local w, hgt = p.w, p.h
         local id = p.id
         if p.tex and (p.rx ~= 1 or p.ry ~= 1) and p.tw > 0 and p.th > 0 then
-            -- uv 0..rx: the texture's pixels times the factor, scaled down to the size shown
+            -- uv 0..rx: the texture's pixels times the factor, scaled down
+            -- to the size shown.
             local vw, vh = p.tw * p.rx, p.th * p.ry
             ui.prim_set(id, 'fit', 0)
             ui.prim_set(id, 'width', vw)
@@ -110,7 +114,8 @@ return function(windower, h)
             ui.prim_set(id, 'scale_x', vw ~= 0 and w / vw or 1)
             ui.prim_set(id, 'scale_y', vh ~= 0 and hgt / vh or 1)
         elseif p.fit and p.tex then
-            -- xi fit 0: uv 0..w/tw, one texel a pixel, so a size under the texture's crops it
+            -- xi fit 0: uv 0..w/tw, one texel a pixel. A size smaller than
+            -- the texture crops it.
             ui.prim_set(id, 'fit', 0)
             ui.prim_set(id, 'width', w)
             ui.prim_set(id, 'height', hgt)

@@ -1,17 +1,25 @@
-/* The phone's code signature: the game library the phone links (ios_toolchain.cpp) signed with the
- * player's own development certificate, which iOS needs of any code an app loads. The certificate
- * and its key come as a .p12 (exported from Keychain Access for an Xcode account, or from AltStore,
- * SideStore or Impactor for a free one): the same team as the app's own signature (Sideloadly's, with
- * the same Apple Account), as iOS loads only libraries of the app's own team.
+/*
+ * Signs the game library the phone links (ios_toolchain.cpp) with the
+ * player's own development certificate. iOS needs this for any code an app
+ * loads.
  *
- * What codesign writes for a library, made here: a CodeDirectory (SHA-256 of every 4 KB page, and of
- * the empty requirements), and a CMS signature over it with Apple's CDHashes attributes, the
- * certificate chain up to Apple's root (apple_certs.h) included. The library comes from lld with an
- * ad-hoc signature (-adhoc_codesign), which is replaced: its load command and __LINKEDIT grow to fit.
+ * The certificate and key come as a .p12: exported from Keychain Access for
+ * an Xcode account, or from AltStore, SideStore or Impactor for a free one.
+ * It must be the same team as the app's own signature (Sideloadly's, with the
+ * same Apple Account). iOS loads only libraries of the app's own team.
+ *
+ * This writes what codesign writes for a library: a CodeDirectory (SHA-256 of
+ * every 4 KB page and of the empty requirements) and a CMS signature over it
+ * with Apple's CDHashes attributes and the certificate chain up to Apple's
+ * root (apple_certs.h). lld gives the library an ad-hoc signature
+ * (-adhoc_codesign). It is replaced, and its load command and __LINKEDIT grow
+ * to fit.
  *
  *   xi_sign(path, identifier, p12, size, password, err, n): 0 when signed
- *   xi_sign_check(p12, size, password, team, name, err, n): 0 when the .p12 opens; team (11 bytes
- *       and a 0) and name (the certificate's common name, 128 bytes) say whose it is */
+ *   xi_sign_check(p12, size, password, team, name, err, n): 0 when the .p12
+ *       opens. team (11 bytes and a 0) and name (the certificate's common
+ *       name, 128 bytes) say whose it is.
+ */
 
 #include <CommonCrypto/CommonDigest.h>
 #include <Security/Security.h>

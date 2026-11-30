@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Android host (libmain.so) and its device-side tests with the NDK, for ARM64.
+"""Builds the Android host (libmain.so) and device tests with the NDK, ARM64.
 
   python3 tools/build_android.py deps                 the third-party libraries
   python3 tools/build_android.py host [--native-tls]  libmain.so and build-config.json, from the
@@ -13,10 +13,11 @@
         XI_ANDROID_KEYSTORE_PASS), installed over adb on the device SERIAL (`adb devices`) as an
         update that keeps the app's files. The launcher's phone page runs this.
 
-FFXiMain.dll is translated into generated/android-all (tools/android_translation.py); FFXi.dll and
-the addons are rebuilt from the same prepared files. Desktop outputs are not touched. Run
-tools/android_deps.py first. Outputs go to build/android (XI_ANDROID_BUILD_DIR). API 28 uses emulated
-TLS; --native-tls targets API 29 and its ELF TLS.
+Run tools/android_deps.py first. FFXiMain.dll is translated into
+generated/android-all (tools/android_translation.py). FFXi.dll and the
+addons are rebuilt from the same prepared files. Desktop outputs are left
+alone. Outputs go to build/android (XI_ANDROID_BUILD_DIR). API 28 uses
+emulated TLS. --native-tls targets API 29 and its ELF TLS.
 """
 
 import argparse
@@ -201,9 +202,12 @@ def library(name):
 
 
 def keep_for(device_objs):
-    """--split-game: libmain.so's link flags that keep every library function the phone's build.h
-    sources call (-u): libmain.so links the libraries' archives, which give it only what its own
-    objects call, and libgame.so finds the rest of its symbols there."""
+    """--split-game: libmain.so link flags (-u) for the phone's build.h sources.
+
+    They keep every library function those sources call. libmain.so links
+    the libraries' archives, which give it only what its own objects call.
+    libgame.so finds the rest of its symbols in libmain.so.
+    """
     if not device_objs:
         return []
     nm = str(TC / 'llvm-nm') + ('.exe' if WINDOWS else '')
@@ -223,18 +227,28 @@ PHONE_LIBS = ['@LIB@/libSDL3.so', '/system/lib64/libvulkan.so', '/system/lib64/l
 
 
 def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
-    """--split-game: what the phone needs to make libgame.so itself, none of it game code, for any
-    build recomp/meta/builds.json knows.
+    """--split-game: what the phone needs to build libgame.so itself.
 
-    <OUT>/kit: the compiler's side. cflags.txt and the runtime's and C library's headers the
-    translation includes; host.txt, the host's sources that include build.h (tree/, as in this
-    checkout, with every header they include, and host-cflags.txt), compiled on the phone with the
-    player's build's build.h, which phone_kit.py writes into gen/; link.txt, the libraries libgame.so
-    links; compiler-rt's builtins; kit.id. <OUT>/phone: the translator's side (recomp/, unpack.py,
-    phone_kit.py and the tools it imports, meta/). Both go into the APK as assets; on the phone,
-    phone_kit.py translates the player's own DLLs into kit/src and BuildActivity compiles it.
-    <OUT>/libgame.so is linked here from the same translation and sources, to check that the two
-    libraries resolve each other. The headers are the ones the compiler lists (-M)."""
+    None of it is game code. It works for any build that
+    recomp/meta/builds.json knows.
+
+    <OUT>/kit, the compiler's side:
+      cflags.txt, plus the runtime and C library headers the translation
+      includes (the ones the compiler lists with -M).
+      host.txt: the host sources that include build.h (tree/, as in this
+      checkout, with every header they include, and host-cflags.txt). The
+      phone compiles them with the player's build.h, which phone_kit.py
+      writes into gen/.
+      link.txt (the libraries libgame.so links), compiler-rt's builtins,
+      kit.id.
+    <OUT>/phone, the translator's side: recomp/, unpack.py, phone_kit.py and
+      the tools it imports, meta/.
+
+    Both go into the APK as assets. On the phone, phone_kit.py translates the
+    player's own DLLs into kit/src and BuildActivity compiles it.
+    <OUT>/libgame.so is linked here from the same translation and sources, to
+    check that the two libraries resolve each other.
+    """
     kit = OUT / 'kit'
     shutil.rmtree(kit, ignore_errors=True)
     sysroot = (TC.parent / 'sysroot').resolve()
@@ -382,10 +396,15 @@ PY_SYSTEM_LIBS = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libz.so', 'lib
 
 
 def python_runtime():
-    """The phone's Python, for phone_kit.py: CPython for Android (build/android-python, made by
-    CPython's own Android/android.py) as lib_python.so (the interpreter) and libpython3.14.so in the
-    APK's libraries, and <OUT>/pyhome (asset): the standard library phone_kit.py needs, its extension
-    modules, pefile, and capstone's Python binding with libcapstone.so built for Android (x86 only)."""
+    """Packages the phone's Python for phone_kit.py.
+
+    CPython for Android (build/android-python, made by CPython's own
+    Android/android.py) goes into the APK's libraries as lib_python.so (the
+    interpreter) and libpython3.14.so. <OUT>/pyhome (an asset) holds the
+    standard library phone_kit.py needs, its extension modules, pefile, and
+    capstone's Python binding with libcapstone.so built for Android (x86
+    only).
+    """
     prefix = ROOT / 'build/android-python/src/Python-3.14.7/cross-build/aarch64-linux-android/prefix'
     capstone_so = ROOT / 'build/android-python/capstone/build/libcapstone.so'
     if not (prefix / 'lib/libpython3.14.so').is_file() or not capstone_so.is_file():

@@ -1,20 +1,28 @@
-/* FFXiMain's two-bone skinning loop in C (recomp/native_loops.py finds it by its bytes, and the translation calls this
- * just before the loop; 0x1002f277-0x1002f79b in the 2025-12-26 build, inside f_1002efe0).
+/*
+ * FFXiMain's two-bone skinning loop in C. recomp/native_loops.py finds it by
+ * its bytes, and the translation calls this just before the loop
+ * (0x1002f277-0x1002f79b in the 2025-12-26 build, inside f_1002efe0).
  *
- * For each vertex i of a model (ecx: 14 floats, 0x38 bytes, pointing at its sixth), two bones' matrices out of the
- * game's matrix table (by an index pair, remapped through the model's table when its flag 0x80 says so) give its
- * position (the 4-vectors at floats 0, 2, 4, 6 and 1, 3, 5, 7, through the first and second matrix) and its normal
- * (8, 10, 12 and 9, 11, 13 through their 3x3 parts), each written to its own array; with the model's flag 1 the
- * same is done to a second vertex list (a 0x38-byte stride too, beside the first) through a second pair of bones.
+ * For each vertex i of a model (ecx: 14 floats, 0x38 bytes, pointing at its
+ * sixth), two bone matrices from the game's matrix table give its position and
+ * normal. The bones come by an index pair, remapped through the model's table
+ * when its flag 0x80 is set. Position uses the 4-vectors at floats 0, 2, 4, 6
+ * and 1, 3, 5, 7 through the first and second matrix. Normal uses 8, 10, 12 and
+ * 9, 11, 13 through their 3x3 parts. Each goes to its own array. With the
+ * model's flag 1, a second vertex list (also a 0x38-byte stride, beside the
+ * first) goes through a second pair of bones.
  *
- * The x87 code does each product in double (float times float: exact) and adds in an order this keeps, rounding
- * to float only at the stores, so the results are the x87's. It runs only at the x87's 53- or 64-bit precision
- * (at 24 the translation runs: every sum would be rounded). The registers the code after the loop sees, and the
- * temporaries it left on the guest's stack, are the loop's last; the flags are those of its last `cmp eax, edx`
- * (equal), which nothing reads.
+ * The x87 code does each product in double (float times float: exact) and adds
+ * in an order this keeps, rounding to float only at the stores, so the results
+ * match the x87. It runs only at the x87's 53- or 64-bit precision; at 24 the
+ * translation runs, since every sum would be rounded. The registers and stack
+ * temporaries the code after the loop sees are the loop's last. The flags are
+ * those of its last `cmp eax, edx` (equal), which nothing reads.
  *
- * FFXI_SKIN_CHECK=1: the results go to a buffer instead, the translated loop runs, and rt_skin_two_bone_check
- * (at the loop's exit) compares them with what it wrote, logging the first differences. */
+ * FFXI_SKIN_CHECK=1: the results go to a buffer, the translated loop runs, and
+ * rt_skin_two_bone_check (at the loop's exit) compares them with what it wrote,
+ * logging the first differences.
+ */
 #ifndef RT_NATIVE_SKIN_H
 #define RT_NATIVE_SKIN_H
 
@@ -284,10 +292,15 @@ RT_INLINE void rt_xform3(unsigned char *gb, unsigned cw, uint32_t m, uint32_t v,
 	}
 }
 
-/* FFXiMain's 4x4 matrix products (recomp/x86c.py MAT_FNS), called inline: out = l * r (rows of l times r), written
- * once both were read, so out may be either. Each kind keeps the order its x87 code adds an element's four products
- * in, its rounding and its stores to float. At the x87's 53-bit precision a product of two floats is exact in a
- * double, so a fused multiply-add rounds as the multiply and the add do: the NEON version gives the same bits. */
+/*
+ * FFXiMain's 4x4 matrix products (recomp/x86c.py MAT_FNS), called inline: out =
+ * l * r (rows of l times r), written once both are read, so out may alias
+ * either. Each kind keeps the order its x87 code adds an element's four
+ * products, its rounding, and its stores to float. At the x87's 53-bit
+ * precision a product of two floats is exact in a double, so a fused
+ * multiply-add rounds as the multiply and add do. The NEON version gives the
+ * same bits.
+ */
 enum { RT_MAT_THIS_ARG, RT_MAT_ARG_THIS, RT_MAT_STDCALL };
 void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 		uint32_t r, int kind); /* runtime.c */

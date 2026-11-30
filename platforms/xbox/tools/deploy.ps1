@@ -3,9 +3,10 @@
 #   powershell -File platforms\xbox\tools\deploy.ps1 [-Configuration Release] [-Launch]
 #
 # Build the game first: python tools\build.py uwp-lib.
-# The unsigned package the build writes is unpacked into build\xbox\layout and registered from there, so
-# a rebuild and rerun replaces the installed app in place. To reach a server on this same PC the app
-# also needs a loopback exemption, once, from an administrator prompt:
+# The build's unsigned package is unpacked into build\xbox\layout and
+# registered from there, so a rebuild and rerun replaces the app in place.
+# To reach a server on this PC, the app also needs a one-time loopback
+# exemption from an administrator prompt:
 #
 #   CheckNetIsolation LoopbackExempt -a -n=XIonXbox_<publisher id>   (printed below)
 param(
@@ -28,8 +29,9 @@ $sdkbin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*" -Dir
     ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 $layout = Join-Path $build 'layout'
-# Updated in place: uninstalling (Remove-AppxPackage) would delete the app's data - LocalState (logs,
-# settings.reg, the game's USER folder, the pipeline cache) and the saved login.
+# Update in place. Uninstalling (Remove-AppxPackage) would delete the app's
+# data: LocalState (logs, settings.reg, the game's USER folder, the pipeline
+# cache) and the saved login.
 Get-Process XIonXbox -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 & $sdkbin unpack /p $package.FullName /d $layout /o | Out-Null

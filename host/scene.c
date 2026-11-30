@@ -1,25 +1,30 @@
-/* The scene renderer's taps on the game: the zone drawn from the game's own data (gfx_world_draw), not from
- * its D3D8 draws. Off unless the scene setting asks for it (fx.txt "scene", FFXI_FX_SCENE): 1 lit per vertex
- * as the game lights it, 2 per pixel.
+/*
+ * The scene renderer. It draws the zone from the game's own data
+ * (gfx_world_draw) instead of from its D3D8 draws. It is off unless the scene
+ * setting asks for it (fx.txt "scene", FFXI_FX_SCENE): 1 lights per vertex as
+ * the game does, 2 lights per pixel.
  *
- * The game walks its zone (CTsZoneMap, 1017b510 in 2026-09-03) and, for each placed instance that passes its
- * distance and frustum tests, picks a model by distance; host64's level-of-detail hook sits just after that
- * pick (1017cb9c) and hands it here. An instance this takes is recorded - its world matrix, model, raster
- * flags, environment and the point lights the game would have enabled for it - and its model is returned as
- * 0, so the game draws nothing of it. The batch goes to the back end before the next piece of work that
- * would follow it (d3d8_set_world_flush): the game's doors, characters and effects come after it into the
- * same target and depth, as they did after the game's own zone draws. What it can't draw - morphing (kind 2)
- * and bump-mapped (kind 3) models, a submesh without a texture or buffer - it leaves to the game.
+ * The game walks its zone (CTsZoneMap, 1017b510) and picks a model by distance
+ * for each instance that passes its distance and frustum tests. host64's
+ * level-of-detail hook runs right after that pick (1017cb9c) and hands the
+ * instance here. We record the instance (world matrix, model, raster flags,
+ * environment, point lights) and return model 0, so the game draws none of it.
+ * The batch is drawn before the next piece of work (d3d8_set_world_flush), so
+ * the game's doors, characters and effects still land after it in the same
+ * target and depth. Morphing (kind 2) and bump-mapped (kind 3) models, and
+ * submeshes without a texture or buffer, stay the game's.
  *
- * Lighting comes from the same places the game's fixed-function draw takes it (1017c9c0): per instance the
- * environment object's sun (or sun and moon) light, ambient and fog through the game's own getters, the
- * windowed brightness factor through its own 1000be50, and the four point lights from the instance's handles
- * into the zone's light list and the light pool. The game keeps a point light enabled in its D3D slot while
- * the next instances' handles are unchanged or name a light no effect has lit: that is followed here, in the
- * order the game draws.
+ * Lighting comes from the same places as the game's fixed-function draw
+ * (1017c9c0): the environment's sun (or sun and moon), ambient and fog through
+ * the game's getters, the windowed brightness factor through 1000be50, and four
+ * point lights from the instance's handles. The game keeps a point light in its
+ * D3D slot while the next instance's handle is unchanged or names an unlit
+ * light. We follow that, in draw order.
  *
- * Every address is the 2026-09-03 build's (recomp/meta/builds.json "scene_*"); a build without them never turns
- * this on. Checked in the client: docs (FFXI Scene Data and a Replacement Renderer, Phase 0). */
+ * All addresses are the 2026-09-03 build's (recomp/meta/builds.json "scene_*").
+ * A build without them never turns this on. Design: docs, "FFXI Scene Data and
+ * a Replacement Renderer", Phase 0.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +33,8 @@
 #include "build.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
-#include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue (the characters' buffers and draws) */
+/* -DGFX_QUEUE: characters' buffers and draws use the render queue */
+#include "../runtime/portable/gfx/gfx_queue.h"
 #include "gthread.h"
 #include "gwin.h"
 #include "scene.h"
@@ -40,8 +46,11 @@
 	defined(FFXI_SCENE_ZBIAS_OPAQUE) && defined(FFXI_HOOK_LOD_PICK)
 #define HAVE_SCENE 1
 #endif
-/* the characters (below), which also run without the zone's addresses: FFXI_SCENE_CHARS=1 draws them alone, the game
- * drawing its zone (a build with the characters' addresses but not the zone's: 2025-12-26's) */
+/*
+ * The characters can run without the zone's addresses. FFXI_SCENE_CHARS=1 draws
+ * them alone while the game draws its zone (2025-12-26 has the characters'
+ * addresses but not the zone's).
+ */
 #if defined(FFXI_WRAP_MESH_DRAW) && defined(FFXI_SCENE_RES_MGR) &&        \
 	defined(FFXI_SCENE_RES_GET) && defined(FFXI_SCENE_PALETTE) &&     \
 	defined(FFXI_SCENE_BONES) && defined(FFXI_SCENE_ACTOR_LIGHTS) &&  \
@@ -51,8 +60,10 @@
 	defined(FFXI_SCENE_TEX_MGR) && defined(FFXI_SCENE_TEX_FIND) &&    \
 	defined(FFXI_SCENE_DEV) && defined(FFXI_SCENE_LIGHT_FACTOR)
 #define HAVE_CHARS 1
-/* the environment-mapped materials' stage 1 (1002da20's material record, 2025-12-26): taken where the back end draws
- * it (gfx_chars_env) */
+/*
+ * Stage 1 of environment-mapped materials (1002da20's material record,
+ * 2025-12-26). Taken where the back end draws it (gfx_chars_env).
+ */
 #if defined(FFXI_SCENE_ENV_NORMAL) && defined(FFXI_SCENE_ENV_NORMAL_XF) && \
 	defined(FFXI_SCENE_ENV_CUBE) && defined(FFXI_SCENE_ENV_CUBE_XF)
 #define HAVE_CHARS_ENV 1
@@ -66,7 +77,7 @@ enum {
 	MGR_MOVING = 0x38e1c, /* the moving sub-map's matrix (a ship) */
 	MGR_SECOND = 0x394a4, /* a second directional light */
 	MGR_DEF_SUN =
-		0x39180, /* with no environment: D3DLIGHT8 sun, second light, ambient, fog colour, end, start */
+		0x39180, /* no env: sun, light 2, ambient, fog rgb/end/start */
 	MGR_DEF_SUN2 = 0x391e8,
 	MGR_DEF_AMBIENT = 0x39250,
 	MGR_DEF_FOGCOL = 0x39254,
@@ -95,7 +106,7 @@ typedef struct Pick {
 	uint32_t inst, env;
 	float world[16], inv[16];
 	uint32_t light
-		[GFX_WORLD_LIGHTS]; /* pool entries (their D3DLIGHT8 at +8), 0 none */
+		[GFX_WORLD_LIGHTS]; /* pool entries (D3DLIGHT8 at +8), 0 none */
 	uint32_t flags; /* GFX_WORLD_NORMALIZE */
 } Pick;
 
@@ -105,16 +116,19 @@ typedef struct List {
 } List;
 
 static int g_have,
-	g_on; /* the build and back end can; this frame's setting is on (1, 2) */
+	g_on; /* build and back end can; this frame's setting (1, 2) */
 static int g_log; /* FFXI_SCENELOG=1: counts every two seconds */
 static Pick *g_picks;
 static uint32_t g_npicks, g_cappicks;
 static List g_opaque, g_blend,
-	g_late; /* the walk's opaque submeshes, its blended ones, the deferred instances' */
+	g_late; /* walk's opaque and blended submeshes; deferred instances' */
 static int g_pending, g_flushing;
 static uint32_t g_frame_no; /* frames since start (scene_frame) */
 static uint32_t g_scratch; /* guest memory for the getters' results */
-/* the game's point-light slots as the walk leaves them (1017c9c0): handles last seen and lights enabled */
+/*
+ * The game's point-light slots as the walk leaves them (1017c9c0): the handles
+ * last seen and the lights enabled.
+ */
 static uint32_t g_slot_list, g_slot_handle[GFX_WORLD_LIGHTS],
 	g_slot_light[GFX_WORLD_LIGHTS];
 static GfxWorldInst *g_inst;
@@ -212,15 +226,19 @@ static void read_mat(float *m, uint32_t a)
 }
 
 #ifdef HAVE_SCENE
-/* the walk's point lights, as 1017c9c0 enables them: a slot changes only when the instance's handle differs
- * from the last one seen there; a handle of 0 turns it off, one naming a lit light ('c' lights and those no
- * effect has registered are not) turns it to that light, and any other leaves it as it was */
+/*
+ * Tracks the walk's point lights as 1017c9c0 enables them. A slot changes only
+ * when the instance's handle differs from the last one seen there. Handle 0
+ * turns it off. A handle naming a lit light turns the slot to that light. Any
+ * other handle leaves it as it was. 'c' lights and lights no effect has
+ * registered count as unlit.
+ */
 static void slot_lights(uint32_t inst, uint32_t list, int deferred,
 			uint32_t *out)
 {
 	if (list != g_slot_list && !deferred) {
 		g_slot_list =
-			list; /* a new slot (MZB) of the walk: 1017b510 turns the four off */
+			list; /* walk's new slot (MZB): 1017b510 clears all 4 */
 		memset(g_slot_handle, 0, sizeof g_slot_handle),
 			memset(g_slot_light, 0, sizeof g_slot_light);
 	}
@@ -249,7 +267,7 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	Pick p;
 	slot_lights(
 		inst, lights, deferred,
-		p.light); /* every drawn instance moves the slots, ours or the game's */
+		p.light); /* every drawn instance moves the slots, ours too */
 	++g_count.picks;
 	uint32_t kind = rd32(model + MODEL_KIND),
 		 prim = rd32(model + MODEL_PRIM);
@@ -263,7 +281,10 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	}
 	uint16_t mirrored = rd16(inst + INST_MIRRORED),
 		 mode = rd16(inst + INST_MODE);
-	/* every submesh must be drawable before the game is told to skip the instance */
+	/*
+	 * Every submesh must be drawable before the game is told to skip the
+	 * instance.
+	 */
 	GfxWorldItem items[256];
 	uint32_t n = 0;
 	for (uint32_t gi = 0; gi < ngroups; ++gi) {
@@ -333,7 +354,7 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	return 0;
 }
 
-/* --- lighting, through the game's own getters ----------------------------------------------------------- */
+/* Lighting, through the game's own getters */
 static void color4(float *out, uint32_t c) /* D3DCOLOR */
 {
 	out[0] = (float)((c >> 16) & 255) / 255.0f,
@@ -342,8 +363,10 @@ static void color4(float *out, uint32_t c) /* D3DCOLOR */
 	out[3] = (float)(c >> 24) / 255.0f;
 }
 
-/* a D3DLIGHT8 in guest memory as D3D sets it through the game's SetLight wrapper (1000bf30): with the windowed
- * brightness factor (1000be50) on a copy */
+/*
+ * Applies the windowed brightness factor (1000be50) to a copy of a D3DLIGHT8 in
+ * guest memory, as the game's SetLight wrapper (1000bf30) does.
+ */
 static void light_factor(uint32_t l)
 {
 	uint32_t dev = rd32(FFXI_SCENE_DEV);
@@ -375,9 +398,13 @@ typedef struct EnvLight {
 
 #endif /* HAVE_SCENE */
 #if defined(HAVE_SCENE) || defined(HAVE_CHARS)
-/* how much it is day, 0..1, eased through dusk and dawn: from the sun's height (the environment's +0xa4, its direction
- * as placed by the clock; the game's y is down and the sun is the main light while that y is at least 0, so it rises
- * through 0). 1 where the zone's lights are fixed (no sky, no night) or there is no environment. */
+/*
+ * How much it is day, 0 to 1, eased through dusk and dawn. It comes from the
+ * sun's height (the environment's +0xa4, placed by the clock). The game's y
+ * points down, and the sun is the main light while y is at least 0, so it rises
+ * through 0. Returns 1 where the zone's lights are fixed (no sky, no night) or
+ * there is no environment.
+ */
 static float scene_day(void)
 {
 #ifdef FFXI_SCENE_ENV
@@ -397,8 +424,11 @@ static float scene_day(void)
 #endif
 }
 
-/* the night's grade on the sun or moon's colour and the ambient (never the lamps): scaled toward night_exposure and
- * shifted cool and grey by night_tint as day goes */
+/*
+ * Grades the sun or moon colour and the ambient for night, never the lamps. As
+ * day fades, scales toward night_exposure and shifts cool and grey by
+ * night_tint.
+ */
 static void night_grade(float *c, float day)
 {
 	float k = gfx_fx_get("night_exposure"), tint = gfx_fx_get("night_tint");
@@ -463,10 +493,10 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	e->fog[2] =
 		gfx_fx_get("fog_modern") > 0.0f ?
 			0.0f :
-			1.0f; /* the modern fog in its place (gfx_metal.m scene_fog) */
+			1.0f; /* modern fog instead (gfx_metal.m scene_fog) */
 }
 
-/* a pool light (its D3DLIGHT8 at entry + 8) into the frame's list, once */
+/* Adds a pool light (its D3DLIGHT8 at entry + 8) to the frame's list once. */
 static int32_t frame_light(uint32_t entry, uint32_t *seen, uint32_t *nlights)
 {
 	for (uint32_t i = 0; i < *nlights; ++i)
@@ -511,21 +541,32 @@ static void chars_shadow_frame(GfxCharFrame *out, const GfxCharFrame *f);
 #define CHARS_RESET() ((void)0)
 #endif
 
-/* --- sun and moon shadows (doc phase 3; gfx_shadow_begin) ----------------------------------------------------------
- * Four cascades round the camera, out to scene_shadow_far, each a square of fixed size in a light space built from
- * the main light's direction alone (the environment's +0x14c: the sun while it is up, else the moon, eased 10% a
- * frame by the game). That direction is held until it has turned scene_shadow_step degrees (or the sun and moon swap);
- * then every cascade is drawn again. A cascade's centre is the camera's place snapped to whole texels, kept until the
- * camera has gone a quarter of the cascade's reach from it: so its texels never slide under a still or turning camera,
- * and the zone's layer is drawn only then - at most one cascade a frame, nearest first. The casters are the zone's
- * instances from both slots' arrays (not the game's visible set: what stands behind the camera casts too), drawn as
- * the game would pick their model at that distance; hidden ones (state 1), translucent ones, blended submeshes, the
- * moving sub-map and morphing models don't cast. Characters cast every frame (gfx_metal.m's own layer). */
+/*
+ * Sun and moon shadows (doc phase 3, gfx_shadow_begin).
+ *
+ * Four cascades round the camera, out to scene_shadow_far. Each is a square of
+ * fixed size in a light space built from the main light's direction (the
+ * environment's +0x14c). That is the sun while it is up, else the moon, which
+ * the game eases 10% a frame. The direction is held until it turns
+ * scene_shadow_step degrees or the sun and moon swap. Then every cascade is
+ * redrawn.
+ *
+ * A cascade's centre is the camera's place snapped to whole texels. It stays
+ * until the camera moves a quarter of the cascade's reach. So texels never
+ * slide under a still or turning camera, and the zone's layer is redrawn only
+ * then, at most one cascade a frame, nearest first.
+ *
+ * Casters are the zone's instances from both slots' arrays, not the game's
+ * visible set, so what stands behind the camera casts too. Each uses the model
+ * the game would pick at that distance. Hidden (state 1) and translucent
+ * instances, blended submeshes, the moving sub-map and morphing models do not
+ * cast. Characters cast every frame (gfx_metal.m's own layer).
+ */
 enum {
 	ENV_MAIN_DIR =
-		0x14c, /* float3: the main light's direction (as D3D's: the way the light goes) */
+		0x14c, /* float3: main light direction (D3D's: where it goes) */
 	ENV_RECORD =
-		0x18, /* the blended weather record; bit 0 of its first byte: fixed directions (no sky) */
+		0x18, /* blended weather record; byte 0 bit 0: fixed (no sky) */
 	SLOT_BASE = 0x60,
 	SLOT_SIZE = 0x78,
 	SLOT_COUNT = 0x24,
@@ -534,7 +575,7 @@ enum {
 	INST_STATE = 0x08,
 	INST_POS = 0x1c,
 	INST_LOD_NEAR =
-		0xc8, /* distance² from the near model to the mid one, then to the far one */
+		0xc8, /* distance² from near model to mid, then to far */
 	INST_LOD_FAR = 0xcc,
 	INST_BOX = 0xf4, /* 8 world corners */
 	MGR_CAM = 0x390f0,
@@ -552,7 +593,7 @@ static struct {
 	float far;
 	float centre[GFX_SHADOW_CASCADES][3]; /* in light space */
 	GfxShadowCascade c[GFX_SHADOW_CASCADES];
-	uint32_t frame; /* the frame the zone's layer was last drawn in (one a frame) */
+	uint32_t frame; /* frame the zone layer was last drawn (one a frame) */
 	int was_on;
 	float *world;
 	uint32_t nworld, capworld;
@@ -581,7 +622,10 @@ static void norm3(float *v)
 		v[0] /= n, v[1] /= n, v[2] /= n;
 }
 
-/* the light space for toward-light L: F away from the light, R and U across it, from the world axis least along it */
+/*
+ * Builds the light space for toward-light L: F points away from the light, R
+ * and U across it, built from the world axis least along it.
+ */
 static void shadow_basis(const float *L)
 {
 	memcpy(g_sh.L, L, sizeof g_sh.L);
@@ -594,7 +638,7 @@ static void shadow_basis(const float *L)
 	cross3(g_sh.U, g_sh.F, g_sh.R);
 }
 
-/* the zone the cascades were drawn for: both slots' instance arrays */
+/* The zone the cascades were drawn for: both slots' instance arrays. */
 static uint32_t shadow_zone_key(uint32_t mgr)
 {
 	uint32_t k = 0;
@@ -606,13 +650,16 @@ static uint32_t shadow_zone_key(uint32_t mgr)
 	return k;
 }
 
-/* cascade i centred on the camera (light space lc) in the light space as held: its matrix and reach */
+/*
+ * Cascade i centred on the camera (lc, in the held light space): its matrix and
+ * reach.
+ */
 static void shadow_fit(int i, const float *lc)
 {
 	float r = g_sh.far * k_shadow_reach[i], m = 0.25f * r;
 	float half = r + m, texel = 2.0f * half / (float)g_sh.size;
 	half += 4.0f *
-		texel; /* the filter's and the normal offset's reach past the edge */
+		texel; /* the filters' and normal offset's reach past edges */
 	texel = 2.0f * half / (float)g_sh.size;
 	float cx = floorf(lc[0] / texel + 0.5f) * texel,
 	      cy = floorf(lc[1] / texel + 0.5f) * texel, cz = lc[2];
@@ -629,7 +676,7 @@ static void shadow_fit(int i, const float *lc)
 	g_sh.centre[i][0] = cx, g_sh.centre[i][1] = cy, g_sh.centre[i][2] = cz;
 }
 
-/* the zone's casters of cascade i, into g_sh.world and g_sh.items */
+/* Puts cascade i's casters from the zone into g_sh.world and g_sh.items. */
 static void shadow_gather(uint32_t mgr, int i, const float *cam)
 {
 	g_sh.nworld = 0, g_sh.items.n = 0;
@@ -641,14 +688,17 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 			 state = rd32(slot), n = rd32(slot + SLOT_COUNT),
 			 arr = rd32(slot + SLOT_INSTS);
 		if (!state || state == 3 || !arr ||
-		    n > 65536) /* empty, or the moving sub-map (a ship: no cached layer would hold it) */
+		    n > 65536) /* empty, or the moving sub-map (a ship) */
 			continue;
 		for (uint32_t k = 0; k < n; ++k) {
 			uint32_t inst = arr + k * INST_SIZE;
 			if (rd32(inst + INST_STATE) == 1 ||
 			    rd8(inst + INST_DEFERRED))
 				continue;
-			/* its box in the map: across the square, and nearer the light than the farthest receiver */
+			/*
+			 * Its box must fall across the square and nearer the
+			 * light than the farthest receiver.
+			 */
 			float lo[3] = { 1e30f, 1e30f, 1e30f },
 			      hi[3] = { -1e30f, -1e30f, -1e30f };
 			for (int v = 0; v < 8; ++v) {
@@ -756,8 +806,12 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 	g_sh.count.casters += g_sh.nworld, g_sh.count.items += g_sh.items.n;
 }
 
-/* this batch's shadows: the light as held, the cascades, a zone layer to draw again; off when the setting is off, the
- * build lacks the environment, or the light is a zone's fixed one (no sky: its "sun" would come through the roof) */
+/*
+ * Sets up this batch's shadows: the held light, the cascades, and which zone
+ * layer to redraw. Off when the setting is off, the build lacks the
+ * environment, or the light is a zone's fixed one (no sky: its "sun" would
+ * shine through the roof).
+ */
 static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 {
 	memset(sf, 0, sizeof *sf);
@@ -785,9 +839,13 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	float L[3] = { -d[0] / n, -d[1] / n, -d[2] / n };
 	float tsun = gfx_fx_get("scene_sun_test");
 	if (tsun > 0.0f) {
-		/* testing (scene_sun_test, degrees above the horizon): the light low ahead of the camera, held where it was set
-         * (scene_sun_test_turn, degrees round from the camera's facing when it was turned on), so shadows and sun shafts
-         * point at the camera wherever a replay looks */
+		/*
+		 * For testing. scene_sun_test puts the light that many degrees
+		 * above the horizon, ahead of the camera. scene_sun_test_turn
+		 * turns it that many degrees from the camera's facing when it
+		 * was set. It is held there, so shadows and sun shafts point at
+		 * the camera wherever a replay looks.
+		 */
 		static float held[3];
 		static float held_at = -1.0f, held_turn;
 		float turn = gfx_fx_get("scene_sun_test_turn");
@@ -817,9 +875,13 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	float far = gfx_fx_get("scene_shadow_far");
 	far = far < 16.0f ? 16.0f : far;
 	uint32_t key = shadow_zone_key(mgr);
-	/* the step, smaller as the light nears the horizon: a shadow's length goes as 1 / tan(elevation), so at dawn a
-     * quarter degree moved long shadows by several percent at once; scaled by sin(elevation) / sin(30), at least a
-     * twentieth (the game's y is down: the light's height is |L.y|) */
+	/*
+	 * The step shrinks as the light nears the horizon. A shadow's length
+	 * goes as 1 / tan(elevation), so at dawn a quarter degree moved long
+	 * shadows by several percent at once. Scale by sin(elevation) /
+	 * sin(30), at least a twentieth. The game's y points down, so the
+	 * light's height is |L.y|.
+	 */
 	float lift = fabsf(L[1]) / 0.5f;
 	float step = gfx_fx_get("scene_shadow_step") * 3.14159265f / 180.0f *
 		     (lift < 0.05f ? 0.05f :
@@ -827,17 +889,17 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 				     lift);
 	if (!g_sh.was_on || key != g_sh.zone_key || size != g_sh.size ||
 	    far != g_sh.far) {
-		/* everything again: none valid until drawn */
+		/* Redraw everything. No cascade is valid until drawn. */
 		shadow_basis(L);
 		g_sh.zone_key = key, g_sh.size = size, g_sh.far = far;
 		memset(g_sh.c, 0, sizeof g_sh.c);
 		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
 	} else if (step < 0.0f ||
 		   dot3(L, g_sh.L) <
-			   cosf(step)) /* (a step below 0: every frame, to time the zone's layer) */
+			   cosf(step)) /* step < 0: every frame, to time it */
 	{
 		shadow_basis(
-			L); /* the light's step: the cascades drawn again one a frame, each keeping its old matrix till then */
+			L); /* redraw one a frame, each with its old matrix */
 		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
 		++g_sh.count.steps;
 	}
@@ -847,7 +909,10 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	float cam[3] = { iv[12], iv[13], iv[14] };
 	float lc[3] = { dot3(cam, g_sh.R), dot3(cam, g_sh.U),
 			dot3(cam, g_sh.F) };
-	/* a cascade the camera has gone a quarter of its reach from (in the light space it was drawn in) wants drawing */
+	/*
+	 * Redraw a cascade once the camera moves a quarter of its reach (in the
+	 * light space it was drawn in).
+	 */
 	for (int i = 0; i < GFX_SHADOW_CASCADES; ++i) {
 		const GfxShadowCascade *c = &g_sh.c[i];
 		if (!c->valid || (g_sh.stale >> i & 1))
@@ -880,12 +945,18 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	memcpy(sf->cam, cam, sizeof cam),
 		sf->cam[3] = gfx_fx_get("scene_shadow_debug") > 0.0f ? 2.0f :
 								       1.0f;
-	/* the moon's shadows weaker and softer than the sun's: by day, eased through dusk and dawn */
+	/*
+	 * The moon's shadows are weaker and softer than the sun's, eased
+	 * through dusk and dawn.
+	 */
 	float day = scene_day(), ms = gfx_fx_get("moon_shadow"),
 	      msoft = gfx_fx_get("moon_soft");
 	sf->strength = (want > 1.0f ? 1.0f : want) * (ms + (1.0f - ms) * day);
 	sf->soft = msoft > 1.0f ? msoft + (1.0f - msoft) * day : 1.0f;
-	/* the light's size for the soft shadows (shadow_softness): the sun's, wider low in the sky (haze), or the moon's */
+	/*
+	 * The light's size for soft shadows (shadow_softness). The sun is wider
+	 * low in the sky (haze).
+	 */
 	float soft = gfx_fx_get("shadow_softness");
 	if (soft > 0.0f) {
 		float up = -g_sh.L[1], haze = 1.0f - up / 0.35f; /* (y down) */
@@ -902,11 +973,17 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 
 #include "scene_gi.inc"
 
-/* the lamps lit now, every one (the light pool's point lights with a colour, as the game's SetLight wrapper takes them),
- * once a frame for the back end's clustered lamps (gfx_lamps, scene_lamps). Each pool slot fades in when the game lights
- * it and out (as it last was) when the game puts it out, over scene_lamp_fade seconds, so dusk and dawn don't pop; and a
- * fire-coloured one (red well over blue: torches, lanterns) flickers by scene_lamp_flicker, its own phase a slot - the
- * pool's lamps hold still (their colour the same frame to frame). */
+/*
+ * Hands every lit lamp to the back end's clustered lamps (gfx_lamps,
+ * scene_lamps) once a frame. These are the light pool's point lights with a
+ * colour, as the game's SetLight wrapper takes them.
+ *
+ * Each pool slot fades in when the game lights it, and out (at its last colour)
+ * when the game puts it out, over scene_lamp_fade seconds, so dusk and dawn
+ * don't pop. A fire-coloured lamp (red well over blue: torches, lanterns)
+ * flickers by scene_lamp_flicker, with its own phase per slot. The pool's own
+ * colours hold still frame to frame.
+ */
 static void lamps_frame(void)
 {
 	static uint32_t done;
@@ -1073,7 +1150,7 @@ static void flush(void)
 	if (have_chars && sf.dir[3] > 0.0f)
 		CHARS_SHADOW_FRAME(
 			&scf,
-			&cf); /* the frame's characters so far cast, not only this batch's */
+			&cf); /* all of the frame's characters cast so far */
 	sf.chars = have_chars && sf.dir[3] > 0.0f ? &scf : NULL;
 	gfx_shadow_begin(sf.dir[3] > 0.0f ? &sf : NULL);
 	gi_frame(mgr, g_npicks ? &g_inst[0] : NULL);
@@ -1082,29 +1159,43 @@ static void flush(void)
 		gfx_world_draw(&f);
 	if (have_chars && cf.nitem)
 		gfx_chars_draw(
-			&cf); /* the characters after the zone, as the game draws them */
+			&cf); /* characters after the zone, as the game does */
 	if (total || (have_chars && cf.nitem))
 		d3d8_world_scene(
 			f_view, f_proj,
-			vp); /* the effects' scene, whatever of the game's own draws is in view */
+			vp); /* the effects' scene: the game's draws in view */
 	++g_count.flushes;
 done:
-	/* the next batch (a second walk this frame: the game's reflections, a menu's model view) starts empty */
+	/*
+	 * The next batch starts empty (a second walk this frame: the game's
+	 * reflections, a menu's model view).
+	 */
 	g_npicks = 0, g_opaque.n = g_blend.n = g_late.n = 0;
 	CHARS_RESET();
 	g_flushing = 0;
 }
 
-/* --- characters ----------------------------------------------------------------------------------------------------
- * The game draws each of a character's meshes (Os2, kind 0) through its mesh instance's slot 7 (1002a000, the "mesh_draw"
- * wrap): it resolves the resource, skins the bone-space vertices into world space on the CPU (1002f1d0) and walks the
- * mesh's command stream - materials (hide class, light scale, colour), texture names, triangle lists and strips - drawing
- * each with the game's per-actor lights and state. Taken here instead: the mesh's vertices go to the GPU once (both bones
- * and both mirror bones a vertex, in the order of the game's skinned buffers, duplicates included), the palette and the
- * per-actor state of this draw are copied, and the command stream becomes draw items that gfx_chars_draw skins and lights.
- * Meshes with an environment map, the shine pass, the silhouette shadows or a fading actor (drawn into its own target)
- * stay the game's; those with an environment map (shiny plate armour) are still recorded, to cast in the scene
- * renderer's shadows (g_soitems), or the shadow had their pieces missing. */
+/*
+ * Characters.
+ *
+ * The game draws each character mesh (Os2, kind 0) through its mesh instance's
+ * slot 7 (1002a000, the "mesh_draw" wrap). It resolves the resource, skins the
+ * bone-space vertices into world space on the CPU (1002f1d0), and walks the
+ * mesh's command stream: materials (hide class, light scale, colour), texture
+ * names, triangle lists and strips. Each is drawn with the game's per-actor
+ * lights and state.
+ *
+ * We take that over. The mesh's vertices go to the GPU once (both bones and
+ * both mirror bones per vertex, in the order of the game's skinned buffers,
+ * duplicates included). The palette and this draw's per-actor state are copied.
+ * The command stream becomes draw items that gfx_chars_draw skins and lights.
+ *
+ * Meshes with an environment map, the shine pass, the silhouette shadows, or a
+ * fading actor (drawn into its own target) stay the game's. Environment-mapped
+ * meshes (shiny plate armour) are still recorded so they cast in the scene
+ * renderer's shadows (g_soitems). Without that their shadows had pieces
+ * missing.
+ */
 #endif /* HAVE_SCENE */
 #ifdef HAVE_CHARS
 extern GuestFn rt_wrap_mesh_draw;
@@ -1124,7 +1215,7 @@ static uint32_t
 	g_cmask; /* this batch is an actor's shadow picture's (self_shadow) */
 static GfxCharItem *g_citems;
 static GfxCharItem *
-	g_soitems; /* casting only: meshes the game draws (environment-mapped), their shadows ours */
+	g_soitems; /* cast only: env-mapped meshes the game draws; our shadow */
 static uint32_t g_nsoitems, g_capsoitems;
 static GfxCharState *g_cstates;
 static GfxCharEnv *g_cenv; /* the items' environment layers (GfxCharItem.env) */
@@ -1136,19 +1227,21 @@ static float g_wf
 	[3]; /* the windowed brightness factor per channel this frame (1000be50), 0 when it is off */
 static struct {
 	uint32_t meshes, left, items, built,
-		why[8]; /* why left: not kind 0, buffers, state, stream, vb, uv, ib, palette */
-	uint32_t stale; /* draws where the game's current palette was another actor's (theirs used) */
+		why[8]; /* left: kind, bufs, state, stream, vb, uv, ib, pal */
+	uint32_t stale; /* the game's palette was another actor's (used) */
 	uint32_t state_why
-		[3]; /* why[2] by kind: a fading actor, the shine pass, the silhouette shadows */
+		[3]; /* why[2]: fading actor, shine pass, silhouette shadow */
 	uint32_t buf_why
-		[3]; /* why[1] by kind: no buffer, command stream or counts; +0x68 not set; no index or other buffer */
+		[3]; /* why[1]: no buffer/stream/counts; +0x68 unset; no ib */
 	uint64_t left_ns
-		[8]; /* FFXI_SCENELOG: the game's own draw of the ones left, by why */
+		[8]; /* FFXI_SCENELOG: the game's draws of those left, by why */
 	uint32_t env_meshes; /* taken with their environment layer (take_env) */
 } g_ccount;
 
-/* a batch to draw before the work after it: d3d8's world flush finds it, or with the worker on d3d8 calls the front
- * flush for it (chars_send) */
+/*
+ * A batch to draw before the work after it. d3d8's world flush finds it. With
+ * the worker on, d3d8 calls the front flush for it (chars_send).
+ */
 static void chars_pending(void)
 {
 	g_pending = 1;
@@ -1156,7 +1249,10 @@ static void chars_pending(void)
 		d3d8_world_front_mark();
 }
 
-/* the hide flags a mesh's header byte (+0x33) sets on its model (CYyModel +0xa8 + class), as 1002dc10's jump table */
+/*
+ * The hide flags a mesh's header byte (+0x33) sets on its model (CYyModel +0xa8
+ * + class), as 1002dc10's jump table does.
+ */
 static void hide_set(uint32_t model, uint8_t v)
 {
 	static const uint8_t classes[][6] = {
@@ -1183,7 +1279,10 @@ static void cv_bones(GfxCharVertex *v, uint16_t da, uint16_t db, uint32_t remap)
 	v->mirror = (uint32_t)(da >> 14) | (uint32_t)(db >> 14) << 2;
 }
 
-/* the mesh's vertices and texture coordinates on the GPU, built the first time it is drawn */
+/*
+ * The mesh's vertices and texture coordinates on the GPU, built the first time
+ * it is drawn.
+ */
 static GfxBuf *mesh_vb(uint32_t res, uint32_t vbuf, uint32_t total,
 		       GfxBuf **uv_out)
 {
@@ -1250,7 +1349,10 @@ static GfxBuf *mesh_vb(uint32_t res, uint32_t vbuf, uint32_t total,
 	return NULL;
 }
 
-/* the material's texture factor, as 1002dc10 computes it from the material colour and the actor's tint */
+/*
+ * The material's texture factor, as 1002dc10 computes it from the material
+ * colour and the actor's tint.
+ */
 static uint32_t tfactor(uint32_t c, uint32_t t)
 {
 	uint32_t g = (((c >> 7) & 0xfffffffeu) * (t >> 8)) & 0xff00u;
@@ -1275,7 +1377,7 @@ static void state_light(GfxCharLight *o, uint32_t l, float scale)
 	o->ambient[2] = rdf32(l + 0x2c);
 	if (type == 3) {
 		float day =
-			scene_day(); /* the sun or moon: the night's grade, as the zone's */
+			scene_day(); /* night grade on sun/moon, as the zone */
 		if (day < 1.0f)
 			night_grade(o->diffuse, day),
 				night_grade(o->ambient, day);
@@ -1294,14 +1396,21 @@ static void state_light(GfxCharLight *o, uint32_t l, float scale)
 	}
 }
 
-/* The material a mesh's draws are lit with: the last material record the game walked (its colour and light scale), which
- * stays set on the device until the next. A mesh whose stream draws before its first record (some shields, the chocobo)
- * is drawn by the game with the one before it, often the previous mesh's of the same actor; so is it here. */
+/*
+ * The material a mesh's draws are lit with: the last material record the game
+ * walked (its colour and light scale). It stays set on the device until the
+ * next. Some meshes draw before their first record (some shields, the chocobo).
+ * The game draws those with the record before, often the previous mesh's of the
+ * same actor, and so do we.
+ */
 static uint32_t g_mat_color = 0x80808080u;
 static float g_mat_f = 1.0f;
 
-/* the per-draw state for the current material: the actor's lights and ambient at the material's scale, the device's
- * material, the texture factor from the material colour and the actor's tint, the fog */
+/*
+ * The per-draw state for the current material: the actor's lights and ambient
+ * at the material's scale, the device's material, the texture factor from the
+ * material colour and the actor's tint, and the fog.
+ */
 static uint32_t char_state(const float *W, const float *WV, const float *P,
 			   uint32_t amb, uint32_t mat, uint32_t tint,
 			   uint32_t fog_on, uint32_t fog_col, uint32_t fs,
@@ -1321,7 +1430,7 @@ static uint32_t char_state(const float *W, const float *WV, const float *P,
 		state_light(&s->light[k], FFXI_SCENE_ACTOR_LIGHTS + 0x68u * k,
 			    f);
 	for (int c = 0; c < 3;
-	     ++c) /* the ambient bytes times the material's scale, truncated, at most 255 */
+	     ++c) /* ambient bytes times material scale, truncated, max 255 */
 	{
 		float v = (float)((amb >> (8 * (2 - c))) & 255) * f;
 		uint32_t b = v > 0.0f ? (uint32_t)v : 0;
@@ -1341,7 +1450,10 @@ static uint32_t char_state(const float *W, const float *WV, const float *P,
 	s->tfactor[3] = (float)(tf >> 24) / 255.0f;
 	float fsf, fef;
 	memcpy(&fsf, &fs, 4), memcpy(&fef, &fe, 4);
-	/* (read once a frame: gfx_fx_get compares names, and this ran for every material, 0.08 ms a frame on the Switch) */
+	/*
+	 * Read once a frame. gfx_fx_get compares names, and calling it per
+	 * material cost 0.08 ms a frame on the Switch.
+	 */
 	static uint32_t modern_at = ~0u;
 	static float modern;
 	if (modern_at != g_frame_no)
@@ -1356,10 +1468,16 @@ static uint32_t char_state(const float *W, const float *WV, const float *P,
 	return g_ncstates++;
 }
 
-/* an environment-mapped material's stage 1 as 1002da20 sets it from its record (rec): 0 none (not one, or the device's
- * environment mapping off: the game draws it as any other), 1 the camera-space normal with [[[ENV_NORMAL]]+0x30]'s texture
- * through ENV_NORMAL_XF, 2 the reflection vector with [ENV_CUBE]'s through ENV_CUBE_XF; its texture's interface (0 none:
- * the game's stage 1 keeps what it had), D3DTS_TEXTURE1's address, and the texture factor's alpha */
+/*
+ * Stage 1 of an environment-mapped material, as 1002da20 sets it from its
+ * record (rec). Returns 0 for none: not environment-mapped, or the device has
+ * environment mapping off, so the game draws it like any other. Returns 1 for
+ * the camera-space normal with [[[ENV_NORMAL]]+0x30]'s texture through
+ * ENV_NORMAL_XF. Returns 2 for the reflection vector with [ENV_CUBE]'s texture
+ * through ENV_CUBE_XF. Also gives the texture's interface (0: the game's stage
+ * 1 keeps what it had), D3DTS_TEXTURE1's address, and the texture factor's
+ * alpha.
+ */
 static int env_of(uint32_t rec, uint32_t *iface, uint32_t *xf, uint32_t *alpha)
 {
 #ifdef HAVE_CHARS_ENV
@@ -1385,7 +1503,10 @@ static int env_of(uint32_t rec, uint32_t *iface, uint32_t *xf, uint32_t *alpha)
 #endif
 }
 
-/* the environment-mapped materials drawn here (the back end draws their layer, and FFXI_CHARS_ENV isn't 0) */
+/*
+ * Environment-mapped materials are drawn here when the back end draws their
+ * layer and FFXI_CHARS_ENV isn't 0.
+ */
 static int take_env(void)
 {
 	static int on = -1;
@@ -1400,17 +1521,27 @@ static int take_env(void)
 	return on;
 }
 
-/* The actors with a shadow of their own shape (the player: [FFXI_SCENE_SHADOW_MODE] 1, through the whole actor's draw):
- * 1002da20 draws each of their lists as any actor's, then again between 10033610 and 10033880, flat and without depth
- * into the actor's shadow picture as the light sees it (self_shadow). Taken too where the back end draws that (deko3d's);
- * FFXI_SCENE_SELF=0 leaves those actors to the game. The addresses are 2025-12-26's. */
+/*
+ * Actors with a shadow of their own shape (the player, when
+ * [FFXI_SCENE_SHADOW_MODE] is 1). 1002da20 draws each of their lists as for any
+ * actor. Then it draws them again between 10033610 and 10033880, flat and
+ * without depth, into the actor's shadow picture as the light sees it
+ * (self_shadow). We take those too where the back end supports it (deko3d).
+ * FFXI_SCENE_SELF=0 leaves those actors to the game. Addresses are
+ * 2025-12-26's.
+ */
 #if defined(GFX_DEKO3D) && FFXI_SCENE_SHADOW_MODE == 0x1045960a
 #define HAVE_SELF 1
+/*
+ * SELF_BEGIN is a thiscall on the actor's model + 0x48, with the texture
+ * factor to restore (0x104594d8). It returns 1 when the shadow picture is now
+ * the target (cleared the first time) and the light's camera is set.
+ * SELF_END (the same, 0) restores the target, the camera and the states.
+ */
 #define SELF_BEGIN \
-	0x10033610u /* thiscall (the actor's model + 0x48; 0x104594d8, the texture factor to put back): 1 when
-                                * the picture is the target now, cleared the first time, and the light's camera set */
+	0x10033610u /* thiscall(model + 0x48, 0x104594d8): 1 = target set */
 #define SELF_END \
-	0x10033880u /* thiscall (the same; 0): the target, the camera and the states as they were */
+	0x10033880u /* thiscall(model + 0x48, 0): target, camera, states back */
 #define SELF_TEXTURES 0x104594d8u
 #endif
 static int self_on(void)
@@ -1426,8 +1557,11 @@ static int self_on(void)
 #endif
 }
 
-/* one mesh draw taken (1 and the draw items recorded) or left to the game (0; an environment-mapped one's items recorded
- * to cast only, where the back end doesn't draw their layer) */
+/*
+ * Takes one mesh draw. Returns 1 when taken and its draw items recorded, 0 when
+ * left to the game. An environment-mapped mesh left to the game still has its
+ * items recorded, to cast only, where the back end doesn't draw its layer.
+ */
 static int chars_take(Guest *g, uint32_t res, uint32_t model)
 {
 	if (!res || rd8(res + 0x30) > 1 || (rd8(res + 0x32) & 0x7f) != 0)
@@ -1447,12 +1581,15 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 					    rd8(FFXI_SCENE_SHINE) ? 1 :
 								    2],
 		       ++g_ccount.why[2],
-		       0; /* a fading actor (its own target), the shine pass, the silhouette shadows */
+		       0; /* fading actor (own target), shine, silhouettes */
 	if (d3d8_disint_capturing(rd32(FFXI_SCENE_PALETTE)))
 		return ++g_ccount.why[2],
-		       0; /* breaking up (disintegrate): the game's draws, which d3d8.c takes apart */
+		       0; /* disintegrating: game draws it, d3d8.c splits it */
 	uint32_t total = rd16(counts) + rd16(counts + 2) + rd32(vbuf + 0x60);
-	/* the command stream once without drawing: no environment maps, a texture before every draw, nothing unknown */
+	/*
+	 * Walk the command stream once without drawing. Require no environment
+	 * maps, a texture before every draw, and nothing unknown.
+	 */
 	int have_tex = 0, envmap = 0, envs = take_env(), env_mats = 0;
 	for (uint32_t p = cmd, guard = 0; guard < 100000; ++guard) {
 		uint16_t op = rd16(p);
@@ -1469,8 +1606,12 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 			} else if (k == 1) {
 				if (!envs && (rd16(p + 2 + 0xe) ||
 					      rdf32(p + 2 + 0x28) != 0.0f)) {
-					/* (the setting read once a frame: gfx_fx_get compares the name with each setting's, and this
-                     * ran for every environment-mapped mesh, 0.2 ms of a busy town's frame on the Switch) */
+					/*
+					 * Read once a frame. gfx_fx_get
+					 * compares names, and calling it per
+					 * environment-mapped mesh cost 0.2 ms
+					 * of a busy town's frame on the Switch.
+					 */
 					static uint32_t envmap_at = ~0u;
 					static float envmap_on;
 					if (envmap_at != g_frame_no)
@@ -1506,18 +1647,26 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	GfxBuf *uv = NULL;
 	GfxBuf *vb = mesh_vb(res, vbuf, total, &uv);
 	uint32_t uvsize = total * 8, ibsize = 0, isize = 2;
-	/* with the worker on, the batch is sent from here (d3d8_world_front): its index buffer and textures are the game's
-     * interfaces until the worker resolves them (chars_run), carried in the items' pointers */
+	/*
+	 * With the worker on, the batch is sent from here (d3d8_world_front).
+	 * Its index buffer and textures stay the game's interfaces, carried in
+	 * the items' pointers, until the worker resolves them (chars_run).
+	 */
 	int front = d3d8_world_front();
 	uint32_t ib_iface = rd32(vbuf + 0x40);
 	GfxBuf *ib = !front ? d3d8_world_ibuf(ib_iface, &ibsize, &isize) :
 		     d3d8_world_ibuf_info(ib_iface, &ibsize, &isize) ?
 			      (GfxBuf *)(uintptr_t)ib_iface :
 			      NULL;
-	/* the mesh's own skeleton: the part of its model whose mesh list holds it (CYyModel +0x44 -> CYyModelBase, next +4;
-     * meshes at +0x20, next +4; the CYySkl at +8: Sk2 handle +0xc, palette +0x14). The game's current palette
-     * ([0x1045ec20]) is the last actor it posed: in a crowd its animation level of detail skips posing some actors
-     * a frame (it draws their skinned buffers from before), and that palette is then another actor's. */
+	/*
+	 * Find the mesh's own skeleton: the part of its model whose mesh list
+	 * holds it (CYyModel +0x44 -> CYyModelBase, next +4; meshes at +0x20,
+	 * next +4; CYySkl at +8: Sk2 handle +0xc, palette +0x14). The game's
+	 * current palette ([0x1045ec20]) is the last actor it posed. In a crowd
+	 * its animation level of detail skips posing some actors for a frame
+	 * and draws their old skinned buffers, so that palette can belong to
+	 * another actor.
+	 */
 	uint32_t pal = 0, nb = 0;
 	for (uint32_t part = rd32(model + 0x44), k = 0; part && k < 16 && !pal;
 	     part = rd32(part + 4), ++k)
@@ -1549,10 +1698,10 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 								  7],
 		       0;
 	}
-	/* taken: the per-actor state of this draw */
+	/* Taken. Copy this draw's per-actor state. */
 	hide_set(model, rd8(res + 0x33));
 	static uint32_t last_pal, last_base, last_nb,
-		last_npal; /* an actor's meshes share its palette: copied once */
+		last_npal; /* an actor's meshes share a palette: copy once */
 	uint32_t palbase;
 	if (pal == last_pal && nb == last_nb && g_npal == last_npal &&
 	    g_npal >= nb)
@@ -1584,7 +1733,10 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	GfxTex *tex = NULL;
 	uint32_t tex_iface = 0;
 	int hidden = 0;
-	/* the material's environment layer (env_of): its kind, texture, D3DTS_TEXTURE1, factor alpha; made at its first draw */
+	/*
+	 * The material's environment layer (env_of): its kind, texture,
+	 * D3DTS_TEXTURE1 and factor alpha. Made at its first draw.
+	 */
 	int cur_env = 0;
 	uint32_t env_iface = 0, env_xf = 0, env_alpha = 0, env_index = 0;
 	GfxTex *env_tex = NULL;
@@ -1643,8 +1795,13 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 				cur_state = char_state(W, WV, P, amb, mat, tint,
 						       fog_on, fog_col, fs, fe);
 				if (cur_env) {
-					/* the factor 1002da20 sets for it: the tint over 0x80808080 ([0x1034f5cc]), the record's alpha;
-                     * the layer: world x view, D3DTS_TEXTURE1 as the game has it now, the texture */
+					/*
+					 * The factor 1002da20 sets for it: the
+					 * tint over 0x80808080 ([0x1034f5cc])
+					 * with the record's alpha. The layer
+					 * uses world x view, D3DTS_TEXTURE1 as
+					 * the game has it now, and the texture.
+					 */
 					uint32_t tf =
 						(tfactor(0x80808080u, tint) &
 						 0xffffffu) |
@@ -1738,9 +1895,12 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	}
 	if (envmap) {
 		chars_pending();
-		return 0; /* the game draws it (a batch to hand its shadow on) */
+		return 0; /* the game draws it (its shadow is ours) */
 	}
-	/* what 1002dc10 leaves behind: the model skinned this frame, the index count in its fifth argument */
+	/*
+	 * Leave what 1002dc10 leaves: the model skinned this frame, and the
+	 * index count in its fifth argument.
+	 */
 	wr8(model + 0xb8, 1);
 	uint32_t a5 = rt_arg(g, 4), a6 = rt_arg(g, 5);
 	if (a5)
@@ -1753,8 +1913,11 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 }
 
 static int g_chars_off; /* FFXI_SCENE_CHARS=0: the zone only */
-/* a take running (its game calls - the resource and texture lookups - may reach d3d8's front flush, which waits for it
- * to end: the take's items point into the arrays it would send and empty) */
+/*
+ * A take is running. Its game calls (resource and texture lookups) may reach
+ * d3d8's front flush, which waits for the take to end, because the take's items
+ * point into the arrays that flush would send and empty.
+ */
 static int g_taking, g_send_put_off;
 static void chars_send(void);
 static void chars_flush(void);
@@ -1765,7 +1928,10 @@ static GfxCharItem
 static uint32_t g_self_n, g_self_cap, g_self_nb;
 static float g_self_pal[128 * 16];
 
-/* after a take in shadow mode 1, before anything can send the batch: the items from n0 on and their palette kept */
+/*
+ * After a take in shadow mode 1, before anything can send the batch: keep the
+ * items from n0 on and their palette.
+ */
 static void self_keep(uint32_t n0)
 {
 	g_self_n = g_ncitems > n0 ? g_ncitems - n0 : 0;
@@ -1778,7 +1944,7 @@ static void self_keep(uint32_t n0)
 	memcpy(g_self_items, g_citems + n0, g_self_n * sizeof *g_self_items);
 	uint32_t base =
 		g_self_items[0]
-			.palette; /* (one palette a mesh, the last in the batch) */
+			.palette; /* one palette a mesh, the batch's last */
 	g_self_nb = g_npal - base;
 	if (g_self_nb > 128)
 		g_self_n = 0;
@@ -1802,7 +1968,7 @@ static void self_shadow(uint32_t model)
 	if (!(guest_thiscall(SELF_BEGIN, model + 0x48, 2,
 			     (uint32_t[]){ SELF_TEXTURES, tf }) &
 	      0xff))
-		return; /* (too far for one, or no picture: the game draws none) */
+		return; /* too far, or no picture: the game draws none */
 	float W[16], V[16], P[16], WV[16];
 	if (d3d8_get_transform(256, W) && d3d8_get_transform(2, V) &&
 	    d3d8_get_transform(3, P)) {
@@ -1870,11 +2036,14 @@ static void mesh_draw(Guest *g)
 	--g_taking;
 	if (g_send_put_off)
 		g_send_put_off = 0,
-		chars_send(); /* (a flush that came during the take, from the game's own calls in it) */
+		chars_send(); /* a flush the take's game calls requested */
 	if (!took) {
 		++g_ccount.left;
-		/* FFXI_SILPROBE (with FFXI_D3D_WORKER=0): the state of the game's draws of a few of the ones left, by kind (the
-         * silhouette shadows, the environment-mapped), every 10 s up to 4 times each */
+		/*
+		 * FFXI_SILPROBE (with FFXI_D3D_WORKER=0): logs the state of the
+		 * game's draws for a few meshes left to it, by kind (silhouette
+		 * shadows, environment-mapped), every 10 s, up to 4 times each.
+		 */
 		static int probe = -1, probed[2];
 		static uint32_t probe_at[2];
 		if (probe < 0)
@@ -1926,9 +2095,13 @@ static void chars_reset(void)
 	g_ncitems = g_nsoitems = g_ncstates = g_npal = g_ncenv = 0;
 }
 
-/* every character taken so far this frame, for the shadows: a frame has a batch for each run of the game's draws between
- * the scene renderer's (several in a crowd), and each batch's shadow layer is drawn from all of them, so a character
- * casts on those drawn in later batches and receives from earlier ones, the same every frame */
+/*
+ * Every character taken so far this frame, for the shadows. A frame has a batch
+ * for each run of the game's draws between the scene renderer's (several in a
+ * crowd). Each batch's shadow layer is drawn from all of them, so a character
+ * casts on those in later batches and receives from earlier ones, the same
+ * every frame.
+ */
 static GfxCharItem *g_shitems;
 static GfxCharState *g_shstates;
 static float *g_shpal;
@@ -1940,7 +2113,10 @@ static void chars_shadow_reset(void)
 	g_nshitems = g_nshstates = g_nshpal = 0;
 }
 
-/* this batch's characters added to the frame's, and the frame's so far as one character frame (f's viewport) */
+/*
+ * Adds this batch's characters to the frame's, and returns the frame's so far
+ * as one character frame (f's viewport).
+ */
 static void chars_shadow_frame(GfxCharFrame *out, const GfxCharFrame *f)
 {
 	if (g_nshitems + f->nitem + g_nsoitems > g_capshitems)
@@ -1995,7 +2171,10 @@ static int chars_frame_of(GfxCharFrame *fp, const uint32_t vp[6],
 	return 1;
 }
 
-/* this frame's windowed brightness factor per channel (1000be50 on a grey light), 0 when the game isn't windowed */
+/*
+ * This frame's windowed brightness factor per channel (1000be50 on a grey
+ * light). 0 when the game isn't windowed.
+ */
 static void chars_frame(void)
 {
 	uint32_t l = g_scratch + 0x180, dev = rd32(FFXI_SCENE_DEV);
@@ -2013,9 +2192,13 @@ static void chars_frame(void)
 			g_wf[c] = rdf32(l + 4 + 4u * c) / 0.5f;
 }
 
-/* FFXI_SCENE_CHARS=1 with the scene renderer off (or a build without the zone's addresses): only the characters are
- * taken, the game drawing everything else. Their batch is drawn at the next of the game's draws that isn't a character's
- * (the world flush), into the game's targets as they are then, and with nothing of the zone renderer's effects. */
+/*
+ * FFXI_SCENE_CHARS=1 with the scene renderer off (or a build without the zone's
+ * addresses). Only the characters are taken, and the game draws the rest. Their
+ * batch is drawn at the game's next draw that isn't a character's (the world
+ * flush), into the game's targets as they are then, with none of the zone
+ * renderer's effects.
+ */
 
 static void chars_flush(void)
 {
@@ -2032,16 +2215,21 @@ static void chars_flush(void)
 	g_flushing = 0;
 }
 
-/* With the worker on (d3d8_world_front): the batch from the game's thread, sent to the worker with its palette, states
- * and items copied (d3d8_host_call), before the call after it (d3d8 calls this then); the worker resolves the items'
- * index buffers and textures (their interfaces until then), the texture's part of each sampler, and the targets as they
- * are at that point of the frame, and draws. */
+/*
+ * With the worker on (d3d8_world_front). Copies the batch's palette, states and
+ * items on the game's thread and sends them to the worker (d3d8_host_call)
+ * before the next call. The worker resolves the index buffers, textures, each
+ * sampler's texture part and the current targets, then draws.
+ */
 typedef struct CharsRec {
 	uint32_t nbones, nstate, nitem, nenv, mask, pad[3];
 } CharsRec;
 
-/* FFXI_SCENELOG: what the worker made of the batches (counted there, logged from the game's thread: a thread's stdio
- * other than the main one's breaks it on the Switch) */
+/*
+ * FFXI_SCENELOG: what the worker made of the batches. Counted on the worker,
+ * logged from the game's thread, because stdio from any thread but the main one
+ * breaks on the Switch.
+ */
 static volatile uint32_t g_cr_batches, g_cr_items, g_cr_no_ib, g_cr_no_tex,
 	g_cr_no_begin;
 static uint32_t g_cs_sends, g_cs_items;
@@ -2131,15 +2319,18 @@ static void chars_send(void)
 	chars_reset();
 }
 
-/* a frame of the characters alone (scene_frame's) */
+/* A frame of the characters alone (for scene_frame). */
 static void chars_only_frame(void)
 {
 	if (g_pending)
 		d3d8_world_front() ? chars_send() : chars_flush();
-	++g_frame_no; /* (scene_frame's own, which returns before it here: the per-frame caches in chars_take need it) */
+	++g_frame_no; /* chars_take's per-frame caches need it */
 	chars_reset();
 #if defined(FFXI_SCENE_CHAR_DRAW) && defined(FFXI_SCENE_CHAR_DRAW_END)
-	/* the game's own character draws (the meshes left to it) don't end the batch: it is drawn after them */
+	/*
+	 * The game's own character draws (meshes left to it) don't end the
+	 * batch. It is drawn after them.
+	 */
 	d3d8_world_ranges(0, 0, FFXI_SCENE_CHAR_DRAW, FFXI_SCENE_CHAR_DRAW_END,
 			  0);
 #endif
@@ -2191,7 +2382,10 @@ static void chars_only_frame(void)
 
 #ifdef FFXI_HOOK_FX_DRAW
 extern GuestFn rt_hook_fx_draw;
-/* 10046070, the one draw entry of every effect element (ordering-table flush): counted for the log */
+/*
+ * 10046070 is the one draw entry of every effect element (ordering-table
+ * flush). Counted for the log.
+ */
 static void fx_draw(Guest *g)
 {
 	(void)g;
@@ -2199,8 +2393,10 @@ static void fx_draw(Guest *g)
 }
 #endif
 #else
-/* a build with host64's level-of-detail hook but not the rest of the scene renderer's addresses (2025-12-26's):
- * the game draws its zone */
+/*
+ * A build with host64's level-of-detail hook but not the rest of the scene
+ * renderer's addresses (2025-12-26): the game draws its zone.
+ */
 uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 			 int moving)
 {
@@ -2210,7 +2406,10 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 #endif /* HAVE_SCENE */
 
 #if defined(HAVE_SCENE) || defined(HAVE_CHARS)
-/* the world flush (d3d8_set_world_flush): the scene renderer's batch, or the characters' alone */
+/*
+ * The world flush (d3d8_set_world_flush): draws the scene renderer's batch, or
+ * the characters' alone.
+ */
 static void world_flush(void)
 {
 #ifdef HAVE_SCENE
@@ -2249,7 +2448,7 @@ void scene_setup(void)
 		d3d8_set_world_flush(world_flush);
 #ifdef HAVE_CHARS
 		rt_wrap_mesh_draw = mesh_draw;
-		if (g_chars_only) /* (with the worker on, sent from the game's thread: chars_send) */
+		if (g_chars_only) /* worker on: sent by chars_send */
 			d3d8_set_world_front_flush(chars_send);
 		if (g_chars_only)
 			rt_log("[recomp] scene: the characters drawn by the scene renderer (FFXI_SCENE_CHARS=1), the zone by the game\n");
@@ -2292,7 +2491,7 @@ void scene_frame(void)
 #endif
 #ifdef HAVE_SCENE
 	if (g_pending)
-		flush(); /* (d3d8 flushes before Present; a frame that never drew after its walk) */
+		flush(); /* d3d8 flushes before Present; no draw after walk */
 	g_npicks = 0, g_opaque.n = g_blend.n = g_late.n = 0, g_pending = 0;
 	CHARS_RESET();
 	CHARS_SHADOW_RESET();
@@ -2302,8 +2501,12 @@ void scene_frame(void)
 	int want = s >= 0.5f ? (s >= 1.5f ? 2 : 1) : 0;
 #if defined(FFXI_SCENE_ZONE_DRAW) && defined(FFXI_SCENE_ZONE_DRAW_END) && \
 	defined(FFXI_SCENE_CHAR_DRAW) && defined(FFXI_SCENE_CHAR_DRAW_END)
-	/* the game's own zone and character draws (what's left to the game) leave the batch be; -1: the game draws its zone
-     * and characters, each run of their draws timed as a pass of its own (to compare) */
+	/*
+	 * The game's own zone and character draws (what's left to the game)
+	 * leave the batch alone. With -1 the game draws its zone and
+	 * characters, and each run of their draws is timed as its own pass, to
+	 * compare.
+	 */
 	if (want || s <= -0.5f)
 		d3d8_world_ranges(FFXI_SCENE_ZONE_DRAW,
 				  FFXI_SCENE_ZONE_DRAW_END,

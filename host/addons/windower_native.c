@@ -1,28 +1,41 @@
-/* Native helpers for the Windower layer (lua/windower.lua): xi.windower_native.
+/*
+ * Native helpers for the Windower layer (lua/windower.lua), exposed as
+ * xi.windower_native.
  *
- *   pack(format, ...) -> string          unpack(string, format[, init[, bit]]) -> values...
- *       Windower's binary packing (its own variant of lpack, which its packets, extdata and dialog
- *       libraries are written against). The layer installs them as string.pack / string.unpack
- *       and as require('pack'), so 'I':pack(n) and data:unpack('H', 3) work.
+ *   pack(format, ...) -> string
+ *   unpack(string, format[, init[, bit]]) -> values...
+ *       Windower's own variant of lpack. Its packets, extdata and dialog
+ *       libraries are written against it. The layer installs these as
+ *       string.pack, string.unpack and require('pack'), so 'I':pack(n)
+ *       and data:unpack('H', 3) work.
  *   regex_find_all(str, pattern) -> {{start, end, captures...}, ...}
- *       Windower's regular expressions (ECMAScript std::regex): windower_regex.cpp.
- *   clipboard_get() -> string|nil   clipboard_set(string)
- *   play_sound(path) -> bool         a .wav file on the default output, mixed with the game's sound
+ *       Windower's ECMAScript std::regex, in windower_regex.cpp.
+ *   clipboard_get() -> string|nil
+ *   clipboard_set(string)
+ *   play_sound(path) -> bool
+ *       Plays a .wav file on the default output, mixed with game sound.
  *
- * Format letters (a number after a letter is a count; '*' repeats to the end of the data):
- *   <  >  =    little, big, native (little) endian for what follows
- *   b[N]       an N-bit unsigned field (default 1), least significant bit first; one value
- *   q[N]       N one-bit booleans
- *   B          a byte as a boolean
- *   c C        signed / unsigned char       h H   short        i I   int       l L   64-bit
- *   f d        float, double
- *   z          a zero-terminated string
- *   S[N]       an N-byte string, cut at its first NUL (packed: padded with NULs)
- *   A[N]       N raw bytes (unpack: default 1; pack: the whole string when no N)
- *   p P a      a string after its length as a byte, a short, an int
- *   x[N]       N padding bytes
- * Any field that isn't a bit field starts on a byte boundary. unpack returns the values only (no
- * position), and stops at the end of the data. init is a 1-based byte offset, bit a bit offset. */
+ * Format letters. A number after a letter is a count. '*' repeats to the
+ * end of the data.
+ *   < > =    little, big, native (little) endian for what follows
+ *   b[N]     an N-bit unsigned field (default 1), low bit first; one value
+ *   q[N]     N one-bit booleans
+ *   B        a byte as a boolean
+ *   c C      signed, unsigned char
+ *   h H      short
+ *   i I      int
+ *   l L      64-bit
+ *   f d      float, double
+ *   z        a zero-terminated string
+ *   S[N]     an N-byte string, cut at its first NUL (pack pads with NULs)
+ *   A[N]     N raw bytes (unpack defaults to 1, pack to the whole string)
+ *   p P a    a string after its length as a byte, a short, an int
+ *   x[N]     N padding bytes
+ *
+ * Every field except a bit field starts on a byte boundary. unpack returns
+ * the values only, with no position, and stops at the end of the data.
+ * init is a 1-based byte offset and bit is a bit offset.
+ */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +51,7 @@
 void xi_windower_open(lua_State *L);
 int xi_windower_regex_find_all(lua_State *L); /* windower_regex.cpp */
 
-/* --- formats ---------------------------------------------------------------------------------- */
+/* --- formats --- */
 
 typedef struct Op {
 	char c;
@@ -103,7 +116,7 @@ static int width_of(char c)
 	}
 }
 
-/* --- unpack ----------------------------------------------------------------------------------- */
+/* --- unpack --- */
 
 static uint64_t get_uint(const uint8_t *p, int n, int big)
 {
@@ -129,7 +142,10 @@ static int l_unpack(lua_State *L)
 	while ((f = next_op(L, f, &op, &big))) {
 		luaL_checkstack(L, 8, "unpack: too many values");
 		if (op.c == 'b') {
-			/* a field wider than 64 bits (packets' bit[128]) reads as its low 64 */
+			/*
+			 * A field wider than 64 bits, like the packets'
+			 * bit[128], reads as its low 64.
+			 */
 			int w = op.count < 0 ? 1 : op.count;
 			if ((pos * 8 + bit + (size_t)w) > len * 8)
 				break;
@@ -284,7 +300,7 @@ done:
 	return n;
 }
 
-/* --- pack ------------------------------------------------------------------------------------- */
+/* --- pack --- */
 
 typedef struct Buf {
 	uint8_t *p;
@@ -445,10 +461,12 @@ static int l_pack(lua_State *L)
 	return 1;
 }
 
-/* --- clipboard, sound ------------------------------------------------------------------------- */
+/* --- clipboard, sound --- */
 
-/* Under --addon-harness nothing leaves the process: the clipboard is a string of our own and sounds
- * are only logged. */
+/*
+ * Under --addon-harness nothing leaves the process. The clipboard is our
+ * own string and sounds are only logged.
+ */
 static char *g_fake_clipboard;
 
 static int l_clipboard_get(lua_State *L)
@@ -480,7 +498,10 @@ static int l_clipboard_set(lua_State *L)
 	return 1;
 }
 
-/* Each sound is its own stream on the default device; finished ones are closed on the next call. */
+/*
+ * Each sound is its own stream on the default device. Finished streams
+ * are closed on the next call.
+ */
 static SDL_AudioStream *g_sounds[16];
 
 static int l_play_sound(lua_State *L)

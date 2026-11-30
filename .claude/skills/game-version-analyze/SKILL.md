@@ -28,7 +28,7 @@ python tools/version/newbuild.py identify --game "<FINAL FANTASY XI>"
   collides with a different build, stop and ask the user.
 - `version`: decrypted from `patch.ver` when the install has one. Otherwise it is inferred as
   `30` + YYMMDD. Tell the user when it is inferred: a server whose lobby expects another string
-  will refuse the client, and the fix is just to edit `version` in `recomp/meta/builds.json`.
+  will refuse the client. The fix is to edit `version` in `recomp/meta/builds.json`.
 - If `known_build` is set, this build is already supported. Skip to game-version-build.
 
 ## 2. Unpack
@@ -37,10 +37,10 @@ python tools/version/newbuild.py identify --game "<FINAL FANTASY XI>"
 python tools/version/newbuild.py unpack --game "<FINAL FANTASY XI>"
 ```
 
-This writes `generated/images/<label>/` and reports whether each module's `.text` is identical to
-a known build's. The comparison only covers builds whose images are in `generated/images/`
-(`prepare.py` keeps one per build it prepares). If the previous build's images are missing, unpack
-its install too, or ask the user where it is.
+This writes `generated/images/<label>/` and reports whether each module's `.text` matches a known
+build's. It compares only against builds with images in `generated/images/` (`prepare.py` keeps one
+per build it prepares). If the previous build's images are missing, unpack its install too, or ask
+the user where it is.
 
 If `unpack.py` refuses the stub ("not the packer stub", "unexpected prologue"), the packer changed.
 Stop and report it; that is a tooling change, not a routine update.
@@ -59,12 +59,12 @@ The report maps these onto the new image:
 - `present_site`: the return address after `call [ecx+0x3c]`, IDirect3DDevice8::Present.
 - `save_user_data`: the function logout and shutdown call to write the character's files (cnf.dat,
   the macros...): three null-checked saves through globals and a `ret`. Phones call it when the app
-  goes to the background. Optional: a build without it just doesn't save then.
+  goes to the background. Optional: without it, the build doesn't save then.
 - the 15 CRT functions that difftest compares.
 - the manual verdicts (NOT_CODE, REDECODE, SWITCHES).
-- the skinning kernels' five `geometry_*` wraps and four `geometry` globals, all or none, and
-  never the layout: game-version-build sets that once `tests/geometry/geometry_replay_test.py` passes. If
-  they don't all map, the build simply goes without them; nothing is left UNMAPPED.
+- the skinning kernels' five `geometry_*` wraps and four `geometry` globals, all or none. Never
+  the layout: game-version-build sets that once `tests/geometry/geometry_replay_test.py` passes. If
+  they don't all map, the build goes without them and nothing is left UNMAPPED.
 
 Deltas are usually small and uniform (for example 0, -0x10, -0x40). A mapping far off from its
 neighbours' delta is suspect, so check it with `dis`.
@@ -101,7 +101,7 @@ python tools/version/discover.py --label <label> --module FFXiMain.dll
 ```
 
 Run it in the background. Import and auto-analysis take several minutes for `FFXiMain.dll`, then
-there are about 12 headless steps of roughly 20–60 s each. Reports and logs go to
+about 12 headless steps take 20–60 s each. Reports and logs go to
 `generated/discovery/<label>/<Module>/`.
 
 **The gate**: after two rounds, conflicts, suspect_functions and switch review must all be 0.

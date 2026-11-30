@@ -1,11 +1,13 @@
-/* Guest threads, the guest lock, and calls from the host into guest code (R3).
+/*
+ * Guest threads, the guest lock, and host calls into guest code (R3).
  *
- * The portable counterpart of runtime/win32/bridge.c. There, guest stacks and TEBs were host
- * memory and the host reached guest code through patched entry stubs; here both live in the
- * guest window, and the host calls a translation directly (guest_call). The guest lock keeps the
- * policy measured on Windows: FIFO hand-off,
- * a ~2 ms quantum, released around calls that may block. On arm64 the hand-off is also what
- * gives the guest x86's memory ordering. */
+ * The portable counterpart of runtime/win32/bridge.c. There, guest stacks and
+ * TEBs are host memory and the host reaches guest code through patched entry
+ * stubs. Here both live in the guest window, and the host calls a translation
+ * directly (guest_call). The guest lock keeps the policy measured on Windows:
+ * FIFO hand-off, a ~2 ms quantum, released around calls that may block. On
+ * arm64 the hand-off also gives the guest x86's memory ordering.
+ */
 #pragma once
 
 #include "runtime.h"

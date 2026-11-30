@@ -1,19 +1,26 @@
-/* A sampling profiler for the game thread on the Nintendo Switch: FFXI_SAMPLE=<file> (run.args), as
- * sampler_win.c on Windows, with the same file for tools/sample_report.py.
+/*
+ * A sampling profiler for the game thread on the Nintendo Switch:
+ * FFXI_SAMPLE=<file> (run.args). Same as sampler_win.c on Windows, with the
+ * same file format for tools/sample_report.py.
  *
- * Every millisecond a thread of its own pauses the game thread (svcSetThreadActivity), reads its registers
- * (svcGetThreadContext3) and lets it run again. A sample is its pc, its lr (the caller, for a function that
- * hasn't saved it yet) and the return addresses of the frame records x29 chains through the stack (as far as
- * functions keep frame pointers), relative to the .nro's base (_start, at its offset 0; __start__ is an absolute 0, not moved with the image); one outside the image (libnx's
- * syscalls, the kernel) is 0xFFFFFFFF. tools/sample_report.py resolves them against `aarch64-none-elf-nm` of the
- * .elf (--base 0).
+ * Every millisecond its own thread pauses the game thread
+ * (svcSetThreadActivity), reads its registers (svcGetThreadContext3) and lets
+ * it run again. A sample is its pc, its lr (the caller, for a function that has
+ * not saved it yet), and the return addresses of the frame records x29 chains
+ * through the stack (as far as functions keep frame pointers). Addresses are
+ * relative to the .nro's base (_start, at offset 0; __start__ is an absolute 0,
+ * not moved with the image). One outside the image (libnx's syscalls, the
+ * kernel) is 0xFFFFFFFF. tools/sample_report.py resolves them against
+ * `aarch64-none-elf-nm` of the .elf (--base 0).
  *
- * The file is written through the file system's own calls (fsFile*), not stdio: on the Switch, stdio from a
- * thread other than the main one broke the main thread's (docs/switch.md). Samples gather in a buffer that is
- * written each second.
+ * The file is written with the file system's own calls (fsFile*), not stdio. On
+ * the Switch, stdio from a thread other than the main one broke the main
+ * thread's (docs/switch.md). Samples gather in a buffer written each second.
  *
- * File: "FXSAMPL1", then records { u32 count; u32 rva[count]; }. A count with its top bit set is a mark instead: the
- * game thread's frame sampler_frame (its low 31 bits) began, and the samples after it are that frame's. */
+ * File: "FXSAMPL1", then records { u32 count; u32 rva[count]; }. A count with
+ * its top bit set is a mark: the game thread's frame sampler_frame (its low 31
+ * bits) began, and the samples after it are that frame's.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

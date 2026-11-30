@@ -1,21 +1,27 @@
 --[[
-Ashita v4's memory manager (AshitaCore:GetMemoryManager()) over xi.game's primitives.
+Ashita v4's memory manager (AshitaCore:GetMemoryManager()) over xi.game's
+primitives.
 
-    local game = ...            -- xi.game (host/addons/game_lua.c)
-    return MemoryManager        -- :GetEntity() :GetParty() :GetPlayer() :GetTarget() :GetInventory()
-                                -- :GetAutoFollow() :GetCastBar() :GetRecast()
+    local game = ...       -- xi.game (host/addons/game_lua.c)
+    return MemoryManager   -- :GetEntity() :GetParty() :GetPlayer()
+                           -- :GetTarget() :GetInventory() :GetAutoFollow()
+                           -- :GetCastBar() :GetRecast()
 
-Every method in Ashita's annotations (addons/libs/annotations/SDK/Memory/*.lua) exists here. Most
-are generated at load from the struct descriptors (game.struct_info) by naming rules, the rest
-are written out below. Reads go to guest memory on every call; missing structures (before
-login, while zoning, no target) read as 0 for numbers and nil for strings and structs, like
-Ashita's C++ returning 0 / nullptr.
+Every method in Ashita's annotations (addons/libs/annotations/SDK/Memory/*.lua)
+exists here. Most are generated at load from the struct descriptors
+(game.struct_info) by naming rules. The rest are written out below.
 
-Structs come back as live proxies: fields read and write guest memory on access
-(`GetEntity(i).StatusServer = 8` works), nested structs are proxies, arrays are 1-based.
+Every call reads guest memory. A missing structure (before login, while
+zoning, no target) reads as 0 for numbers and nil for strings and structs,
+as Ashita's C++ returns 0 or nullptr.
 
-Also exported for the Ashita layer: MemoryManager.globals.GetEntity(index) / .GetPlayerEntity()
-(Ashita's globals), MemoryManager.proxy(struct, guest_addr), MemoryManager.interfaces.
+Structs come back as live proxies. Their fields read and write guest memory
+on access, so `GetEntity(i).StatusServer = 8` works. Nested structs are
+proxies too, and arrays are 1-based.
+
+Also exported for the Ashita layer: MemoryManager.globals.GetEntity(index)
+and .GetPlayerEntity() (Ashita's globals), MemoryManager.proxy(struct,
+guest_addr) and MemoryManager.interfaces.
 --]]
 
 local game = ...
@@ -23,9 +29,9 @@ local bit = require('bit')
 
 local type, rawget, setmetatable, tostring = type, rawget, setmetatable, tostring
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- descriptors
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local infos = {}
 
@@ -61,7 +67,8 @@ local function field(sname, name)
     return info(sname).byname[name]
 end
 
--- the guest address of element i (0-based) of array field `name` in struct `sname` at `base`
+-- the guest address of element i (0-based) of array field `name` in struct
+-- `sname` at `base`
 local function elem(sname, base, name, i)
     if base == nil then return nil end
     local f = field(sname, name)
@@ -70,9 +77,9 @@ local function elem(sname, base, name, i)
     return base + f.offset + i * f.stride, f.struct
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- proxies
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local proxy
 local mts = {}
@@ -133,14 +140,15 @@ proxy = function(sname, addr)
     return setmetatable({ __addr = addr, __struct = sname }, mt_for(sname))
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- helpers for generated methods
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local function num(v) if type(v) == 'number' then return v end return 0 end
 local function str(v) if type(v) == 'string' then return v end return nil end
 
--- Ashita strings are C strings: stop at the first NUL (uint8_t "name" arrays read as raw bytes)
+-- Ashita strings are C strings: stop at the first NUL (uint8_t "name" arrays
+-- read as raw bytes)
 local function cstr(v)
     if type(v) ~= 'string' then return nil end
     local z = v:find('\0', 1, true)
@@ -167,8 +175,9 @@ local function singular(name)
     return name
 end
 
--- adds Get<name>/Set<name> to obj over `get(fieldid, sub)` / `set(fieldid, value, sub)` with
--- an optional leading index (entity index, party member): indexed = true
+-- Adds Get<name> and Set<name> to obj, over `get(fieldid, sub)` and
+-- `set(fieldid, value, sub)`. With indexed = true they take a leading index
+-- (entity index, party member).
 local function add_accessors(obj, sname, method, path, f, indexed, get, set, opts)
     opts = opts or {}
     if f.name:find('^unknown') or f.name:find('^padding') then return end
@@ -188,7 +197,8 @@ local function add_accessors(obj, sname, method, path, f, indexed, get, set, opt
         return
     end
     if f.type == 'bytes' and not opts.text then
-        -- uint8_t* in C++: Lua gets the host address of the bytes (annotated as a number)
+        -- uint8_t* in C++: Lua gets the host address of the bytes (annotated as
+        -- a number)
         if indexed then
             obj[getname] = obj[getname] or function(_, i) return opts.addr(i, path) end
         else
@@ -228,9 +238,9 @@ local function table_of(v, n)
     return t
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IEntity
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Entity = {}
 
@@ -244,8 +254,9 @@ do
         return game.host_addr(base + f.offset)
     end
     each_path('entity_t', function(path, f)
-        -- Movement.LocalPosition.X -> LocalPositionX, Movement.Move.DeltaX -> MoveDeltaX,
-        -- Look.Hair -> LookHair, Render.Flags0 -> RenderFlags0; arrays drop their plural 's'
+        -- Movement.LocalPosition.X -> LocalPositionX,
+        -- Movement.Move.DeltaX -> MoveDeltaX, Look.Hair -> LookHair,
+        -- Render.Flags0 -> RenderFlags0. Arrays drop their plural 's'.
         local m = path:gsub('^Movement%.', ''):gsub('%.', '')
         if f.count > 1 and f.type ~= 'chars' and f.type ~= 'bytes' then m = singular(m) end
         add_accessors(Entity, 'entity_t', m, path, f, true, eget, eset, { addr = eaddr })
@@ -260,7 +271,8 @@ function Entity:GetEntityMapSize()
     return game.entity_count()
 end
 
--- C++ takes a pointer to 44 / 36 bytes; from Lua take a string or a table of bytes
+-- C++ takes a pointer to 44 or 36 bytes. Lua passes a string or a table of
+-- bytes.
 function Entity:SetCustomProperties(index, v) game.set_entity(index, 'CustomProperties', v) end
 function Entity:SetBallistaInfo(index, v) game.set_entity(index, 'BallistaInfo', v) end
 
@@ -276,9 +288,9 @@ local function GetPlayerEntity()
     return GetEntity(i)
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IParty
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Party = {}
 
@@ -312,9 +324,9 @@ function Party:GetStatusIcons(i)
     return game.party_icons(i) or table_of(nil, 32)
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IPlayer
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Player = {}
 
@@ -434,9 +446,10 @@ function Player:HasSpellData() return game.has_spell_data() end
 function Player:HasSpell(id) return game.spell_known(id) end
 function Player:HasKeyItem(id) return game.key_item(id) == true end
 
--- The known-ability field (0xB00 bits, packet 0x0AC plus a list-set range) is indexed by
--- Ashita's ability ids: weapon skills 0x000-0x1FF, job abilities 0x200+ (the game itself tests
--- job ability n at bit n + 0x200). Traits and pet commands: see game.c's notes (layout inferred).
+-- The known-ability field (0xB00 bits, packet 0x0AC plus a list-set range)
+-- is indexed by Ashita's ability ids. Weapon skills are 0x000-0x1FF and job
+-- abilities 0x200 on. The game itself tests job ability n at bit n + 0x200.
+-- For traits and pet commands, see game.c's notes. That layout is inferred.
 function Player:HasAbility(id) return game.ability_known(id) end
 function Player:HasWeaponSkill(id)
     id = tonumber(id) or -1
@@ -454,9 +467,9 @@ end
 
 function Player:GetRawStructure() return proxy('player_t', game.base('player')) end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ITarget
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Target = {}
 
@@ -467,7 +480,8 @@ do
         if path:find('^Targets') then return end
         add_accessors(Target, 'target_t', path, path, f, false, tget, tset)
     end)
-    -- Targets[index].<field>: GetTargetIndex(i) (Index), GetServerId(i), GetArrowPositionX(i)...
+    -- Targets[index].<field>: GetTargetIndex(i) (Index), GetServerId(i),
+    -- GetArrowPositionX(i)...
     each_path('targetentry_t', function(path, f)
         local m = path:gsub('%.', '')
         if m == 'Index' then m = 'TargetIndex' end
@@ -498,20 +512,21 @@ function Target:GetTargetPosF(i)
 end
 
 function Target:GetLastTargetName() return cstr(game.target('LastTargetName')) end
--- newer Ashita's: 1 while locked on (LockedOnFlags bit 0), else 0; XIUI and LibraPlates compare it with 1
+-- As in newer Ashita: 1 while locked on (LockedOnFlags bit 0), else 0. XIUI
+-- and LibraPlates compare it with 1.
 function Target:GetIsLockedOn() return bit.band(num(game.target(pid('target_t', 'LockedOnFlags'))), 1) end
 function Target:GetRawStructure() return proxy('target_t', game.base('target')) end
 function Target:GetRawStructureWindow() return proxy('targetwindow_t', game.base('target_window')) end
 
--- Ashita's force flag has no counterpart in the game's call (SetTarget(actor, 1, 0)). An entity with
--- no actor (out of render range) is not targeted.
+-- Ashita's force flag has no match in the game's call, SetTarget(actor, 1, 0).
+-- An entity with no actor (out of render range) is not targeted.
 function Target:SetTarget(index, force)
     return game.set_target_index(index)
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IInventory
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Inventory = {}
 
@@ -558,14 +573,15 @@ end
 function Inventory:GetCheckLinkshellName() return str(game.inventory('CheckLinkshellName')) or '' end
 function Inventory:GetSearchComment() return cstr(game.inventory('SearchComment')) or '' end
 
--- The selected-item pointer (Ashita's inventory.selecteditem, a menu object) has no SDK layout.
+-- The selected-item pointer (Ashita's inventory.selecteditem, a menu object)
+-- has no SDK layout.
 function Inventory:GetSelectedItemName() return '' end
 function Inventory:GetSelectedItemId() return 0 end
 function Inventory:GetSelectedItemIndex() return 0 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IAutoFollow, ICastBar
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local AutoFollow, CastBar = {}, {}
 
@@ -589,13 +605,14 @@ end
 function AutoFollow:GetRawStructure() return proxy('autofollow_t', game.base('autofollow')) end
 function CastBar:GetRawStructure() return proxy('castbar_t', game.base('castbar')) end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IRecast
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local Recast = {}
 
--- the game's ability recast object: abilityrecast_t[31] then the live timers (1/60 s)
+-- The game's ability recast object: abilityrecast_t[31], then the live timers
+-- (1/60 s).
 local function ability_recast(i, which)
     local v = { game.ability_recast(i) } -- timer, timer_id, recast, calc1, calc2
     return v[which] or 0
@@ -608,9 +625,9 @@ function Recast:GetAbilityCalc1(i) return ability_recast(i, 4) end
 function Recast:GetAbilityCalc2(i) return ability_recast(i, 5) end
 function Recast:GetSpellTimer(i) return game.spell_recast(i) or 0 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IMemoryManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local MemoryManager = {}
 
@@ -623,7 +640,8 @@ function MemoryManager:GetPlayer() return Player end
 function MemoryManager:GetRecast() return Recast end
 function MemoryManager:GetTarget() return Target end
 
--- for the Ashita layer: its globals GetEntity(index) / GetPlayerEntity(), and struct proxies
+-- For the Ashita layer: its globals GetEntity(index) and GetPlayerEntity(),
+-- and struct proxies.
 MemoryManager.globals = { GetEntity = GetEntity, GetPlayerEntity = GetPlayerEntity }
 MemoryManager.proxy = proxy
 MemoryManager.interfaces = {

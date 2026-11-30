@@ -1,8 +1,10 @@
 # flag functions that are probably data decoded as code. Signals:
-#   - share of `add byte ptr [eax],al` (bytes 00 00) instructions
-#   - instructions a 2002 MSVC build never emits in user code (privileged, BCD, segment loads)
+#   - the share of `add byte ptr [eax],al` (bytes 00 00) instructions
+#   - instructions a 2002 MSVC build never emits in user code
+#     (privileged, BCD, segment loads)
 #   - no references to the entry at all
-# Arg 2 = REMOVE=<addr,addr,...> clears those functions and their code units (manual verdicts).
+# Arg 2 = REMOVE=<addr,addr,...> clears those functions and their code
+# units (manual verdicts).
 # Jython headless post-script.
 # @category FFXIRecomp
 args = getScriptArgs()

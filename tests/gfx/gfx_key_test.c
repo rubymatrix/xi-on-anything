@@ -1,10 +1,16 @@
-/* runtime/portable/gfx/gfx_key.h, the back ends' map hash and compare, without a GPU: the hash is nonzero and
- * depends on every byte and the length, single-bit changes reach the bucket index (the low bits), two words'
- * top-bit flips do not cancel, keys that differ only in the high half of a word spread over buckets, nothing
- * reads past the key (a key ending at an inaccessible page), and gfx_key_eq agrees with memcmp at every length,
- * offset and differing byte.
+/*
+ * runtime/portable/gfx/gfx_key.h, the back ends' map hash and compare,
+ * without a GPU. It checks that:
+ * - the hash is nonzero and depends on every byte and the length;
+ * - single-bit changes reach the bucket index (the low bits);
+ * - two words' top-bit flips do not cancel;
+ * - keys that differ only in the high half of a word spread over buckets;
+ * - nothing reads past the key (a key ending at an inaccessible page);
+ * - gfx_key_eq agrees with memcmp at every length, offset and differing byte.
  *
- * usage: python3 tools/build_posix.py keytest (exit status 0 when every check passes) */
+ * usage: python3 tools/build_posix.py keytest
+ *        Exit status 0 when every check passes.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

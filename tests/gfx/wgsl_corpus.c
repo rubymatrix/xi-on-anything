@@ -1,11 +1,16 @@
-/* WGSL for every shader key pair the game has used: reads a back end's pipeline cache (the Metal one,
- * pipelines.v1: records of a PipeKey whose first member is the LibKey {GfxVsKey, GfxFsKey}, then the
- * vs and ps tokens) and writes gfx_wgsl_generate's text for each distinct pair to <out>/NNNN.wgsl,
- * for a WGSL validator (platforms/web/wgsl_check.sh runs naga over them).
+/*
+ * WGSL for every shader key pair the game has used, for a WGSL validator
+ * (platforms/web/wgsl_check.sh runs naga over them).
+ *
+ * It reads a back end's pipeline cache (the Metal one, pipelines.v1: records
+ * of a PipeKey whose first member is the LibKey {GfxVsKey, GfxFsKey}, then
+ * the vs and ps tokens). For each distinct pair it writes
+ * gfx_wgsl_generate's text to <out>/NNNN.wgsl.
  *
  *   clang -O1 -I runtime -I runtime/portable tests/gfx/wgsl_corpus.c runtime/portable/gfx/gfx_msl.c \
  *       runtime/portable/gfx/gfx_msl_shaders.c -o build/wgsl_corpus
- *   build/wgsl_corpus ~/Library/Caches/FFXI/pipelines.v1 build/wgsl */
+ *   build/wgsl_corpus ~/Library/Caches/FFXI/pipelines.v1 build/wgsl
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

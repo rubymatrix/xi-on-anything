@@ -1,5 +1,6 @@
 # classify every byte of .text that is not an instruction, and every data->code pointer whose
-# target is not an instruction. Jython headless post-script, read-only.
+# target is not an instruction.
+# Jython headless post-script, read-only.
 # @category FFXIRecomp
 import collections
 

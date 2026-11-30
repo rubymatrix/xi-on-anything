@@ -1,10 +1,17 @@
-/* uam (third_party/uam, the deko3d shader compiler) for the deko3d back end: its messages kept, not printed.
+/*
+ * Wraps uam (third_party/uam), the deko3d shader compiler, and captures its
+ * messages instead of printing them.
  *
- * On the Switch, stdio from a thread other than the main one breaks the main thread's, and uam compiles on a
- * thread of the back end's own. So uam's archive has its calls to the C library's output functions renamed to
- * these (tools/build_switch.py uam_archive: objcopy --redefine-syms=third_party/uam/xi_redefine.txt, uam's objects
- * only): what it writes to stdout or stderr goes into one buffer, which dk_uam_compile hands back; writes to any
- * other file go to the C library as before. uam keeps global state, so a compile at a time (dk_uam_compile's lock). */
+ * On the Switch, stdio from any thread but the main one breaks the main
+ * thread's stdio, and uam runs on a back end thread. So the build renames uam's
+ * calls to the C library's output functions to these (tools/build_switch.py
+ * uam_archive, using third_party/uam/xi_redefine.txt on uam's objects only).
+ * Writes to stdout or stderr go into one buffer that dk_uam_compile returns.
+ * Writes to other files go to the C library as usual.
+ *
+ * uam keeps global state, so dk_uam_compile's lock allows one compile at a
+ * time.
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,14 +1,16 @@
 #pragma once
 
-// CPU-only visibility history used by the optional Android renderer worker.
-// One producer registers each (native texture allocation, face, mip) lifetime,
-// orders mutations and begins producer frames. A worker publishes completed
-// copies. No guest pointers, GPU handles, renderer calls or waiting live here.
-//
-// Admit only the existing 16x16 A8R8G8B8 visibility whitelist. Callers must issue
-// a fresh GPU copy at the Request's command-stream position (or do the ordered
-// exact fallback), then publish its OWN bytes and original token. Never publish
-// the return of the historical keyed-read API under a newer request's token.
+/*
+ * CPU-only visibility history for the optional Android renderer worker. One
+ * producer registers each (native texture allocation, face, mip) lifetime,
+ * orders changes and begins producer frames. A worker publishes completed
+ * copies. No guest pointers, GPU handles, renderer calls or waits here.
+ *
+ * Only the existing 16x16 A8R8G8B8 visibility whitelist is admitted. Callers
+ * must issue a fresh GPU copy at the Request's command-stream position (or take
+ * the ordered exact fallback), then publish its OWN bytes and original token.
+ * Never publish a historical keyed read under a newer request's token.
+ */
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,8 +74,11 @@ enum class CpuWrite { Whole, Partial };
 
 class Mailbox {
     public:
-	// All table/result storage is allocated here. No call grows a table. Each
-	// slot owns one 1024-byte result and four outstanding request identities.
+	/*
+	 * All table and result storage is allocated here; no call grows a
+	 * table. Each slot owns one 1024-byte result and four outstanding
+	 * request identities.
+	 */
 	explicit Mailbox(size_t surfaceCapacity = 16, size_t keyCapacity = 128)
 		: surfaces_(surfaceCapacity)
 		, keys_(keyCapacity)
@@ -84,9 +89,11 @@ class Mailbox {
 	Mailbox(const Mailbox &) = delete;
 	Mailbox &operator=(const Mailbox &) = delete;
 
-	// Register ONCE per native allocation/subresource, never once per actor or
-	// frame. A recreated native pointer must receive a new Surface. Existing
-	// producer wrappers are responsible for associating handles with textures.
+	/*
+	 * Register ONCE per native allocation or subresource, never per actor
+	 * or frame. A recreated native pointer needs a new Surface. Producer
+	 * wrappers map handles to textures.
+	 */
 	Surface create_surface(uint32_t face = 0, uint32_t mip = 0)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -112,8 +119,11 @@ class Mailbox {
 		return true;
 	}
 
-	// Frame IDs belong to the producer, not Vulkan's submit/frame-ring counter.
-	// Equal/backwards/zero IDs are rejected without changing policy state.
+	/*
+	 * Frame IDs are the producer's, not Vulkan's submit or frame-ring
+	 * counter. Equal, backward or zero IDs are rejected without changing
+	 * policy state.
+	 */
 	bool begin_frame(uint64_t frame)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -123,11 +133,14 @@ class Mailbox {
 		return true;
 	}
 
-	// Direct CPU writes and copies derived from CPU-current/uncertain source
-	// bytes invalidate every actor history on this subresource immediately.
-	// Partial writes into an already CPU-current image preserve that status.
-	// An uncertain partial write stays exact until a new, completed post-write
-	// sample resolves it. Normal GPU probe draws/copies MUST NOT call this.
+	/*
+	 * Direct CPU writes, and copies from CPU-current or uncertain source
+	 * bytes, invalidate every actor history on this subresource at once. A
+	 * partial write into a CPU-current image keeps that status. An
+	 * uncertain partial write stays exact until a completed post-write
+	 * sample resolves it. Normal GPU probe draws and copies MUST NOT call
+	 * this.
+	 */
 	bool cpu_write(Surface surface, CpuWrite write)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -150,15 +163,20 @@ class Mailbox {
 				entry.hasResult = false;
 				for (auto &pending : entry.pending)
 					pending = {};
-				// Preserve lastReadFrame: CPU write -> GPU write must not reopen
-				// a duplicate key's delayed-read eligibility in this same frame.
+				/*
+				 * Keep lastReadFrame. A CPU write then GPU
+				 * write must not reopen a duplicate key's
+				 * delayed read in the same frame.
+				 */
 			}
 		return true;
 	}
 
-	// Ordinary GPU writes retain completed per-actor history. They invalidate
-	// CPU-current bytes but do not resolve an uncertain CPU mutation. In that
-	// case the first ordered exact post-mutation sample must seed the mailbox.
+	/*
+	 * Ordinary GPU writes keep completed per-actor history. They invalidate
+	 * CPU-current bytes but do not resolve an uncertain CPU change; then
+	 * the first ordered exact post-change sample must seed the mailbox.
+	 */
 	bool gpu_write(Surface surface)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -200,8 +218,10 @@ class Mailbox {
 		}
 		entry->lastReadFrame = frame_;
 		entry->retention = maxAge <= MAX_AGE ? maxAge : MAX_AGE;
-		// Age0 and unsupported ages consume the marker but issue no delayed
-		// request. The caller performs its original exact read.
+		/*
+		 * Age 0 and unsupported ages use up the marker but issue no
+		 * delayed request. The caller does its original exact read.
+		 */
 		if (!maxAge || maxAge > MAX_AGE) {
 			result.reason = ExactReason::InvalidAge;
 			return result;
@@ -223,9 +243,12 @@ class Mailbox {
 			result.sourceFrame = entry->sourceFrame;
 			result.sourceSequence = entry->sourceSequence;
 		}
-		// Even an exact first read may seed a current, post-mutation result for
-		// later frames. Publishing this token means the caller obtained actual
-		// bytes at THIS command position, never another historical cache hit.
+		/*
+		 * Even an exact first read may seed a current, post-change
+		 * result for later frames. Publishing this token means the
+		 * caller got real bytes at THIS command position, never another
+		 * historical cache hit.
+		 */
 		if (nextSequence_ != limit()) {
 			for (auto &pending : entry->pending)
 				if (!pending.sequence) {
@@ -261,8 +284,10 @@ class Mailbox {
 		entry->sourceFrame = request.issuedFrame;
 		entry->sourceSequence = request.sequence;
 		entry->hasResult = true;
-		// A current-epoch copy resolves uncertainty; a CPU-current surface
-		// remains exact until a subsequent producer-side GPU write.
+		/*
+		 * A current-epoch copy resolves uncertainty. A CPU-current
+		 * surface stays exact until the producer's next GPU write.
+		 */
 		if (surface->mode == Mode::Unresolved)
 			surface->mode = Mode::Gpu;
 		return Publication::Published;
@@ -279,9 +304,12 @@ class Mailbox {
 		return true;
 	}
 
-	// A worker failure/shutdown closes this instance permanently. It has no
-	// blocking readers; every future read is exact/unavailable, every callback
-	// is rejected, and registration cannot resurrect a failed pipeline.
+	/*
+	 * A worker failure or shutdown closes this instance for good. It has no
+	 * blocking readers. Every later read is exact or unavailable, every
+	 * callback is rejected, and registering cannot revive a failed
+	 * pipeline.
+	 */
 	void stop()
 	{
 		std::lock_guard<std::mutex> lock(mutex_);

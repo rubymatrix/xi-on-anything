@@ -1,16 +1,24 @@
-/* The native xi table: the primitives every addon API (ours, Ashita's, Windower's) is built on.
+/*
+ * The native xi table: the primitives that every addon API (ours, Ashita's,
+ * Windower's) is built on.
  *
- *   xi.memory  find, read_* / write_*, alloc / free, module: addresses in and out are the host
- *              addresses Lua can ffi.cast (a number below 2^32 is taken as a guest address)
- *   xi.chat    write (to the chat log), run (a line as if typed, next frame), input line, game_lines
- *              (whether text_in sees the game's own lines)
- *   xi.ui      text objects, primitives, textures, screen size; the ImGui manager (Ashita's)
- *   xi.packets inject, last
- *   xi.input   binds, key state
- *   xi.addons  load, unload, reload, list
- *   xi.fs      host paths, listing, folders
- *   xi.game    the game's data (game_lua.c), xi.res its resources (res_lua.c)
- *   xi.log, xi.clock, xi.time, xi.paths, xi.sjis_to_utf8 / utf8_to_sjis, xi.open_url */
+ *   xi.memory   find, read_* / write_*, alloc / free, module. Addresses in
+ *               and out are host addresses Lua can ffi.cast. A number
+ *               below 2^32 is taken as a guest address.
+ *   xi.chat     write (to the chat log), run (a line as if typed, next
+ *               frame), input line, game_lines (whether text_in sees the
+ *               game's own lines)
+ *   xi.ui       text objects, primitives, textures, screen size, and
+ *               Ashita's ImGui manager
+ *   xi.packets  inject, last
+ *   xi.input    binds, key state
+ *   xi.addons   load, unload, reload, list
+ *   xi.fs       host paths, listing, folders
+ *   xi.game     the game's data (game_lua.c)
+ *   xi.res      the game's resources (res_lua.c)
+ *   xi.log, xi.clock, xi.time, xi.paths, xi.sjis_to_utf8 / utf8_to_sjis,
+ *   xi.open_url
+ */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,12 +76,15 @@ static Addon *addon_of(lua_State *L)
 	return a;
 }
 
-/* --- addresses -------------------------------------------------------------------------------- */
+/* --- addresses ------------------------------------------------------------ */
 
 static uint32_t arg_addr(lua_State *L, int i)
 {
 	if (lua_type(L, i) == 10 /* LUA_TCDATA: an ffi pointer */) {
-		/* lua_topointer gives where a cdata's value is held: the pointer is that value */
+		/*
+		 * lua_topointer gives where the cdata's value is stored. That
+		 * value is the pointer.
+		 */
 		const void *p = *(void *const *)lua_topointer(L, i);
 		return xi_guest_addr((double)(uintptr_t)p, NULL);
 	}
@@ -87,9 +98,13 @@ static void push_addr(lua_State *L, uint32_t guest)
 	lua_pushnumber(L, xi_host_addr(guest));
 }
 
-/* Writes into FFXiMain's code change nothing by themselves (the recompiled C is what runs): each is
- * reported as a code patch (patch.c), which a translated variant may stand for. A write over the
- * game's frame-rate divisor is host64's to keep (xi_fps_write). Called before the bytes are written. */
+/*
+ * Writes into FFXiMain's code change nothing alone, because the recompiled C is
+ * what runs. Each write is reported as a code patch (patch.c), which a
+ * translated variant may stand in for. A write over the game's frame-rate
+ * divisor belongs to host64 (xi_fps_write). Called before the bytes are
+ * written.
+ */
 static void code_write(lua_State *L, uint32_t a, const void *src, uint32_t n)
 {
 	Addon *ad = addon_of(L);
@@ -97,7 +112,7 @@ static void code_write(lua_State *L, uint32_t a, const void *src, uint32_t n)
 	xi_fps_write(a, (const uint8_t *)src, n);
 }
 
-/* --- xi.memory -------------------------------------------------------------------------------- */
+/* --- xi.memory ------------------------------------------------------------ */
 
 static int m_find(lua_State *L)
 {
@@ -284,7 +299,10 @@ static int m_free(lua_State *L)
 	return 0;
 }
 
-/* protect/unprotect: guest memory is always writable; Windows' old protection comes back */
+/*
+ * protect/unprotect: guest memory is always writable. Return 0x40 as the old
+ * protection, as Windows would.
+ */
 static int m_protect(lua_State *L)
 {
 	lua_pushboolean(L, 1);
@@ -307,13 +325,20 @@ static int m_module(lua_State *L)
 	return 2;
 }
 
-/* call(fn, conv, sig, ...): a function of the game's (recompiled) called from Lua, as an ffi.cast of
- * its address to a function pointer type would call it on Windows (xi.lua builds the calls from the
- * addons' typedefs). conv: 'c' cdecl, 's' stdcall, 't' thiscall (the first argument in ecx), 'f'
- * fastcall (the first two in ecx and edx). sig: the result's kind, ':', each argument's kind -
- * 'i' 32 bits (numbers, booleans, pointers: host or guest addresses, cdata; strings are copied into
- * guest memory for the call), 'f' float, 'd' double; results also 'v' void, 'u' unsigned, 'b' bool,
- * 'c'/'C' 8-bit, 'h'/'H' 16-bit, 'l' 64-bit, 'p' a pointer (the host address), 'F' float/double. */
+/*
+ * call(fn, conv, sig, ...): call one of the game's recompiled functions from
+ * Lua, as an ffi.cast of its address to a function pointer would on Windows.
+ * xi.lua builds the calls from the addons' typedefs.
+ *
+ * conv: 'c' cdecl, 's' stdcall, 't' thiscall (first argument in ecx), 'f'
+ * fastcall (first two in ecx and edx).
+ *
+ * sig: the result's kind, then ':', then each argument's kind. Argument kinds:
+ * 'i' 32 bits (numbers, booleans, host or guest addresses, cdata; strings are
+ * copied into guest memory for the call), 'f' float, 'd' double. Result kinds
+ * add 'v' void, 'u' unsigned, 'b' bool, 'c'/'C' 8-bit, 'h'/'H' 16-bit, 'l'
+ * 64-bit, 'p' a pointer (the host address), 'F' float/double.
+ */
 static int m_call(lua_State *L)
 {
 	uint32_t fn = arg_addr(L, 1);
@@ -481,7 +506,7 @@ static const luaL_Reg MEMORY[] = {
 	{ NULL, NULL },
 };
 
-/* --- xi.chat ---------------------------------------------------------------------------------- */
+/* --- xi.chat -------------------------------------------------------------- */
 
 static int c_write(lua_State *L)
 {
@@ -545,7 +570,7 @@ static const luaL_Reg CHAT[] = {
 	{ NULL, NULL },
 };
 
-/* --- xi.ui ------------------------------------------------------------------------------------ */
+/* --- xi.ui ---------------------------------------------------------------- */
 
 static int u_text_new(lua_State *L)
 {
@@ -624,7 +649,10 @@ static int u_texture_file(lua_State *L)
 }
 static int u_texture_memory(lua_State *L)
 {
-	/* texture_memory(bytes[, width, height, bgra]): a file's bytes, or raw 32-bit pixels */
+	/*
+	 * texture_memory(bytes[, width, height, bgra]): from a file's bytes, or
+	 * from raw 32-bit pixels.
+	 */
 	size_t n;
 	const char *s = luaL_checklstring(L, 1, &n);
 	int w = (int)luaL_optnumber(L, 2, 0), h = (int)luaL_optnumber(L, 3, 0),
@@ -660,7 +688,10 @@ static int u_screen(lua_State *L)
 	lua_pushnumber(L, h);
 	return 2;
 }
-/* capture(path): the next frame to a file (d3d8_capture); capture_result() -> serial, ok, w, h, format */
+/*
+ * capture(path): write the next frame to a file (d3d8_capture).
+ * capture_result() -> serial, ok, w, h, format.
+ */
 static int u_capture(lua_State *L)
 {
 	d3d8_capture(luaL_checkstring(L, 1));
@@ -716,7 +747,7 @@ static const luaL_Reg UI[] = {
 	{ NULL, NULL },
 };
 
-/* --- xi.packets ------------------------------------------------------------------------------- */
+/* --- xi.packets ----------------------------------------------------------- */
 
 static int p_inject(lua_State *L)
 {
@@ -746,7 +777,7 @@ static const luaL_Reg PACKETS[] = { { "inject", p_inject },
 				    { "last", p_last },
 				    { NULL, NULL } };
 
-/* --- xi.input --------------------------------------------------------------------------------- */
+/* --- xi.input ------------------------------------------------------------- */
 
 static int i_bind(lua_State *L)
 {
@@ -767,7 +798,10 @@ static int i_key_down(lua_State *L)
 	lua_pushboolean(L, xi_key_down((uint32_t)luaL_checknumber(L, 1)));
 	return 1;
 }
-/* code(name) -> DIK code or nil; inject(key, down): key is a DIK code or a name */
+/*
+ * code(name) -> DIK code or nil.
+ * inject(key, down): key is a DIK code or a name.
+ */
 static int i_code(lua_State *L)
 {
 	int d = xi_key_code(luaL_checkstring(L, 1));
@@ -793,8 +827,14 @@ static int i_pad(lua_State *L)
 		return luaL_error(L, "pad: no button %s", lua_tostring(L, 1));
 	return 0;
 }
-/* pad_window(open | nil) -> open; pad_row(i) -> label, kind, choice name, recording; pad_row_set(i, choice);
- * pad_row_record(i | -1): the Gamepad window (F12, host/modern.c), for the control port's tests */
+/*
+ * The Gamepad window (F12, host/modern.c), for the control port's tests.
+ *
+ *   pad_window(open | nil) -> open
+ *   pad_row(i) -> label, kind, choice name, recording
+ *   pad_row_set(i, choice)
+ *   pad_row_record(i | -1)
+ */
 static int i_pad_window(lua_State *L)
 {
 	if (!lua_isnoneornil(L, 1))
@@ -838,7 +878,7 @@ static const luaL_Reg INPUT_FNS[] = { { "bind", i_bind },
 				      { "pad_row_record", i_pad_row_record },
 				      { NULL, NULL } };
 
-/* --- xi.addons -------------------------------------------------------------------------------- */
+/* --- xi.addons ------------------------------------------------------------ */
 
 static int a_load(lua_State *L)
 {
@@ -847,7 +887,10 @@ static int a_load(lua_State *L)
 	for (int i = 0; k && i < XI_KINDS; ++i)
 		if (!strcasecmp(k, xi_kind_name[i]))
 			kind = i;
-	/* next frame: a load from inside Lua would run the new addon nested in this one */
+	/*
+	 * Load on the next frame. Loading from inside Lua would run the new
+	 * addon nested in this one.
+	 */
 	char line[300];
 	snprintf(line, sizeof line, "//addon load %s%s%s",
 		 luaL_checkstring(L, 1), kind >= 0 ? " " : "",
@@ -893,8 +936,11 @@ static int a_loaded(lua_State *L)
 	return 1;
 }
 
-/* send(name, ...): a value to another addon's 'message' event (Windower's IPC between addons,
- * Ashita's plugin events): strings only, delivered next frame. */
+/*
+ * send(name, ...): pass values to another addon's 'message' event. This is
+ * Windower's IPC between addons and Ashita's plugin events. Strings only,
+ * delivered next frame.
+ */
 static int a_send(lua_State *L)
 {
 	const char *to = luaL_optstring(L, 1, "");
@@ -915,7 +961,7 @@ static const luaL_Reg ADDONS[] = {
 	{ NULL, NULL }
 };
 
-/* --- xi.fs ------------------------------------------------------------------------------------ */
+/* --- xi.fs ---------------------------------------------------------------- */
 
 static int f_path(lua_State *L)
 {
@@ -1036,7 +1082,7 @@ static const luaL_Reg FS[] = { { "path", f_path },     { "exists", f_exists },
 			       { "list", f_list },     { "remove", f_remove },
 			       { NULL, NULL } };
 
-/* --- misc ------------------------------------------------------------------------------------- */
+/* --- misc ----------------------------------------------------------------- */
 
 static int x_log(lua_State *L)
 {
@@ -1052,7 +1098,10 @@ static int x_error(lua_State *L)
 	return 0;
 }
 
-/* native.listen(name, on): the addon has handlers for an event, or no longer (xi.lua events) */
+/*
+ * native.listen(name, on): whether the addon has handlers for an event (xi.lua
+ * events).
+ */
 static int x_listen(lua_State *L)
 {
 	Addon *a = addon_of(L);
@@ -1073,8 +1122,11 @@ static int x_time(lua_State *L)
 	return 1;
 }
 
-/* A web page in the player's browser, as an addon asks. Never from the harness: surveys run every
- * addon's commands, and a wiki link would open the browser each time. */
+/*
+ * Open a web page in the player's browser when an addon asks. Never from the
+ * harness: surveys run every addon's commands, and a wiki link would open the
+ * browser each time.
+ */
 int xi_open_url(const char *url)
 {
 	if (xi_headless) {
@@ -1090,8 +1142,11 @@ static int x_open_url(lua_State *L)
 	return 1;
 }
 
-/* Shift-JIS (FFXI's text, with its colour and auto-translate codes) and UTF-8, through the resource
- * reader's CP932 table (res.c): no iconv, so every host converts the same way. */
+/*
+ * Convert between Shift-JIS (FFXI's text, with its colour and auto-translate
+ * codes) and UTF-8, through the resource reader's CP932 table (res.c). No
+ * iconv, so every host converts the same way.
+ */
 static int x_sjis_to_utf8(lua_State *L)
 {
 	size_t n;

@@ -1,27 +1,39 @@
-"""Set up FINAL FANTASY XI on this Mac, start to finish. install.sh and setup.command run it.
+"""Sets up FINAL FANTASY XI on this Mac, start to finish.
+
+install.sh and setup.command run it.
 
   python3 tools/setup.py [--game <FINAL FANTASY XI folder>] [--install-dir <folder>] [--no-install] [--open]
                          [--server <name>] [--resolution WxH] [--window-mode 0-3] [--dats <folder>|none]
                          [--settings-only] [--no-open]
   python3 tools/setup.py --find            list the game folders found on this Mac, and stop
 
-It finds the game folder the player got from their server (or takes --game), checks that its
-version is one recomp/meta/builds.json knows, makes .venv with the recompiler's two Python packages,
-translates the game's code and compiles it (the vendored SDL3 and mbedtls too), signs
-"Final Fantasy XI.app" with a code-signing certificate of this Mac's own (made on the first run),
-and copies the app to /Applications (~/Applications if that is not writable).
+Steps:
+  1. Find the game folder the player got from their server (or --game).
+  2. Check that recomp/meta/builds.json knows its version.
+  3. Make .venv with the recompiler's two Python packages.
+  4. Translate and compile the game's code, plus the vendored SDL3 and
+     mbedtls.
+  5. Sign "Final Fantasy XI.app" with this Mac's own code-signing
+     certificate (made on the first run).
+  6. Copy the app to /Applications (~/Applications if that is not
+     writable).
 
-On a terminal it asks for the server (127.0.0.1 when left blank), the window's resolution (the
-desktop's the first time) and mode (the menus' resolution, 1x, and the interface's shape follow from them) and a folder of DAT overlays
-(none when left blank); the options above answer instead. Each question starts from what the player
-has now. The answers go into the app's Info.plist (host/appdefaults.h), and into the sign-in
-screen's saved files when there are some, so they hold on a run after the first too.
---settings-only asks the questions, prints what the build would get, and stops: nothing is built or
-saved. --no-open wins over --open (install.sh and setup.command give --open).
+On a terminal it asks for the server (blank: 127.0.0.1), the window
+resolution (the desktop's the first time), the window mode, and a folder of
+DAT overlays (blank: none). The menu resolution, 1x, and the interface shape
+follow from the resolution and mode. The options above answer instead. Each
+question starts from the player's current setting. The answers go into the
+app's Info.plist (host/appdefaults.h) and into the sign-in screen's saved
+files, if any, so they hold on later runs too.
 
-Run it again after the server hands out a new game version: it rebuilds what changed. Clang
-comes from Xcode's command line tools; install.sh and setup.command get them first when missing.
-The whole build's output goes to build/setup.log.
+--settings-only asks the questions, prints what the build would get, and
+stops without building or saving. --no-open wins over --open (install.sh and
+setup.command pass --open).
+
+Run it again after the server ships a new game version: it rebuilds what
+changed. Clang comes from Xcode's command line tools. install.sh and
+setup.command install them first when missing. All build output goes to
+build/setup.log.
 """
 import argparse
 import math
@@ -46,9 +58,11 @@ VENV = os.path.join(ROOT, '.venv')
 APP_NAME = 'Final Fantasy XI'
 PACKAGES = ['capstone>=5,<6', 'pefile>=2023']
 IDENTITY = 'FFXI Local Code Signing'
-# where the app keeps its files (SDL_GetPrefPath("FFXIRecompile", "FFXI")); FFXI_DATA_DIR stands in
-# for it in tests (tools/test_install.sh), so they leave the player's own settings alone
-# relative folders the player gives are from where they ran install.sh, which runs this in the sources
+# Relative folders the player gives are relative to where they ran
+# install.sh, which runs this in the sources.
+# DATA_DIR is where the app keeps its files
+# (SDL_GetPrefPath("FFXIRecompile", "FFXI")). Tests (tools/test_install.sh)
+# set FFXI_DATA_DIR so they leave the player's own settings alone.
 CALLER_DIR = os.environ.get('FFXI_CALLER_DIR') or os.getcwd()
 DATA_DIR = os.environ.get('FFXI_DATA_DIR') or os.path.expanduser('~/Library/Application Support/FFXIRecompile/FFXI')
 
@@ -279,9 +293,12 @@ def desktop_resolution():
 
 
 def derive(w, h):
-    """The menus' resolution and the interface's shape (--ui-aspect) for a w x h window. Wider than
-    16:9, the interface keeps 16:9 in the middle; otherwise it has the window's shape. The menus are
-    the window's height (1x), at the interface's shape."""
+    """Returns the menu resolution and interface shape (--ui-aspect) for w x h.
+
+    Wider than 16:9, the interface keeps 16:9 in the middle. Otherwise it
+    has the window's shape. The menus are the window's height (1x), in the
+    interface's shape.
+    """
     ui = 16 / 9 if w / h > 16 / 9 + 0.01 else w / h
     menu_h = h
     menu_w = max(512, int(round(menu_h * ui / 2)) * 2)

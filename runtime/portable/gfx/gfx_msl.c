@@ -1,29 +1,37 @@
-/* Metal Shading Language for a draw's keys (gfx.h): D3D8's fixed-function pipeline - transform,
- * lighting, fog, texture coordinate generation and transforms, the texture stage cascade, alpha
- * test - as one vertex and one fragment function per key pair, and vs.1.x / ps.1.x shaders
- * translated (gfx_msl_shaders.c). Pure C: the Metal side (gfx_metal.m) compiles the text and caches
- * the result by key.
+/*
+ * Metal Shading Language for a draw's keys (gfx.h). Covers D3D8's fixed
+ * function pipeline (transform, lighting, fog, texture coordinate generation
+ * and transforms, the texture stage cascade, alpha test) as one vertex and one
+ * fragment function per key pair, plus translated vs.1.x and ps.1.x shaders
+ * (gfx_msl_shaders.c). Pure C: gfx_metal.m compiles the text and caches the
+ * result by key.
  *
- * The same text comes out as Vulkan GLSL (Sb.glsl, gfx_glsl_generate) for gfx_vulkan.c. Its prelude
- * defines MSL's type and function names (float4, saturate, ...), so the expressions are the same in
- * both; the dialects part only at signatures, the vertex function's outputs, vertex fetch, texture
- * sampling and vector compares. GLSL has no `in.` (a keyword): the fragment function's copy of its
- * inputs is `I`, and `in.` is rewritten to it at the end. OpenGL's GLSL (Sb.glsl 3, gfx_gl_generate,
- * for gfx_gl.c) is Vulkan's with GL's few differences (gfx_msl.h).
+ * The same text comes out as Vulkan GLSL (Sb.glsl, gfx_glsl_generate) for
+ * gfx_vulkan.c. Its prelude defines MSL's type and function names (float4,
+ * saturate, ...), so expressions match in both. The dialects differ only in
+ * signatures, vertex outputs, vertex fetch, texture sampling and vector
+ * compares. GLSL has no `in.` (it is a keyword), so the fragment function's
+ * copy of its inputs is `I`, and `in.` is rewritten to it at the end. OpenGL's
+ * GLSL (Sb.glsl 3, gfx_gl_generate, for gfx_gl.c) is Vulkan's with a few
+ * changes (gfx_msl.h).
  *
- * And as WGSL (Sb.glsl 2, gfx_wgsl_generate) for gfx_webgpu.c. WGSL's functions are written the MSL
- * way (an entry point that returns its outputs), its prelude names MSL's types (float4 is vec4f), and
- * what C-like statements the emitters write - declarations, comma lists, one-line ifs - become WGSL in
- * one pass at the end (wgsl_fix). The few constructs WGSL lacks are written its own way where they
- * are emitted: ?: as select, writes to several components of a vector, vector clamps, vertex fetch.
+ * WGSL (Sb.glsl 2, gfx_wgsl_generate) is for gfx_webgpu.c. Functions are
+ * written the MSL way (an entry point that returns its outputs), and the
+ * prelude names MSL's types (float4 is vec4f). The C-like statements the
+ * emitters write (declarations, comma lists, one-line ifs) become WGSL in one
+ * pass at the end (wgsl_fix). The few constructs WGSL lacks are written its way
+ * where emitted: ?: as select, multi-component vector writes, vector clamps,
+ * vertex fetch.
  *
- * Conventions the functions follow:
- *   - matrices are D3D's bytes in a float4x4, so `m * v` is D3D's v * M;
- *   - D3D puts pixel centers on integer coordinates and Metal on half-integers: every clip-space
- *     position moves by half a pixel (the "position fixup");
- *   - vertex fetch is by hand from the stream buffers (buffers 0..3, stride and per-register offset
- *     in the uniforms), so one function serves any offsets and strides;
- *   - the uniforms are buffer 4 in both stages. */
+ * Conventions:
+ *   - Matrices are D3D's bytes in a float4x4, so `m * v` is D3D's v * M.
+ *   - D3D puts pixel centers on integers, Metal on half-integers, so every
+ *     clip-space position moves by half a pixel (the "position fixup").
+ *   - Vertex fetch is done by hand from the stream buffers (buffers 0..3,
+ *     stride and per-register offset in the uniforms), so one function
+ *     serves any offsets and strides.
+ *   - The uniforms are buffer 4 in both stages.
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,7 +78,10 @@ static const char PRELUDE[] =
 	"static inline int reg_offset(constant U& u, int r) { return u.offset[r >> 2][r & 3]; }\n"
 	"static inline float4 ld_color(device const uchar* p) { uchar4 c = *(device const uchar4*)p; return float4(c.z, c.y, c.x, c.w) / 255.0; }\n";
 
-/* The GLSL prelude: MSL's names for GLSL's, the uniforms (binding 0), and how a vertex reads a word */
+/*
+ * GLSL prelude: MSL's names for GLSL's, the uniforms (binding 0), and how a
+ * vertex reads a word.
+ */
 static const char GLSL_PRELUDE[] =
 	"#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
 	"#define int4 ivec4\n#define uint2 uvec2\n"
@@ -90,7 +101,10 @@ static const char GLSL_PRELUDE[] =
 	"} u;\n"
 	"#define reg_offset(uu, r) u.offset[(r) >> 2][(r) & 3]\n";
 
-/* The WGSL prelude: MSL's names, the uniforms (binding 0), and the few functions WGSL names otherwise */
+/*
+ * WGSL prelude: MSL's names, the uniforms (binding 0), and the few functions
+ * WGSL names differently.
+ */
 static const char WGSL_PRELUDE[] =
 	"alias float2 = vec2f;\nalias float3 = vec3f;\nalias float4 = vec4f;\nalias float4x4 = mat4x4f;\n"
 	"struct Light { diffuse: vec4f, specular: vec4f, ambient: vec4f, pos: vec4f, dir: vec4f, att: vec4f, spot: vec4f, };\n"
@@ -118,14 +132,21 @@ static const char WGSL_PRELUDE[] =
 #define GL(b)              \
 	((b)->glsl == 3 || \
 	 (b)->glsl ==      \
-		 4) /* OpenGL's, and deko3d's (OpenGL's but for DK below) */
+		 4) /* OpenGL's, and deko3d's except for DK below */
 #define DK(b) ((b)->glsl == 4)
 
-/* The back end's water (GfxFsKey.water), after the game's own color and fog: the scene behind it
- * (wcol, a copy of the target made before the frame's first water draw) seen through the surface,
- * bent by ripples, turning to the game's color the deeper the water is (wdep, the depth copy); the
- * sky's color reflected at glancing angles; the sun's highlight; foam and a soft edge where it meets
- * the shore. 2 and 3 only soften the edge: of the alpha, and of the color too (additive blends). */
+/*
+ * The back end's water (GfxFsKey.water), applied after the game's own color and
+ * fog:
+ * - the scene behind (wcol, a copy of the target made before the frame's
+ *   first water draw), seen through the surface and bent by ripples;
+ * - turning to the game's color as the water gets deeper (wdep, the depth
+ *   copy);
+ * - sky color reflected at glancing angles, and a sun highlight;
+ * - foam and a soft edge at the shore.
+ * Modes 2 and 3 only soften the edge: 2 the alpha, 3 the color too (for
+ * additive blends).
+ */
 static const char WATER_MSL[] =
 	"struct WU {\n"
 	"  float4x4 iv, view; // view to world, world to view\n"
@@ -145,12 +166,18 @@ static const char WATER_MSL[] =
 	"  float z = w.zp.y / (d * w.hand.x - w.zp.x);\n"
 	"  return z * w.hand.x > 0.0 ? z : 0.0;\n"
 	"}\n"
-	/* the scene's distance behind the surface at pixel px, along the view axis (far for the sky) */
+	/*
+	 * scene distance behind the surface at pixel px, along the view axis
+	 * (far for sky)
+	 */
 	"static float water_thick(constant WU& w, depth2d<float> dt, float2 px, float zw) {\n"
 	"  float zs = water_z(w, dt.read(uint2(clamp(px, float2(0.0), w.size.xy - 1.0))));\n"
 	"  return zs == 0.0 ? 1e4 : (zs - zw) * w.hand.x;\n"
 	"}\n"
-	/* a few waves across the world's ground plane: height, and its slope along x and z */
+	/*
+	 * a few waves on the world's ground plane: height, and its slope along
+	 * x and z
+	 */
 	"static float3 water_waves(constant WU& w, float2 q) {\n"
 	"  const float2 dir[4] = { float2(0.96, 0.29), float2(-0.37, 0.93), float2(0.75, -0.66), float2(-0.98, -0.2) };\n"
 	"  const float4 f = float4(1.0, 1.7, 2.9, 4.3), a = float4(0.5, 0.3, 0.18, 0.1), v = float4(1.1, 1.5, 2.0, 2.6);\n"
@@ -169,8 +196,11 @@ static const char WATER_MSL[] =
 	"  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);\n"
 	"}\n";
 
-/* The same in GLSL: the uniforms and textures are globals (bindings 16-18), which the functions read
- * directly; the macros keep the calls emit_water makes the same in both dialects. */
+/*
+ * The same in GLSL. Uniforms and textures are globals (bindings 16-18) that the
+ * functions read directly. The macros keep emit_water's calls the same in both
+ * dialects.
+ */
 static const char WATER_GLSL[] =
 	"layout(std140, set = 0, binding = 16) uniform WUB {\n"
 	"  mat4 iv, view;\n"
@@ -208,7 +238,7 @@ static const char WATER_GLSL[] =
 	"  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);\n"
 	"}\n";
 
-/* the water over col (the game's color, fogged: f the fog factor when there is fog) */
+/* water over col (the game's fogged color; f is the fog factor when fogged) */
 static void emit_water(Sb *b, const GfxFsKey *k, const char *col)
 {
 	sb_printf(
@@ -232,13 +262,19 @@ static void emit_water(Sb *b, const GfxFsKey *k, const char *col)
 		"  float3 wv = water_waves(wu, pw.xz);\n"
 		"  float3 G = float3(wv.y, 0.0, wv.z) * (wu.p.z * saturate(1.0 - abs(zw) / 150.0));\n"
 		"  float3 N = normalize(Ng - (G - dot(G, Ng) * Ng));\n"
-		/* the scene behind, bent by the ripples - not where something in front of the water would show */
+		/*
+		 * the scene behind, bent by ripples, except where something is
+		 * in front of the water
+		 */
 		"  float2 bend = (wu.view * float4(N - Ng, 0.0)).xy * float2(1.0, -1.0);\n"
 		"  float2 pr = px + bend * (wu.hand.z * wu.size.y * saturate(thick0 * 0.5));\n"
 		"  float thick = water_thick(wu, wdep, pr, zw);\n"
 		"  if (thick < 0.0) { pr = px; thick = thick0; }\n"
 		"  float3 behind = %s.rgb;\n"
-		/* shallow: clear; deep: the game's water, no clearer than the game made it */
+		/*
+		 * shallow is clear; deep is the game's water, no clearer than
+		 * the game made it
+		 */
 		"  float deep = 1.0 - exp(-max(thick, 0.0) / max(wu.p.x, 1e-3));\n"
 		"  float3 c = mix(behind, %s.rgb, saturate(max(%s.a, deep)));\n"
 		"  float fres = 0.02 + 0.98 * pow(1.0 - saturate(dot(N, V)), 5.0);\n"
@@ -258,11 +294,14 @@ static void emit_water(Sb *b, const GfxFsKey *k, const char *col)
 		col, col, col, col);
 }
 
-/* lit per pixel: the vertex function passes on what the lighting starts from (the normal, the
- * position and the material colors), and the fragment function lights - the same equations, but
- * a highlight no longer depends on where the vertices fall. pixel 1: the directional lights (the
- * sun, the moon) per pixel, the point and spot lights per vertex as the game made them - its torches
- * flicker, and a pool of light per pixel pulses with them; pixel 2: all of them per pixel. */
+/*
+ * Per-pixel lighting. The vertex function passes on the lighting inputs
+ * (normal, position, material colors) and the fragment function lights with the
+ * same equations, so highlights do not depend on vertex placement. pixel 1:
+ * directional lights (sun, moon) per pixel, point and spot lights per vertex as
+ * the game made them. The game's torches flicker, and a per-pixel pool of light
+ * pulses with them. pixel 2: all lights per pixel.
+ */
 static int pixel_lit(const GfxVsKey *k)
 {
 	return k->pixel && k->lighting && !k->rhw && !k->flat && !k->prog;
@@ -277,8 +316,10 @@ static int point_per_vertex(const GfxVsKey *k)
 	return 0;
 }
 
-/* GLSL: what the vertex function passes on, as members (the interface block's and the local
- * struct's); pos and psize are gl_Position and gl_PointSize, apart */
+/*
+ * GLSL: the vertex outputs as members of the interface block and the local
+ * struct. pos and psize are gl_Position and gl_PointSize, kept apart.
+ */
 static void glsl_varyings(Sb *b, const GfxVsKey *k, int block)
 {
 	const char *fl = block && k->flat ? "flat " : "";
@@ -293,7 +334,10 @@ static void glsl_varyings(Sb *b, const GfxVsKey *k, int block)
 	sb_printf(b, "  float fog;\n  float ez;\n");
 }
 
-/* GLSL: the local VOut both functions work on, and the interface block between them (vo / vi) */
+/*
+ * GLSL: the local VOut both functions use, and the interface block between them
+ * (vo / vi)
+ */
 static void glsl_vout(Sb *b, const GfxVsKey *k)
 {
 	sb_printf(b, "struct VOut {\n  vec4 pos;\n  float psize;\n");
@@ -309,7 +353,7 @@ static void glsl_vout(Sb *b, const GfxVsKey *k)
 	sb_printf(b, "} vi;\n#endif\n");
 }
 
-/* GLSL: each member of the block copied between it and the local VOut */
+/* GLSL: copy each member between the block and the local VOut */
 static void glsl_copy_varyings(Sb *b, const GfxVsKey *k, const char *dst,
 			       const char *src)
 {
@@ -336,7 +380,7 @@ static void glsl_copy_varyings(Sb *b, const GfxVsKey *k, const char *dst,
 			  names[i]);
 }
 
-/* WGSL: the vertex function's output, one location each (flat colors when the key says so) */
+/* WGSL: vertex output, one location each (flat colors when the key says so) */
 static void wgsl_vout(Sb *b, const GfxVsKey *k)
 {
 	const char *fl = k->flat ? " @interpolate(flat)" : "";
@@ -364,7 +408,7 @@ static void wgsl_vout(Sb *b, const GfxVsKey *k)
 		  loc, loc + 1);
 }
 
-/* the vertex function's output: what the fragment function reads */
+/* vertex output: what the fragment function reads */
 static void emit_vout(Sb *b, const GfxVsKey *k)
 {
 	if (WGSL(b)) {
@@ -398,7 +442,10 @@ static void emit_vout(Sb *b, const GfxVsKey *k)
 		"  float fog [[user(fog)]];\n  float ez [[user(ez)]];\n  float psize [[point_size]];\n};\n");
 }
 
-/* GLSL: v# for an element, from the words of its stream (D3D8's elements and strides are whole words) */
+/*
+ * GLSL: v# for an element, from its stream's words (D3D8's elements and strides
+ * are whole words)
+ */
 static void glsl_fetch(Sb *b, const GfxElem *e, int reg)
 {
 	sb_printf(b,
@@ -459,7 +506,9 @@ static void glsl_fetch(Sb *b, const GfxElem *e, int reg)
 	}
 }
 
-/* WGSL: the same from words, with WGSL's explicit integer types (shifts by u32, bitcasts) */
+/*
+ * WGSL: the same from words, with explicit integer types (u32 shifts, bitcasts)
+ */
 static void wgsl_fetch(Sb *b, const GfxElem *e, int reg)
 {
 	int s = e->stream;
@@ -611,9 +660,12 @@ static int elem_components(uint8_t type)
 	}
 }
 
-/* drawn from the sun: whatever clip-space position the function makes (the camera's, from the
- * transforms or a vertex shader's constants) goes on through the camera's inverse into the sun's
- * view - one matrix, so any draw of the scene can be drawn again into the shadow map */
+/*
+ * Shadow pass from the sun. Whatever clip-space position the function makes
+ * (the camera's, from the transforms or a vertex shader's constants) goes
+ * through the camera's inverse into the sun's view. It is one matrix, so any
+ * scene draw can be redrawn into the shadow map.
+ */
 void gfx_msl_vs_params(Sb *b, const GfxVsKey *k)
 {
 	if (k->shadow && !b->glsl) /* GLSL: a global (binding 5) */
@@ -625,11 +677,17 @@ void gfx_msl_vs_params(Sb *b, const GfxVsKey *k)
 			", device float4* rto [[buffer(6)]], constant uint4& rtc [[buffer(7)]], device const uchar* rti [[buffer(8)]]");
 }
 
-/* Captured for ray tracing (shadow 2: gfx_metal.m and gfx_vulkan.c rt_capture), the function runs once
- * a corner of the draw's triangles, nothing drawn (rasterization off), a draw of points rather than the
- * game's own: rtc.x the first corner it writes in rto, y its indices' size (0 none, 2, 4), z 1 for a
- * strip (each second triangle's first two corners swapped, as D3D keeps a strip's facing), w the first
- * vertex or index. Its vertex index from that, as the game's draw would have had it. */
+/*
+ * Ray tracing capture (shadow 2: rt_capture in gfx_metal.m and gfx_vulkan.c).
+ * The function runs once per corner of the draw's triangles and draws nothing
+ * (rasterization off), as a point draw instead of the game's own.
+ *   rtc.x  first corner it writes in rto
+ *   rtc.y  index size (0 none, 2, 4)
+ *   rtc.z  1 for a strip (every second triangle's first two corners
+ *          swapped, as D3D keeps a strip's facing)
+ *   rtc.w  first vertex or index
+ * From that it rebuilds the vertex index the game's draw would have used.
+ */
 static void emit_rt_index(Sb *b)
 {
 	const char *vid = GL(b)	  ? "uint(gl_VertexID)" :
@@ -658,8 +716,12 @@ void gfx_msl_vs_return(Sb *b, const GfxVsKey *k)
 			b,
 			"  o.pos.x -= o.pos.w / u.vp.z;\n  o.pos.y += o.pos.w / u.vp.w;\n  o.pos = sm * o.pos;\n");
 	if (k->shadow == 2) {
-		/* each corner two float4s: its point in this frame's view space; its first texture coordinates and
-         * its diffuse alpha (an alpha test's: the texture's alpha and the vertex's, as stage 0 combines them) */
+		/*
+		 * Each corner is two float4s: its point in this frame's view
+		 * space, then its first texture coordinates and diffuse alpha
+		 * (for an alpha test: texture alpha and vertex alpha, combined
+		 * as stage 0 does).
+		 */
 		sb_printf(
 			b,
 			"  uint rt_o = (rtc.x + %s) * 2u;\n  rto[rt_o] = float4(o.pos.xyz / o.pos.w, 1.0);\n"
@@ -729,7 +791,7 @@ static void emit_vs_signature(Sb *b, const GfxVsKey *k)
 	sb_printf(b, "  o.psize = 1.0;\n");
 }
 
-/* the vertex function's start and every v# it reads (the fixed-function one and vs.1.x's) */
+/* vertex function start and every v# it reads (fixed function and vs.1.x) */
 void gfx_msl_vs_begin(Sb *b, const GfxVsKey *k)
 {
 	emit_vs_signature(b, k);
@@ -746,7 +808,10 @@ static void emit_fixup(Sb *b)
 		"  o.pos.x += o.pos.w / u.vp.z;\n  o.pos.y -= o.pos.w / u.vp.w;\n");
 }
 
-/* a D3DMATERIALCOLORSOURCE: the vertex color when the vertex has it, else the material's */
+/*
+ * a D3DMATERIALCOLORSOURCE: the vertex color if the vertex has one, else the
+ * material's
+ */
 static const char *mcs(const GfxVsKey *k, int src, const char *mat)
 {
 	return src == 1 && k->el[GFX_R_DIFFUSE].used  ? "v5" :
@@ -779,13 +844,18 @@ static void emit_fog_factor(Sb *b, const char *dst, int mode, const char *dist)
 	}
 }
 
-/* D3D's lighting from N and pe (view space) and the material colors cd, ca, cs, ce in scope, into
- * lit_d and lit_s */
-/* which: 0 every light; 1 the directional ones, with the rest's from the vertex
- * function (in.pa, ps: everything but the directional lights, lit and clamped per vertex as D3D clamps it -
- * so the game's torches light as the game drew them: unclamped and spread across a triangle, a vertex
- * by a torch lit far past white lit the whole face, and stepped as the game swapped the torches it
- * gives each draw while the camera moved); 2 the rest alone, leaving amb, dif and spc for it to pass on */
+/*
+ * D3D lighting from N and pe (view space) and the material colors cd, ca, cs,
+ * ce in scope, into lit_d and lit_s.
+ *
+ * which: 0 lights everything. 1 lights the directional lights and takes the
+ * rest from the vertex function (in.pa, ps: lit and clamped per vertex, as D3D
+ * clamps). That keeps the game's torches as the game drew them: unclamped,
+ * spread across a triangle, so a vertex by a torch lit far past white lights
+ * the whole face, and stepping as the game swaps each draw's torches while the
+ * camera moves. 2 lights only the rest, leaving amb, dif and spc for the vertex
+ * function to pass on.
+ */
 static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 {
 	if (which == 2)
@@ -830,9 +900,14 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 				sb_printf(
 					b,
 					"    float a = d > L.pos.w ? 0.0 : 1.0 / max(L.att.x + L.att.y * d + L.att.z * d * d, 1e-20);\n");
-			/* per pixel, D3D's hard edge at the range is a ring, and its attenuation near the light (far
-             * over 1, where no vertex ever was) a white spot - both flash as the game's lights flicker
-             * and move: the last quarter of the range fades, and the light is at most its colour */
+			/*
+			 * Per pixel, D3D's hard cutoff at the range shows as a
+			 * ring, and its attenuation near the light (well over
+			 * 1, where no vertex ever was) as a white spot. Both
+			 * flash as the game's lights flicker and move. So the
+			 * last quarter of the range fades, and the light is
+			 * capped at its color.
+			 */
 			if (pixel)
 				sb_printf(
 					b,
@@ -970,8 +1045,11 @@ static void emit_ff_vs(Sb *b, const GfxVsKey *k)
 					"  float4 c%d = float4(0, 0, 0, 1);\n",
 					i);
 			else if (count) {
-				/* D3D fills the component after the last one given with 1, which is how a 2D
-                 * texture matrix carries its translation in the third row */
+				/*
+				 * D3D fills the component after the last given
+				 * one with 1. That is how a 2D texture matrix
+				 * carries its translation in the third row.
+				 */
 				int n = elem_components(k->el[reg].type);
 				char y[16] = "1.0", z[16] = "1.0",
 				     w[16] = "1.0";
@@ -997,7 +1075,7 @@ static void emit_ff_vs(Sb *b, const GfxVsKey *k)
 	gfx_msl_vs_return(b, k);
 }
 
-/* --- fragment: the texture stage cascade ------------------------------------------------------------ */
+/* --- fragment: the texture stage cascade --- */
 static void arg_expr(char *out, size_t n, int a)
 {
 	const char *base;
@@ -1087,7 +1165,8 @@ static void op_expr(char *out, size_t n, int op, const char *a1, const char *a2,
 		break;
 	case 17:
 		snprintf(out, n, "%s", a1);
-		break; /* PREMODULATE: the next stage's texture is not known here */
+		/* PREMODULATE: the next stage's texture is unknown here */
+		break;
 	case 18:
 		snprintf(out, n, "(%s + %s.a * %s)", a1, a1, a2);
 		break;
@@ -1114,11 +1193,11 @@ static void op_expr(char *out, size_t n, int op, const char *a1, const char *a2,
 		break;
 	default:
 		snprintf(out, n, "%s", a1);
-		break; /* the bump ops: the environment map is not emulated */
+		break; /* bump ops: no environment map emulation */
 	}
 }
 
-/* a texture stage sampled at coord (the stage's own texture and sampler) */
+/* a texture stage sampled at coord (its own texture and sampler) */
 void gfx_msl_sample(char *out, size_t n, const Sb *b, unsigned stage,
 		    const char *coord)
 {
@@ -1153,7 +1232,8 @@ void gfx_msl_select(char *out, size_t n, const Sb *b, const char *a,
 static void emit_fs_signature(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 {
 	int pix = pixel_lit(vk);
-	if (WGSL(b)) /* the textures are module bindings; the inputs are copied into I, which `in.` becomes */
+	/* textures are module bindings; inputs are copied into I */
+	if (WGSL(b))
 		sb_printf(
 			b,
 			"@fragment fn fs_main(vin: VOut) -> @location(0) vec4f {\n  var I = vin;\n");
@@ -1281,7 +1361,7 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 				b,
 				"  { float3 c = saturate(%s.rgb); float a = saturate(%s.a); %s = float4(c, a); }\n",
 				ce, ae, dst);
-		} else /* alpha disabled: the alpha carries on unchanged */
+		} else /* alpha disabled: it carries on unchanged */
 			sb_printf(
 				b,
 				"  { float3 c = saturate(%s.rgb); %s = float4(c, %s.a); }\n",
@@ -1308,11 +1388,16 @@ static void glsl_rename_in(char *s)
 	}
 }
 
-/* --- WGSL: C-like statements into WGSL's ---------------------------------------------------------------
- * The emitters write declarations as C does (`float4 a = x, b = y;`, `float f;`), lists of assignments
- * joined by commas, and ifs whose body is one statement. Split into statements at the top level
- * (outside parentheses), each becomes WGSL's: a `var` per declarator, one statement per assignment,
- * the if's body in braces; discard_fragment() is discard and psize (WGSL has no point size) goes. */
+/*
+ * --- WGSL: C-like statements into WGSL ---
+ *
+ * The emitters write declarations C style (`float4 a = x, b = y;`, `float f;`),
+ * assignments joined by commas, and ifs with a one-statement body. Each
+ * top-level statement (outside parentheses) becomes WGSL: a `var` per
+ * declarator, one statement per assignment, and braces around the if's body.
+ * discard_fragment() becomes discard, and psize is dropped since WGSL has no
+ * point size.
+ */
 static const char *const WGSL_TYPES[][2] = {
 	{ "float4x4", "mat4x4f" }, { "float4", "vec4f" }, { "float3", "vec3f" },
 	{ "float2", "vec2f" },	   { "float", "f32" },	  { "int", "i32" },
@@ -1331,7 +1416,10 @@ static const char *wgsl_decl_type(const char *st, size_t *len)
 	return NULL;
 }
 
-/* the top-level comma-separated parts of s (n chars) into parts; returns how many */
+/*
+ * Splits s (n chars) into its top-level comma-separated parts. Returns the
+ * count.
+ */
 static int wgsl_split_commas(const char *s, size_t n, const char **at,
 			     size_t *len, int max)
 {
@@ -1433,7 +1521,10 @@ static char *wgsl_fix(const char *s)
 			if (c == ';')
 				wgsl_statement(&o, s + start, i - start);
 			else {
-				/* a block's head (fn ..., if (...), struct, or a bare block) or its end: as written */
+				/*
+				 * a block's head (fn, if, struct, or a bare
+				 * block) or its end, kept as written
+				 */
 				const char *h = s + start;
 				size_t hn = i - start;
 				while (hn && (*h == ' ' || *h == '\n'))
@@ -1515,8 +1606,11 @@ char *gfx_glsl_generate(const GfxVsKey *vk, const GfxFsKey *fk,
 	return glsl_generate(1, vk, fk, vs_tokens, ps_tokens);
 }
 
-/* OpenGL's: Vulkan's text, its layouts without descriptor sets (GL has none: the binding numbers are the
- * same, in GL's separate name spaces), the clip-space z it ends with (gfx_msl_vs_return) */
+/*
+ * OpenGL: Vulkan's text with layouts that have no descriptor sets (GL has none;
+ * binding numbers stay the same in GL's separate name spaces), and the
+ * clip-space z fix at the end (gfx_msl_vs_return).
+ */
 char *gfx_gl_generate(const GfxVsKey *vk, const GfxFsKey *fk,
 		      const uint32_t *vs_tokens, const uint32_t *ps_tokens)
 {
@@ -1540,7 +1634,10 @@ char *gfx_gl_generate(const GfxVsKey *vk, const GfxFsKey *fk,
 	return out.s;
 }
 
-/* deko3d's: OpenGL's text without descriptor sets, as gfx_gl_generate makes it, but at its own dialect */
+/*
+ * deko3d: OpenGL's text without descriptor sets, as gfx_gl_generate makes it,
+ * but in its own dialect.
+ */
 char *gfx_dk_generate(const GfxVsKey *vk, const GfxFsKey *fk,
 		      const uint32_t *vs_tokens, const uint32_t *ps_tokens)
 {

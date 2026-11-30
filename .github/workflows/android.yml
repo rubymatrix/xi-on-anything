@@ -1,9 +1,11 @@
-# Game-free checks of the Android port: the policy, build and entry tests (tests/android_*_test.py)
-# with Linux GCC and Clang and macOS Clang, and an NDK build of the Android GPU and TLS test fixtures.
+# Game-free checks of the Android port:
+# - the policy, build and entry tests (tests/android_*_test.py) with Linux GCC
+#   and Clang and macOS Clang
+# - an NDK build of the Android GPU and TLS test fixtures
 name: Android
 
-# Only a published release runs it (the launcher's release workflow publishes them here): no pull
-# requests, no pushes to main, no runs by hand.
+# Runs only on a published release, which the launcher's release workflow
+# makes. Not on pull requests, pushes to main, or by hand.
 on:
   release:
     types: [published]

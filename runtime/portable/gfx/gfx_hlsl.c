@@ -1,17 +1,24 @@
-/* HLSL (Shader Model 5.1) for a draw's keys (gfx.h): the Direct3D 12 back end's counterpart of
- * gfx_msl.c, with the same fixed-function pipeline - transform, lighting, fog, texture coordinate
- * generation and transforms, the texture stage cascade, alpha test - as one vertex and one pixel
- * function per key pair, and vs.1.x / ps.1.x shaders translated (gfx_hlsl_shaders.c). Pure C: the
- * D3D12 side (gfx_d3d12.c) compiles the text and caches the result by key.
+/*
+ * HLSL (Shader Model 5.1) for a draw's keys (gfx.h). The Direct3D 12 back end's
+ * counterpart of gfx_msl.c, with the same fixed function pipeline (transform,
+ * lighting, fog, texture coordinate generation and transforms, the texture
+ * stage cascade, alpha test) as one vertex and one pixel function per key pair,
+ * plus translated vs.1.x and ps.1.x shaders (gfx_hlsl_shaders.c). Pure C:
+ * gfx_d3d12.c compiles the text and caches the result by key.
  *
- * Conventions the functions follow (the root signature is gfx_d3d12.c's):
- *   - matrices are D3D's bytes in a column_major float4x4, so `mul(m, v)` is D3D's v * M;
- *   - D3D8 puts pixel centers on integer coordinates and D3D12 on half-integers: every clip-space
- *     position moves by half a pixel (the "position fixup"), as on Metal;
- *   - vertex fetch is by hand from the stream buffers (raw buffers t0..t3), stride and per-register
- *     offset in the uniforms, so one function serves any offsets and strides;
- *   - the uniforms are b0 in both stages; textures and samplers are indices into the descriptor
- *     heaps (b1), Texture2D in space1 and TextureCube in space2. */
+ * Conventions (gfx_d3d12.c owns the root signature):
+ *   - Matrices are D3D's bytes in a column_major float4x4, so `mul(m, v)`
+ *     is D3D's v * M.
+ *   - D3D8 puts pixel centers on integers, D3D12 on half-integers, so
+ *     every clip-space position moves by half a pixel (the "position
+ *     fixup"), as on Metal.
+ *   - Vertex fetch is done by hand from the stream buffers (raw buffers
+ *     t0..t3), with stride and per-register offset in the uniforms, so one
+ *     function serves any offsets and strides.
+ *   - The uniforms are b0 in both stages. Textures and samplers are
+ *     indices into the descriptor heaps (b1): Texture2D in space1,
+ *     TextureCube in space2.
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,10 +76,12 @@ static const char PRELUDE[] =
 	"float4 ld_short2(ByteAddressBuffer b, int a) { int c = asint(b.Load(a)); return float4((c << 16) >> 16, c >> 16, 0, 1); }\n"
 	"float4 ld_short4(ByteAddressBuffer b, int a) { int2 c = asint(b.Load2(a)); return float4((c.x << 16) >> 16, c.x >> 16, (c.y << 16) >> 16, c.y >> 16); }\n";
 
-/* lit per pixel (gfx_msl.c's, the same): the vertex function passes on what the lighting starts from
- * (the normal, the position and the material colors), and the pixel function lights. pixel 1: the
- * directional lights (the sun, the moon) per pixel, the point and spot lights per vertex as the game
- * made them; pixel 2: all of them per pixel. */
+/*
+ * Per-pixel lighting, as in gfx_msl.c. The vertex function passes on the
+ * lighting inputs (normal, position, material colors) and the pixel function
+ * lights. pixel 1: directional lights (sun, moon) per pixel, point and spot
+ * lights per vertex as the game made them. pixel 2: all lights per pixel.
+ */
 static int pixel_lit(const GfxVsKey *k)
 {
 	return k->pixel && k->lighting && !k->rhw && !k->flat && !k->prog;
@@ -87,7 +96,7 @@ static int point_per_vertex(const GfxVsKey *k)
 	return 0;
 }
 
-/* the vertex function's output: what the pixel function reads */
+/* vertex output: what the pixel function reads */
 static void emit_vout(Sb *b, const GfxVsKey *k)
 {
 	const char *fl = k->flat ? "nointerpolation " : "";
@@ -107,7 +116,10 @@ static void emit_vout(Sb *b, const GfxVsKey *k)
 	sb_printf(b, "  float fog : FOG;\n  float ez : EZ;\n};\n");
 }
 
-/* v# for an element: a float4 read from its stream (shared with gfx_hlsl_shaders.c's vs.1.x) */
+/*
+ * v# for an element: a float4 read from its stream (shared with the vs.1.x
+ * translator in gfx_hlsl_shaders.c)
+ */
 void gfx_hlsl_fetch(Sb *b, const GfxVsKey *k, int reg);
 void gfx_hlsl_fetch(Sb *b, const GfxVsKey *k, int reg)
 {
@@ -194,13 +206,20 @@ static void emit_fixup(Sb *b)
 		"  o.pos.x += o.pos.w / u.vp.z;\n  o.pos.y -= o.pos.w / u.vp.w;\n");
 }
 
-/* the vertex function's end (shared with gfx_hlsl_shaders.c's vs.1.x). Drawn from the sun (the shadow
- * key): whatever clip-space position the function made goes on through the camera's inverse into the
- * sun's map - sm, b2 - so any draw of the scene can be drawn again into the shadow map. */
+/*
+ * The vertex function's end (shared with gfx_hlsl_shaders.c's vs.1.x). For the
+ * shadow key, whatever clip-space position the function made goes through the
+ * camera's inverse into the sun's map (sm, b2), so any scene draw can be
+ * redrawn into the shadow map.
+ */
 void gfx_hlsl_vs_return(Sb *b, const GfxVsKey *k);
 void gfx_hlsl_vs_return(Sb *b, const GfxVsKey *k)
 {
-	if (k->shadow) /* the pixel-centre fixup undone (the map has pixels of its own), then on into the map */
+	/*
+	 * undo the pixel-center fixup (the map has its own pixels), then into
+	 * the map
+	 */
+	if (k->shadow)
 		sb_printf(
 			b,
 			"  o.pos.x -= o.pos.w / u.vp.z;\n  o.pos.y += o.pos.w / u.vp.w;\n  o.pos = mul(sm, o.pos);\n");
@@ -210,7 +229,10 @@ void gfx_hlsl_vs_return(Sb *b, const GfxVsKey *k)
 	sb_printf(b, "  return o;\n}\n");
 }
 
-/* a D3DMATERIALCOLORSOURCE: the vertex color when the vertex has it, else the material's */
+/*
+ * a D3DMATERIALCOLORSOURCE: the vertex color if the vertex has one, else the
+ * material's
+ */
 static const char *mcs(const GfxVsKey *k, int src, const char *mat)
 {
 	return src == 1 && k->el[GFX_R_DIFFUSE].used  ? "v5" :
@@ -243,12 +265,18 @@ static void emit_fog_factor(Sb *b, const char *dst, int mode, const char *dist)
 	}
 }
 
-/* D3D's lighting from N and pe (view space) and the material colors cd, ca, cs, ce in scope, into
- * lit_d and lit_s. which: 0 every light; 1 the directional ones, with the rest's from the vertex
- * function (vin.pa, ps: everything but the directional lights, lit and clamped per vertex as D3D clamps it -
- * so the game's torches light as the game drew them: unclamped and spread across a triangle, a vertex
- * by a torch lit far past white lit the whole face, and stepped as the game swapped the torches it
- * gives each draw while the camera moved); 2 the rest alone, leaving amb, dif and spc for it to pass on */
+/*
+ * D3D lighting from N and pe (view space) and the material colors cd, ca, cs,
+ * ce in scope, into lit_d and lit_s.
+ *
+ * which: 0 lights everything. 1 lights the directional lights and takes the
+ * rest from the vertex function (vin.pa, ps: lit and clamped per vertex, as D3D
+ * clamps). That keeps the game's torches as the game drew them: unclamped,
+ * spread across a triangle, so a vertex by a torch lit far past white lights
+ * the whole face, and stepping as the game swaps each draw's torches while the
+ * camera moves. 2 lights only the rest, leaving amb, dif and spc for the vertex
+ * function to pass on.
+ */
 static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 {
 	if (which == 2)
@@ -281,8 +309,12 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 				b,
 				"    float3 lv = L.pos.xyz - pe;\n    float d = length(lv);\n    float3 l = lv / max(d, 1e-20);\n"
 				"    float a = d > L.pos.w ? 0.0 : 1.0 / max(L.att.x + L.att.y * d + L.att.z * d * d, 1e-20);\n");
-			/* per pixel, D3D's hard edge at the range is a ring and its attenuation near the light a
-             * white spot: the last quarter of the range fades, and the light is at most its colour */
+			/*
+			 * Per pixel, D3D's hard cutoff at the range shows as a
+			 * ring, and its attenuation near the light as a white
+			 * spot. So the last quarter of the range fades, and the
+			 * light is capped at its color.
+			 */
 			if (pixel)
 				sb_printf(
 					b,
@@ -416,8 +448,11 @@ static void emit_ff_vs(Sb *b, const GfxVsKey *k)
 					"  float4 c%d = float4(0, 0, 0, 1);\n",
 					i);
 			else if (count) {
-				/* D3D fills the component after the last one given with 1, which is how a 2D
-                 * texture matrix carries its translation in the third row */
+				/*
+				 * D3D fills the component after the last given
+				 * one with 1. That is how a 2D texture matrix
+				 * carries its translation in the third row.
+				 */
 				int n = elem_components(k->el[reg].type);
 				char y[16] = "1.0", z[16] = "1.0",
 				     w[16] = "1.0";
@@ -444,7 +479,7 @@ static void emit_ff_vs(Sb *b, const GfxVsKey *k)
 	gfx_hlsl_vs_return(b, k);
 }
 
-/* --- pixel: the texture stage cascade --------------------------------------------------------------- */
+/* --- pixel: the texture stage cascade --- */
 static void arg_expr(char *out, size_t n, int a)
 {
 	const char *base;
@@ -534,7 +569,8 @@ static void op_expr(char *out, size_t n, int op, const char *a1, const char *a2,
 		break;
 	case 17:
 		snprintf(out, n, "%s", a1);
-		break; /* PREMODULATE: the next stage's texture is not known here */
+		/* PREMODULATE: the next stage's texture is unknown here */
+		break;
 	case 18:
 		snprintf(out, n, "(%s + %s.a * %s)", a1, a1, a2);
 		break;
@@ -561,11 +597,13 @@ static void op_expr(char *out, size_t n, int op, const char *a1, const char *a2,
 		break;
 	default:
 		snprintf(out, n, "%s", a1);
-		break; /* the bump ops: the environment map is not emulated */
+		break; /* bump ops: no environment map emulation */
 	}
 }
 
-/* texture slot i sampled at coord: the slot's heap indices are root constants */
+/*
+ * texture slot i sampled at coord; the slot's heap indices are root constants
+ */
 void gfx_hlsl_sample(Sb *b, const char *dst, int i, int cube,
 		     const char *coord);
 void gfx_hlsl_sample(Sb *b, const char *dst, int i, int cube, const char *coord)
@@ -663,7 +701,7 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 				b,
 				"  { float3 c = saturate(%s.rgb); float a = saturate(%s.a); %s = float4(c, a); }\n",
 				ce, ae, dst);
-		} else /* alpha disabled: the alpha carries on unchanged */
+		} else /* alpha disabled: it carries on unchanged */
 			sb_printf(
 				b,
 				"  { float3 c = saturate(%s.rgb); %s = float4(c, %s.a); }\n",
@@ -698,7 +736,7 @@ fail:
 	return NULL;
 }
 
-/* --- the device's own functions: the back buffer to the window, and the frame-rate overlay -------------- */
+/* --- device functions: back buffer to window, frame-rate overlay --- */
 const char gfx_hlsl_util[] =
 	"cbuffer Bind : register(b1) { uint4 ti[2]; uint4 si[2]; };\n"
 	"Texture2D tx2[] : register(t0, space1);\n"
@@ -711,8 +749,11 @@ const char gfx_hlsl_util[] =
 	"float4 present_fs(PO i) : SV_Target {\n"
 	"  return float4(tx2[ti[0].x].Sample(smp[si[0].x], i.uv).rgb, 1.0);\n"
 	"}\n"
-	/* the same, sharpened by k (si[1].w, 0..1): contrast-adaptive, a negative lobe over the four
-     * neighbors that shrinks where the neighborhood is already near black or white (gfx_metal.m's) */
+	/*
+	 * The same, sharpened by k (si[1].w, 0..1). Contrast-adaptive: a
+	 * negative lobe over the four neighbors that shrinks where the area is
+	 * already near black or white (as in gfx_metal.m).
+	 */
 	"float3 pt(float2 uv) { return tx2[ti[0].x].SampleLevel(smp[si[0].x], uv, 0).rgb; }\n"
 	"float4 present_cas_fs(PO i) : SV_Target {\n"
 	"  uint w, h; tx2[ti[0].x].GetDimensions(w, h);\n"
@@ -726,7 +767,7 @@ const char gfx_hlsl_util[] =
 	"  float3 lobe = -amp * lerp(0.125, 0.2, saturate(k));\n"
 	"  return float4(saturate((c + (n + so + we + e) * lobe) / (1.0 + 4.0 * lobe)), 1.0);\n"
 	"}\n"
-	/* the frame-rate overlay: a 5x7 bitmap font drawn per pixel, no texture */
+	/* frame-rate overlay: a 5x7 bitmap font drawn per pixel, no texture */
 	"cbuffer OU : register(b0) { float4 rect; float scale; uint n; float2 size; uint4 text[8]; };\n"
 	"static const uint FONT[17 * 7] = {\n"
 	"  0x0E,0x11,0x13,0x15,0x19,0x11,0x0E, 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E, 0x0E,0x11,0x01,0x02,0x04,0x08,0x1F,\n"
@@ -749,11 +790,16 @@ const char gfx_hlsl_util[] =
 	"  return float4(0, 0, 0, 0.55);\n"
 	"}\n";
 
-/* --- the scene effects (gfx_d3d12.c's scene_fx): gfx_metal.m's FX_MSL, function for function -----------
- * Its comments say what each pass does; here only what differs. The uniforms are FxU at b0; b1 holds
- * the pass's texture heap indices (ft: up to 8), the linear-clamp and comparison sampler slots
- * (fsm[0].xy) and a blur's direction (fsm[1].xy). Every texture is sampled at level 0 (SampleLevel):
- * the passes' targets have one level, and loops and branches leave no derivatives. */
+/*
+ * --- scene effects (gfx_d3d12.c's scene_fx) ---
+ *
+ * gfx_metal.m's FX_MSL, function for function. Its comments explain each pass;
+ * these note only the differences. Uniforms are FxU at b0. b1 holds the pass's
+ * texture heap indices (ft: up to 8), the linear-clamp and comparison sampler
+ * slots (fsm[0].xy), and a blur's direction (fsm[1].xy). Every texture is
+ * sampled at level 0 (SampleLevel), since pass targets have one level and loops
+ * and branches leave no derivatives.
+ */
 const char gfx_hlsl_fx[] =
 	"struct FxU {\n"
 	"  float4 proj, zp, vp, size, ao, grade, hand, up, sun, suncol, sunuv, fogc, fogp, bloom, rays, shadow;\n"
@@ -780,10 +826,13 @@ const char gfx_hlsl_fx[] =
 	"  float z = u.zp.y / (d * u.hand.x - u.zp.x);\n"
 	"  return d >= 0.999999 || !(z * u.hand.x > 0.0) ? 0.0 : z;\n"
 	"}\n"
-	/* px a pixel's centre in the target; every draw went through the position fixup (D3D8's pixel
-     * centres onto these: half a pixel right and down), so the point it shows is the one half a pixel
-     * up and left of it. Without that, a floor seen at a slant came back below itself - by a few
-     * centimetres a few units out, more farther - and fell into its own shadow. */
+	/*
+	 * px is a pixel's center in the target. Every draw went through the
+	 * position fixup (D3D8's pixel centers moved half a pixel right and
+	 * down), so the point shown is half a pixel up and left. Without this,
+	 * a floor seen at a slant came back below itself (a few cm a few units
+	 * out, more farther) and fell into its own shadow.
+	 */
 	"float3 view_pos(float2 px, float z) {\n"
 	"  px -= 0.5;\n"
 	"  float2 ndc = float2((px.x - u.vp.x) / u.vp.z * 2.0 - 1.0, 1.0 - (px.y - u.vp.y) / u.vp.w * 2.0);\n"
@@ -805,7 +854,10 @@ const char gfx_hlsl_fx[] =
 	"  int2 p = int2(fi.pos.xy), hi = int2(w, h) - 1;\n"
 	"  return TX(0).Load(int3(min(p * 2 + int2(p.y & 1, p.x & 1), hi), 0));\n"
 	"}\n"
-	/* the level's size from the occlusion's (size.zw), not GetDimensions: the same, and cheaper in the loop */
+	/*
+	 * level size from the occlusion's (size.zw), not GetDimensions: same
+	 * value, cheaper in the loop
+	 */
 	"float3 pos_lz(Texture2D lz, float2 q, float r) {\n"
 	"  float2 t = (q - u.vp.xy) * u.size.zw / u.vp.zw;\n"
 	"  uint lv = uint(clamp(int(floor(log2(max(r * u.size.z / u.vp.z, 1.0)))) - 3, 0, 3));\n"
@@ -867,9 +919,13 @@ const char gfx_hlsl_fx[] =
 	"float sun_map(Texture2D sm, Texture2D smn, float3 P, float3 N, float dist, float k) {\n"
 	"  float nl = dot(N, u.sun.xyz);\n"
 	"  float face = lerp(1.0 - 0.6 * u.smap2.y, 1.0, smoothstep(-0.3, 0.25, nl)), use = smoothstep(-0.05, 0.15, nl);\n"
-	/* turned from the sun: looked up as well, but shaded only by casters a unit or more away (a wall, a
-     * roof) - not by the body's own front, whose shade the game's lighting has already. Skipped, a
-     * character in a building's shadow was lit where it faced away and dark where it faced the sun. */
+	/*
+	 * Facing away from the sun: still looked up, but shaded only by casters
+	 * a unit or more away (a wall, a roof), not by the body's own front,
+	 * which the game's lighting already shades. Without this, a character
+	 * in a building's shadow was lit where it faced away and dark where it
+	 * faced the sun.
+	 */
 	"  float mw = lerp(max(u.smap2.z, 1.0), u.smap2.z, use);\n"
 	"  float en = 0.0, ef = 0.0, s = 1.0;\n"
 	"  if (u.smapn2.y > 0.0)\n"
@@ -881,12 +937,18 @@ const char gfx_hlsl_fx[] =
 	"  return min(lerp(1.0, s, max(en, ef)), face);\n" /* the face's shade with a map or without */
 	"}\n"
 	"static const uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };\n"
-	/* the depth at t0, the sun's maps at t1 and t2, the occlusion's depth levels at t3 */
-	/* the surface's normal at px (P its point) from the depth: each way the neighbour nearer in depth */
+	/* depth at t0, sun maps at t1 and t2, occlusion depth levels at t3 */
+	/*
+	 * surface normal at px (P its point) from depth, using the neighbor
+	 * closer in depth on each axis
+	 */
 	"float3 normal_at(Texture2D dt, float2 px, float3 P) {\n"
 	"  float3 r = pos_at(dt, px + float2(1, 0)) - P, l = P - pos_at(dt, px - float2(1, 0));\n"
 	"  float3 d = pos_at(dt, px + float2(0, 1)) - P, t = P - pos_at(dt, px - float2(0, 1));\n"
-	/* at the viewport's edge one side is the pixel itself (pos_at clamps to it): zero, its cross a NaN */
+	/*
+	 * At the viewport edge one side is the pixel itself (pos_at clamps),
+	 * giving zero and a NaN cross product.
+	 */
 	"  float3 dx = (abs(r.z) < abs(l.z) && dot(r, r) > 0.0) || dot(l, l) == 0.0 ? r : l;\n"
 	"  float3 dy = (abs(d.z) < abs(t.z) && dot(d, d) > 0.0) || dot(t, t) == 0.0 ? d : t;\n"
 	"  float3 nc = cross(dx, dy);\n"
@@ -902,7 +964,7 @@ const char gfx_hlsl_fx[] =
 	"  float3 N = normal_at(TX(0), px, P);\n"
 	"  int2 cell = int2(fi.pos.xy) & 3;\n"
 	"  float k = frac((float(BAYER[cell.y * 4 + cell.x]) + 0.5) / 16.0 + u.hist.y);\n"
-	/* ifs, not ?: (HLSL evaluates both sides of one) */
+	/* ifs, not ?: (HLSL evaluates both sides of ?:) */
 	"  float sh = 1.0, mp = 1.0;\n"
 	"  if (u.shadow.x > 0.0 && u.sun.w > 0.0) sh = sun_shadow(TX(0), P, N, dist, k);\n"
 	"  if (u.smap.x > 0.0 && u.sun.w > 0.0) mp = sun_map(TX(1), TX(2), P, N, dist, k);\n"
@@ -977,14 +1039,19 @@ const char gfx_hlsl_fx[] =
 	"  float3 m = lerp(c.xzw, clamp(h.xzw, lo - give, hi3 + give), u.hist.z);\n"
 	"  return float4(m.x, c.y, m.y, m.z);\n"
 	"}\n"
-	/* The bounce light (gi): what the sunlit surfaces near P throw onto it. The map holds the casters
-     * near the camera as the sun sees them - each texel a surface the sun lights, its depth and its
-     * colour - so the light thrown is gathered from the texels round P's own place on it: a spiral of
-     * gip.z over the reach (gi.y of the map), each a surface X at its depth, its colour read from a level
-     * that averages its neighbours (gi.w). Each is weighed by how P faces it, how X (turned toward the
-     * sun, as what the sun lights is) faces P, and how far it is. Nothing stands between them here: a
-     * floor under a roof sees the roof's top turned away from it, and takes nothing from it. Depth at
-     * t0, the map's depth at t1, its colour at t2; rgb the light, a the distance (for the passes after). */
+	/*
+	 * Bounce light (gi): light that sunlit surfaces near P throw onto it.
+	 * The map holds casters near the camera as the sun sees them: each
+	 * texel a sunlit surface, with depth and color. Light is gathered from
+	 * texels around P's own spot in the map: a spiral of gip.z samples over
+	 * the reach (gi.y in map units). Each sample is a surface X at its
+	 * depth, with color read from a mip that averages its neighbors (gi.w).
+	 * Each is weighted by how P faces it, how X (turned toward the sun)
+	 * faces P, and distance. There is no occlusion test: a floor under a
+	 * roof sees the roof's top facing away and gets nothing from it. Depth
+	 * at t0, map depth at t1, map color at t2. Output: rgb the light, a the
+	 * distance (for later passes).
+	 */
 	"float4 fx_gi(FO fi) : SV_Target {\n"
 	"  float2 px = floor(u.vp.xy + fi.uv * u.vp.zw) + 0.5;\n"
 	"  float3 P = pos_at(TX(0), px);\n"
@@ -1017,8 +1084,11 @@ const char gfx_hlsl_fx[] =
 	"  }\n"
 	"  return float4(sum * (u.gi.x * edge / float(NS)), dist);\n"
 	"}\n"
-	/* the bounce light over frames: last frame's where this point was then, kept within what its
-     * neighbours have now (gip.y of it: the temporal setting) */
+	/*
+	 * Bounce light over frames: last frame's value where this point was,
+	 * clamped to its neighbors' current range (gip.y scales it: the
+	 * temporal setting).
+	 */
 	"float4 fx_gitemp(FO fi) : SV_Target {\n"
 	"  float4 c = TX(0).Load(int3(int2(fi.pos.xy), 0));\n"
 	"  if (c.a <= 0.0 || u.gip.x == 0.0) return c;\n"
@@ -1041,7 +1111,10 @@ const char gfx_hlsl_fx[] =
 	"  float3 give = 0.1 * (up3 - lo) + 0.01;\n"
 	"  return float4(lerp(c.rgb, clamp(h.rgb, lo - give, up3 + give), u.gip.y), c.a);\n"
 	"}\n"
-	/* the bounce light at uv from its half size: the four round it, each as near in distance as it is */
+	/*
+	 * bounce light at uv from half size: the four around it, weighted by
+	 * how close each is in distance
+	 */
 	"float3 gi_at(Texture2D g, float2 uv, float dist) {\n"
 	"  if (dist <= 0.0) return float3(0, 0, 0);\n"
 	"  uint w, h; g.GetDimensions(w, h);\n"
@@ -1062,8 +1135,11 @@ const char gfx_hlsl_fx[] =
 	"float4 fx_bright(FO fi) : SV_Target {\n"
 	"  float2 uv = (u.vp.xy + fi.uv * u.vp.zw) / u.size.xy, t = 1.0 / u.size.xy;\n"
 	"  float3 c = 0.25 * (s0(uv + t * float2(-1, -1)) + s0(uv + t * float2(1, -1)) + s0(uv + t * float2(-1, 1)) + s0(uv + t * float2(1, 1)));\n"
-	/* as fx_comp will shade it: the scene is copied before the occlusion and the sun's shadows, and a
-     * character in a cliff's shadow, drawn dark, still glowed as bright as in the open */
+	/*
+	 * Shade as fx_comp will. The scene is copied before occlusion and sun
+	 * shadows, so without this a character drawn dark in a cliff's shadow
+	 * still glowed as bright as in the open.
+	 */
 	"  if (u.ao.y > 0.0 || u.shadow.x > 0.0 || u.smap.x > 0.0) {\n"
 	"    float4 os = TX(1).SampleLevel(LIN, fi.uv, 0);\n"
 	"    c *= lerp(1.0, os.x, u.ao.y) * lerp(1.0, os.z, u.smap.x) * lerp(1.0, os.w, u.shadow.x);\n"
@@ -1144,21 +1220,29 @@ const char gfx_hlsl_fx[] =
 	"  return float4(acc * (4.0 / float(NS)), 1.0);\n"
 	"}\n"
 	"float3 screen(float3 a, float3 b) { return 1.0 - (1.0 - saturate(a)) * (1.0 - saturate(b)); }\n"
-	/* the scene's copy at t0, the occlusion at t1, the depth at t2, bloom at t3 and t4, the rays at t5,
-     * the bounce light at t6 */
+	/*
+	 * scene copy at t0, occlusion t1, depth t2, bloom t3 and t4, rays t5,
+	 * bounce light t6
+	 */
 	"float4 fx_comp(FO fi) : SV_Target {\n"
 	"  float2 px = fi.pos.xy;\n"
 	"  float4 c = TX(0).Load(int3(int2(px), 0));\n"
 	"  int dbg = int(u.grade.w);\n"
 	"  float3 os = float3(1, 1, 1);\n"
 	"  if (u.ao.y > 0.0 || u.shadow.x > 0.0 || u.smap.x > 0.0) os = ao_at(TX(1), fi.uv, view_z(depth_at(TX(2), px)) * u.hand.x);\n"
-	/* what glows (a lamp's glass, a lit doorway: near white in a colour) is light, not a surface: the occlusion
-     * leaves it, as it greyed the lamps it stood next to */
+	/*
+	 * Glowing things (a lamp's glass, a lit doorway: near white with a
+	 * tint) are light, not surface. Occlusion skips them, or it grays the
+	 * lamps near walls.
+	 */
 	"  float o = lerp(os.x, 1.0, smoothstep(0.6, 0.95, max(c.r, max(c.g, c.b)))), sun = lerp(1.0, os.y, u.smap.x) * lerp(1.0, os.z, u.shadow.x);\n"
 	"  if (dbg == 1) return float4(o, o, o, c.a);\n"
 	"  if (dbg == 5) return float4(sun, sun, sun, c.a);\n"
-	/* the bounce light (t6): on the surface's own colour, mostly where the sun does not reach (in full
-     * sun it is little beside it), shaded by the occlusion like any light that is not the sun's */
+	/*
+	 * Bounce light (t6) on the surface's own color, mostly where the sun
+	 * does not reach (in full sun it is small beside it). The occlusion
+	 * shades it like any light that is not the sun's.
+	 */
 	"  float3 gl = float3(0, 0, 0);\n"
 	"  if (u.gi.x > 0.0) gl = gi_at(TX(6), fi.uv, view_z(depth_at(TX(2), px)) * u.hand.x);\n"
 	"  if (dbg == 6) return float4(gl * 3.0, c.a);\n"
@@ -1194,21 +1278,30 @@ const char gfx_hlsl_fx[] =
 	"  c.rgb = screen(c.rgb, add);\n"
 	"  float3 x = lerp((float3)dot(c.rgb, LUMA), c.rgb, u.grade.y);\n"
 	"  x = saturate(x);\n"
-	/* the contrast curve leaves what nothing was drawn on (no depth). (The game's sky dome has depth: it
-     * stands round the camera, no farther than the walls, so the curve still darkens it.) */
+	/*
+	 * The contrast curve skips pixels with nothing drawn (no depth). The
+	 * game's sky dome has depth (it surrounds the camera no farther than
+	 * the walls), so the curve still darkens it.
+	 */
 	"  x = lerp(x, x * x * (3.0 - 2.0 * x), u.grade.z * (view_z(depth_at(TX(2), px)) != 0.0 ? 1.0 : 0.0));\n"
 	"  c.rgb = lerp(c.rgb, x, u.grade.x);\n"
 	"  return c;\n"
 	"}\n"
-	/* one level of a mip chain from the level above (the scene filter): bilinear at the texel's
-     * center, the average of the 2x2 above it */
+	/*
+	 * one mip level from the level above (the scene filter): bilinear at
+	 * the texel's center, the average of the 2x2 above it
+	 */
 	"float4 fx_mip(FO fi) : SV_Target { return TX(0).SampleLevel(LIN, fi.uv, 0); }\n"
-	/* FSR 1 (upscale on the back ends other than Metal; the host draws the world smaller, upscale_background):
-     * EASU makes the world up to the size the game puts it at, RCAS sharpens it. AMD FidelityFX Super
-     * Resolution 1.0, ported from third_party/fsr1/ffx_fsr1.h (the 32-bit float paths). Copyright (c) 2021
-     * Advanced Micro Devices, Inc. All rights reserved; MIT license (third_party/fsr1/license.txt).
-     * u.vp: the input's size, the output's; u.size: the input texture's size, RCAS's strength (its con).
-     * The same as gfx_vulkan.c's FX_EASU and FX_RCAS. */
+	/*
+	 * FSR 1, the upscaler on back ends other than Metal (the host draws the
+	 * world smaller; upscale_background). EASU scales the world up to the
+	 * size the game shows it at, and RCAS sharpens it. AMD FidelityFX Super
+	 * Resolution 1.0, ported from third_party/fsr1/ffx_fsr1.h (the 32-bit
+	 * float paths). Copyright (c) 2021 Advanced Micro Devices, Inc. All
+	 * rights reserved; MIT license (third_party/fsr1/license.txt). u.vp:
+	 * input size, output size. u.size: input texture size, RCAS strength
+	 * (its con). Same as gfx_vulkan.c's FX_EASU and FX_RCAS.
+	 */
 	"float fsr_rcp_lo(float a) { return asfloat(0x7ef07ebbu - asuint(a)); }\n"
 	"float fsr_rcp_med(float a) { float b = asfloat(0x7ef19fffu - asuint(a)); return b * (-b * a + 2.0); }\n"
 	"float fsr_rsq_lo(float a) { return asfloat(0x5f347d74u - (asuint(a) >> 1u)); }\n"
@@ -1304,10 +1397,14 @@ const char gfx_hlsl_fx[] =
 	"  float rcpL = fsr_rcp_med(4.0 * lobe + 1.0);\n"
 	"  return float4((lobe * (b + d + h + f) + e) * rcpL, ea.a);\n"
 	"}\n"
-	/* the FSR SDK's inputs (upscale 2, gfx_d3d12.c fsr_sdk_frame): the world's depth as R32F (its own is D24S8),
-     * and the camera's motion at each of its pixels - the point the depth puts there, drawn hist.xy pixels aside
-     * (the jitter), where the frame before's camera saw it (reproj) less where this frame's does (lmat: this
-     * frame's projection), in the viewport's uv, y down; the sky as far off (gfx_metal.m's up_motion) */
+	/*
+	 * FSR SDK inputs (upscale 2, fsr_sdk_frame in gfx_d3d12.c): the world's
+	 * depth as R32F (its own is D24S8), and camera motion per pixel. Motion
+	 * is where the previous frame's camera saw the depth's point (reproj)
+	 * minus where this frame's does (lmat: this frame's projection), offset
+	 * hist.xy pixels for the jitter, in viewport uv with y down. Sky counts
+	 * as far away (as up_motion in gfx_metal.m).
+	 */
 	"float4 fx_zcopy(FO fi) : SV_Target { return float4(TX(0).Load(int3(int2(fi.pos.xy), 0)).r, 0, 0, 0); }\n"
 	"float4 fx_motion(FO fi) : SV_Target {\n"
 	"  float2 px = floor(fi.pos.xy) + 0.5;\n"

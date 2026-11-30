@@ -2,15 +2,17 @@
 
   python tools/build_mingw.py host64 [--out build\\mingw]
 
-The same game host as tools/build.py host64 (Direct3D 12, SChannel, SDL3), compiled by llvm-mingw's
-clang and linked by lld, so a player's PC needs no Visual Studio: the launcher can carry this
-toolchain (it may be redistributed; MSVC may not). Everything needed is in llvm-mingw except SDL3,
-which comes from its development package (SDL3_DIR, the same one build.py uses: lld links its
-import library as it is).
+Builds the same game host as tools/build.py host64 (Direct3D 12, SChannel,
+SDL3) with llvm-mingw's clang and lld, so a player's PC needs no Visual
+Studio. The launcher can carry this toolchain because it may be
+redistributed. MSVC may not. llvm-mingw has everything except SDL3, which
+comes from its development package (SDL3_DIR, as for build.py). lld links
+its import library as it is.
 
-Finds clang on PATH, or in LLVM_MINGW (the unpacked llvm-mingw folder). Objects go to build\\mingw\\obj,
-apart from build.py's; host64.exe, SDL3.dll and runtime.json to --out (default build\\mingw).
-Needs generated/ from tools/prepare.py, as build.py does.
+Finds clang on PATH or in LLVM_MINGW (the unpacked llvm-mingw folder).
+Objects go to build\\mingw\\obj, apart from build.py's. host64.exe, SDL3.dll
+and runtime.json go to --out (default build\\mingw). Needs generated/ from
+tools/prepare.py, as build.py does.
 """
 import argparse
 import concurrent.futures

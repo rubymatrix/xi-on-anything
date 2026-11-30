@@ -31,7 +31,7 @@ copy, the with-game package) doesn't work or is much worse on this console.
    - **`LocalState\SquareEnix`** (an unfinished in-app copy): it fills the small user drive. Ask, then
      `python3 platforms/xbox/tools/xbox.py rmdir local:\LocalState SquareEnix`.
 2. **Tell the user to leave the local game folder where it is until the upload finishes.** Moving it mid-upload
-   fails every remaining file (this has happened twice).
+   fails every remaining file.
 3. Run the setup **in the background** (the game upload takes about 40 minutes on a good LAN):
    `python3 -u platforms/xbox/tools/xbox.py setup "<msix>" "<FINAL FANTASY XI folder>"`
    It sends the app's files (with `AppxMetadata/CodeIntegrity.cat`: without it the app won't launch), registers

@@ -13,14 +13,18 @@ Sources, as the tables abbreviate them:
 - **Env**: an `FFXI_*` environment variable
 
 Not every addition works on every client build. `recomp/meta/features.json` gives each one the builds it
-works on (a first or last build, a list, or the hooks and patches it needs from `recomp/meta/builds.json`);
-a build's own entry there can override it. A feature that does not apply to the running build is
-never switched on, whatever the menu, `fx.txt` or the command line say: the log says which and why
-(`[recomp] feature draw_distance off for build 2009-07-09: needs a client from 2025-11-12 or later`),
-`host64 --features` prints the table as JSON, and `runtime.json` beside a build carries it for the
-launcher. See [Features by client build](#features-by-client-build) at the end.
+works on (a first or last build, a list, or the hooks and patches it needs from `recomp/meta/builds.json`).
+A build's own entry there can override it. A feature that does not apply to the running build is
+never switched on, whatever the menu, `fx.txt` or the command line say:
 
-Defaults are the code's. `fx` is on (1); `FFXI_FX=0` turns every scene effect off, and the keys below it keep
+- the log says which and why
+  (`[recomp] feature draw_distance off for build 2009-07-09: needs a client from 2025-11-12 or later`);
+- `host64 --features` prints the table as JSON;
+- `runtime.json` beside a build carries it for the launcher.
+
+See [Features by client build](#features-by-client-build) at the end.
+
+Defaults are the code's. `fx` is on (1). `FFXI_FX=0` turns every scene effect off, and the keys below it keep
 their values for when it is on. Android builds have no Graphics, Shadows, Lighting, Atmosphere or
 Water page and no Display › FPS Counter row; Addons shows only with `--android-addons 1`.
 
@@ -167,11 +171,14 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 
 The game's own button map, registry `padsin000`, which on Windows only `FFXiPadConfig.exe` sets. The
 Gamepad buttons in the title screen's Config window and in Config (item 13) open **Config › Gamepad**
-in its place; it is also in the Advanced list. Each row is a function, set to a button (None, A, B, X,
-Y, LB, RB, LT, RT, L Stick, R Stick, Start, Back, the D-pad). A button given to one function is taken
-from the function that had it, which is left with none. A change is written at once and the game
-reads the map again (window message `0x800b`), so it applies without a restart. Button names are an
-Xbox pad's; SDL lays every pad out as one (A is the bottom face button).
+in its place. It is also in the Advanced list.
+
+- Each row is a function, set to a button (None, A, B, X, Y, LB, RB, LT, RT, L Stick, R Stick,
+  Start, Back, the D-pad).
+- A button given to one function is taken from the function that had it, which is left with none.
+- A change is written at once and the game reads the map again (window message `0x800b`), so it
+  applies without a restart.
+- Button names are an Xbox pad's. SDL lays every pad out as one (A is the bottom face button).
 
 | Rows | Default |
 |---|---|
@@ -179,16 +186,19 @@ Xbox pad's; SDL lays every pad out as one (A is the bottom face button).
 | [Sticks] Left Stick Across, Left Stick Up / Down, Right Stick Across, Right Stick Up / Down | what SDL reads them as |
 | [Menu Directions] Up, Down, Left, Right | the D-pad |
 
-Select (a click, Enter, or the pad's confirm) on a row listens: its box says what to do, and the next
-button pressed on the controller (a trigger too) is that function's; Escape cancels and Backspace or
-Delete clears the row to None. The game ignores the controller while a row listens. Left and right
-still step through the list.
+Select (a click, Enter, or the pad's confirm) on a row to make it listen. Its box says what to do,
+and the next button pressed on the controller (a trigger too) is that function's. Escape cancels;
+Backspace or Delete clears the row to None. The game ignores the controller while a row listens.
+Left and right still step through the list.
 
 Sticks is not the game's map but the controller's own: which of its axes each stick axis is
-(`host/padmap.c`), for a controller SDL reads wrong (a handheld's built-in sticks). Select a row and
-push that stick right or down (pushed the other way, the axis is saved reversed), or step through Axis
-0-7 and each reversed with left and right. It is an SDL gamepad mapping for that controller (its
-GUID), applied at once and kept in `gamepads.txt` in the data folder, which is read at the next start.
+(`host/padmap.c`). It is for a controller SDL reads wrong (a handheld's built-in sticks).
+
+- Select a row and push that stick right or down. Pushed the other way, the axis is saved reversed.
+  Or step through Axis 0-7 and each reversed with left and right.
+- It is an SDL gamepad mapping for that controller (its GUID). It applies at once and is kept in
+  `gamepads.txt` in the data folder, which is read at the next start.
+
 The page scrolls when it is taller than the interface (as Config › Addons does): up from its top row
 or down from its bottom one, or the mouse wheel.
 
@@ -196,14 +206,16 @@ What the game's sticks do (movement and camera) and the button combinations (`pa
 on the page.
 
 **The 2009 client** has no Config › Advanced (its menu addresses aren't found), so **F12** opens the
-same rows in an overlay window instead (`host/addons/gui.cpp` `xi_gui_gamepad`, `host/modern.c`): pick a
-button from each row's list, or Record and press it on the controller; Clear sets None; F12 or Escape
-closes it (Escape first cancels a recording). Its window has no `0x800b` message, so a change is
-applied by running the game's own pad-settings reader again (`recomp/meta/builds.json` `pad_config`,
-`pad_reload`). That client reads the pad only through DirectInput, where a `padsin000` value is a
-DirectInput button: there host64's DirectInput pad numbers its 16 buttons as the XInput codes above
-(`dinput_pad`, `runtime/portable/winapi/dinput.c`), so ffxi.reg's map and this window's mean the same buttons
-as on today's clients.
+same rows in an overlay window instead (`host/addons/gui.cpp` `xi_gui_gamepad`, `host/modern.c`).
+
+- Pick a button from each row's list, or Record and press it on the controller. Clear sets None.
+- F12 or Escape closes it (Escape first cancels a recording).
+- Its window has no `0x800b` message, so a change is applied by running the game's own pad-settings
+  reader again (`recomp/meta/builds.json` `pad_config`, `pad_reload`).
+- That client reads the pad only through DirectInput, where a `padsin000` value is a DirectInput
+  button. host64's DirectInput pad numbers its 16 buttons as the XInput codes above (`dinput_pad`,
+  `runtime/portable/winapi/dinput.c`), so ffxi.reg's map and this window's mean the same buttons as
+  on today's clients.
 
 ## 9. Textures & game data
 
@@ -273,7 +285,7 @@ Not for players.
 - The tuning keys above with no Menu entry (fog, rays, sun shadows, water): only `fx.txt` reaches
   them. The plan is a tuning page linked from each group.
 - **Three draw-distance ranges**: CLI 0.5–20, menu 1–6 (world) / 1–4 (characters).
-- **`--aspect`** is described in the `host/host64.c` header comment but not parsed; it looks stale.
+- **`--aspect`** is described in the `host/host64.c` header comment but not parsed.
 
 ## Menu tree
 
@@ -345,14 +357,20 @@ addition, add it to `recomp/meta/features.json` and test `FFXI_FEATURE_<ID>` whe
 launcher reads `features` from `runtime.json` (or `host64 --features`) to show it as unavailable
 rather than offer it.
 
-The clients from 2009 and 2010 have, of host64's additions: the widescreen view (`aspect`), 60 fps
-in the world (`frame60`: a translated variant of their frame loop, as they have no frame divisor),
-draw distance, nameplates, the modern effects' post-processing (`modern_fx`) and PS2 Accuracy's
-fixes to the game's draws (`ps2_draws`, not tried on them); the 2009 one also
-`dinput_pad` (the gamepad's buttons in XInput's numbering, and Config › Gamepad's rows on F12); the rest need
-hooks those builds don't have. They have no addons (`addons`): Ashita's and Windower's libraries
-read today's packets, resources and memory, and on those clients they get them wrong (battlemod
-read the 2009 client's action packets with today's field widths and named Gust Slash "Viruna").
-The addon host still runs for host64's own parts (the control port, the 60 fps login check), but
-no addon or startup script (`boot`, `default`, `init`) is loaded.
+The clients from 2009 and 2010 have these of host64's additions:
+
+- the widescreen view (`aspect`);
+- 60 fps in the world (`frame60`: a translated variant of their frame loop, as they have no frame
+  divisor);
+- draw distance and nameplates;
+- the modern effects' post-processing (`modern_fx`);
+- PS2 Accuracy's fixes to the game's draws (`ps2_draws`, not tried on them);
+- the 2009 one only: `dinput_pad` (the gamepad's buttons in XInput's numbering, and Config ›
+  Gamepad's rows on F12).
+
+The rest need hooks those builds don't have. They have no addons (`addons`): Ashita's and
+Windower's libraries read today's packets, resources and memory, and get them wrong on those
+clients (battlemod read the 2009 client's action packets with today's field widths and named Gust
+Slash "Viruna"). The addon host still runs for host64's own parts (the control port, the 60 fps
+login check), but no addon or startup script (`boot`, `default`, `init`) is loaded.
 

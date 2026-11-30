@@ -1,28 +1,36 @@
-/* Lua access to the game resources (res.h).
+/*
+ * Lua access to the game resources (res.h).
  *
- * xi_res_open(L) pushes a table of functions. Records come back as fresh tables (cache them on the
- * Lua side if you call a lot). Text fields are {en = raw, ja = raw} tables with a twin *_utf8
- * ({en = ..., ja = ...}): "raw" is the game's Shift-JIS with its codes (what Ashita hands addons),
- * UTF-8 what Windower's res tables hold. Languages: 0 default, 1 Japanese, 2 English (Ashita's).
+ * xi_res_open(L) pushes a table of functions. Records come back as fresh
+ * tables, so cache them on the Lua side if you call a lot.
  *
- *   item(id)                 item_by_name(name [, lang])     item_ids()
- *   item_icon(id)            -> dib, width, height, bpp, name   (DIB: BITMAPINFOHEADER onward)
- *   item_icon_rgba(id)       -> rgba, width, height              (top-down RGBA8)
- *   spell(index)             spell_by_name(name [, lang])    spell_ids()
- *   ability(id)              ability_by_name(name [, lang])  ability_by_recast(id)  ability_ids()
- *   status(id)               status_by_index(index)          status_ids()
- *   status_icon(id)          status_icon_rgba(id)
- *   key_item(id)             key_item_ids()
- *   zone(id)                 zone_ids()
- *   job(id)                  job_ids()
+ * Text fields are {en = raw, ja = raw} tables with a twin *_utf8 table.
+ * "raw" is the game's Shift-JIS with its codes, which is what Ashita hands
+ * addons. UTF-8 is what Windower's res tables hold. Languages follow
+ * Ashita: 0 default, 1 Japanese, 2 English.
+ *
+ *   item(id)             item_by_name(name [, lang])     item_ids()
+ *   item_icon(id)        -> dib, width, height, bpp, name
+ *                           (the DIB from BITMAPINFOHEADER onward)
+ *   item_icon_rgba(id)   -> rgba, width, height (top-down RGBA8)
+ *   spell(index)         spell_by_name(name [, lang])    spell_ids()
+ *   ability(id)          ability_by_name(name [, lang])
+ *   ability_by_recast(id)                                ability_ids()
+ *   status(id)           status_by_index(index)          status_ids()
+ *   status_icon(id)      status_icon_rgba(id)
+ *   key_item(id)         key_item_ids()
+ *   zone(id)             zone_ids()
+ *   job(id)              job_ids()
  *   string(table, index [, lang [, utf8]])   -> string or nil
  *   string_find(table, str [, lang])         -> index or -1
  *   string_length(table, index [, lang])     -> byte length or -1
  *   string_count(table [, lang])             string_tables()
- *   to_utf8(raw [, flags])  flags: true or UTF8_KEEP_CODES (1) keeps codes; UTF8_PUA_ICONS (2)
- *                           element icons as U+E000.. (Windower's res text); UTF8_NO_ICONS (4) drops them
+ *   to_utf8(raw [, flags])
+ *       flags: true or UTF8_KEEP_CODES (1) keeps codes. UTF8_PUA_ICONS (2)
+ *       writes element icons as U+E000.. (Windower's res text).
+ *       UTF8_NO_ICONS (4) drops them.
  *   auto_translate(kind, lang, b2, b3 [, utf8])
- *   file_path(id)            file_relpath(id)                set_default_lang(lang)
+ *   file_path(id)        file_relpath(id)                set_default_lang(lang)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,14 +45,16 @@ int xi_res_open(lua_State *L);
 void xi_res_setup(const char *game_dir, const char *const *overlays,
 		  unsigned n);
 
-/* The host calls this once at startup: it only records the folders (res_init reads nothing; the
- * DATs load on first use). */
+/*
+ * The host calls this once at startup. It only records the folders. The
+ * DATs load on first use.
+ */
 void xi_res_setup(const char *game_dir, const char *const *overlays, unsigned n)
 {
 	res_init(game_dir, overlays, (int)n);
 }
 
-/* ---- helpers --------------------------------------------------------------------------------- */
+/* ---- helpers ---- */
 
 static void set_int(lua_State *L, const char *k, double v)
 {
@@ -86,7 +96,10 @@ static void set_utf8(lua_State *L, const char *k, const char *v)
 	lua_setfield(L, -2, k);
 }
 
-/* t[k] = {en=, ja=} and t[k_utf8] = {en=, ja=} from [0] English, [1] Japanese */
+/*
+ * Sets t[k] = {en=, ja=} and t[k_utf8] = {en=, ja=} from v[0] English
+ * and v[1] Japanese.
+ */
 static void set_text2(lua_State *L, const char *k, const char *const v[2])
 {
 	char k8[64];
@@ -120,7 +133,7 @@ static uint32_t check_id(lua_State *L, int i)
 	return n < 0 || n > 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)n;
 }
 
-/* ---- items ----------------------------------------------------------------------------------- */
+/* ---- items ---- */
 
 static void push_item(lua_State *L, const ResItem *it)
 {
@@ -266,7 +279,7 @@ static int l_item_icon_rgba(lua_State *L)
 	return push_icon(L, res_item_icon(check_id(L, 1), &icon), &icon, 1);
 }
 
-/* ---- spells, abilities ----------------------------------------------------------------------- */
+/* ---- spells, abilities ---- */
 
 static void push_spell(lua_State *L, const ResSpell *s)
 {
@@ -399,7 +412,7 @@ static int l_ability_ids(lua_State *L)
 	return 1;
 }
 
-/* ---- statuses -------------------------------------------------------------------------------- */
+/* ---- statuses ---- */
 
 static void push_status(lua_State *L, const ResStatus *s)
 {
@@ -453,7 +466,7 @@ static int l_status_icon_rgba(lua_State *L)
 	return push_icon(L, res_status_icon(check_id(L, 1), &icon), &icon, 1);
 }
 
-/* ---- key items, zones, jobs ------------------------------------------------------------------ */
+/* ---- key items, zones, jobs ---- */
 
 static int l_key_item(lua_State *L)
 {
@@ -544,7 +557,7 @@ static int l_job_ids(lua_State *L)
 			     res_string_count("jobs.names", RES_LANG_EN));
 }
 
-/* ---- strings --------------------------------------------------------------------------------- */
+/* ---- strings ---- */
 
 static int opt_flags(lua_State *L, int i)
 {
@@ -566,8 +579,10 @@ static void push_utf8_n(lua_State *L, const char *s, size_t n, int flags)
 	free(p);
 }
 
-/* string(table, index [, lang [, utf8]]): utf8 true or a RES_UTF8_* flags number (the conversion
- * then keeps codes only when flags has 1) */
+/*
+ * string(table, index [, lang [, utf8]]): utf8 is true or a RES_UTF8_*
+ * flags number. The conversion keeps codes only when flags has 1.
+ */
 static int l_string(lua_State *L)
 {
 	size_t n = 0;

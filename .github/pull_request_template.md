@@ -1,6 +1,4 @@
 <!--
-Thanks for the pull request! A few notes before you write it up.
-
 Write for the person reviewing this tomorrow. They know the codebase but
 not your session. Keep it short: most PRs need a few lines per section,
 not paragraphs. Delete these comments and any section that does not apply.
@@ -54,6 +52,6 @@ Example:
 ## Checklist
 
 - [ ] `python3 tools/lint.py` passes (C: clang-format and checkpatch, kernel style; Python: pylint, Google style)
-- [ ] Comments follow [docs/style.md](https://github.com/rubymatrix/xi-on-anything/blob/main/docs/style.md#comments)
+- [ ] Comments follow [docs/style.md](https://github.com/ff-on-anything/xi-on-anything/blob/main/docs/style.md#comments)
 - [ ] No Square Enix files or bytes added
 - [ ] Docs updated if behaviour or options changed

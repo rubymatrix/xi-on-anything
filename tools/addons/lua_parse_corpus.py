@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Parse (compile without running) every .lua file under the given directories with a LuaJIT
-executable and report the files that fail.
+"""Parses every .lua file under the given directories with LuaJIT.
+
+Compiles without running, and reports the files that fail.
 
   python3 tools/addons/lua_parse_corpus.py [--luajit PATH] [-v] DIR [DIR ...]
 

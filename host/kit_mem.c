@@ -1,9 +1,15 @@
-/* host64 from the Linux kit (build_posix.py host64 --kit) only. zig's compiler_rt defines memcpy, memcmp and
- * the rest weak in the executable, and -rdynamic exports them, so the libraries host64 loads (radv, PipeWire)
- * bind to them ahead of glibc's. Their memcmp and bcmp compare one byte at a time, and radv compares 720 bytes
- * on every pipeline bind. A hidden reference makes the linker keep each definition local to host64, and the
- * libraries then use glibc's. (zig cc leaves a version script out of an executable's link.) Without
- * compiler_rt's definitions the link fails rather than binding these to nothing, so no other build uses this. */
+/*
+ * Only for host64 from the Linux kit (build_posix.py host64 --kit).
+ *
+ * zig's compiler_rt defines memcpy, memcmp and the rest weak in the
+ * executable, and -rdynamic exports them. So the libraries host64 loads
+ * (radv, PipeWire) bind to them ahead of glibc's. Their memcmp and bcmp
+ * compare one byte at a time, and radv compares 720 bytes on every pipeline
+ * bind. A hidden reference makes the linker keep each definition local to
+ * host64, so the libraries use glibc's. (zig cc drops a version script from
+ * an executable's link.) Without compiler_rt's definitions the link fails,
+ * so no other build uses this file.
+ */
 #include <stddef.h>
 
 #define HIDDEN __attribute__((visibility("hidden")))

@@ -1,11 +1,14 @@
-"""Embed the addon host's Lua (host/addons/lua/*.lua) and fonts (assets/fonts/*.ttf, as
-"font/<name>") into generated/addons_lua.c.
+"""Embeds the addon host's Lua and fonts into generated/addons_lua.c.
+
+Lua comes from host/addons/lua/*.lua, fonts from assets/fonts/*.ttf (as
+"font/<name>").
 
   python3 tools/embed_lua.py
 
-host/addons/core.c runs them from memory (xi_embedded): xi.lua in every addon's state, then the
-kind's layer (ashita.lua, windower.lua) and whatever those require from the host (a module under
-host/addons/lua/ is reachable as require('xi.<name>')). Rewritten only when the text changes.
+host/addons/core.c runs them from memory (xi_embedded): xi.lua in every
+addon's state, then the addon kind's layer (ashita.lua, windower.lua) and
+whatever those require. A module under host/addons/lua/ is reachable as
+require('xi.<name>'). The output is rewritten only when the text changes.
 """
 import os
 import sys

@@ -4,7 +4,7 @@ Date: 2026-09-24. Static only (capstone 5 + pefile over reverse-engineering/unpa
 image base 0x10000000), plus the live call log gamecore_live_calls.txt (retail gamecore, signed in to
 argument 0x0bbf28c0 is FFXiMain 0x100f28c0). Scratch scripts: session scratchpad pp/*.py.
 Confidence tags: HIGH = read directly from code; MED = read, but a detail rests on inference;
-LOW = educated guess.
+LOW = inferred.
 
 ===================================================================================================
 0. CONVENTIONS THAT HOLD FOR EVERY SLOT IN THIS GROUP                             confidence: HIGH

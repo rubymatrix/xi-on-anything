@@ -1,24 +1,38 @@
-"""Which registers cross a call, so a call stores and reloads, and a return stores, only those (runtime/guest.h,
-REGS_PUT and REGS_GET). Every call stored all eight registers and loaded them back, every return stored all eight,
-though a function reads few at its entry and leaves most as it found them.
+"""Finds which registers cross each call.
+
+A call then stores and reloads only those, and a return stores only those
+(runtime/guest.h REGS_PUT and REGS_GET). Most functions read few registers
+at entry and give most back unchanged, so storing all eight is wasted work.
 
 For every function f:
-  - W(f), what it may leave changed for its caller: the registers it (or anything it calls) may write, less those it
-    gives back as it found them (P: saved by a push and restored by the matching pop on every way out, MSVC's
-    callee-saved esi, edi, ebx, ebp mostly; an abstract interpretation of the stack, below);
-  - U(f), what it may use of what its caller left: the registers read on some path from its entry before they are
-    written (a liveness, a call using what its callee may use), and W(f) too: a register written on one path and not
-    another goes back (REGS_PUT at the return) as the caller left it on the other.
-A direct call to t stores U(t) and reloads W(t). A return stores W(f). esp is always in both; an indirect call or
-jump, a tail jump's store, a hook, cpuid and rdtsc keep storing and loading everything. Both sets are least
-fixpoints over the call graph. A register outside W(t) after a call is the caller's own local, its value then.
+  * W(f) is what f may leave changed for its caller: the registers f or
+    its callees may write, minus P. P is the set f gives back unchanged on
+    every way out, saved by a push and restored by the matching pop. That
+    is mostly MSVC's callee-saved esi, edi, ebx and ebp. P comes from the
+    stack interpretation below.
+  * U(f) is what f may read of what its caller left: registers read on
+    some path from entry before they are written (liveness, where a call
+    uses what its callee may use). It also includes W(f), because a
+    register written on one path but not another goes back as the caller
+    left it (REGS_PUT at the return).
 
-The stack interpretation: esp's offset from the entry, ebp's when it was set from esp, the slots holding a register's
-entry value (a push of one still holding it), and the registers that hold theirs. A pop from such a slot gives the
-register its entry value back. A call to t moves esp by t's ret n (its rets agreeing), an indirect call by what isn't
-known, until `mov esp, ebp`, `lea esp, [ebp+d]` or `leave` set it from ebp again. Paths meet by keeping what they agree
-on. Only ebx, esi, edi and ebp are saved by a push (MSVC's `push ecx` reserves a local); a store at a known esp or
-ebp offset drops the slots it overlaps.
+A direct call to t stores U(t) and reloads W(t). A return stores W(f). esp
+is always in both. Indirect calls and jumps, a tail jump's store, hooks,
+cpuid and rdtsc still store and load everything. Both sets are least
+fixpoints over the call graph. After a call, a register outside W(t) is the
+caller's own local with its value from before.
+
+The stack interpretation tracks:
+  * esp's offset from entry, and ebp's when it was set from esp.
+  * Stack slots holding a register's entry value (a push of a register
+    that still has it), and which registers still hold theirs.
+
+A pop from such a slot restores the register's entry value. A call to t
+moves esp by t's `ret n` when all its rets agree. An indirect call makes
+esp unknown until `mov esp, ebp`, `lea esp, [ebp+d]` or `leave` sets it
+from ebp. Where paths meet, only what they agree on is kept. Only ebx, esi,
+edi and ebp count as saved by a push, because MSVC's `push ecx` reserves a
+local. A store at a known esp or ebp offset drops the slots it overlaps.
 """
 from capstone import x86_const as X
 
@@ -26,7 +40,9 @@ REGS = ('eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi')
 BIT = {r: 1 << i for i, r in enumerate(REGS)}
 ALL = 0xFF
 ESP = BIT['esp']
-FLAGS_BIT = 0x100  # REGS_PUT/REGS_GET's mask: the arithmetic flags (flags_across_calls.py decides those)
+# The arithmetic flags' bit in REGS_PUT/REGS_GET masks. flags_across_calls.py
+# decides when they cross.
+FLAGS_BIT = 0x100
 
 SAVED4 = ("ebx", "esi", "edi", "ebp")
 SUB = {}
@@ -43,7 +59,10 @@ EXIT_MN = ('ret', 'retn', 'int3', 'hlt', 'ud2')
 
 
 def access(ins):
-    """(uses, must-writes, may-writes) of the eight registers for an ordinary instruction; ALL when unknown"""
+    """Returns (uses, must_writes, may_writes) for an ordinary instruction.
+
+    Each is a mask of the eight registers. ALL when unknown.
+    """
     try:
         rd, wr = ins.regs_access()
     except Exception:
@@ -69,7 +88,7 @@ class Fn:
 
 
 def describe(ctx, entry, translator):
-    """the function's instructions and edges, from x86c's decoding"""
+    """Returns the function's instructions and edges from x86c's decoding."""
     t = translator(ctx, entry, ctx.functions[entry])
     t.decode()
     f = Fn()
@@ -79,7 +98,9 @@ def describe(ctx, entry, translator):
     f.succ = {}
     f.calls = set()
     f.tails = set()
-    f.xtail = {}  # a conditional jump's targets in other functions (the translation's `f_x(g); return;`)
+    # A conditional jump's targets in other functions, which the translation
+    # emits as `f_x(g); return;`.
+    f.xtail = {}
     f.lost = False  # a jump to an address in no function
     f.opaque = entry in getattr(ctx, 'wraps', {})
     pops = set()
@@ -113,7 +134,12 @@ def describe(ctx, entry, translator):
 
 
 def kind(ctx, f, ins):
-    """('call', t) | ('icall',) | ('tail', t) | ('ijmp',) | ('full',) | ('ret',) | ('stop',) | None (ordinary)"""
+    """Classifies an instruction.
+
+    Returns:
+        ('call', t), ('icall',), ('tail', t), ('ijmp',), ('full',),
+        ('ret',), ('stop',), or None for an ordinary instruction.
+    """
     mn = ins.mnemonic
     nxt = ins.address + ins.size
     if ins.address in ctx.hooks:
@@ -172,16 +198,20 @@ class Analysis:
 
     # ---------------------------------------------------------------- may-write, less the preserved
     def preserved(self, e):
-        """the registers f gives back as it found them on every way out (P)"""
+        """Returns P: the registers f gives back unchanged on every exit."""
         f = self.fns[e]
         ks = self.kinds[e]
-        # state: (sp, ebp_off, slots (frozenset of (offset, reg)), entry-valued regs mask); None: unreached
+        # State per address: (sp, ebp_off, slots, entry_regs, saved). slots
+        # is a frozenset of (offset, reg). entry_regs masks registers still
+        # holding their entry value. Missing means unreached.
         st = {f.entry: (0, None, frozenset(), ALL, 0)}
         work = [f.entry]
         out = ALL
         seen_exit = False
         steps = 0
-        saves = set()  # pushes of a register still holding its entry value (uses: not a use when it is preserved)
+        # Pushes of a register that still holds its entry value. The liveness
+        # pass does not count these as uses when the register is preserved.
+        saves = set()
         while work:
             steps += 1
             if steps > 200000:
@@ -217,19 +247,22 @@ class Analysis:
                 nsp = None if sp is None or pn is None else sp + pn
                 nent &= ~self.w_of(k[1])
             elif k is not None and k[0] == 'icall':
-                # an indirect callee keeps the calling convention's callee-saved registers (any compiled function, the
-                # runtime's shims); how much of the stack it pops isn't known
+                # An indirect callee keeps the callee-saved registers, like
+                # any compiled function or runtime shim. How much stack it
+                # pops is unknown.
                 nsp = None
                 nent &= ~(BIT['eax'] | BIT['ecx'] | BIT['edx'])
             else:
-                # the stack's own instructions
+                # Stack instructions.
                 reg0 = ins.reg_name(ops[0].reg) if ops and ops[0].type == X.X86_OP_REG else None
                 if mn == 'push':
                     nsp = None if sp is None else sp - 4
                     if nsp is not None:
                         nslots = {s for s in nslots if s[0] != nsp}
-                        # only the callee-saved four: MSVC's `push ecx` (eax, edx) reserves a local, written before
-                        # its pop (the console check: 32 calls whose callee changed ecx through one)
+                        # Only the callee-saved four. MSVC's `push ecx` (or
+                        # eax, edx) reserves a local that is written before
+                        # its pop. The console check found 32 calls whose
+                        # callee changed ecx this way.
                         if reg0 in SAVED4 and ent & BIT[reg0]:
                             nslots.add((nsp, reg0))
                             nsaved |= BIT[reg0]
@@ -238,7 +271,9 @@ class Analysis:
                     if sp is not None and (sp, reg0) in slots:
                         nent |= BIT[reg0]
                     elif sp is None and saved & BIT[reg0] and reg0 in ('ebx', 'esi', 'edi', 'ebp'):
-                        nent |= BIT[reg0]  # the stack lost to an indirect call: the epilogue's pop of what the prologue saved
+                        # esp was lost to an indirect call. This is the
+                        # epilogue's pop of what the prologue saved.
+                        nent |= BIT[reg0]
                     else:
                         nent &= ~BIT[reg0]
                     nsp = None if sp is None else sp + 4
@@ -255,7 +290,8 @@ class Analysis:
                     if bo is not None and (bo, 'ebp') in slots:
                         nent |= BIT['ebp']
                     elif saved & BIT['ebp'] and bo is not None:
-                        nent |= BIT['ebp']  # ebp was pushed at bo (mov ebp, esp right after it)
+                        # ebp was pushed at bo, with mov ebp, esp right after.
+                        nent |= BIT['ebp']
                     else:
                         nent &= ~BIT['ebp']
                 else:
@@ -283,7 +319,8 @@ class Analysis:
                                 ins.reg_name(ops[1].reg) == 'esp':
                             nbo = sp
                     nent &= ~may
-                    # a store at a known offset into a slot: that slot no longer holds the saved register
+                    # A store at a known offset into a slot means the slot no
+                    # longer holds the saved register.
                     if ops and ops[0].type == X.X86_OP_MEM and mn not in ('cmp', 'test') and ops[0].mem.index == 0:
                         base = ins.reg_name(ops[0].mem.base) if ops[0].mem.base else None
                         at = (sp + ops[0].mem.disp if base == 'esp' and sp is not None else
@@ -296,7 +333,8 @@ class Analysis:
             if k is None and mn in ('push', 'pop', 'leave'):
                 if mn == 'leave':
                     nbo = None
-                # (push/pop's other effects: none on the eight but esp, and pop's register handled above)
+                # push and pop change nothing else among the eight but esp.
+                # pop's register is handled above.
             if nsp is None:
                 nslots = set()
             s2 = (nsp, nbo, frozenset(nslots), nent, nsaved)
@@ -350,12 +388,14 @@ class Analysis:
                 if k is None:
                     u, kill, _ = self.acc[e][a]
                     if a in saves:
-                        # saving a register it gives back: the caller's value isn't needed (a stale one goes back
-                        # unstored, and the caller keeps its own)
+                        # Saving a register it gives back does not need the
+                        # caller's value. A stale one goes back unstored, and
+                        # the caller keeps its own.
                         u &= ~BIT[f.by[a].reg_name(f.by[a].operands[0].reg)]
                     li = u | (out & ~kill)
                     if a in f.xtail:
-                        li = ALL  # leaving by a conditional tail jump, which stores everything
+                        # A conditional tail jump stores everything.
+                        li = ALL
                 elif k[0] == 'call':
                     li = self.u_of(k[1]) | self.w_of(k[1]) | out | ESP
                 elif k[0] in ('icall', 'ijmp', 'full', 'tail'):
@@ -394,11 +434,17 @@ class Analysis:
 
 
     def dirtied(self):
-        """D(f): the registers f, or anything it calls, may store into the guest's (a call's REGS_PUT, a REGS_STORE)
-        while holding a value it gives back changed: one saved by a push, put in for a call, then restored by the pop.
-        A return stores them too (their entry values then), so the guest's registers are right after every return,
-        for an indirect caller or a host callback that loads them all (the console: the CRT's initializer loop, `call
-        eax`, got an initializer's inner esi back)."""
+        """Returns D(f) for every function.
+
+        D(f) is the registers f or its callees may store into the guest
+        (via a call's REGS_PUT or a REGS_STORE) while holding a value they
+        later restore. Example: a register saved by a push, put in for a
+        call, then restored by the pop. A return stores these too, with
+        their entry values, so the guest's registers are right after every
+        return. Indirect callers and host callbacks load them all. On the
+        console, the CRT's initializer loop (`call eax`) got an
+        initializer's inner esi back without this.
+        """
         D = {e: 0 for e in self.fns}
         callers = {e: set() for e in self.fns}
         for e, f in self.fns.items():
@@ -430,7 +476,7 @@ class Analysis:
 
 
 def analyze(ctx, translator):
-    """ctx.regs_w, ctx.regs_u, ctx.regs_d: {entry: mask}"""
+    """Sets ctx.regs_w, ctx.regs_u and ctx.regs_d, each {entry: mask}."""
     a = Analysis(ctx, translator)
     a.run()
     ctx.regs_w, ctx.regs_u = a.W, a.U

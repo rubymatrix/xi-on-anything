@@ -1,7 +1,9 @@
 #pragma once
-// Include after gfx.h in the Vulkan backend and before its definitions. Renames
-// the public entry points to gfx_backend_* so gfx_worker.cpp can wrap them;
-// calls inside the backend go straight to the backend, never through the queue.
+/*
+ * Include after gfx.h in the Vulkan back end, before its definitions. Renames
+ * the public entry points to gfx_backend_* so gfx_worker.cpp can wrap them.
+ * Calls inside the back end go straight to it, never through the queue.
+ */
 #if defined(FFXI_ANDROID_VULKAN) && defined(FFXI_RENDER_WORKER_BUILD)
 #define gfx_init gfx_backend_init
 #define gfx_resize gfx_backend_resize

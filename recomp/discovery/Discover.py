@@ -1,5 +1,6 @@
 # function discovery: create functions at every entry Ghidra's auto-analysis left orphaned.
-# Jython headless post-script; modifies the program. Run repeatedly until it reports 0 created.
+# Jython headless post-script that modifies the program. Run it until it
+# reports 0 created.
 # Seeds, in order of confidence:
 #   1. data -> code pointer targets (vtables, callback tables) that are orphan instructions
 #   2. the first instruction of every orphan run that something references (DATA or jump)
@@ -28,8 +29,9 @@ while rit.hasNext():
     if text.contains(a) and listing.getInstructionAt(a) is not None and fm.getFunctionContaining(a) is None:
         seeds.append(a)
 
-# A run start is an orphan instruction that nothing falls through into: the previous instruction
-# is not adjacent, belongs to a function, or ends its flow (ret / unconditional jmp).
+# A run start is an orphan instruction nothing falls through into. The
+# previous instruction is not adjacent, belongs to a function, or ends its
+# flow (ret or unconditional jmp).
 prev = None
 it = listing.getInstructions(text.getStart(), True)
 while it.hasNext():

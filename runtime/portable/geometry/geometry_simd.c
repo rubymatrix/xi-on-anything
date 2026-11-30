@@ -129,10 +129,13 @@ static void exceptional(const float *a, const float *b, const float *s,
 	}
 }
 
-/* The vector kernels read their inputs where the caller keeps them and write each output's 12 bytes
- * directly. (Copying the inputs to the stack first let clang reload the copies with 16-byte loads that
- * straddle two of its own stores, which stalls store-to-load forwarding on every vertex.) Every input is
- * read before the first output byte is written, so the outputs may alias the inputs. */
+/*
+ * The vector kernels read their inputs in place and write each output's 12
+ * bytes directly. Copying the inputs to the stack first let clang reload them
+ * with 16-byte loads that straddle two of its own stores, which stalls
+ * store-to-load forwarding on every vertex. Every input is read before the
+ * first output byte is written, so outputs may alias inputs.
+ */
 #if !defined(GEOMETRY_SIMD_SCALAR)
 #if defined(GEOMETRY_NEON)
 typedef float32x4_t Vec;

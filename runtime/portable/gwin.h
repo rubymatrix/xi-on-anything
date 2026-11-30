@@ -1,10 +1,14 @@
-/* The guest window (R3): all guest memory - the game image, heaps, stacks, TEBs, strings the
- * runtime hands the guest - lives in one reserved 4 GB range of host address space at
- * rt_guest_base, addressed by 32-bit guest addresses (guest.h, RT_GUEST_WINDOW).
+/*
+ * The guest window (R3). All guest memory (the game image, heaps, stacks, TEBs,
+ * strings the runtime hands the guest) lives in one reserved 4 GB range of host
+ * address space at rt_guest_base, addressed by 32-bit guest addresses (guest.h,
+ * RT_GUEST_WINDOW).
  *
- * Pages: 64 KB allocation granules (as Win32's VirtualAlloc), committed 4 KB at a time.
- * Heap: a size-class allocator on top, for HeapAlloc and for the runtime's own guest objects.
- * The first 1 MB (null pointer faults) and the thunk range (thunk.h) are never handed out. */
+ * Pages: 64 KB allocation granules (as Win32's VirtualAlloc), committed 4 KB at
+ * a time. Heap: a size-class allocator on top, for HeapAlloc and the runtime's
+ * own guest objects. The first 1 MB (null pointer faults) and the thunk range
+ * (thunk.h) are never handed out.
+ */
 #pragma once
 
 #include <stdint.h>
@@ -19,8 +23,11 @@ void gwin_release(uint32_t addr); /* a whole reservation, by its start */
 uint32_t gwin_alloc(uint32_t size); /* reserve + commit anywhere */
 int gwin_is_committed(uint32_t addr);
 
-/* How much of the window the game uses: bytes committed now and at most, and the end of the highest
- * reservation (what a wasm32 build, whose memory can only grow upward, would have to cover). */
+/*
+ * How much of the window the game uses: bytes committed now and at most, and
+ * the end of the highest reservation (what a wasm32 build, whose memory only
+ * grows upward, must cover).
+ */
 typedef struct GwinStats {
 	uint64_t committed, committed_peak;
 	uint32_t top;

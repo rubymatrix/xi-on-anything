@@ -1,25 +1,37 @@
-// The file cache: a worker answering the game's data reads (runtime/portable/httpfs_web.c) from Cache
-// Storage, which outlives the page, so a file is fetched over the network once.
-//  - a request ('xi-cache' channel): {u: url, k: key (path + mtime + size, no token), at, n, size, dst, cap,
-//    cell}; the bytes go into the game's memory at dst, then cell = [2, length or -1] and a notify wakes the
-//    waiting thread. A thread that gave up marks the cell 3 and is left alone.
-//  - each block is one entry, keyed by the file's version so a changed file is fetched again.
-//  - the game opening a file ({open} on the same channel) fetches its first blocks at once, and a miss reads
-//    the next blocks ahead: a zone's files stream in parallel rather than one round trip at a time.
-//  - with a bucket (webserve.py --bucket), a miss reads the block from the bucket, by links webserve.py signs
-//    (one ask a file, used for 5 hours): the file's gzipped block when there are blocks (--bucket-blocks;
-//    unpacked here), else a range of its plain copy, and through webserve.py only if both fail.
-//  - a small file (under 256 KB) missing is read as its own block, and its pack (webserve.py --bucket-blocks:
-//    about 8 MB of its folder's small files in one request) follows in the background into the cache.
-//  - the game is answered before its block is put in the cache; until a put lands, the bytes are kept here
-//    (fresh). Puts other than the game's go one at a time: Chromium slows matches on a Cache while it puts.
-//  - read-ahead and the background download only check a block is there (have, then a match), never read it.
-//  - the background download ({prefetch: true} from the page) fills the cache with every file of the
-//    install: the packs, then the rest a file at a time, several at once, the game's own reads first; a file
-//    done is marked, so it resumes.
-//  - each burst of files the game opens (gaps under 3 s) goes to webserve.py (/learn); the first open of a
-//    burst asks /follow for the files that came after it before, and fetches them at once.
-//  - the downloads overlay (hud.js) hears each fetch, hit and the background download on 'xi-dl'.
+// The file cache: a worker that answers the game's data reads
+// (runtime/portable/httpfs_web.c) from Cache Storage. Cache Storage outlives
+// the page, so each file is fetched over the network once.
+//  - Request ('xi-cache' channel): {u: url, k: key (path + mtime + size, no
+//    token), at, n, size, dst, cap, cell}. The bytes go into the game's
+//    memory at dst, then cell = [2, length or -1] and a notify wakes the
+//    waiting thread. A thread that gave up marks the cell 3 and is ignored.
+//  - Each block is one entry, keyed by the file's version, so a changed file
+//    is fetched again.
+//  - Opening a file ({open} on the same channel) fetches its first blocks at
+//    once, and a miss reads the next blocks ahead. A zone's files stream in
+//    parallel instead of one round trip at a time.
+//  - With a bucket (webserve.py --bucket), a miss reads from the bucket
+//    through links webserve.py signs (one request per file, valid 5 hours).
+//    It reads the file's gzipped block if there are blocks (--bucket-blocks,
+//    unpacked here), else a range of the plain copy. It goes through
+//    webserve.py only if both fail.
+//  - A missing small file (under 256 KB) is read as its own block. Its pack
+//    (about 8 MB of its folder's small files in one request) then loads into
+//    the cache in the background.
+//  - The game is answered before its block is put in the cache. Until the
+//    put lands, the bytes are kept here (fresh). Other puts go one at a time,
+//    because Chromium slows matches on a Cache while it puts.
+//  - Read-ahead and the background download only check that a block exists
+//    (have, then a match). They never read it.
+//  - The background download ({prefetch: true} from the page) fills the
+//    cache with the whole install: the packs first, then the rest a file at
+//    a time, several at once, with the game's own reads first. Finished files
+//    are marked, so it can resume.
+//  - Each burst of files the game opens (gaps under 3 s) goes to webserve.py
+//    (/learn). The first open of a burst asks /follow for the files that came
+//    after it last time, and fetches them at once.
+//  - The downloads overlay (hud.js) hears each fetch, hit and background
+//    download on 'xi-dl'.
 const BLOCK = 1 << 20, AHEAD = 3, OPEN_BLOCKS = 16, BG_FILES = 16, BG_PACKS = 16, FOLLOWERS = 8, BURST_MS = 3000;
 const CACHE = 'xi-files-v1';
 const dl = new BroadcastChannel('xi-dl');
@@ -198,9 +210,11 @@ function signed(u) {
 const keyOf = (d) => d[0] + '/' + enc(d[1]) + '?v=' + d[2] + '.' + d[3];
 const urlOf = (d) => location.origin + '/' + d[0] + '/' + enc(d[1]) + '?t=' + encodeURIComponent(token);
 
-// a pack ({id, url, members: [[route, path, mtime, size, offset]]}): fetched once, each member put in the cache
-// (and marked done for the background download), then the pack marked done and dropped from here; got maps its
-// members' keys to their bytes, written settles once they are all in the cache
+// A pack ({id, url, members: [[route, path, mtime, size, offset]]}) is
+// fetched once. Each member is put in the cache and marked done for the
+// background download. Then the pack is marked done and dropped from here.
+// got maps the members' keys to their bytes. written settles once they are
+// all in the cache.
 function packGet(pack) {
   let p = packs.get(pack.id);
   if (p) return p;

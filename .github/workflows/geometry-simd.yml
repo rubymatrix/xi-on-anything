@@ -1,10 +1,11 @@
-# Game-free checks of the shared geometry kernels and their guarded adapters (tests/geometry/geometry_simd_test.py,
-# tests/geometry/geometry_guest_test.py) with macOS Clang, Linux GCC and Clang, and Windows MSVC, and under the
-# sanitizers on macOS and Linux.
+# Game-free checks of the shared geometry kernels and their guarded adapters
+# (tests/geometry/geometry_simd_test.py, tests/geometry/geometry_guest_test.py).
+# Built with macOS Clang, Linux GCC and Clang, and Windows MSVC, and run under
+# the sanitizers on macOS and Linux.
 name: Shared geometry
 
-# Only a published release runs it (the launcher's release workflow publishes them here): no pull
-# requests, no pushes to main, no runs by hand.
+# Runs only on a published release, which the launcher's release workflow
+# makes. Not on pull requests, pushes to main, or by hand.
 on:
   release:
     types: [published]

@@ -1,7 +1,10 @@
-/* SDL entry point of the iPhone app (docs/platforms/ios-dev.md). SDL_main.h turns main() into SDL_main and runs it
- * inside UIApplicationMain; this adds the arguments in Documents/run.args, finds the game folder the
- * player copied into Documents, sends the log to Documents/host64.log, then starts the portable host
- * (host64.c, built with main renamed to xi_host_main). */
+/*
+ * SDL entry point of the iPhone app (docs/platforms/ios-dev.md). SDL_main.h
+ * turns main() into SDL_main and runs it inside UIApplicationMain. This adds
+ * the arguments in Documents/run.args, finds the game folder the player
+ * copied into Documents, and logs to Documents/host64.log. Then it starts
+ * the portable host (host64.c, with main renamed to xi_host_main).
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,9 +56,12 @@ static int read_args(const char *path, char **out, int room)
 	return n;
 }
 
-/* The picture behind the game's black bars (gfx_set_wallpaper): Documents/wallpaper.png or .jpg (the
- * player's own, through the Files app), else the one built in (build_ios.py --wallpaper). None in
- * the source: the player chooses it. */
+/*
+ * The picture behind the game's black bars (gfx_set_wallpaper):
+ * Documents/wallpaper.png or .jpg (the player's own, through the Files app),
+ * else the built-in one (build_ios.py --wallpaper). The source has none: the
+ * player chooses it.
+ */
 static void wallpaper(const char *docs)
 {
 	static const char *const NAMES[] = { "wallpaper.png", "wallpaper.jpg",
@@ -88,8 +94,10 @@ static int has_arg(int argc, char **argv, const char *name)
 	return 0;
 }
 
-/* argc/argv: the arguments; embedded: called by the launcher on the main thread, returning when the
- * game ends; otherwise SDL_main, the app ending with the game. */
+/*
+ * embedded: called by the launcher on the main thread, and returns when the
+ * game ends. Otherwise this is SDL_main, and the app ends with the game.
+ */
 static int run_game(int argc, char **argv, int embedded)
 {
 	const char *home = getenv("HOME"); /* the app's container */
@@ -108,8 +116,11 @@ static int run_game(int argc, char **argv, int embedded)
 	int n = 0;
 	for (int i = 0; i < argc && n < MAX_ARGS; ++i)
 		args[n++] = argv[i];
-	/* run.args: the standalone app's arguments; the launcher gives its own (and a leftover file there
-     * would override them, a server's address among them) */
+	/*
+	 * run.args holds the standalone app's arguments. The launcher gives its
+	 * own, and a leftover file would override them, including the server
+	 * address.
+	 */
 	if (!embedded) {
 		snprintf(path, sizeof path, "%s/run.args", docs);
 		n += read_args(path, args + n, MAX_ARGS - 2 - n);
@@ -139,15 +150,20 @@ static int run_game(int argc, char **argv, int embedded)
 	fflush(NULL);
 	if (embedded)
 		return ret;
-	/* the game ended (Shutdown, or Exit at its main menu): the app too. Returning from SDL_main
-     * leaves an iOS app running, its window black. */
+	/*
+	 * The game ended (Shutdown, or Exit at its main menu), so end the app
+	 * too. Returning from SDL_main leaves an iOS app running with a black
+	 * window.
+	 */
 	exit(ret);
 }
 
 #ifdef XI_IOS_EMBED
-/* The launcher's Play (the launcher app, its own UIKit loop running): SDL is told main is ready and
- * the game runs here, on the main thread, SDL pumping the run loop as it goes. The launcher's view
- * comes back when it returns. */
+/*
+ * The launcher's Play button, with the launcher's own UIKit loop running.
+ * SDL is told main is ready and the game runs here on the main thread, with
+ * SDL pumping the run loop. The launcher's view comes back when it returns.
+ */
 int xi_ios_play(int argc, char **argv)
 {
 	SDL_SetMainReady();

@@ -1,11 +1,15 @@
 """Paths shared by the Nintendo Switch tools (build_switch.py).
 
-DEVKITPRO is devkitPro's root, as devkitPro's own installer and msys2 set it (`/opt/devkitpro` inside
-msys2). On Windows the msys2 form is translated with the msys2 root (XI_MSYS2, default C:/devkitPro/msys2
-for devkitPro's installer, then C:/msys64 and D:/msys64 for a plain msys2 with devkitPro's pacman repos);
-without DEVKITPRO, C:/devkitPro and the msys2 roots' opt/devkitpro are tried in turn.
-XI_SWITCH_BUILD_DIR is the output (default build/switch). XI_SWITCH_EMU is an emulator to run builds in
-(build_switch.py run), default a portable Ryubing found under XI_EMU_DIR.
+DEVKITPRO is devkitPro's root, as devkitPro's installer and msys2 set it
+(`/opt/devkitpro` inside msys2). On Windows the msys2 form is translated
+with the msys2 root: XI_MSYS2, else C:/devkitPro/msys2 (devkitPro's
+installer), then C:/msys64 and D:/msys64 (a plain msys2 with devkitPro's
+pacman repos). Without DEVKITPRO, C:/devkitPro and each msys2 root's
+opt/devkitpro are tried in turn.
+
+XI_SWITCH_BUILD_DIR is the output (default build/switch). XI_SWITCH_EMU is
+an emulator to run builds in (build_switch.py run). It defaults to a
+portable Ryubing found under XI_EMU_DIR.
 """
 
 import os

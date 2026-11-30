@@ -1,33 +1,46 @@
 --[==[
-The control port: a built-in addon (xi kind) that lets another program drive the game. host64 loads
-it on the first frame when FFXI_CONTROL is set (core.c): FFXI_CONTROL=1 listens on 127.0.0.1:54300,
-FFXI_CONTROL=<port> on that port. tools/debug/xi_mcp.py speaks it for MCP clients.
+The control port. A built-in addon (xi kind) that lets another program drive
+the game. host64 loads it on the first frame when FFXI_CONTROL is set
+(core.c). FFXI_CONTROL=1 listens on 127.0.0.1:54300, and FFXI_CONTROL=<port>
+on that port. tools/debug/xi_mcp.py speaks it for MCP clients.
 
 The protocol is JSON, one object per line each way:
 
   -> {"id": 1, "cmd": "state", "args": {...}}
-  <- {"id": 1, "ok": true, "result": ...}    or    {"id": 1, "ok": false, "error": "..."}
+  <- {"id": 1, "ok": true, "result": ...}
+     or {"id": 1, "ok": false, "error": "..."}
 
-Requests run as tasks on the game thread (one frame at a time, so a request may wait on frames:
-key holds, frame captures, waits). Commands:
+Requests run as tasks on the game thread, one frame at a time. So a request
+may wait on frames, for key holds, frame captures and waits.
 
-  state                      sign-in state, the player, zone, position, target, menu, chat input
-  chat_send {line}           a line as if typed: /commands, //commands; other text is said (/say)
-  chat_log {since, limit}    chat lines after sequence number `since`: what the chat log shows
-                             (UTF-8, codes removed)
-  chat_input {text, open}    the chat input line: read it, or set its text
-  keys {keys, hold_ms, gap_ms}  key presses in order: "enter", "down", "numpad5", "ctrl+t",
-                             "wait:500" (ms); down for hold_ms, then up, gap_ms between
-  key {key, down}            one key down (true) or up (false), left as it is
-  release_keys               every key this port pressed comes up
-  pad {buttons, hold_ms, gap_ms}  a test gamepad's buttons pressed in order (a b x y lb rb lt rt
-                             back start ls rs up down left right, "a+b" together, "wait:500"): an SDL
-                             virtual Xbox pad, attached on first use (FFXI_TEST_PAD=1: at start)
-  capture {path}             the next frame to a file (see d3d8_capture); -> path, w, h, format
-  entities {radius, limit}   entities near the player: index, id, name, type, distance, hp%
-  target {index}             target an entity as the game does
-  wait {ms | frames}         returns after that long
-  lua {code}                 Lua run in this addon (xi.* available): what it returns, as JSON
+Commands:
+  state                    sign-in state, the player, zone, position, target,
+                           menu, chat input
+  chat_send {line}         a line as if typed. /commands and //commands run.
+                           Other text is said (/say).
+  chat_log {since, limit}  the chat log's lines after sequence number
+                           `since`, in UTF-8 with codes removed
+  chat_input {text, open}  reads the chat input line, or sets its text
+  keys {keys, hold_ms, gap_ms}
+                           key presses in order: "enter", "down", "numpad5",
+                           "ctrl+t", "wait:500" (ms). Each is down for
+                           hold_ms, then up, with gap_ms between.
+  key {key, down}          one key down (true) or up (false), left that way
+  release_keys             releases every key this port pressed
+  pad {buttons, hold_ms, gap_ms}
+                           a test gamepad's buttons pressed in order: a b x y
+                           lb rb lt rt back start ls rs up down left right,
+                           "a+b" together, "wait:500". The pad is an SDL
+                           virtual Xbox pad, attached on first use, or at
+                           start with FFXI_TEST_PAD=1.
+  capture {path}           saves the next frame to a file (see
+                           d3d8_capture). Returns path, w, h, format.
+  entities {radius, limit} entities near the player: index, id, name, type,
+                           distance, hp%
+  target {index}           targets an entity as the game does
+  wait {ms | frames}       returns after that long
+  lua {code}               runs Lua in this addon (xi.* available) and
+                           returns its result as JSON
 --]==]
 
 local socket = require('socket.core')
@@ -37,7 +50,7 @@ if PORT <= 1 then PORT = 54300 end
 
 local game, res, memory = xi.game, xi.res, xi.memory
 
--------------------------------------------------------------------------------- JSON
+--------------------------------------------------------------------------- JSON
 
 local json = {}
 
@@ -176,7 +189,7 @@ function json.decode(s)
     return value()
 end
 
--------------------------------------------------------------------------------- the chat log
+------------------------------------------------------------------- the chat log
 
 local log, log_seq, LOG_MAX = {}, 0, 500
 
@@ -192,9 +205,10 @@ local function add_line(mode, text, sender)
     if #log > LOG_MAX then table.remove(log, 1) end
 end
 
--- What the chat log shows: every line, through text_in. A build where text_in sees only the host's
--- lines (xi.chat.game_lines) adds the chat the server sends (0x017: kind, attributes, zone,
--- sender[15], message); the game's other lines (/echo, its system messages) are missing there.
+-- What the chat log shows: every line, through text_in. In a build where
+-- text_in sees only the host's lines (xi.chat.game_lines), we add the chat
+-- the server sends (0x017: kind, attributes, zone, sender[15], message). The
+-- game's other lines (/echo, its system messages) are missing in that build.
 xi.events.on('text_in', function(e)
     if not e.blocked then add_line(e.mode_modified or e.mode, plain(e.modified or e.data or '')) end
 end)
@@ -207,7 +221,7 @@ xi.events.on('packet_in', function(e)
     add_line(d:byte(5), plain((d:sub(24):gsub('%z.*', ''))), sender ~= '' and sender or nil)
 end)
 
--------------------------------------------------------------------------------- game state
+--------------------------------------------------------------------- game state
 
 local function zone_name(id)
     local ok, z = pcall(res.zone, id)
@@ -219,7 +233,8 @@ local function zone_name(id)
     return nil
 end
 
--- The menu on screen ("menu    charsel" .. "menu    inventor"), from the game's current menu object
+-- The menu on screen ("menu    charsel" .. "menu    inventor"), from the
+-- game's current menu object.
 local menu_ptr
 local function menu_name()
     if menu_ptr == nil then
@@ -297,7 +312,7 @@ local function entities(a)
     return out
 end
 
--------------------------------------------------------------------------------- keys
+--------------------------------------------------------------------------- keys
 
 local pressed = {} -- DIK -> true: what this port holds down
 
@@ -371,7 +386,7 @@ local function release_keys()
     return { released = n }
 end
 
--------------------------------------------------------------------------------- the rest of the commands
+------------------------------------------------------- the rest of the commands
 
 local function capture(a)
     local path = a.path or (xi.paths.data .. 'control_frame.xif')
@@ -447,7 +462,7 @@ local commands = {
     lua = run_lua,
 }
 
--------------------------------------------------------------------------------- the server
+--------------------------------------------------------------------- the server
 
 local server, clients = nil, {}
 

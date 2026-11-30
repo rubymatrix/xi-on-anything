@@ -1,14 +1,18 @@
-/* host/addons/game.c against the unpacked image, no running game: every pattern resolves to the
- * address documented in game.c, and the generic field path reads and writes planted data.
+/*
+ * host/addons/game.c against the unpacked image, with no running game. Every
+ * pattern must resolve to the address documented in game.c, and the generic
+ * field path must read and write planted data.
  *
- * The image is mapped at its base inside a reserved 4 GB window (the same layout the runtime uses:
- * guest address a is at rt_guest_base + a); the host core's functions game.c needs (xi_mapped,
- * xi_image, xi_find_pattern, xi_log) are small stand-ins here. A fake heap at 0x20000000 holds a
- * character block and an entity, reached through the image's own globals.
+ * The image is mapped at its base inside a reserved 4 GB window, as in the
+ * runtime: guest address a is at rt_guest_base + a. The host core functions
+ * game.c needs (xi_mapped, xi_image, xi_find_pattern, xi_log) are small
+ * stand-ins here. A fake heap at 0x20000000 holds a character block and an
+ * entity, reached through the image's own globals.
  *
  *   clang -std=c11 -O1 -Wall -DRT_GUEST_WINDOW -DXI_GAME_NO_GUEST_CALL -Iruntime -Iruntime/portable \
  *       -Ihost/addons -o build/game_test tests/addons/game_test.c host/addons/game.c
- *   build/game_test [generated/FFXiMain.unpacked.dll] */
+ *   build/game_test [generated/FFXiMain.unpacked.dll]
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

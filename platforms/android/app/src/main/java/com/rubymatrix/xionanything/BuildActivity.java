@@ -24,27 +24,37 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/* The launcher entry: makes the game's code, libgame.so, on the phone, from the player's own install,
- * then starts GameActivity, which loads it (GameActivity.loadLibraries). Nothing in the APK is game code.
+/*
+ * The launcher entry. Builds the game's code, libgame.so, on the phone from
+ * the player's own install, then starts GameActivity, which loads it
+ * (GameActivity.loadLibraries). Nothing in the APK is game code.
  *
- * 1. The APK's assets go into this app's files once per APK (kit/kit.id says which): kit (the
- *    compiler's flags, headers and builtins, and the host's sources that name a game build's
- *    addresses, kit/tree), phone (recomp.py, unpack.py, phone_kit.py and every build's metadata,
- *    recomp/meta/) and pyhome (the Python library they use).
- * 2. phone_kit.py finds which build the install's FFXiMain.dll and FFXi.dll are (recomp/meta/builds.json),
- *    unpacks them and translates them into kit/src/<part> (the same unpack.py and recomp.py as a PC's
- *    build), writes that build's kit/gen/build.h, and kit/src.id and kit/src.game. It runs again when
- *    the install's DLLs are not the ones src.game names (the game updated). The interpreter is
- *    lib_python.so, with libpython3.14.so beside it.
- * 3. LLVM's multi-call driver, lib_llvm.so, compiles kit/src and the sources kit/host.txt lists, and
- *    links libgame.so against libmain.so.
- *    It runs through links named clang and lld in files/bin: it picks its tool from the name it is
- *    run as, and an APK's libraries must be named lib*.so (llvm-lib, to it).
+ * 1. The APK's assets are copied into the app's files once per APK
+ *    (kit/kit.id says which):
+ *    - kit: compiler flags, headers and builtins, and the host sources that
+ *      name a game build's addresses (kit/tree)
+ *    - phone: recomp.py, unpack.py, phone_kit.py and every build's metadata
+ *      (recomp/meta/)
+ *    - pyhome: the Python library they use
+ * 2. phone_kit.py identifies the install's FFXiMain.dll and FFXi.dll build
+ *    (recomp/meta/builds.json). It unpacks and translates them into
+ *    kit/src/<part> with the same unpack.py and recomp.py as a PC build. It
+ *    writes that build's kit/gen/build.h, kit/src.id and kit/src.game. It
+ *    runs again when the install's DLLs differ from src.game (a game
+ *    update). The interpreter is lib_python.so, with libpython3.14.so beside
+ *    it.
+ * 3. LLVM's multi-call driver, lib_llvm.so, compiles kit/src and the sources
+ *    in kit/host.txt, and links libgame.so against libmain.so. It runs
+ *    through links named clang and lld in files/bin, because it picks its
+ *    tool from the name it runs as, and APK libraries must be named lib*.so
+ *    (which it would read as llvm-lib).
  *
- * The APK's native library folder is the one place an app may run a program from; the libraries the
- * programs and the game load may be in its files. libgame.id holds kit.id and src.id of the kit it
- * was built from. With no kit in the assets, the APK carries the game in libmain.so (the PC-built
- * APK) and GameActivity starts at once. */
+ * The APK's native library folder is the only place an app may run a
+ * program from. The libraries those programs and the game load may be in
+ * its files. libgame.id holds the kit.id and src.id it was built from.
+ * With no kit in the assets, the APK carries the game in libmain.so (the
+ * PC-built APK) and GameActivity starts at once.
+ */
 public class BuildActivity extends Activity {
     private static final String TAG = "XIBuild";
     private TextView log;

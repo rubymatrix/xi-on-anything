@@ -1,81 +1,111 @@
-/* The game host for 64-bit machines (R3: Windows x64 now, arm64 macOS next).
+/*
+ * The game host for 64-bit machines.
  *
- * What the retail launcher and COM do for FFXI on Windows, with no x86 anywhere: the retail
- * FFXiMain.dll and FFXi.dll are mapped into the guest window (FFXiMain at its preferred
- * 0x10000000, FFXi.dll - which prefers the same base - relocated), both CRTs start, FFXi.dll's
- * FFXiEntry is created through its class factory, and IFFXiEntry::GameStart runs the game with
- * our own gamecore (runtime/portable/gamecore/gamecore.c) in place of the retail core library.
+ * It does for FFXI what the retail launcher and COM do on Windows, with no
+ * x86 anywhere:
+ *  - Map the retail FFXiMain.dll and FFXi.dll into the guest window.
+ *    FFXiMain loads at its preferred 0x10000000. FFXi.dll prefers the same
+ *    base, so it is relocated.
+ *  - Start both CRTs.
+ *  - Create FFXi.dll's FFXiEntry through its class factory.
+ *  - Run the game with IFFXiEntry::GameStart, with our gamecore
+ *    (runtime/portable/gamecore/gamecore.c) in place of the retail core.
  *
- * usage: host64 --game <FINAL FANTASY XI folder> [--reg <file.reg>]... [--reg-overlay <file.reg>]
- *               [--reg-final <file.reg>]...   loaded after the overlay: a launcher's settings
- *               [--data-dir <folder>]   where host64 writes its own files (default: beside it)
- *               [--server <name or a.b.c.d>]
- *               [--session <V: 16 characters, or 32 hex digits>]                   a launcher's sign-in
- *                [--auth <the authCode block: 104 hex digits>]
- *                [--pol-status stdio]   the game's PlayOnline status requests through the launcher
- *                                      (and FFXI_POL_CONTENTS, FFXI_POL_HANDLES, FFXI_POL_STATUS: the
- *                                      member's content and handle tables, status and id)
- *               [--user <name> [--pass <password>] [--otp <code>] [--login-token <t>]   LandSandBoat servers
- *                [--authport 54231] [--dataport 54230] [--viewport 54001] [--trust on|off]]
- *               [--dats <folder>]...   DAT overlays, as XIPivot: the first folder given wins
- *               [--textures <folder>]...   texture packs: high-resolution replacements for the
- *                                      game's textures (tools/make_texpack.py); default <data dir>/textures;
- *                                      the bundled ones (assets/textures) after these
- *               [--user-dir <folder>]  the game's USER folder (settings, macros) there instead of
- *                                      in the install, for installs that cannot be written (UWP)
+ * Usage: host64 --game <FINAL FANTASY XI folder> [options]
  *
- * --server is where the game's servers are: the lobby and every other host under the game's
- * domain resolve to it instead of through DNS. Default 127.0.0.1 (this machine); --lobby is an
- * older name for it. With --session or --pol-status the game's hosts resolve through DNS, as
- * retail's do, unless --server is given too: then it is a private PlayOnline server, and the game's
- * hosts go there as they do for a LandSandBoat sign-in.
+ *   --reg <file.reg>...
+ *   --reg-overlay <file.reg>
+ *   --reg-final <file.reg>...  a launcher's settings, loaded after the
+ *                          overlay
+ *   --data-dir <folder>    where host64 writes its own files (default:
+ *                          beside it)
+ *   --server <name or a.b.c.d>
+ *   --session <V>          a launcher's sign-in: 16 characters, or 32 hex
+ *                          digits
+ *   --auth <hex>           the authCode block, 104 hex digits
+ *   --pol-status stdio     send the game's PlayOnline status requests
+ *                          through the launcher. FFXI_POL_CONTENTS,
+ *                          FFXI_POL_HANDLES and FFXI_POL_STATUS hold the
+ *                          member's content and handle tables, status
+ *                          and id.
+ *   --user <name>          LandSandBoat sign-in, with [--pass <password>]
+ *                          [--otp <code>] [--login-token <t>]
+ *                          [--authport 54231] [--dataport 54230]
+ *                          [--viewport 54001] [--trust on|off]
+ *   --dats <folder>...     DAT overlays, as XIPivot. The first one wins.
+ *   --textures <folder>... texture packs: high-resolution replacements for
+ *                          the game's textures (tools/make_texpack.py).
+ *                          Default <data dir>/textures. The bundled packs
+ *                          (assets/textures) come after these.
+ *   --user-dir <folder>    the game's USER folder (settings, macros), for
+ *                          installs that cannot be written (UWP)
  *
- * --fps-divisor: FFXI's frames are 60 / divisor per second; 1 (60 fps) here, 2 (30) as shipped;
- * 0 uncapped: the world at its own speed (frame.c) in a build with the frame sites, else as fast as the
- * frames. --fps-limit n: uncapped at the world's speed, held to n a second (only with the frame sites).
+ * --server is where the game's servers are. The lobby and every other host
+ * in the game's domain resolve to it, not through DNS. Default 127.0.0.1.
+ * --lobby is an older name for it. With --session or --pol-status the hosts
+ * resolve through DNS, as on retail. Adding --server then means a private
+ * PlayOnline server, and the hosts go there as for a LandSandBoat sign-in.
  *
- * --aspect auto|off|<w:h>: the 3D scene's aspect ratio. auto (the default) follows the window's
- * shape, so a widescreen window shows more to the sides instead of a 4:3 view stretched across it.
+ * --fps-divisor: the game runs at 60 / divisor frames a second. 1 (60 fps)
+ * here, 2 (30) as shipped. 0 is uncapped: the world runs at its own speed
+ * (frame.c) in a build with the frame sites, else as fast as the frames.
+ * --fps-limit n: uncapped at the world's speed, held to n frames a second
+ * (only with the frame sites).
  *
- * --ui-aspect <w:h>: the interface keeps this shape (16:9, say) centered in a wider or taller window, instead
- * of being stretched across it; the mouse is mapped to match. Off by default; an app bundle's
- * FFXIUIAspect key is the default.
+ * --aspect auto|off|<w:h>: the 3D scene's aspect ratio. auto (the default)
+ * follows the window, so a wide window shows more to the sides instead of
+ * stretching a 4:3 view.
  *
- * --nameplates fix|off: the names over characters' heads keep the shape they have in a 4:3 window
+ * --ui-aspect <w:h>: keep the interface at this shape (16:9, say), centered
+ * in a wider or taller window, and map the mouse to match. Off by default.
+ *
+ * --nameplates fix|off: names over characters' heads keep their 4:3 shape
  * (fix, the default) or widen with the window as the game draws them (off).
- * --nameplate-scale <s>|<sx>x<sy>: their size, 1 as the game draws them (1.25; 1x1.2 for taller).
- * An app bundle's FFXINameplates and FFXINameplateScale keys are the defaults for both.
+ * --nameplate-scale <s>|<sx>x<sy>: their size. 1 is the game's (1.25; 1x1.2
+ * for taller).
  *
- * --draw-distance <k>|<world>x<characters>: how far out the world and characters are drawn, as a
- * factor of the game's own distances (1 as shipped; 3, or 3x1.5). An app bundle's FFXIDrawDistance
- * key is the default.
+ * --draw-distance <k>|<world>x<characters>: how far out the world and
+ * characters are drawn, as a factor of the game's distances (1 as shipped;
+ * 3, or 3x1.5).
  *
- * --lod near|game: the world's objects drawn with their most detailed model at every distance
- * (near, the default), or with the one the game picks for the distance (game). An app bundle's
- * FFXILod key is the default; the settings file's lod (1 near, 2 game) overrides it live.
+ * --lod near|game: draw the world's objects with their most detailed model
+ * at every distance (near, the default), or with the one the game picks
+ * (game). The settings file's lod (1 near, 2 game) overrides it live.
  *
- * --cexi off|items|full: client changes for a CatsEyeXI-style server (host/cexi.c), off by default.
- * items: custom item ids 0x7800-0xDFFF and gear model ids up to 4095; full: those, and spell and
- * job-ability ids up to 0xFFF. They need the server's DATs in a --dats overlay. An app bundle's
- * FFXICexi key is the default.
+ * --cexi off|items|full: client changes for a CatsEyeXI-style server
+ * (host/cexi.c), off by default. items: custom item ids 0x7800-0xDFFF and
+ * gear model ids up to 4095. full: those, plus spell and job-ability ids up
+ * to 0xFFF. They need the server's DATs in a --dats overlay.
  *
- * Two ways in:
- *   - a session value V the lobby checks (--session), from a launcher that signed in elsewhere
- *     and keeps that sign-in open while the game runs. --auth is the 0x34-byte authCode block the
- *     game sends its lobby with it (the core's slot 936), as that launcher made it; host64 only
- *     carries the bytes. Without it the block is zeros, which LandSandBoat's lobby accepts.
- *   - a LandSandBoat server (host/signin/lsb_login.c): --user signs in on the server's auth port first.
- *     The password comes from --pass, else FFXI_PASSWORD, else the sign-in screen; --otp is the
- *     two-factor code, if the account has one. --login-token is a launch token from the server's
- *     own launcher, in place of the password and code. --trust on is xiloader's "trust this
- *     computer": signing in with the code then saves the token the server hands out (keychain.h,
- *     per --server name and user), which stands in for the code for 30 days.
+ * An app bundle's keys set the defaults for --ui-aspect (FFXIUIAspect),
+ * --nameplates and --nameplate-scale (FFXINameplates, FFXINameplateScale),
+ * --draw-distance (FFXIDrawDistance), --lod (FFXILod) and --cexi
+ * (FFXICexi).
  *
- * With neither, the sign-in screen (host/signin/signin.c) comes first, in the game's own UI art, with the
- * LandSandBoat server in its Settings; it remembers them in <data dir>/signin.cfg
- * (--data-dir, else the user's app data), the password in the keychain, and writes display
- * defaults to <data dir>/settings.reg, loaded when no --reg-final is given. Its window becomes the
- * game's. */
+ * There are two ways to sign in:
+ *  - --session: a session value V the lobby checks. It comes from a launcher
+ *    that signed in elsewhere and keeps that sign-in open while the game
+ *    runs. --auth is the 0x34-byte authCode block the game sends its lobby
+ *    with it (the core's slot 936). host64 only carries the bytes. Without
+ *    it the block is zeros, which LandSandBoat's lobby accepts.
+ *  - --user: sign in on a LandSandBoat server's auth port first
+ *    (host/signin/lsb_login.c). The password comes from --pass, else
+ *    FFXI_PASSWORD, else the sign-in screen. --otp is the two-factor code.
+ *    --login-token is a launch token from the server's own launcher, in
+ *    place of the password and code. --trust on is xiloader's "trust this
+ *    computer": signing in with the code saves the token the server hands
+ *    out (keychain.h, per --server name and user). It stands in for the
+ *    code for 30 days.
+ *
+ * With neither, the sign-in screen (host/signin/signin.c) comes first, in
+ * the game's own UI art, with the LandSandBoat server in its Settings. Its
+ * window becomes the game's. It saves:
+ *  - the servers in <data dir>/signin.cfg (--data-dir, else the user's app
+ *    data),
+ *  - the password in the keychain,
+ *  - display defaults in <data dir>/settings.reg, loaded when no
+ *    --reg-final is given.
+ */
 #include <math.h>
 #if defined(__SWITCH__)
 #include <malloc.h>
@@ -133,10 +163,14 @@ void touch_frame(
 #endif
 #include "build.h" /* FFXI_VERSION */
 
-/* --- features by client build ----------------------------------------------------------------------
- * recomp/meta/features.json says which of host64's additions work on which client builds; tools/build.py
- * resolves it for this build into FFXI_FEATURE_<ID> (1 or 0) and this table. A feature that is 0
- * is never switched on, whatever the command line or settings ask; the log and --features say why. */
+/*
+ * Features by client build.
+ *
+ * recomp/meta/features.json says which of host64's additions work on which
+ * client builds. tools/build.py turns it into FFXI_FEATURE_<ID> (1 or 0) and
+ * this table for this build. A feature that is 0 is never switched on,
+ * whatever the command line or settings ask. The log and --features say why.
+ */
 typedef struct Feature {
 	const char *id;
 	const char *title;
@@ -153,7 +187,7 @@ static const char *feature_why(const char *id)
 	return "";
 }
 
-/* host64 --features: the table as JSON, for a launcher to show what this build can't do */
+/* host64 --features: the table as JSON, so a launcher can show what is off */
 static void print_features(void)
 {
 	printf("{\"format\": \"xi-features/1\", \"build\": \"%s\", \"version\": \"%s\", \"features\": [",
@@ -185,8 +219,11 @@ extern const RtModule rt_module_ffxi; /* recomp.py --module ffxi */
 	"xi-on-anything" /* Linux: the windows' app id, its .desktop file's name */
 
 #if defined(FFXI_WRAP_PROBE_TEST) && !defined(FFXI_ANDROID_VULKAN)
-/* FFXiMain 2025-11-12's occlusion test of a screen rectangle (0x1006c110): its eighth argument is 0 for the sun
- * flare's, at the sky's depth (d3d8_probe_test). FFXI_PROBE_DRAW=1 leaves it as the game draws it. */
+/*
+ * FFXiMain 2025-11-12's occlusion test of a screen rectangle (0x1006c110).
+ * Its eighth argument is 0 for the sun flare's test, at the sky's depth
+ * (d3d8_probe_test). FFXI_PROBE_DRAW=1 leaves it as the game draws it.
+ */
 extern GuestFn rt_wrap_probe_test;
 extern const GuestFn rt_orig_probe_test;
 static void probe_test(Guest *g)
@@ -222,8 +259,11 @@ static const uint8_t CLSID_FFXiEntry[16] = { 0x0D, 0x79, 0x9D, 0x98, 0x36, 0x62,
 static const uint8_t IID_IFFXiEntry[16] = { 0x0C, 0x79, 0x9D, 0x98, 0x36, 0x62,
 					    0xD4, 0x11, 0x80, 0xE9, 0x00, 0x10,
 					    0x5A, 0x81, 0xE8, 0x90 };
-/* GameMain {1027DC46-750D-4B1F-8834-1D25B8BEBAB8} (FFXiMain), FxFileManager
- * {0DF0E951-D03C-4A94-90EF-40AE60668F5F} (FFXi.dll): the classes FFXi.dll creates */
+/*
+ * The classes FFXi.dll creates: GameMain {1027DC46-750D-4B1F-8834-1D25B8BEBAB8}
+ * (FFXiMain) and FxFileManager {0DF0E951-D03C-4A94-90EF-40AE60668F5F}
+ * (FFXi.dll).
+ */
 static const uint8_t CLSID_GameMain[16] = { 0x46, 0xDC, 0x27, 0x10, 0x0D, 0x75,
 					    0x1F, 0x4B, 0x88, 0x34, 0x1D, 0x25,
 					    0xB8, 0xBE, 0xBA, 0xB8 };
@@ -250,14 +290,23 @@ static uint32_t com_call(uint32_t obj, unsigned slot, unsigned nargs,
 	return guest_call(rd32(rd32(obj) + 4u * slot), nargs + 1, all);
 }
 
-/* --- the frame rate ---------------------------------------------------------------------------------
- * FFXiMain paces its frames by a divisor of 60: 2 (30 fps) as shipped, 1 for 60. It is a field
- * of an object FFXiMain creates at startup; Ashita's fps addon finds it the same way: the code
- * `sub esp, 0x100; cmp eax, ecx; je +0x21; mov ecx, [global]` names the global that points at
- * the object, and the divisor is at +0x30. The game may reset it (zoning), so every frame puts
- * it back: the player's (g_fps_divisor, Config > Display > Frame Rate), or an addon's for the
- * session (g_fps_addon: Ashita's fps addon, FastCS through a cutscene), until the player picks one. */
-/* Android starts at 30 (a phone runs hot and on battery) until the player picks another (modern.cfg) */
+/*
+ * The frame rate.
+ *
+ * FFXiMain paces its frames by a divisor of 60: 2 (30 fps) as shipped, 1 for
+ * 60. The divisor is at +0x30 in an object FFXiMain creates at startup. We
+ * find it as Ashita's fps addon does: the code
+ * `sub esp, 0x100; cmp eax, ecx; je +0x21; mov ecx, [global]` names the
+ * global that points at the object.
+ *
+ * The game may reset it (zoning), so every frame writes it back. The value
+ * is the player's (g_fps_divisor, Config > Display > Frame Rate), or an
+ * addon's for the session (g_fps_addon: Ashita's fps addon, FastCS in a
+ * cutscene) until the player picks one.
+ *
+ * Android starts at 30, because a phone runs hot and on battery, until the
+ * player picks another (modern.cfg).
+ */
 #ifdef __ANDROID__
 static uint32_t g_fps_divisor = 2, g_fps_global;
 #else
@@ -290,7 +339,10 @@ static void find_fps_global(void)
 	g_fps_global = 0xFFFFFFFFu;
 }
 
-/* the addon host's (AddonsSetup): the divisor's address, and an addon's divisor for the session */
+/*
+ * For the addon host (AddonsSetup): the divisor's address, and an addon's
+ * divisor for the session.
+ */
 static uint32_t fps_field(void)
 {
 	if (!g_fps_global)
@@ -312,21 +364,32 @@ static void fps_request(int divisor)
 		       divisor);
 }
 
-/* Config > Display > Frame Rate picked (modern.c), the one it showed too: an addon's ends */
+/*
+ * The player picked Config > Display > Frame Rate (modern.c), even the value
+ * it showed. Any addon's divisor ends.
+ */
 static void fps_chosen(void)
 {
 	fps_request(-1);
 }
 
-/* --- 60 fps on clients with no frame divisor (recomp/meta/features.json frame60) ---------------------------
- * The 2009 and 2010 clients' frame loop (0x10010c40 on) waits for, and steps the world by, a fixed two
- * sixtieths: it compares the elapsed time with the float 2.0 four times and floors its step at 2.0.
- * recomp/meta/builds.json "patches" frame60 re-points those compares at a 1.0 and makes the floor 1.0;
- * recomp.py translates the loop a second time with those bytes, and the variant runs while its
- * rt_patches flag is set (the game's code bytes stay as they are). It is set in the world with a
- * divisor of 1 (--fps-divisor 1, the default): the title and the lobby count frames made for 30 a
- * second and would run fast. FFXI_FRAME60=always sets it everywhere (testing), 0 never. */
-static int g_addons_on; /* (defined again below, with the addon host) */
+/*
+ * 60 fps on clients with no frame divisor (features.json frame60).
+ *
+ * The 2009 and 2010 clients' frame loop (0x10010c40 on) waits for, and
+ * steps the world by, a fixed two sixtieths. It compares the elapsed time
+ * with the float 2.0 four times and floors its step at 2.0.
+ *
+ * The frame60 entry in recomp/meta/builds.json "patches" points those
+ * compares at a 1.0 and makes the floor 1.0. recomp.py translates the loop
+ * a second time with those bytes. The variant runs while its rt_patches flag
+ * is set. The game's code bytes do not change.
+ *
+ * The flag is set only in the world with a divisor of 1 (--fps-divisor 1,
+ * the default). The title and lobby count frames made for 30 a second and
+ * would run fast. FFXI_FRAME60=always sets it everywhere (testing), 0 never.
+ */
+static int g_addons_on; /* defined again below, with the addon host */
 static volatile int *g_frame60[8];
 static int g_frame60_n = -1, g_frame60_on;
 
@@ -372,15 +435,23 @@ static void frame60_frame(void)
 	}
 }
 
-/* --- the aspect ratio ---------------------------------------------------------------------------------
- * FFXiMain's projection takes its shape from a float of its camera object, which the game
- * sets from the configured resolution as h / (w * 0.25 * 3): 1 for 4:3, and a window of another
- * shape stretches the scene. Ashita's aspect addon finds the setter by its code,
- * `mov eax, [global]; test eax, eax; je; fld [esp+4]; fmul [0.25]; fmul [3.0]; fdivr [esp+8];
- * fstp [eax+field]`, where the global points at the object; every frame puts the value back from
- * the shape the frame is shown at. The field is read from the setter's own fstp: +0x2F0 in today's
- * builds, +0x2E8 in 2009-07-09 and 2010-03-16, where writing +0x2F0 clobbered another camera field
- * every frame and wrecked the title screen's scene. */
+/*
+ * The aspect ratio.
+ *
+ * FFXiMain's projection takes its shape from a float in its camera object.
+ * The game sets it from the configured resolution as h / (w * 0.25 * 3): 1
+ * for 4:3. A window of another shape stretches the scene.
+ *
+ * Ashita's aspect addon finds the setter by its code:
+ *   mov eax, [global]; test eax, eax; je; fld [esp+4]; fmul [0.25];
+ *   fmul [3.0]; fdivr [esp+8]; fstp [eax+field]
+ * The global points at the object. Every frame writes the value back from
+ * the shape the frame is shown at.
+ *
+ * Read the field from the setter's own fstp. It is +0x2F0 in current builds
+ * but +0x2E8 in 2009-07-09 and 2010-03-16. Writing +0x2F0 there clobbered
+ * another camera field and wrecked the title screen's scene.
+ */
 static float
 	g_aspect; /* width / height to project for; 0 follows the window, < 0 off */
 static uint32_t g_aspect_global; /* 0 not looked for yet, 0xFFFFFFFF not found */
@@ -402,7 +473,7 @@ static void find_aspect_global(void)
 		while (i < sizeof PAT && (ANY[i] || p[i] == PAT[i]))
 			++i;
 		if (i == sizeof PAT) {
-			/* the fstp [eax+disp32] (d9 98) that stores the result, a few instructions on */
+			/* the fstp [eax+disp32] (d9 98) just after */
 			uint32_t field = 0;
 			for (uint32_t b = a + sizeof PAT + 4;
 			     b + 6 <= end && b < a + sizeof PAT + 4 + 16; ++b)
@@ -450,14 +521,21 @@ static void fix_aspect(void)
 		wr32(object + g_aspect_field, bits);
 }
 
-/* --- draw distance -------------------------------------------------------------------------------------
- * How far out FFXiMain draws is a scale it works out per kind (2026-09-03: 0x101892b0, 1.0 or a
- * quality setting's 0.5, never below a zone's floor) times one of two floats in its graphics
- * settings: the world's (0x10456ab8) and characters' (0x10456aa8), both 1.0 unless its settings
- * change them. Ashita's drawdistance addon finds them by the code that multiplies,
- * `mov eax, ecx; dec eax; je +8; fmul [world]; jmp +6; fmul [characters]`. Every frame puts our
- * factor on top of what the game last chose. The scene effects' settings file (draw,
- * draw_entities) overrides the factors while the game runs, for tuning. */
+/*
+ * Draw distance.
+ *
+ * How far out FFXiMain draws is a scale it works out per kind, times one of
+ * two floats in its graphics settings. The scale (2026-09-03: 0x101892b0) is
+ * 1.0 or a quality setting's 0.5, never below a zone's floor. The floats are
+ * the world's (0x10456ab8) and characters' (0x10456aa8), both 1.0 unless the
+ * game's settings change them.
+ *
+ * Ashita's drawdistance addon finds them by the code that multiplies:
+ *   mov eax, ecx; dec eax; je +8; fmul [world]; jmp +6; fmul [characters]
+ * Every frame applies our factor on top of what the game last chose. The
+ * scene settings file (draw, draw_entities) overrides the factors live, for
+ * tuning.
+ */
 static float g_draw_world = 1.0f, g_draw_entities = 1.0f; /* --draw-distance */
 static uint32_t
 	g_draw_global[2]; /* world, characters; 0 not looked for, ~0 not found */
@@ -499,7 +577,7 @@ static void fix_draw_distance(void)
 		       live[1] > 0 ? live[1] : g_draw_entities };
 	if (!g_draw_global[0]) {
 		if (k[0] == 1.0f && k[1] == 1.0f)
-			return; /* nothing asked for: leave the game's code unsearched */
+			return; /* nothing asked for: skip the code search */
 		find_draw_globals();
 	}
 	if (g_draw_global[0] == 0xFFFFFFFFu)
@@ -567,18 +645,23 @@ static int parse_hex(const char *s, uint8_t *out, size_t n)
 	return 1;
 }
 
-/* --pol-status stdio: the game's PlayOnline requests go to the launcher that holds the PlayOnline
- * session, which sends them on it as retail's core does on its own: the status requests (slots
- * 195/196: at the lobby, at character select, on leaving the world), the content ID list (slots
- * 175/176: loaded again in the game) and the in-game message client's
- * (slots 278/275/280: list, read and delete the member's messages). One line out
- * on stdout per request,
+/*
+ * --pol-status stdio: the game's PlayOnline requests go to the launcher that
+ * holds the PlayOnline session. It sends them on that session, as retail's
+ * core does itself. The requests are:
+ *  - status (slots 195/196): at the lobby, at character select, on leaving
+ *    the world
+ *  - the content ID list (slots 175/176): loaded again in the game
+ *  - the in-game message client (slots 278/275/280): list, read and delete
+ *    the member's messages
+ *
+ * Each request is one line out on stdout and one back on stdin:
  *     [pol-req] begin <id> <verb> <data: hex>
- * and one back on stdin,
  *     pol-req <id> <result> [<payload: hex>]
- * result > 0 done, < 0 the error the slot returns; the payload is the reply's data (gamecore_config.h
- * GamecoreRequestHost lists the verbs). A request with no answer in 100 s fails with -260, retail's
- * request timeout. */
+ * result > 0 is done, < 0 is the error the slot returns. The payload is the
+ * reply's data. GamecoreRequestHost in gamecore_config.h lists the verbs. A
+ * request with no answer in 100 s fails with -260, retail's timeout.
+ */
 #define POL_REQ_SLOTS 8
 #define POL_REQ_TIMEOUT_MS 100000
 #define POL_REQ_MAX \
@@ -663,7 +746,7 @@ static void pol_req_stdio_reader(void *arg)
 		s->result = result;
 		plat_atomic_cas32(&s->state, 1, 2);
 	}
-	/* the launcher is gone: whatever is waiting fails now rather than at the timeout */
+	/* The launcher is gone. Fail what waits now, not at the timeout. */
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
 		plat_atomic_cas32(&g_pol_req[i].state, 1, 2);
@@ -699,15 +782,22 @@ static double parse_shape(const char *s)
 	return a / b;
 }
 
-/* --- nameplates ----------------------------------------------------------------------------------------
- * FFXiMain draws the names over characters' heads (2026-09-03: 0x10086210, given a point in the
- * world, the text and a size) as screen-space quads into the 3D scene's render target: every glyph
- * corner is its offset from the projected point times [esp+0x4c] across and [esp+0x50] down. It
- * sets those from the target's width and height, which the target's stretch to the window turns
- * into the window's, so a name keeps the shape it was drawn for only in a 4:3 window and widens
- * with the window (1.8 times at 3440x1440). The hook point (recomp/meta/builds.json "nameplate_scale")
- * is just after both are set: the across factor is brought back to a 4:3 window's, and both take
- * the size asked for. Text stays centred on the point, since offsets are from it. */
+/*
+ * Nameplates.
+ *
+ * FFXiMain draws the names over characters' heads as screen-space quads in
+ * the 3D scene's render target (2026-09-03: 0x10086210, given a point in the
+ * world, the text and a size). Each glyph corner is its offset from the
+ * projected point, times [esp+0x4c] across and [esp+0x50] down.
+ *
+ * The game sets those factors from the target's size. The target is
+ * stretched to the window, so a name keeps its shape only in a 4:3 window.
+ * It widens with the window (1.8 times at 3440x1440).
+ *
+ * The hook (recomp/meta/builds.json "nameplate_scale") runs just after both
+ * are set. It brings the across factor back to a 4:3 window's and applies
+ * the size asked for. Text stays centred on the point.
+ */
 #ifdef FFXI_HOOK_NAMEPLATE_SCALE
 extern GuestFn rt_hook_nameplate_scale;
 #endif
@@ -729,7 +819,7 @@ static void nameplate_scale(Guest *g)
 	wrf32(g->esp + 0x50, rdf32(g->esp + 0x50) * ky);
 }
 
-/* The hook is in whatever the settings: Config > Advanced > Interface changes them as the game runs */
+/* Always hook: Config > Advanced > Interface changes the settings live. */
 static void setup_nameplates(void)
 {
 	int wanted = g_nameplate_fix || g_nameplate_sx != 1.0f ||
@@ -755,14 +845,23 @@ static void setup_nameplates(void)
 #endif
 }
 
-/* --- water ---------------------------------------------------------------------------------------------
- * FFXiMain loads a map model (DAT chunk type 0x2e) in 0x10176ed0 (2026-09-03), with ecx the resource:
- * its FourCC at +0x20, and at +0x28 its parent's handle (*handle is the parent resource). The zone
- * DATs keep their water models under effect directories named for it - mizu, miz1, umi1, sea, taki
- * (waterfalls), kawa (rivers) - so a model with one of those above it is water. The hooks bracket the
- * load (recomp/meta/builds.json "water_model_load" at its start, "water_model_loaded" just after the call
- * that makes the model's vertex buffers) and d3d8 marks the buffers made meanwhile (d3d8_water_loading).
- * FFXI_WATERLOG=1 logs every model loaded with the directories above it, to find more. */
+/*
+ * Water.
+ *
+ * FFXiMain loads a map model (DAT chunk type 0x2e) in 0x10176ed0
+ * (2026-09-03), with ecx the resource. Its FourCC is at +0x20 and its
+ * parent's handle at +0x28 (*handle is the parent resource).
+ *
+ * Zone DATs keep water models under effect directories named for water:
+ * mizu, miz1, umi1, sea, taki (waterfalls), kawa (rivers). A model with one
+ * of those above it is water.
+ *
+ * Two hooks in recomp/meta/builds.json bracket the load. "water_model_load"
+ * is at its start, "water_model_loaded" just after the call that makes the
+ * model's vertex buffers. d3d8 marks the buffers made in between
+ * (d3d8_water_loading). FFXI_WATERLOG=1 logs every model with the
+ * directories above it, to find more.
+ */
 #ifdef FFXI_HOOK_WATER_MODEL_LOAD
 extern GuestFn rt_hook_water_model_load;
 #endif
@@ -828,15 +927,24 @@ static void setup_water(void)
 #endif
 }
 
-/* --- level of detail -----------------------------------------------------------------------------------
- * Every map object (a zone's placed model, 0xf4 bytes, 2026-09-03) has three models: near at +0x18,
- * middle at +0x14, far at +0x10, and two squared distances from the camera: past +0xcc it draws the
- * far one, past +0xc8 the middle one, else the near one; an empty slot is not drawn at that range.
- * Two passes pick this way: "lod_pick" (the object in ecx, its model in ebx) and "lod_pick2" (the
- * object in edi, its model at [esp+0x54]), both hooked just after the pick. --lod near (the default)
- * draws an object's near model at every distance when it has one; one without keeps the game's pick.
- * FFXI_LODLOG=1 counts the objects each second: how many have no near model, how many have one
- * model in every slot, how many really have levels, and how many picks were changed. */
+/*
+ * Level of detail.
+ *
+ * Every map object (a zone's placed model, 0xf4 bytes, 2026-09-03) has
+ * three models: near at +0x18, middle at +0x14, far at +0x10. It also has
+ * two squared camera distances. Past +0xcc the game draws the far model,
+ * past +0xc8 the middle one, else the near one. An empty slot is not drawn
+ * at that range.
+ *
+ * Two passes pick this way, both hooked just after the pick:
+ *  - "lod_pick": the object in ecx, its model in ebx
+ *  - "lod_pick2": the object in edi, its model at [esp+0x54]
+ *
+ * --lod near (the default) draws an object's near model at every distance
+ * when it has one. Otherwise the game's pick stays. FFXI_LODLOG=1 counts
+ * each second how many objects have no near model, one model in every slot,
+ * or real levels, and how many picks changed.
+ */
 #ifdef FFXI_HOOK_LOD_PICK
 extern GuestFn rt_hook_lod_pick;
 #endif
@@ -865,7 +973,10 @@ static uint32_t lod_pick_model(uint32_t obj, uint32_t model)
 
 static void lod_pick(Guest *g)
 {
-	/* then the scene renderer may take the instance (the light list and moving flag are the walk's arguments) */
+	/*
+	 * The scene renderer may then take the instance. The light list and
+	 * moving flag are the walk's arguments.
+	 */
 	g->ebx = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
 				 rd32(g->esp + 0x1d8),
 				 (int)rd32(g->esp + 0x1e0));
@@ -920,20 +1031,28 @@ static void setup_lod(void)
 #endif
 }
 
-/* --- the sun's casters out of view ----------------------------------------------------------------
- * The map renderer draws only what its frustum tests pass ("cull_test" and its twin "cull_test2",
- * 2026-09-03: a matrix and the eight corners of a box, stdcall; nonzero when every corner is outside
- * one plane), so the zone behind the camera is never drawn and the sun's map has nothing of it to
- * cast: at a low sun the character stood lit under trees behind the camera until the camera had
- * looked their way. When the graphics back end asks (gfx_sun_prime: after a zone-in, and as the
- * camera moves on), each box the map renderer tests within its radius passes for that frame: the
- * matrix argument becomes one that puts every corner in the middle of the view. Drawn out of view,
- * it shows nothing; the back end's caster cache keeps it.
+/*
+ * The sun's shadow casters out of view.
  *
- * The map renderer's tests are told apart by where they return to: map_cull_ret1-5 test boxes in the
- * world (the map objects and their tree's nodes, in three passes); map_cull_model1 and 2 test a
- * model's own box against its world matrix times the view, the world matrix still in ebp and ebx
- * there. FFXI_PRIMELOG=1 counts the boxes each time. */
+ * The map renderer draws only what passes its frustum tests ("cull_test"
+ * and its twin "cull_test2", 2026-09-03). Each takes a matrix and a box's
+ * eight corners, stdcall, and returns nonzero when every corner is outside
+ * one plane. So the zone behind the camera is never drawn, and the sun's
+ * shadow map has nothing of it to cast. At a low sun the character stood
+ * lit under trees behind the camera until the camera looked their way.
+ *
+ * When the graphics back end asks (gfx_sun_prime: after a zone-in, and as
+ * the camera moves), every box tested within its radius passes for that
+ * frame. The matrix argument is swapped for one that puts every corner in
+ * the middle of the view. Drawn out of view, it shows nothing, and the back
+ * end's caster cache keeps it.
+ *
+ * The tests are told apart by their return address. map_cull_ret1-5 test
+ * boxes in the world (map objects and their tree's nodes, in three passes).
+ * map_cull_model1 and 2 test a model's own box against its world matrix
+ * times the view, with the world matrix still in ebp and ebx.
+ * FFXI_PRIMELOG=1 counts the boxes each time.
+ */
 #if defined(FFXI_HOOK_CULL_TEST) && defined(FFXI_HOOK_CULL_TEST2) &&    \
 	defined(FFXI_MAP_CULL_RET1) && defined(FFXI_MAP_CULL_RET2) &&   \
 	defined(FFXI_MAP_CULL_RET3) && defined(FFXI_MAP_CULL_RET4) &&   \
@@ -948,7 +1067,7 @@ static int g_prime_log;
 static uint32_t g_prime_count
 	[8][2]; /* by site (cull_site): boxes passed, boxes tested, while asked */
 
-/* which of the map renderer's tests this is (0-6), from the return address; -1 another caller */
+/* Which map renderer test this is (0-6), by return address; -1 for others */
 static int cull_site(uint32_t ret)
 {
 	static const uint32_t at[7] = {
@@ -1047,12 +1166,15 @@ static void setup_cull_prime(void)
 #endif
 }
 
-/* --- the Mog House --------------------------------------------------------------------------------
- * The zone-in packet (0x00A) says whether the player is in their Mog House: the byte at 0x80 is 1
- * there and 2 elsewhere, on logging in and on zoning alike (the zone id is the city's either way; as
- * a LandSandBoat server sends it). The next zone-in, leaving it, clears it. The graphics back end
- * scales the sun's shadows there (gfx_set_moghouse), which the room's ceiling would otherwise cast
- * over all of it. */
+/*
+ * The Mog House.
+ *
+ * The zone-in packet (0x00A) says whether the player is in their Mog House.
+ * The byte at 0x80 is 1 there and 2 elsewhere, on login and on zoning (as a
+ * LandSandBoat server sends it). The zone id is the city's either way. The
+ * next zone-in clears it. The graphics back end scales the sun's shadows
+ * there (gfx_set_moghouse). Otherwise the ceiling shades the whole room.
+ */
 static void moghouse_tap(const uint8_t *p, size_t n)
 {
 	static int in = -1;
@@ -1079,7 +1201,7 @@ static int parse_scale(const char *s, float *sx, float *sy)
 	return 1;
 }
 
-/* w:h or a ratio (16:9, 1.778) as width / height, or off (0); 0 if it is none of these */
+/* w:h or a ratio (16:9, 1.778) as width / height, or off (0). 0 if neither. */
 static int parse_aspect(const char *s, float *aspect)
 {
 	if (!strcmp(s, "off"))
@@ -1098,10 +1220,14 @@ static int g_profile_shims;
 static int
 	g_addons_on; /* the addon host (host/addons/): off with FFXI_ADDONS=0 */
 
-/* The player's place for the sun's near shadow map (gfx_set_focus): entity_t.Movement.LocalPosition
- * (+4 in Ashita's SDK), x, height, z, the world's own coordinates. */
-/* (the render queue's, through d3d8_host_call: with the d3d8 worker on, a queue call from the game's thread waits for
- * it to finish the frame so far) */
+/*
+ * The player's position for the sun's near shadow map (gfx_set_focus):
+ * entity_t.Movement.LocalPosition (+4 in Ashita's SDK). It is x, height, z
+ * in world coordinates.
+ *
+ * It goes through the render queue (d3d8_host_call). With the d3d8 worker
+ * on, a queue call from the game's thread waits for the frame so far.
+ */
 typedef struct FocusWeather {
 	float p[3];
 	int has_p, set_weather, weather;
@@ -1123,8 +1249,10 @@ static void shadow_focus(void)
 	float *p = f.p;
 	f.has_p = e && xi_game_rd(e + 4, p, 3 * sizeof *p) && isfinite(p[0]) &&
 		  isfinite(p[1]) && isfinite(p[2]);
-	/* the weather, from the newer of the zone-in (0x00A, +0x68) and the weather change (0x057, +0x08), as the addon host
-     * keeps them (none without it) */
+	/*
+	 * The weather, from the newer of the zone-in (0x00A, +0x68) and the
+	 * weather change (0x057, +0x08). The addon host keeps these packets.
+	 */
 	if (g_addons_on) {
 		uint8_t b[0x200];
 		uint64_t ta = 0, tb = 0;
@@ -1140,7 +1268,10 @@ static void shadow_focus(void)
 
 #if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 #include "cachedir.h"
-/* An fx setting before the back end reads them (gfx_fx.c's order): fx.txt's line, else FFXI_FX_<KEY>, else def */
+/*
+ * Reads an fx setting before the back end does, in gfx_fx.c's order:
+ * fx.txt's line, else FFXI_FX_<KEY>, else def.
+ */
 static float fx_peek(const char *key, float def)
 {
 	char name[64], *c;
@@ -1171,12 +1302,20 @@ static float fx_peek(const char *key, float def)
 	return v;
 }
 
-/* FSR 1 (upscale, on Direct3D 12 and Linux's Vulkan; Metal's MetalFX draws the world smaller itself, and
- * Android's Vulkan and WebGPU have no upscaler yet, so their background is left as it is): the
- * game draws its world into a background of the back buffer's size times upscale_scale, in place of the
- * Background Resolution it has (2048 to 8192 across, drawn larger than the screen and made smaller), and
- * the back end makes it up to the screen through EASU and RCAS where the game puts it there. Read by the
- * game, never saved: with upscale off the next run has the player's own again. */
+/*
+ * FSR 1 (upscale), on Direct3D 12 and Linux's Vulkan.
+ *
+ * The game draws its world into a background of the back buffer's size
+ * times upscale_scale. This replaces its Background Resolution (2048 to
+ * 8192 across, drawn larger than the screen and shrunk). The back end
+ * scales it to the screen through EASU and RCAS.
+ *
+ * The override is read by the game but never saved. With upscale off, the
+ * next run has the player's own setting again.
+ *
+ * Metal's MetalFX draws the world smaller itself. Android's Vulkan and
+ * WebGPU have no upscaler, so their background stays as it is.
+ */
 static void upscale_background(void)
 {
 	if (fx_peek("upscale", 0.0f) < 0.5f)
@@ -1200,10 +1339,14 @@ static void upscale_background(void)
 #endif
 
 #if defined(FFXI_SAVE_USER_DATA) && defined(FFXI_MOBILE)
-/* The app going to the background (a phone's home button, the app switcher): the game writes the
- * character's files - cnf.dat's settings, the macros, the item lists - only at logout and shutdown, and
- * Android ends a backgrounded app without either, so what changed since was lost. The same save
- * (logout's, 101acda0: three null-checked saves through globals), once the game runs (its window). */
+/*
+ * Called when the app goes to the background (home button, app switcher).
+ * The game writes the character's files (cnf.dat's settings, the macros,
+ * the item lists) only at logout and shutdown. Android ends a backgrounded
+ * app without either, so changes were lost. This runs logout's save
+ * (101acda0: three null-checked saves through globals) once the game's
+ * window exists.
+ */
 static void save_user_data(void)
 {
 	if (!d3d8_window())
@@ -1217,9 +1360,13 @@ static void save_user_data(void)
 static void *
 	g_signin_window; /* the window the game takes over: display_fit_start */
 
-/* The game's own soft keyboard (the PS2 client's: ffxi-pc client/systems/soft-keyboard.md) off for
- * good: iOS has its own (chat_keyboard). It opens from the pad button the 26th value of padsin000
- * names (the lobby always, the field with Config option 0xc9 on); that value made none (-1). */
+/*
+ * Turns off the game's own soft keyboard for good, because iOS has its own
+ * (chat_keyboard). It is the PS2 client's (ffxi-pc
+ * client/systems/soft-keyboard.md). It opens from the pad button named by
+ * the 26th value of padsin000: always in the lobby, in the field with
+ * Config option 0xc9 on. Setting that value to -1 maps no button.
+ */
 static void soft_keyboard_off(void)
 {
 	static const char KEY[] =
@@ -1246,7 +1393,7 @@ static void soft_keyboard_off(void)
 		reg_set_string(KEY, "padsin000", out);
 }
 
-/* a tap on the screen while the player types in the chat line: the keyboard away, or back */
+/* A tap while the player types in the chat line hides or shows the keyboard */
 static SDL_AtomicInt g_chat_taps;
 
 static bool SDLCALL chat_tap(void *unused, SDL_Event *e)
@@ -1258,9 +1405,12 @@ static bool SDLCALL chat_tap(void *unused, SDL_Event *e)
 	return true;
 }
 
-/* iOS's keyboard while the game's chat line is typed in (with a hardware keyboard none shows); off the
- * rest of the time, when it would cover the game. A tap on the game puts it away, the next brings it
- * back; iPad's key that hides it works too, and the next time the line opens it shows again. */
+/*
+ * Shows iOS's keyboard while the chat line is open (none shows with a
+ * hardware keyboard). It is off the rest of the time, so it does not cover
+ * the game. A tap on the game hides it and the next tap brings it back.
+ * iPad's hide key works too. It shows again the next time the line opens.
+ */
 static void chat_keyboard(void)
 {
 	static int typing, want, set, watching;
@@ -1284,8 +1434,11 @@ static void chat_keyboard(void)
 		return;
 	set = want;
 	if (want) {
-		/* the chat line, at the foot of the game, as the text input area: while iOS's keyboard is up,
-         * SDL slides the view up just far enough to keep it above the keyboard, with 12 points to spare */
+		/*
+		 * The chat line, at the foot of the game, is the text input
+		 * area. While the keyboard is up, SDL slides the view up just
+		 * enough to keep it above the keyboard, plus 12 points.
+		 */
 		SDL_Rect safe, line;
 		if (SDL_GetWindowSafeArea(win, &safe)) {
 			line = (SDL_Rect){ safe.x, safe.y + safe.h - 32, safe.w,
@@ -1303,9 +1456,12 @@ static void chat_keyboard(void)
 #endif
 
 #if defined(__SWITCH__)
-/* The Switch's keyboard when the chat line opens (sdl_nx.c: swkbd, over the game until the player is done):
- * what is typed goes into the line, and Enter sends it. Once per opening: cancelled, the line stays open as
- * it is, and the next opening brings the keyboard again. */
+/*
+ * Opens the Switch's keyboard when the chat line opens (sdl_nx.c: swkbd,
+ * over the game until the player is done). The text goes into the line and
+ * Enter sends it. It opens once per opening. If cancelled, the line stays
+ * open as it is.
+ */
 static void chat_keyboard(void)
 {
 	static int typing;
@@ -1321,11 +1477,14 @@ static void chat_keyboard(void)
 	SDL_DestroyProperties(p);
 }
 
-/* The game drawn at the screen's size: 1280x720 in the hand (not 1920x1080 made smaller: less than half the
- * pixels, for the battery and the frame rate), 1920x1080 on a TV, following a dock or undock as it happens.
- * The menus keep the size they had at the start (the registry's, 960x540 at 2x), the same on either screen.
- * FFXI_SWITCH_DOCK=<w>x<h> draws at that size on a TV instead, fitted to it. FFXI_SWITCH_FIT=0 leaves the size to
- * Config > Display. */
+/*
+ * Draws the game at the screen's size, following dock and undock: 1280x720
+ * handheld, 1920x1080 on a TV. Handheld does not shrink 1920x1080, which
+ * has over twice the pixels, to save battery and frame rate. The menus keep
+ * their size from the start (the registry's, 960x540 at 2x) on either
+ * screen. FFXI_SWITCH_DOCK=<w>x<h> draws at that size on a TV instead,
+ * fitted to it. FFXI_SWITCH_FIT=0 leaves the size to Config > Display.
+ */
 static void switch_screen(int *w, int *h)
 {
 	const char *e = getenv("FFXI_SWITCH_DOCK");
@@ -1357,8 +1516,10 @@ static void switch_fit(void)
 	       w, h, g_switch_menu_w, g_switch_menu_h);
 }
 
-/* FFXI_FRAMELOG (run.args: --switch-env FFXI_FRAMELOG=1): the frames presented, every 5 seconds, with the
- * longest one (a hitch) */
+/*
+ * FFXI_FRAMELOG (run.args: --switch-env FFXI_FRAMELOG=1) logs the frame
+ * rate every 5 seconds, with the longest frame (a hitch).
+ */
 static void switch_fps(void)
 {
 	static int on = -1;
@@ -1371,7 +1532,7 @@ static void switch_fps(void)
 	extern int gfx_gl_prof_take(
 		char *out,
 		size_t n); /* gfx_gl.c: its FFXI_PROFILE line, from the render thread */
-	char line[4096]; /* (the render thread's split line runs past 2 KB) */
+	char line[4096]; /* the render thread's split line runs past 2 KB */
 	if (gfx_gl_prof_take(line, sizeof line))
 		rt_log("%s", line);
 	if (!on)
@@ -1387,7 +1548,7 @@ static void switch_fps(void)
 		rt_log("[switch] %.1f fps, longest frame %.1f ms\n",
 		       frames * 1e9 / (double)(now - since), longest * 1e-6);
 		since = now, frames = 0, longest = 0;
-		/* the C heap (capped, plat_posix.c): what is in use, every 30 seconds */
+		/* The C heap's use (capped, plat_posix.c), every 30 seconds */
 		static int nth;
 		if (nth++ % 6 == 0) {
 			struct mallinfo mi = mallinfo();
@@ -1408,7 +1569,7 @@ static void switch_fps(void)
 }
 #endif
 
-/* host/ui/vicons.c reads the install through the DAT overlays, as the game would */
+/* host/ui/vicons.c reads the install through the DAT overlays, like the game */
 static char g_vicons_game[1024];
 
 static uint8_t *vicons_read(const char *rel, size_t *size)
@@ -1484,18 +1645,24 @@ static void present_hook(void)
 	uint32_t object = rd32(g_fps_global);
 	if (object && rd32(object + 0x30) != want)
 		wr32(object + 0x30, want);
-	/* the player's uncapped frame rate keeps the world at its speed (frame.c); an addon's 0
-     * (FastCS through a cutscene) is the game's own, and runs fast as it means to. Either way the
-     * connection's wait for the server keeps the wall clock's pace (frame_net_wait) */
+	/*
+	 * The player's uncapped frame rate keeps the world at its own speed
+	 * (frame.c). An addon's 0 (FastCS in a cutscene) is the game's own
+	 * and runs fast on purpose. Either way the wait for the server keeps
+	 * wall-clock pace (frame_net_wait).
+	 */
 	frame_present(object && g_fps_addon < 0 && want == 0,
 		      object && g_fps_addon < 0 && want < 2 &&
 			      xi_game_login_status() != 2,
 		      g_fps_addon < 0 ? g_fps_limit : 0, want == 0);
 }
 
-/* A file or folder that comes with host64: beside it, in an app bundle's Resources, or in the
- * source tree host64 was built in (build/host64), at its top or under assets/. ffxi.reg is the
- * base registry (--reg); textures/ the texture packs loaded by default. */
+/*
+ * Finds a file or folder that ships with host64: beside it, in an app
+ * bundle's Resources, or in the source tree it was built in (build/host64),
+ * at the top or under assets/. ffxi.reg is the base registry (--reg).
+ * textures/ holds the texture packs loaded by default.
+ */
 static int bundled_path(const char *argv0, const char *name, char *out,
 			size_t n)
 {
@@ -1520,9 +1687,12 @@ static void report_overlay(const char *name, unsigned files)
 	rt_log("[recomp] dats: %s, %u files\n", name, files);
 }
 
-/* A file the game reads that installs launched without the viewer (private servers) do not have:
- * written to name in --data-dir (else next to the host) and mounted over guest, the game's path
- * to it. The install itself is never written. 0 with a message if it cannot be written. */
+/*
+ * Supplies a file the game reads that installs launched without the viewer
+ * (private servers) lack. It is written to name in --data-dir (else next to
+ * the host) and mounted at guest, the game's path to it. The install is
+ * never written. Returns 0 with a message if the file cannot be written.
+ */
 static int stand_in(const char *data_dir, const char *argv0, const char *name,
 		    const void *bytes, uint32_t n, const char *guest)
 {
@@ -1560,11 +1730,14 @@ static int stand_in(const char *data_dir, const char *argv0, const char *name,
 #endif
 
 #if defined(_WIN32) && !defined(_MSC_VER)
-/* mingw-w64 (llvm-mingw's clang): the UCRT writes an unbuffered stderr a character at a time, a
- * system call each - 0.5 ms a line, where MSVC's build buffers each fprintf whole (6 us) - and the
- * game thread's log lines (the profile's, every 2 s) stalled it ~200 ms each time. So stdout and
- * stderr get buffers, emptied every 100 ms: the launcher still sees the log as it is written, and a
- * crash loses at most the last tenth of a second of it. */
+/*
+ * mingw-w64 (llvm-mingw's clang): the UCRT writes an unbuffered stderr one
+ * character per system call. That is 0.5 ms a line, where MSVC buffers each
+ * fprintf whole (6 us). The game thread's profile lines (every 2 s) stalled
+ * it ~200 ms each time. So stdout and stderr get buffers, flushed every
+ * 100 ms. The launcher still sees the log live, and a crash loses at most
+ * the last tenth of a second.
+ */
 static void log_flusher(void *unused)
 {
 	(void)unused;
@@ -1576,15 +1749,20 @@ static void log_flusher(void *unused)
 }
 #endif
 
-/* 1 once the game has started (IFFXiEntry::GameStart): what ends after it is a game, not the sign-in
- * screen (switch_main.c goes back to the sign-in screen then) */
+/*
+ * 1 once IFFXiEntry::GameStart has run. What ends after that is a game, not
+ * the sign-in screen (switch_main.c then goes back to the sign-in screen).
+ */
 int xi_host_game_started;
 
-/* A Windows path in its verbatim form ("\\?\C:\...", "\\?\UNC\server\share\..."), as Rust's
- * canonicalize and Tauri's resource folder give them, made the plain one ("C:\...",
- * "\\server\share\..."), in place. The game sees host paths as its own on Windows, and neither it
- * nor vfs.c knows the verbatim form: vfs_full_path made "\\?\C:\FFXI" into "C:\?\C:\FFXI", where
- * no file is, and GameStart gave up before it opened a window. */
+/*
+ * Turns a verbatim Windows path ("\\?\C:\...", "\\?\UNC\server\share\...")
+ * into the plain form ("C:\...", "\\server\share\..."), in place. Rust's
+ * canonicalize and Tauri's resource folder give the verbatim form. On
+ * Windows the game sees host paths as its own, and neither it nor vfs.c
+ * knows that form. vfs_full_path made "\\?\C:\FFXI" into "C:\?\C:\FFXI", and
+ * GameStart gave up before it opened a window.
+ */
 static void plain_windows_path(char *p)
 {
 	if (strncmp(p, "\\\\?\\", 4) != 0 && strncmp(p, "//?/", 4) != 0)
@@ -1616,19 +1794,28 @@ int main(int argc, char **argv)
 	plat_thread_start(log_flusher, NULL);
 #endif
 #ifndef _WIN32
-	/* a write to a closed socket (the game's, the sign-in's TLS, Discord's) is an error, not a signal */
+	/*
+	 * A write to a closed socket (the game's, the sign-in's TLS,
+	 * Discord's) is an error, not a signal.
+	 */
 	signal(SIGPIPE, SIG_IGN);
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
-	/* the Wayland app id (X11 class) of the sign-in's and the game's windows, before SDL starts:
-     * xi-on-anything.desktop (install.sh, build_posix.py desktop) names its icon; without it docks
-     * and switchers see SDL's default, the executable's name, and guess */
+	/*
+	 * The Wayland app id (X11 class) of our windows, set before SDL
+	 * starts. xi-on-anything.desktop (install.sh, build_posix.py desktop)
+	 * names its icon. Without it, docks and switchers see SDL's default,
+	 * the executable's name, and guess.
+	 */
 	SDL_SetAppMetadata("FINAL FANTASY XI", NULL, XI_APP_ID);
 #endif
 #ifdef __APPLE__
-	/* started from Finder or the Dock (an app bundle, no terminal): the log goes to host64.log
-     * beside the sign-in screen's files. stdout stays where it is when it is a pipe: a launcher
-     * reads it (--pol-status stdio sends the game's PlayOnline requests there). */
+	/*
+	 * Started from Finder or the Dock (an app bundle, no terminal): the
+	 * log goes to host64.log beside the sign-in screen's files. stdout
+	 * stays put when it is a pipe, because a launcher reads it
+	 * (--pol-status stdio sends PlayOnline requests there).
+	 */
 	if (app_bundled() && !isatty(2)) {
 		char *pref = SDL_GetPrefPath("FFXIRecompile", "FFXI");
 		if (pref) {
@@ -1665,8 +1852,10 @@ int main(int argc, char **argv)
 			 NULL, "",    NULL,  NULL,  NULL };
 	int have_session = 0; /* --session: a launcher signed in */
 	static char base_reg[1100];
-	/* the texture packs that come with the game (assets/textures: the fonts drawn at 4x), after
-     * the player's own; FFXI_BUNDLED_TEXTURES=0 leaves them out */
+	/*
+	 * The bundled texture packs (assets/textures: the fonts drawn at 4x)
+	 * load after the player's own. FFXI_BUNDLED_TEXTURES=0 leaves them out.
+	 */
 	static char bundled_tex[1100];
 	const char *bundled_tex_env = getenv("FFXI_BUNDLED_TEXTURES");
 	if ((bundled_tex_env && bundled_tex_env[0] == '0') ||
@@ -1725,8 +1914,11 @@ int main(int argc, char **argv)
 						  pol_req_stdio_poll, NULL };
 			gamecore_set_request_host(&h);
 			plat_thread_start(pol_req_stdio_reader, NULL);
-			/* the member as the launcher's session keeps it: content table (slot 177), handle table
-             * (slot 173), status (slots 189/190/204/206/207) and id (slot 283) */
+			/*
+			 * The member as the launcher's session keeps it:
+			 * content table (slot 177), handle table (slot 173),
+			 * status (slots 189/190/204/206/207) and id (slot 283).
+			 */
 			const char *contents = getenv("FFXI_POL_CONTENTS");
 			static uint8_t table[64 * 0x68];
 			if (contents &&
@@ -1805,7 +1997,7 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			if (!frame_supported()) {
-				/* the game's own uncapped pacing would run the world as fast as the frames, unheld */
+				/* else the world runs too fast */
 				fprintf(stderr,
 					"--fps-limit: game build %s cannot run uncapped at the game's speed (tools/version/frame_sites.py)\n",
 					FFXI_BUILD);
@@ -1910,14 +2102,19 @@ int main(int argc, char **argv)
 		lsb.password = getenv("FFXI_PASSWORD");
 	if (!addon_harness)
 		discord_init();
-	/* a launcher's PlayOnline session with --server: its PlayOnline server is a private one, and the
-     * game's hosts go there too. Taken before the sign-in screen, whose own PlayOnline sign-in is
-     * retail's whatever --server says. */
+	/*
+	 * A launcher's PlayOnline session with --server means a private
+	 * PlayOnline server, and the game's hosts go there too. Decide this
+	 * before the sign-in screen. Its own PlayOnline sign-in is always
+	 * retail's, whatever --server says.
+	 */
 	const int private_pol = have_session && server_name;
 	if (!addon_harness && !have_session &&
 	    !(lsb.user && (lsb.password || lsb.login_token))) {
-		/* Nothing on the command line signs in: the sign-in screen, in the game's own art. Its
-         * window becomes the game's. */
+		/*
+		 * Nothing on the command line signs in, so show the sign-in
+		 * screen. Its window becomes the game's.
+		 */
 		SigninSetup su = { game,
 				   data_dir,
 				   server_name,
@@ -1952,13 +2149,13 @@ int main(int argc, char **argv)
 			return 0;
 		if (r > 0) {
 			if (sr.method == SIGNIN_POL) {
-				/* as a launcher's --session and --auth: the game's hosts through DNS, below */
+				/* as --session and --auth do */
 				gamecore_set_session(sr.session);
 				gamecore_set_auth_block(sr.auth);
 				memset(sr.session, 0, sizeof sr.session);
 				have_session = 1;
 #ifdef FFXI_POL
-				/* the game's own status requests on the session the screen signed in */
+				/* status requests go on the screen's session */
 				GamecoreRequestHost h = { pol_req_own_begin,
 							  pol_req_own_poll,
 							  NULL };
@@ -1986,8 +2183,11 @@ int main(int argc, char **argv)
 #endif
 			if (!nfinals)
 				finals[nfinals++] = strdup(sr.settings_reg);
-			/* its folder for host64's files and the game's saved settings, the bundled registry
-             * under them */
+			/*
+			 * The screen's folder holds host64's files and the
+			 * game's saved settings. The bundled registry loads
+			 * under them.
+			 */
 			if (!data_dir)
 				data_dir = strdup(sr.data_dir);
 			if (!overlay) {
@@ -2015,7 +2215,10 @@ int main(int argc, char **argv)
 		return 1;
 #endif
 	if (lsb.user) {
-		/* a LandSandBoat server: sign in before anything is loaded, so a refusal costs nothing */
+		/*
+		 * LandSandBoat: sign in before loading anything, so a refusal
+		 * costs nothing.
+		 */
 		char pw[256], err[512];
 		if (!lsb.password && lsb.login_token)
 			lsb.password = ""; /* the token replaces it */
@@ -2044,10 +2247,13 @@ int main(int argc, char **argv)
 	}
 	gt_init();
 	rt_set_native_handler(thunk_dispatch);
-	/* The game sees Windows paths. The install (FINAL FANTASY XI and the viewer folder, side by
-     * side as retail installs them) is mounted. On Windows the game sees the install's own path.
-     * Elsewhere it sees the folder where a retail install puts it. The mount keeps the host path
-     * in UTF-8 and the game's code page never touches it (vfs.h). */
+	/*
+	 * The game sees Windows paths. Mount the install (FINAL FANTASY XI and
+	 * the viewer folder, side by side as retail installs them). On Windows
+	 * the game sees the install's own path. Elsewhere it sees the folder
+	 * a retail install uses. The mount keeps the host path in UTF-8, out
+	 * of reach of the game's code page (vfs.h).
+	 */
 	char exe[700], path[700], guest_game[700], host_game[700];
 	char guest_viewer[760], host_viewer[760];
 	snprintf(host_game, sizeof host_game, "%s", game);
@@ -2084,9 +2290,12 @@ int main(int argc, char **argv)
 	dinput_xinput_order(
 		FFXI_FEATURE_DINPUT_PAD); /* padsin000's codes on a DirectInput-only client */
 	ws2_init();
-	/* the game's hosts: the lobby through gamecore's resolver, every other one through
-     * gethostbyname. With a PlayOnline session none is redirected: they resolve through DNS, as
-     * retail's, unless the launcher named a private PlayOnline server with --server. */
+	/*
+	 * The game's hosts: the lobby resolves through gamecore's resolver,
+	 * the rest through gethostbyname. With a PlayOnline session none is
+	 * redirected and all use DNS, as on retail, unless --server named a
+	 * private PlayOnline server.
+	 */
 	if (have_session && !private_pol) {
 		ws2_set_game_server(0);
 		gamecore_set_lobby_resolver(ws2_resolve_ipv4);
@@ -2098,9 +2307,12 @@ int main(int argc, char **argv)
 		       game_server >> 24, (game_server >> 16) & 255,
 		       (game_server >> 8) & 255, game_server & 255);
 	}
-	/* no sign-in screen and no --reg-final (the Switch, signed in from run.args): the display settings
-     * still have the file the sign-in screen keeps, <data dir>/settings.reg, loaded last when it is
-     * there; Config > Modern's Display page reads and writes it */
+	/*
+	 * With no sign-in screen and no --reg-final (the Switch, signed in
+	 * from run.args), still load <data dir>/settings.reg last if it is
+	 * there. It is the sign-in screen's display settings file, and Config >
+	 * Modern's Display page reads and writes it.
+	 */
 	static char display_reg[1100];
 	if (!nfinals && data_dir) {
 		snprintf(display_reg, sizeof display_reg, "%s%csettings.reg",
@@ -2131,14 +2343,20 @@ int main(int argc, char **argv)
 	}
 #endif
 	{
-		/* the sizes the game draws at, from ffxi.reg and Config's saved settings (settings.reg) */
+		/* draw sizes, from ffxi.reg and Config's settings.reg */
 		static const char KEY[] =
 			"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
-		/* The world's background (the game draws its 3D into it, then makes it the screen's size): the
-         * screen's size by default, 1280x720 started handheld and 1920x1080 docked (or FFXI_SWITCH_DOCK's), read once at the start
-         * (a dock or undock keeps it until the next). Config's smallest is 2048x2048, 4.5 times the handheld's
-         * pixels: the stock GPU's whole frame at 60 fps (docs/switch.md). Never saved.
-         * FFXI_SWITCH_BG=<w>[x<h>] (run.args) another size; FFXI_SWITCH_BG=config Config's own. */
+		/*
+		 * The world's background: the game draws its 3D into it, then
+		 * scales it to the screen. It defaults to the screen's size,
+		 * read once at the start: 1280x720 handheld, 1920x1080 docked
+		 * (or FFXI_SWITCH_DOCK's). A dock or undock keeps it until the
+		 * next run. Config's smallest, 2048x2048, is 4.5 times the
+		 * handheld's pixels: the stock GPU's whole frame at 60 fps
+		 * (docs/switch.md). Never saved. FFXI_SWITCH_BG=<w>[x<h>]
+		 * (run.args) sets another size, FFXI_SWITCH_BG=config uses
+		 * Config's.
+		 */
 		uint32_t v[6] = { 0 };
 		static const char *const names[6] = { "0001", "0002", "0003",
 						      "0004", "0037", "0038" };
@@ -2175,9 +2393,12 @@ int main(int argc, char **argv)
 	}
 #endif
 	{
-		/* The install folders are where the game is now, whatever the imported registry says (it
-         * comes from another machine or folder); the game checks them (FFXI-9001). Retail writes
-         * 0001 with a trailing backslash and 1000 without. */
+		/*
+		 * Point the install folders at where the game is, whatever the
+		 * imported registry says (it may come from another machine).
+		 * The game checks them (FFXI-9001). Retail writes 0001 with a
+		 * trailing backslash and 1000 without.
+		 */
 		char p[760];
 		snprintf(p, sizeof p, "%s\\", game);
 		reg_set_string(
@@ -2202,14 +2423,17 @@ int main(int argc, char **argv)
 			       user_dir);
 	}
 	for (unsigned i = 0; i < ndats; ++i) {
-		/* DAT overlays: files under their ROM*\ and sound*\ folders replace the install's */
+		/* an overlay's ROM*\ and sound*\ files replace the install's */
 		if (!vfs_add_overlay(dats[i], report_overlay))
 			rt_log("[recomp] dats: no ROM or sound files in %s\n",
 			       dats[i]);
 	}
 	{
-		/* texture packs: --textures, else <data dir>/textures if there is one; then the bundled
-         * ones (the first pack with an entry for a texture wins) */
+		/*
+		 * Texture packs: --textures, else <data dir>/textures if it
+		 * exists, then the bundled ones. The first pack with a texture
+		 * wins.
+		 */
 		char def[1100];
 		PlatStat st;
 		if (!npacks && data_dir) {
@@ -2224,8 +2448,11 @@ int main(int argc, char **argv)
 			d3d8_texture_pack(packs[i]);
 	}
 	{
-		/* The game reads patch.ver from its folder and will not start without it; the lobby sees
-         * the version inside. Without one, one is made for this build's version. */
+		/*
+		 * The game will not start without patch.ver in its folder, and
+		 * the lobby sees the version in it. If missing, make one for
+		 * this build's version.
+		 */
 		char pv[760], guest_pv[760], name[64];
 		PlatStat st;
 		uint8_t file[0x120];
@@ -2238,10 +2465,13 @@ int main(int argc, char **argv)
 		     !stand_in(data_dir, argv[0], name, file, sizeof file,
 			       guest_pv)))
 			return 1;
-		/* Character creation checks a new name against the viewer's name dictionary, and without
-         * one refuses every name itself ("That name is taken", FFXI-3322) and asks the server
-         * nothing. Our gamecore lets every name through (gamecore_files.c, 1110): an empty
-         * dictionary, its four section sizes 0, will do. */
+		/*
+		 * Character creation checks a new name against the viewer's
+		 * name dictionary. Without one it refuses every name ("That
+		 * name is taken", FFXI-3322) without asking the server. Our
+		 * gamecore lets every name through (gamecore_files.c, 1110), so
+		 * an empty dictionary (four section sizes of 0) is enough.
+		 */
 		static const uint8_t EMPTY_DIC[0x20];
 		snprintf(pv, sizeof pv,
 			 "%s%c..%cPlayOnlineViewer%cdata%cdic%centryz.dic",
@@ -2266,7 +2496,7 @@ int main(int argc, char **argv)
 			gamecore_set_root(full);
 	}
 
-	/* the images first, before the heap spreads through the low window */
+	/* load the images before the heap spreads through the low window */
 	snprintf(path, sizeof path, "%s%cFFXiMain.dll", host_game,
 		 plat_path_sep);
 	if (!pe_load(path))
@@ -2297,7 +2527,10 @@ int main(int argc, char **argv)
 			   fps_chosen,
 			   &g_fps_limit };
 	modern_init(&ms);
-	/* status icons drawn from vectors (host/ui/vicons.c); FFXI_VECTOR_ICONS=0 keeps the game's */
+	/*
+	 * Status icons drawn from vectors (host/ui/vicons.c).
+	 * FFXI_VECTOR_ICONS=0 keeps the game's.
+	 */
 	if (!getenv("FFXI_VECTOR_ICONS") ||
 	    strcmp(getenv("FFXI_VECTOR_ICONS"), "0")) {
 		snprintf(g_vicons_game, sizeof g_vicons_game, "%s", game);
@@ -2337,7 +2570,7 @@ int main(int argc, char **argv)
 			SDL_free(pref);
 #endif
 		} else {
-			/* Discord's zone names are the addon host's DAT reader's */
+			/* Discord's zone names need the addon DAT reader */
 			extern void xi_res_setup(const char *game_dir,
 						 const char *const *overlays,
 						 unsigned n);
@@ -2354,7 +2587,7 @@ int main(int argc, char **argv)
 	if (getenv("FFXI_RECOMP_MISSING"))
 		thunk_report_missing();
 
-	/* both CRTs, as the Windows loader would run them */
+	/* start both CRTs, as the Windows loader would */
 	uint32_t attach[3] = { rt_image_base, 1, 0 };
 	if (!guest_call(rt_image_oep, 3, attach)) {
 		fprintf(stderr, "FFXiMain's DllMain failed\n");
@@ -2399,7 +2632,7 @@ int main(int argc, char **argv)
 	/* IFFXiEntry::GameStart(pCore, &pFFXiMessage): the game runs inside this call */
 	rt_log("[recomp] GameStart\n");
 #if defined(_WIN32) || defined(__SWITCH__)
-	/* FFXI_SAMPLE=<file>: where this thread's time goes, sampled (tools/debug/sample_report.py) */
+	/* FFXI_SAMPLE: sample this thread (tools/debug/sample_report.py) */
 	if (getenv("FFXI_SAMPLE") && getenv("FFXI_SAMPLE")[0])
 		rt_log("[recomp] sampling the game thread to %s: %s\n",
 		       getenv("FFXI_SAMPLE"),
@@ -2415,7 +2648,10 @@ int main(int argc, char **argv)
 	rt_log("[recomp] GameStart returned %08x; exit code %d%s%s\n", hr, code,
 	       message && *message ? ", message: " : "",
 	       message ? message : "");
-	/* the game has ended (its /shutdown, the window closing): every addon's unload, where they save their settings */
+	/*
+	 * The game has ended (/shutdown, or the window closed). Unload every
+	 * addon so they save their settings.
+	 */
 	int held = gt_holds();
 	if (!held)
 		gt_lock();

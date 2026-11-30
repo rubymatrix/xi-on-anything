@@ -1,10 +1,14 @@
-"""Find what host/cexi.c changes for a CatsEyeXI-style server in this build, and record it in recomp/meta/builds.json.
+"""Finds the sites host/cexi.c changes for a CatsEyeXI-style server.
+
+Records them for this build in recomp/meta/builds.json.
 
   python3 tools/version/cexi_sites.py [--dry-run] [--slots <cexidats checkout>]
 
-A server whose items run past the retail ids (custom ids 0x7800-0xDFFF, read from an extended
-Monstrosity item DAT, ROM/288/80.DAT) needs four things from the client, all found here by their
-shape in generated/FFXiMain.unpacked.dll, so a new client build only needs this run again:
+A server whose items go past the retail ids (custom ids 0x7800-0xDFFF, read
+from an extended Monstrosity item DAT, ROM/288/80.DAT) needs four things
+from the client. This finds them by their shape in
+generated/FFXiMain.unpacked.dll, so a new client build only needs this run
+again:
 
   cexi_item_ranges    (addresses) the item id range table in .data: 20-byte entries {file (the game
                       fills it in at start), first id, end id, 0, handler}, ended by first id 0xFFFFFFFF;
@@ -21,14 +25,16 @@ shape in generated/FFXiMain.unpacked.dll, so a new client build only needs this 
                       the auction house list's cursor (movsx -> movzx of the last item id, so ids of
                       0x8000 and up keep their place).
 
-Each is found once and checked against what the retail client holds; anything else stops the run
-and nothing is written.
+Each must be found exactly once and match what the retail client holds.
+Anything else stops the run and nothing is written.
 
---slots <checkout>: and what --cexi full needs, the spell and job-ability ceilings (0x400 spells,
-0xB00 commands, raised to 0x1000), from the site list of a local checkout of
-github.com/CatsAndBoats/cexidats (src/cexislots/sites.h: a byte pattern per site, the constant's place
-in it, its retail and new value). The checkout is read where it is and nothing of it is copied here
-(it is not open source); what is written is this build's addresses and values:
+--slots <checkout> also finds what --cexi full needs: the spell and
+job-ability ceilings (0x400 spells, 0xB00 commands, raised to 0x1000). It
+reads the site list of a local checkout of github.com/CatsAndBoats/cexidats
+(src/cexislots/sites.h: per site, a byte pattern, the constant's place in
+it, and its retail and new value). The checkout is not open source, so it is
+read in place and nothing from it is copied here. Only this build's
+addresses and values are written:
 
   cexi_slots          (patches) the constants the ceilings move (loop bounds, sizes, the known-spell
                       and known-command lists' layout, the record decode loops), the recast array's
@@ -74,8 +80,9 @@ def one(hits, what):
     return hits[0]
 
 
-# --slots: the host's buffers sit at a fixed guest address, so the code that names them can be
-# patched like any constant (host/cexi.c reserves the range; keep the two in step):
+# --slots: the host's buffers sit at a fixed guest address, so code that
+# names them can be patched like any constant. host/cexi.c reserves the
+# range. Keep the two in step.
 #   +0x0000 the spell getter's "player": a word holding spell bits - its bits displacement
 #   +0x0004 the same for commands
 #   +0x0100 known-spell bits (0x200 bytes for 0x1000 ids), then two "data arrived" bytes set to 1
@@ -86,10 +93,12 @@ REGION_SPELL_PLAYER, REGION_CMD_PLAYER, REGION_SPELL_BITS, REGION_CMD_BITS, REGI
 BITS = 0x200  # 0x1000 ids
 
 # cexislots' sites this port leaves retail:
-#  - the reset callback's (reset_*): the game registered it at start with the retail list objects,
-#    which stay its own (see host/cexi.c: the larger lists are swapped in after them)
-#  - the list objects' allocation and constructors: the game builds and registers its retail-size
-#    lists, and host/cexi.c swaps the larger ones in as each is stored
+#  - the reset callback (reset_*). The game registers it at start with the
+#    retail list objects, which it keeps. host/cexi.c swaps in the larger
+#    lists after them.
+#  - the list objects' allocation and constructors. The game builds and
+#    registers retail-size lists, and host/cexi.c swaps in larger ones as
+#    each is stored.
 SLOTS_RETAIL = re.compile(r'^(spell\.reset_\w+|cmd\.reset_\w+|spell\.listobj_alloc|spell\.ctor_\w+|cmd\.listobj_alloc[12]|'
                           r'cmd\.ctor_count|cmd\.listobj_ids_lea|cmd\.listobj_count_store)$')
 

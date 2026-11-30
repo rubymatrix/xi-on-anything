@@ -47,9 +47,11 @@ local function hex(s)
 end
 
 -------------------------------------------------------------------------------- scenes
--- Vantages: zone-line arrival points and plazas from LandSandBoat's data, and for weather an open
--- spot in a zone whose own weather includes it (LandSandBoat's zone_weather): the client draws a
--- weather's effects only in a zone that has it. Spots picked from mob spawn points by screenshots.
+-- Vantages: zone-line arrival points and plazas from LandSandBoat's data.
+-- For weather, an open spot in a zone whose own weather includes it
+-- (LandSandBoat's zone_weather), since the client draws a weather's effects
+-- only in a zone that has it. Spots were picked from mob spawn points by
+-- screenshots.
 local MARKETS = '!exec player:setPos(-201.904,1.928,-194.828,192,235)';
 local MINES_PLAZA = '!exec player:setPos(39,0,-49,128,234)';
 local CROWD_SPOT = '!exec player:setPos(0.840,-5.027,76.838,192,106)';  -- North Gustaberg, facing the open field
@@ -74,10 +76,14 @@ local WEATHER_SPOTS = {
 local CROWD = 'for i=1,200 do local m=GetMobByID(0x106A000+i) if m then ';
 local PIN_CROWD = '!exec ' .. CROWD .. 'm:setMobMod(65,1) m:setMobMod(67,1) end end';
 
--- A step is { seconds to wait before it, action }: '!...' and '/...' are sent as typed (GM commands
--- at least BANG_GAP apart: the client drops lines sent faster), 'zone' waits for the next zone-in,
--- 'mark <label>' writes a marker, 'end' finishes. Every scene but home pins the clock (noon, unless it
--- is about the time of day) and clears the weather at its zone-in.
+-- A step is { seconds to wait before it, action }:
+--   '!...', '/...'  sent as typed. GM commands go at least BANG_GAP apart,
+--                   because the client drops lines sent faster.
+--   'zone'          waits for the next zone-in
+--   'mark <label>'  writes a marker
+--   'end'           finishes
+-- Every scene but home pins the clock (noon, unless the scene is about the
+-- time of day) and clears the weather at its zone-in.
 local function hold(enter, seconds, extra)
     local s = { { 1, '!perftime 12' }, { 2, enter }, { 0, 'zone' }, { 3, '!setweather 0' } };
     for _, e in ipairs(extra or { { 5, 'mark start' }, { seconds, 'mark end' } }) do s[#s + 1] = e; end
@@ -117,10 +123,11 @@ local scenes = {
     end)(),
     -- forty mobs around the character in the open (the replay holds them in place)
     crowd = hold(CROWD_SPOT, 0, { { 3, '!perfcrowd 40' }, { 1, PIN_CROWD }, { 8, 'mark start' }, { 40, 'mark end' } }),
-    -- the airship's deck in flight, a minute a phase: its scenery moves past a camera that stays put,
-    -- so a cost that grows with time aboard shows as a frame time that climbs. The clock runs (not
-    -- !perftime: moving it moves the ships' timetable too), and LandSandBoat puts anyone aboard
-    -- ashore outside a voyage, so record it on its own, in the day, while one is under way.
+    -- The airship's deck in flight, a minute a phase. The scenery moves past
+    -- a fixed camera, so a cost that grows with time aboard shows as a
+    -- climbing frame time. The clock runs (no !perftime: moving it moves the
+    -- ships' timetable too). LandSandBoat puts anyone aboard ashore outside a
+    -- voyage, so record this alone, in the day, while a voyage is under way.
     airship = { { 2, AIRSHIP_DECK }, { 0, 'zone' }, { 3, '!setweather 0' }, { 5, 'mark minute 1' },
         { 60, 'mark minute 2' }, { 60, 'mark minute 3' }, { 60, 'mark end' }, { 1, 'end' } },
     -- the character casting: Chainspell then spikes and barriers, three rounds

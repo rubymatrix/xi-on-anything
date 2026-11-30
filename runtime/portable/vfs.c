@@ -106,9 +106,12 @@ int vfs_full_path(const char *guest, char *out, size_t n)
 	return join(out, n, g_cwd, guest);
 }
 
-/* The guest's part of a path in the host's form: '\' the host's separator, and code page 1252's bytes
- * 0x80-0xFF their Unicode code points in UTF-8 (the 0x80-0x9F block of 1252 is not special-cased yet,
- * as in k32.c). */
+/*
+ * The guest's part of a path in the host's form: '\' becomes the host's
+ * separator, and code page 1252 bytes 0x80-0xFF become their Unicode code
+ * points in UTF-8. The 0x80-0x9F block of 1252 is not special-cased, as in
+ * k32.c.
+ */
 static int to_host(const char *in, char *out, size_t n)
 {
 	size_t o = 0;
@@ -434,7 +437,10 @@ int vfs_host_path(const char *guest, char *host, size_t n)
 		if (match)
 			best = (int)i, best_len = l;
 	}
-	/* a mount's folder is a host path, as it was given; only the rest is the guest's */
+	/*
+	 * a mount's folder is a host path, as given; only the rest is the
+	 * guest's
+	 */
 	const char *root = "";
 	const char *rest =
 		full; /* a Windows host: the guest path is the host path */

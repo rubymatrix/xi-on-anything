@@ -66,8 +66,11 @@ extern void (*user32_quit_hook)(void);
  * game should draw at it. The game has been sent WM_SIZE; the window already has the size. Runs on
  * the window's thread, from its message pump. */
 extern void (*user32_resize_hook)(uint32_t hwnd, int width, int height);
-/* where the game was given the cursor, 0..1 of its window across and down: i = 0 the latest, up to
- * USER32_MOUSE_GIVEN back. Returns 1 when it was given as it is (over the world), 0 unsqueezed (over
- * the interface), -1 when there is no such point. */
+/*
+ * Where the game was given the cursor, 0..1 of its window across and down. i =
+ * 0 is the latest, up to USER32_MOUSE_GIVEN back. Returns 1 when given raw
+ * (over the world), 0 when unsqueezed (over the interface), -1 when there is no
+ * such point.
+ */
 #define USER32_MOUSE_GIVEN 8
 int user32_mouse_given(int i, float *fx, float *fy);

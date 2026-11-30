@@ -9,22 +9,22 @@ platforms each covers.
 ### Windows (x64)
 
 Download and run the installer,
-[XI-on-Anything-windows-x64-setup.exe](https://github.com/rubymatrix/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe),
-from the [latest release](https://github.com/rubymatrix/xi-on-anything/releases/latest).
+[XI-on-Anything-windows-x64-setup.exe](https://github.com/ff-on-anything/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe),
+from the [latest release](https://github.com/ff-on-anything/xi-on-anything/releases/latest).
 
 ### macOS (Apple silicon)
 
 Paste into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
 ```
 
-It downloads the latest launcher from [Releases](https://github.com/rubymatrix/xi-on-anything/releases),
+It downloads the latest launcher from [Releases](https://github.com/ff-on-anything/xi-on-anything/releases),
 checks it against the release's checksums, installs **XI on Mac.app** into `/Applications`
 (`~/Applications` if that isn't writable) and opens it. The launcher signs you in, builds the game
 from your own game files and keeps both up to date. Run the line again to reinstall. The app has no
-Apple Developer ID signature yet, so macOS blocks a copy downloaded in a browser.
+Apple Developer ID signature, so macOS blocks a copy downloaded in a browser.
 
 ### Steam Deck and Linux (x86_64)
 
@@ -48,7 +48,7 @@ server's game files: a `FINAL FANTASY XI` folder with `FFXiMain.dll` and `ROM` i
 folder anywhere, e.g. `~/Games`, then paste into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/tools/install-source.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/tools/install-source.sh | bash
 ```
 
 It installs Apple's command line tools if missing (a dialog: click Install), finds the game folder
@@ -77,8 +77,10 @@ There is no source installer on Linux or Windows: see [Building](building.md).
 ### Testing the installer
 
 These test the installer from a clone, uncommitted changes included, without touching your own app
-or settings. `python3 tests/tools/setup_test.py` checks the questions and the saved files they update.
-`tools/test_install.sh` runs `tools/install-source.sh` piped to bash, as a player would, inside a
-sandbox folder. It stops after the questions unless given `--full` (build and install into the
-sandbox). `--saved` starts from copies of your saved settings (an update), `--sandbox <folder>`
-reuses one. `--help` lists the options.
+or settings.
+
+- `python3 tests/tools/setup_test.py` checks the questions and the saved files they update.
+- `tools/test_install.sh` runs `tools/install-source.sh` piped to bash, as a player would, inside a
+  sandbox folder. It stops after the questions unless given `--full` (build and install into the
+  sandbox). `--saved` starts from copies of your saved settings (an update). `--sandbox <folder>`
+  reuses a sandbox. `--help` lists the options.

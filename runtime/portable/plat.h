@@ -1,9 +1,11 @@
-/* The platform layer (R3): everything the portable runtime needs from the host OS, and nothing
- * else. plat_win.c implements it on Windows x64, where R3.1 is built and tested; plat_posix.c
- * will implement it on arm64 macOS.
+/*
+ * The platform layer (R3): everything the portable runtime needs from the host
+ * OS, and nothing else. plat_win.c implements it on Windows x64, and
+ * plat_posix.c on macOS, Linux, the browser and the Switch.
  *
- * Shims for Win32 imports (k32.c and the rest) are written against this, never against a host OS
- * API, so the same shim code runs on both. */
+ * Shims for Win32 imports (k32.c and the rest) are written against this, never
+ * against a host OS API, so the same shim code runs everywhere.
+ */
 #pragma once
 
 #include <stddef.h>
@@ -40,7 +42,10 @@ int plat_thread_start_render(
 void plat_thread_counts(
 	uint32_t *made,
 	uint32_t *idle); /* the thread pool: threads made, those waiting for a job */
-/* (the Switch) the jobs given to threads so far, as text (each one's offset in the .nro, core, priority): how many */
+/*
+ * (the Switch) the jobs given to threads so far, as text (each one's .nro
+ * offset, core, priority); returns how many
+ */
 uint32_t plat_thread_list(char *out, size_t n);
 int plat_read_report(
 	char *out,

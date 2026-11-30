@@ -3,6 +3,15 @@
 Code standards are in [docs/style.md](docs/style.md). Read it before
 writing code. The rules below are the ones agents most often break.
 
+## Writing
+
+Applies to all text: comments, docs, commits, PRs, log and UI messages.
+
+- Simple, plain English for humans. Short sentences.
+- Never over-explain. Say it once.
+- No walls of text. Keep paragraphs to a few lines. Use a list or a
+  heading when a block grows long.
+
 ## Comments
 
 - Comment only what the code cannot say: why it exists, a non-obvious

@@ -1,29 +1,32 @@
 #!/bin/bash
-# Install the XI on Anything launcher. Paste into Terminal (on a Steam Deck: Desktop Mode, Konsole):
+# Install the XI on Anything launcher. Paste into Terminal (on a Steam Deck:
+# Desktop Mode, Konsole). Run it again to update:
 #
-#   curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
 #
-# Run the same line again to update to the newest release.
+# macOS: installs "XI on Mac.app" from the latest XI-on-Mac-macos-arm64.zip
+# into /Applications (~/Applications if that is not writable), then opens it.
 #
-# macOS: it downloads the latest release's XI-on-Mac-macos-arm64.zip from this repository, checks it
-# against the release's SHA256SUMS, and puts "XI on Mac.app" into /Applications (~/Applications when
-# /Applications is not writable), then opens it.
+# Linux (x86_64, Steam Deck): installs XI-on-Anything-linux-x86_64.AppImage
+# into ~/Applications, with a menu entry and a Steam shortcut ("XI on
+# Anything", under Non-Steam). On a Deck you then play from Game Mode; the
+# launcher updates itself and builds the game there. Steam is closed while
+# the shortcut is added, because it rewrites its shortcuts file when it quits.
+# On a Deck, "Return to Gaming Mode" starts it again.
 #
-# Linux (x86_64; a Steam Deck): XI-on-Anything-linux-x86_64.AppImage, checked the same way, goes to
-# ~/Applications, with a menu entry and a Steam shortcut ("XI on Anything" in the Library, under
-# Non-Steam), so on a Deck it is played from Game Mode from then on: the launcher updates itself and
-# builds the game there. Steam is closed while the shortcut is added (it rewrites its shortcuts file
-# when it quits); on a Deck, "Return to Gaming Mode" starts it again.
+# Both check the download against the release's SHA256SUMS.
 #
-# To build the game from this repo's sources instead (developers), see tools/install-source.sh.
+# Environment:
+#   XI_LAUNCHER_VERSION=v0.1.0  install that release instead of the latest
+#   XI_LAUNCHER_APPS            where the app goes
+#   XI_LAUNCHER_NO_OPEN=1       do not open it
 #
-# XI_LAUNCHER_VERSION=v0.1.0 installs that release instead of the latest; XI_LAUNCHER_APPS sets where
-# the app goes; XI_LAUNCHER_NO_OPEN=1 does not open it.
+# To build the game from source instead, see tools/install-source.sh.
 
 # Everything is inside main, so a download cut short runs nothing.
 main() {
     set -e
-    local repo="rubymatrix/xi-on-anything"
+    local repo="ff-on-anything/xi-on-anything"
     local asset="XI-on-Mac-macos-arm64.zip"
     local app_name="XI on Mac.app"
     local base="https://github.com/$repo/releases"
@@ -72,7 +75,6 @@ main() {
         apps="$HOME/Applications"
     fi
     mkdir -p "$apps"
-    # a running launcher is asked to quit before it is replaced
     if pgrep -f "$apps/$app_name/Contents/MacOS/" >/dev/null 2>&1; then
         echo "Quitting the running launcher…"
         osascript -e 'tell application "XI on Mac" to quit' >/dev/null 2>&1 || true
@@ -115,16 +117,17 @@ linux() {
     install -m 755 "$tmp/$asset" "$image"
     echo "Installed $image"
 
-    # without FUSE 2 an AppImage cannot mount itself: it unpacks itself each time instead
+    # Without FUSE 2 an AppImage cannot mount itself, so it unpacks each time.
     local launch=""
     if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
         launch="APPIMAGE_EXTRACT_AND_RUN=1 %command%"
     fi
 
-    # the icon, for the menu and for the game's windows: their app id is xi-on-anything (host64.c),
-    # this entry's name, so docks and switchers find it here. Icon= is its path, not a theme name:
-    # a shell that indexed the icon themes at login would not find a theme icon installed since
-    # (fetched beside it and moved over it, so a cut download leaves the one before)
+    # Icon for the menu and the game's windows. Their app id is xi-on-anything
+    # (host64.c), this entry's name, so docks and switchers find it here.
+    # Icon= is a path, not a theme name: a shell indexes icon themes at login
+    # and would miss one installed later. Fetched beside the old icon and
+    # moved over it, so a cut download keeps the old one.
     local data="${XDG_DATA_HOME:-$HOME/.local/share}"
     local icon="$data/icons/xi-on-anything.png" icon_line=""
     mkdir -p "$data/icons"
@@ -137,8 +140,8 @@ linux() {
         icon_line="Icon=$icon"
     fi
 
-    # written beside it and moved over it: shells watch the folder, which an edit in place does not
-    # change, and would keep showing an update's entry as they first read it
+    # Written beside the old entry and moved over it. Shells watch the folder,
+    # and an edit in place does not change it, so they would keep the old entry.
     local entry="$data/applications/xi-on-anything.desktop"
     mkdir -p "$data/applications"
     cat > "$entry.tmp" <<DESKTOP
@@ -174,8 +177,9 @@ DESKTOP
         done
     fi
     python3 - "$steam" "$image" "$launch" <<'PY'
-# Adds (or updates) the "XI on Anything" shortcut in every Steam user's shortcuts.vdf, a binary
-# KeyValues file: 0x00 a map, 0x01 a string, 0x02 an int32, 0x08 the end of a map.
+# Adds or updates the "XI on Anything" shortcut in every Steam user's
+# shortcuts.vdf. It is binary KeyValues: 0x00 a map, 0x01 a string,
+# 0x02 an int32, 0x08 the end of a map.
 import glob, os, struct, sys, zlib
 
 steam, image, launch = sys.argv[1:4]

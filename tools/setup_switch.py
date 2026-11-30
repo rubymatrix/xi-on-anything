@@ -1,27 +1,38 @@
-"""Build XI on Anything for the Nintendo Switch and put it on an SD card, start to finish.
-platforms/switch/setup-switch.bat (Windows) and platforms/switch/setup-switch.sh (Linux, macOS) run it.
+"""Builds XI on Anything for the Switch and puts it on an SD card.
+
+platforms/switch/setup-switch.bat (Windows) and setup-switch.sh (Linux,
+macOS) run it.
 
   python tools/setup_switch.py [--game <FINAL FANTASY XI folder>] [--sd <SD card's root>|emu]
                                [--server <name or IP>] [--layout nintendo|xbox] [--dats <folder>]
                                [--arg "<host options>"] [--no-copy-game] [--no-icon] [--check]
 
-It checks this PC (Python's two packages, devkitPro's), identifies the game's version (meta/builds.json),
-prepares its code (tools/prepare.py), finds its frame delta sites when meta/builds.json has none
-(tools/version/frame_sites.py: without them the Switch runs at 30 fps, with them uncapped), builds the .nro
-(tools/build_switch.py host) and copies the .nro, the game and the settings to the card
-(tools/build_switch.py setup). Each step is skipped when it is already done, so run it again after a
-game update or a pull: it does only what changed.
+Steps:
+  1. Check this PC (Python's two packages, devkitPro's).
+  2. Identify the game's version (meta/builds.json).
+  3. Prepare its code (tools/prepare.py).
+  4. Find its frame delta sites when meta/builds.json has none
+     (tools/version/frame_sites.py). Without them the Switch runs at 30 fps.
+     With them it is uncapped.
+  5. Build the .nro (tools/build_switch.py host).
+  6. Copy the .nro, the game and the settings to the card
+     (tools/build_switch.py setup).
+Each step is skipped when already done, so after a game update or a pull it
+does only what changed.
 
-On a terminal it asks for what the options don't give, starting from the last answers
-(build/switch/setup.json). --no-copy-game leaves the game on the card as it is (after a rebuild: the
-.nro and the settings only). --check checks this PC and stops. Everything the steps print goes to
-build/switch/setup.log. run.args on the card keeps its other lines: only the options given replace theirs.
+On a terminal it asks for anything the options do not give, starting from
+the last answers (build/switch/setup.json). --no-copy-game leaves the game
+on the card as it is (after a rebuild: the .nro and settings only). --check
+checks this PC and stops. All step output goes to build/switch/setup.log.
+run.args on the card keeps its other lines. Only the options given replace
+theirs.
 
-The home screen icon (a forwarder) is made on the console, which installs it with its own keys: this puts
-Sphaira (github.com/ITotalJustice/sphaira, a homebrew menu that makes forwarders) on the card when the card
-has none, checks for signature patches (a forwarder is an unsigned title) and says the one step left on the
-console. --no-icon leaves that out.
-The manual steps are in docs/platforms/switch.md.
+The console makes the home screen icon (a forwarder) and installs it with
+its own keys. This puts Sphaira (github.com/ITotalJustice/sphaira, a
+homebrew menu that makes forwarders) on the card if it has none, checks for
+signature patches (a forwarder is an unsigned title), and prints the one
+step left on the console. --no-icon skips that. The manual steps are in
+docs/platforms/switch.md.
 """
 import argparse
 import json
@@ -181,9 +192,13 @@ def absent_packages(tc):
 
 
 def find_pacman(tc):
-    """The command that runs devkitPro's pacman ([...], then the packages), or None: on Windows the msys2 it
-    lives in (devkitPro's installer's C:\\devkitPro\\msys2, or a plain msys2 with devkitPro's repositories),
-    elsewhere dkp-pacman (Linux's devkitPro pacman) or devkitPro's own pacman, through sudo."""
+    """Returns the command that runs devkitPro's pacman ([...]), or None.
+
+    The packages go after it. On Windows it runs in the msys2 it lives in
+    (devkitPro's installer's C:\\devkitPro\\msys2, or a plain msys2 with
+    devkitPro's repositories). Elsewhere it is dkp-pacman (Linux's devkitPro
+    pacman) or devkitPro's own pacman, through sudo.
+    """
     if sys.platform == 'win32':
         roots = []
         if tc.DKP:  # an msys2's /opt/devkitpro, or devkitPro's installer's root
@@ -327,9 +342,13 @@ def read_config(path):
 
 
 def server_hints(game):
-    """[(server, file it was found in)], newest file first: the server the player's launcher already uses, from
-    the folders around the game - Ashita's boot configs ([ashita.boot] command = --server <name>), VanaCore's
-    ini ([server] server=<name>) and launch scripts (--server <name>). Comment lines and examples are skipped."""
+    """Finds the server the player's launcher already uses.
+
+    Returns [(server, file it was found in)], newest file first. Searches the
+    folders around the game: Ashita's boot configs ([ashita.boot] command =
+    --server <name>), VanaCore's ini ([server] server=<name>) and launch
+    scripts (--server <name>). Comment lines and examples are skipped.
+    """
     dirs = [Path(game)] + list(Path(game).parents)[:3]
     patterns = ['config/boot/*.ini', '*/config/boot/*.ini', 'vanacore.ini', '*/vanacore.ini', '*.bat', '*.cmd']
     files = {f for d in dirs for p in patterns for f in d.glob(p) if f.is_file() and 'example' not in f.name.lower()}
@@ -388,9 +407,10 @@ def build():
             note(line.strip())
 
     env = dict(os.environ, FFXI_PROGRESS='1', PYTHONUNBUFFERED='1')
-    # (the OpenGL build alone, XI_SWITCH_GFX=gl) Mesa 26, for the shader cache (the first time a download of 12 MB);
-    # without it the build links devkitPro's
-    # switch-mesa, which plays the same with a hitch the first time each effect is seen in every session
+    # OpenGL build only (XI_SWITCH_GFX=gl): Mesa 26, for the shader cache (a
+    # 12 MB download the first time). Without it the build links devkitPro's
+    # switch-mesa, which plays the same but hitches the first time each
+    # effect appears in every session.
     if os.environ.get('XI_SWITCH_MESA') != '0' and os.environ.get('XI_SWITCH_GFX', '').lower() == 'gl':
         try:
             run([sys.executable, HERE / 'build_switch.py', 'mesa'], None, env)
@@ -451,9 +471,13 @@ def find_card(given, saved):
 
 
 def drop_old_fps(card, done):
-    """An --fps-divisor line in run.args from before the default was chosen for the player (the old setup wrote
-    `--fps-divisor 2`): taken out, so the default (uncapped with frame delta sites, else 30) applies. Once a card:
-    done (setup.json's list) remembers it, so a line put back by hand afterwards stays."""
+    """Removes an old setup's `--fps-divisor 2` line from run.args.
+
+    Older setups wrote it before the default was chosen for the player.
+    Without it the default applies (uncapped with frame delta sites, else
+    30). Runs once per card: done (setup.json's list) remembers it, so a
+    line put back by hand stays.
+    """
     import build_switch
     root = build_switch.sd_root(card)
     if str(root) in done:
@@ -514,9 +538,12 @@ def get_sphaira():
 
 
 def has_sigpatches(root):
-    """Whether the card looks to have signature patches, without which the console won't start a forwarder:
-    sys-patch (patches as the system runs), or patch files for Atmosphère (exefs_patches, kip_patches) or
-    Hekate (bootloader/patches.ini)."""
+    """Whether the card seems to have signature patches.
+
+    Without them the console will not start a forwarder. Looks for
+    sys-patch (patches as the system runs), or patch files for Atmosphère
+    (exefs_patches, kip_patches) or Hekate (bootloader/patches.ini).
+    """
     if (root / 'atmosphere/contents/420000000000000B').is_dir():
         return True
     for d in ('atmosphere/exefs_patches', 'atmosphere/kip_patches'):

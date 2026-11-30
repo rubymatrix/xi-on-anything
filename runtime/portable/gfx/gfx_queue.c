@@ -20,27 +20,39 @@
 #include <pthread.h>
 #endif
 
-/* The back end can be called only from the render thread: WebGPU in the browser (the page gives it the
- * canvas), OpenGL, whose context is current there alone (gfx_gl.c), and deko3d (gfx_deko3d.c). Its device is brought up there,
- * and the calls that answer the game (reads, finish, failures) go over to it (call_wait) rather than
- * running on the game's thread once it has caught up (drain). Elsewhere the back ends may be called from
- * any thread. */
+/*
+ * Back ends that may be called only from the render thread: WebGPU in the
+ * browser (the page gives it the canvas), OpenGL (its context is current only
+ * there, gfx_gl.c) and deko3d (gfx_deko3d.c). Their device is brought up there.
+ * Calls that answer the game (reads, finish, failures) are sent over to it
+ * (call_wait) instead of running on the game thread after a drain. Other back
+ * ends may be called from any thread.
+ */
 #if defined(__EMSCRIPTEN__) || defined(GFX_GL) || defined(GFX_DEKO3D)
 #define GFXQ_OWNED 1
 #endif
 
 #if defined(__APPLE__)
-/* gfx_metal.m's calls make autoreleased objects; a thread of our own drains them per batch */
+/*
+ * gfx_metal.m's calls make autoreleased objects; our own thread drains them per
+ * batch.
+ */
 void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *pool);
 #endif
 
-/* --- handles ------------------------------------------------------------------------------------------ */
-/* What d3d8.c holds as a GfxTex* or GfxBuf*: the back end's object once the render thread has made it. */
+/* --- handles --- */
+/*
+ * What d3d8.c holds as a GfxTex* or GfxBuf*: the back end's object, once the
+ * render thread has made it.
+ */
 typedef struct QTex {
 	GfxTex *real;
 	uint32_t fmt, w, h;
-	/* the async read's answers: three copies the render thread fills in turn; pub is the newest + 1 */
+	/*
+	 * Async read answers: three copies the render thread fills in turn. pub
+	 * is the newest + 1.
+	 */
 	uint8_t *async[3];
 	uint32_t async_size, async_key;
 	volatile uint32_t async_pub;
@@ -59,7 +71,7 @@ static GfxBuf *real_buf(GfxBuf *b)
 	return b ? ((QBuf *)b)->real : NULL;
 }
 
-/* --- formats: how many bytes of the game's memory an upload reads -------------------------------- */
+/* --- formats: how many bytes of game memory an upload reads --- */
 #define FOURCC(a, b, c, d)                                          \
 	((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | \
 	 (uint32_t)(d) << 24)
@@ -136,7 +148,10 @@ static uint32_t vertex_count(uint32_t prim, uint32_t n)
 	}
 }
 
-/* the bytes of GfxU the back ends read for a draw (gfx_metal.m's and gfx_d3d12.c's rule) */
+/*
+ * Bytes of GfxU the back ends read for a draw (the rule of gfx_metal.m and
+ * gfx_d3d12.c).
+ */
 static size_t u_need(const GfxDraw *d)
 {
 	if (d->fs.prog)
@@ -146,8 +161,10 @@ static size_t u_need(const GfxDraw *d)
 	return offsetof(GfxU, light) + (size_t)d->vs.nlights * sizeof(GfxLight);
 }
 
-/* Shader tokens outlive the draw: the back ends build pipelines from them later, off the thread.
- * One copy per shader hash, kept for good (a few dozen shaders). */
+/*
+ * Shader tokens outlive the draw: back ends build pipelines from them later, on
+ * another thread. One copy per shader hash, kept forever (a few dozen shaders).
+ */
 typedef struct Tokens {
 	uint32_t hash;
 	const uint32_t *src;
@@ -178,7 +195,7 @@ static const uint32_t *intern_tokens(uint32_t hash, const uint32_t *t)
 	return c;
 }
 
-/* --- batches of recorded calls ------------------------------------------------------------------------ */
+/* --- batches of recorded calls --- */
 enum {
 	OP_RESIZE = 1,
 	OP_BUF_CREATE,
@@ -203,7 +220,10 @@ enum {
 	OP_CHARS_DRAW,
 };
 
-/* a call the game's thread waits on (the browser's way to run something where the back end lives) */
+/*
+ * A call the game thread waits on. The browser uses it to run something where
+ * the back end lives.
+ */
 struct GfxqCall {
 	void (*fn)(GfxqCall *c);
 	void *p[4];
@@ -239,15 +259,21 @@ static int g_threaded;
 static volatile uint32_t g_presents_done;
 static uint32_t g_presents_sent;
 
-/* profile (FFXI_PROFILE): the game thread's waits on the render thread, the render thread's work */
+/*
+ * Profile (FFXI_PROFILE): the game thread's waits on the render thread, and the
+ * render thread's work.
+ */
 static uint64_t g_wait_pace_ns, g_wait_sync_ns, g_bytes, g_since_ns;
 static uint64_t
 	g_game_wait_all; /* every wait of the game's thread for the render thread, all along (adapt_interval) */
 static uint64_t g_batched_in,
 	g_batched_out; /* FFXI_PROFILE: draws that went into batches of two or more, and those batches */
 #if defined(__SWITCH__)
-/* The adaptive cap (adapt_interval): the vblanks a frame is shown for (1: 60 fps, 2: 30), the game thread's to
- * choose; the render thread's time running batches all along, of it the time in its presents, and its last swap */
+/*
+ * Adaptive cap (adapt_interval): vblanks per frame shown (1: 60 fps, 2: 30),
+ * set by the game thread. Then the render thread's total time running batches,
+ * the part spent presenting, and its last swap.
+ */
 static volatile uint32_t g_interval_want = 1;
 static uint32_t g_interval_have = 1;
 static volatile uint64_t g_rt_busy_all, g_rt_present_all;
@@ -278,7 +304,10 @@ static void batch_flush(void);
 static int
 	g_batching; /* a batch's draw being recorded (batch_flush): not a reason to flush it */
 
-/* the targets last recorded (gfxq_set_targets), while only draws have been recorded after them */
+/*
+ * Targets last recorded (gfxq_set_targets), valid while only draws have been
+ * recorded since.
+ */
 static struct {
 	GfxTex *color, *depth;
 	uint32_t face, level;
@@ -349,7 +378,10 @@ static void flush(void)
 	plat_wake_all32(&g_head);
 }
 
-/* after a recorded call: in place without the thread, else maybe hand the batch over */
+/*
+ * After a recorded call: run it in place without the thread, else maybe hand
+ * the batch over.
+ */
 static void done(void)
 {
 	if (!g_threaded || g_cur->cmds >= FLUSH_CMDS || g_cur->n >= FLUSH_BYTES)
@@ -364,8 +396,11 @@ static void nop_call(GfxqCall *c)
 	gfxq_call_done(c);
 }
 
-/* everything recorded so far has run: the back end may be called from this thread (not where it is the
- * render thread's alone, GFXQ_OWNED: there, calls go over with call_wait) */
+/*
+ * Everything recorded so far has run, so this thread may call the back end. Not
+ * for back ends owned by the render thread (GFXQ_OWNED); their calls go over
+ * with call_wait.
+ */
 static void drain(void)
 {
 	if (gfxq_record_hook)
@@ -395,7 +430,7 @@ static void drain(void)
 	g_syncs++;
 }
 
-/* --- the render thread ------------------------------------------------------------------------------- */
+/* --- the render thread --- */
 #define U_PIECE 64u /* u_delta's pieces of GfxU */
 /* GfxDraw.u_ver's blocks of GfxU, in order */
 static const struct {
@@ -407,10 +442,14 @@ static const struct {
 };
 
 typedef struct DrawRec {
-	uint64_t umask; /* the 64-byte pieces of u (within need) that follow, the changed ones (u_delta) */
+	uint64_t umask; /* changed 64-byte pieces of u that follow (u_delta) */
 	uint32_t need, tail_off, data_off[GFX_NSTREAMS], idx_off;
-	/* the draw up to u (u's needed bytes, the rest after u, and the payloads follow). Only those bytes: as a whole
-     * GfxDraw it was 4 KB a draw, most of it the constants left unused, 6 MB a frame through the queue in a crowd */
+	/*
+	 * The draw up to u. u's needed bytes, the rest after u, and the
+	 * payloads follow. Only those bytes are sent: a whole GfxDraw was 4 KB
+	 * per draw, mostly unused constants, 6 MB a frame through the queue in
+	 * a crowd.
+	 */
 	uint8_t head[offsetof(GfxDraw, u)];
 } DrawRec;
 
@@ -422,7 +461,10 @@ static void run_draw(const uint8_t *body)
 	const DrawRec *r = (const DrawRec *)body;
 	memcpy(&d, r->head, sizeof r->head);
 	{
-		/* u: the pieces that changed since the draw before (u_delta); the render thread's d keeps the rest */
+		/*
+		 * u: the pieces changed since the last draw (u_delta). The
+		 * render thread's d keeps the rest.
+		 */
 		const uint8_t *src = body + sizeof(DrawRec);
 		for (size_t at = 0, i = 0; at < r->need; at += U_PIECE, ++i)
 			if (r->umask >> i & 1u) {
@@ -497,7 +539,8 @@ static void call_wait(GfxqCall *c)
 	c->done = 0;
 	*(GfxqCall **)rec(OP_CALL, sizeof(void *)) = c;
 	flush();
-	if (!g_threaded) /* ran in place: a read finishing later can't happen without the page's thread */
+	/* ran in place: a later read needs the page's thread */
+	if (!g_threaded)
 		return;
 	uint64_t t0 = gfx_now_ns();
 	int said = 0;
@@ -635,7 +678,10 @@ static void run_batch(Batch *b)
 		case OP_PRESENT:
 #if defined(__SWITCH__)
 		{
-			/* held to 30 or not (adapt_interval), on the window; the present's time is not work */
+			/*
+			 * held to 30 or not (adapt_interval), on the window;
+			 * present time is not work
+			 */
 			uint64_t t = gfx_now_ns();
 			if (g_interval_want != g_interval_have)
 				g_interval_have = g_interval_want,
@@ -720,8 +766,11 @@ static void consume(uint32_t t)
 			g_render_busy_ns += gfx_now_ns() - t0;
 		plat_atomic_add32(&g_tail, 1);
 		plat_wake_all32(&g_tail);
-		/* one grown for a large texture upload made small again: kept at that size, the batches held 51 MB after a
-         * long session (heap_sites.c, the Switch's) */
+		/*
+		 * Shrink one grown for a large texture upload. Kept at that
+		 * size, the batches held 51 MB after a long session
+		 * (heap_sites.c, on the Switch).
+		 */
 #if defined(__SWITCH__)
 		if (b->cap > FLUSH_BYTES * 4) {
 			uint8_t *p = (uint8_t *)malloc(FLUSH_BYTES * 2);
@@ -765,10 +814,14 @@ int gfxq_pump(void)
 }
 
 #if defined(__EMSCRIPTEN__)
-/* The browser's render thread: a worker of its own that returns to its event loop between frames (WebGPU
- * presents, and answers its callbacks, only then), running what the game recorded from its animation
- * frames, a Present at most each. Not the page's main thread: a worker's printf waits for the main
- * thread, which must never wait on anything a worker holds. */
+/*
+ * The browser's render thread: its own worker that returns to its event loop
+ * between frames, since WebGPU presents and answers callbacks only then. It
+ * runs what the game recorded from its animation frames, at most one Present
+ * each. It is not the page's main thread, because a worker's printf waits for
+ * the main thread, and the main thread must never wait on anything a worker
+ * holds.
+ */
 static void web_frame(void)
 {
 	static int said;
@@ -793,13 +846,16 @@ extern void web_give_canvas(uintptr_t thread); /* platforms/web/gfx.js */
 static void *web_render_thread(void *unused)
 {
 	(void)unused;
-	/* animation frames where the worker has them (a page); else (Node) 60 a second */
+	/*
+	 * animation frames where the worker has them (a page); else (Node) 60 a
+	 * second
+	 */
 	emscripten_set_main_loop(web_frame, web_frame_rate(), 1);
 	return NULL;
 }
 #endif
 
-/* --- the calls --------------------------------------------------------------------------------------- */
+/* --- the calls --- */
 static void init_call(GfxqCall *c)
 {
 #if defined(__EMSCRIPTEN__)
@@ -833,7 +889,9 @@ int gfxq_init(void *sdl_window, int vsync)
 		rt_log("[recomp] gfx: render thread on, drawing from its animation frames\n");
 	return c.result;
 #elif defined(GFXQ_OWNED)
-	/* the thread first: the device (its context) is made there, and stays there */
+	/*
+	 * Thread first: the device (its context) is made there and stays there.
+	 */
 	if (!g_threaded) {
 		const char *e = getenv("FFXI_RENDER_THREAD");
 		if (!(e && *e == '0') &&
@@ -977,8 +1035,11 @@ void gfxq_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	uint32_t pub = q->async_pub;
 	if (!g_threaded || !pub || q->async_key != key ||
 	    q->async_size != size) {
-		/* the first read of this level (or no thread): in place, as the back end would (once the render thread is
-         * done with a read of the old one still queued: it fills these buffers) */
+		/*
+		 * First read of this level (or no thread): run in place as the
+		 * back end would, once the render thread is done with any
+		 * queued read of the old one, which fills these buffers.
+		 */
 		drain();
 		for (int i = 0; i < 3; ++i)
 			free(q->async[i]), q->async[i] = NULL;
@@ -1010,9 +1071,12 @@ void gfxq_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 void gfxq_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 		      GfxTex *depth)
 {
-	/* d3d8.c sets the targets before every draw: the same ones again, with only draws recorded since (draws don't
-     * change them), need no command - which would also end a batch (above) at every draw. (The Switch's: elsewhere
-     * each is recorded, as before) */
+	/*
+	 * d3d8.c sets the targets before every draw. The same targets again,
+	 * with only draws recorded since (draws don't change them), need no
+	 * command, which would also end a batch at every draw. Switch only;
+	 * elsewhere each is recorded.
+	 */
 #if defined(__SWITCH__)
 	if (g_targets_valid && g_targets.color == color &&
 	    g_targets.depth == depth && g_targets.face == face &&
@@ -1047,13 +1111,21 @@ void gfxq_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 
 static void record_draw(const GfxDraw *d);
 
-/* --- batching: consecutive draws from the game's own memory (DrawPrimitiveUP) with the same state -------------
- * FFXI draws its interface and text as hundreds of small quads a frame (600 DrawPrimitiveUP calls at 22,000 a
- * second, 82% of them with the same state as the one before: docs/switch.md). Such a draw is held here instead
- * of recorded: the next one with the same state - all but its vertices and primitive count - adds its vertices
- * to it, strips and fans made a triangle list with 16-bit indices, and the batch is recorded as one draw when
- * anything else is (rec), so nothing is reordered. Only stream 0 in memory, no indices, from vertex 0, a
- * triangle primitive. FFXI_BATCH=0 records every draw as it comes (the default off except on the Switch). */
+/*
+ * --- batching: consecutive same-state draws from game memory ---
+ *
+ * FFXI draws its interface and text as hundreds of small quads a frame
+ * (DrawPrimitiveUP: 600 calls a frame, 22,000 a second, 82% with the same state
+ * as the one before; docs/switch.md). Such a draw is held here instead of
+ * recorded. The next draw with the same state (all but vertices and primitive
+ * count) adds its vertices to it, with strips and fans turned into a triangle
+ * list with 16-bit indices. The batch is recorded as one draw when anything
+ * else is recorded (rec), so nothing is reordered.
+ *
+ * Only stream 0 in memory, no indices, from vertex 0, triangle primitives.
+ * FFXI_BATCH=0 records every draw as it comes. Off by default except on the
+ * Switch.
+ */
 #define BATCH_VERTS 65535u
 static struct {
 	int on; /* -1 not read yet */
@@ -1080,7 +1152,10 @@ static int batch_on(void)
 	return g_batch.on;
 }
 
-/* a draw a batch can take: its vertices in memory in stream 0 alone, no indices, a triangle primitive */
+/*
+ * A draw a batch can take: vertices in memory in stream 0 only, no indices, a
+ * triangle primitive.
+ */
 static int batchable(const GfxDraw *d)
 {
 	if (!d->data[0] || d->buf[0] || d->indices || d->ibuf ||
@@ -1097,14 +1172,20 @@ static int batchable(const GfxDraw *d)
 	       (size_t)n * (uint32_t)d->u.stride[0] <= d->size[0];
 }
 
-/* the same state as the batch's: keys, the uniforms the back ends read, textures, samplers, viewport, scissor */
+/*
+ * Same state as the batch: keys, the uniforms back ends read, textures,
+ * samplers, viewport, scissor.
+ */
 static int same_state(const GfxDraw *a, const GfxDraw *b, size_t need)
 {
 	if (memcmp(a, b, offsetof(GfxDraw, u)) ||
 	    memcmp(&a->tex, &b->tex,
 		   offsetof(GfxDraw, data) - offsetof(GfxDraw, tex)))
 		return 0;
-	/* u within need, less the blocks both have one version of (equal by the heads: u_ver is in them) */
+	/*
+	 * u within need, minus the blocks where both have the same version
+	 * (u_ver is in the heads, so equal heads mean equal versions).
+	 */
 	size_t at = 0;
 	for (int k = 0; k < GFX_NUV; ++k) {
 		size_t lo = g_uv_block[k].at, hi = lo + g_uv_block[k].n;
@@ -1136,7 +1217,7 @@ static void *grow(void *p, size_t *cap, size_t want)
 	return q;
 }
 
-/* d's vertices and its triangles' indices onto the batch */
+/* append d's vertices and its triangles' indices to the batch */
 static void batch_add(const GfxDraw *d)
 {
 	uint32_t n = vertex_count(d->prim, d->count),
@@ -1172,7 +1253,10 @@ static void batch_add(const GfxDraw *d)
 	g_batch.draws++;
 }
 
-/* the batch as one draw: a single draw as it came, more as a triangle list over the vertices gathered */
+/*
+ * Record the batch as one draw: a single draw as it came, more as a triangle
+ * list over the gathered vertices.
+ */
 static void batch_flush(void)
 {
 	if (!g_batch.active)
@@ -1212,8 +1296,10 @@ void gfxq_draw(const GfxDraw *d)
 		return;
 	}
 	batch_flush();
-	/* a new batch, its vertices copied now: they are the game's memory, which it may write again as soon as the
-     * call returns (DrawPrimitiveUP's) */
+	/*
+	 * New batch. Copy its vertices now: they are game memory, which the
+	 * game may write again as soon as DrawPrimitiveUP returns.
+	 */
 	g_batch.d = *d;
 	g_batch.need = u_need(d);
 	g_batch.stride = (uint32_t)d->u.stride[0];
@@ -1222,8 +1308,11 @@ void gfxq_draw(const GfxDraw *d)
 	g_batch.active = 1;
 }
 
-/* FFXI_PROFILE: the vertex bytes draws copy, and of them those of a range (the same memory, the same size) already
- * copied this frame - what copying each range once a frame would save at most (the game may write it in between) */
+/*
+ * FFXI_PROFILE: vertex bytes draws copy, and how many of them are a range (same
+ * memory, same size) already copied this frame. That is the most that copying
+ * each range once a frame would save, since the game may write it in between.
+ */
 static uint64_t g_vtx_bytes, g_vtx_again;
 static uint32_t g_vtx_frame = 1;
 static struct {
@@ -1251,17 +1340,23 @@ static void count_vertex_copy(const void *p, size_t n)
 	}
 }
 
-/* The constants (GfxU, ~2.5 KB a draw: 3 MB a frame in a crowd) mostly repeat from one draw to the next: a draw
- * records only the 64-byte pieces of them (within its need) that differ from what the render thread's draw already
- * has, which g_u_shadow mirrors. The render thread runs the draws in the order recorded, so the two agree. */
+/*
+ * Constants (GfxU, ~2.5 KB a draw, 3 MB a frame in a crowd) mostly repeat
+ * between draws. A draw records only the 64-byte pieces (within its need) that
+ * differ from the render thread's copy, which g_u_shadow mirrors. The render
+ * thread runs draws in recorded order, so the two agree.
+ */
 typedef char u_pieces_fit[(sizeof(GfxU) + U_PIECE - 1) / U_PIECE <= 64 ? 1 : -1];
 static GfxU g_u_shadow;
 static int g_u_shadow_ok;
-/* the versions (GfxDraw.u_ver) of the blocks g_u_shadow holds, 0 for not known: a piece wholly in a block whose
- * version a draw has too is the same, not compared (a block's version is its content's own number, d3d8.c) */
+/*
+ * Versions (GfxDraw.u_ver) of the blocks g_u_shadow holds, 0 if unknown. A
+ * piece wholly inside a block whose version the draw shares is the same and is
+ * not compared. A block's version identifies its content (d3d8.c).
+ */
 static uint32_t g_shadow_ver[GFX_NUV];
 
-/* the pieces wholly inside a block of d's whose version the shadow has */
+/* pieces wholly inside a block of d's whose version the shadow has */
 static uint64_t u_known_same(const GfxDraw *d)
 {
 	uint64_t m = 0;
@@ -1291,7 +1386,10 @@ static size_t u_delta(const GfxDraw *d, size_t need, uint64_t *mask)
 		if (same >> i & 1u) {
 			differs = 0;
 			g_u_known += len;
-			/* FFXI_U_CHECK=1: compare it anyway, and say where a version was wrong (a write d3d8.c missed) */
+			/*
+			 * FFXI_U_CHECK=1: compare anyway, and report where a
+			 * version was wrong (a write d3d8.c missed).
+			 */
 			static int check = -1;
 			if (check < 0)
 				check = getenv("FFXI_U_CHECK") &&
@@ -1305,7 +1403,10 @@ static size_t u_delta(const GfxDraw *d, size_t need, uint64_t *mask)
 			}
 		} else if (len == U_PIECE) {
 			g_u_compared += len;
-			/* a whole piece as eight words, inline (memcmp's call per piece was 1.7% of the game thread) */
+			/*
+			 * Compare a whole piece as eight words inline. A memcmp
+			 * call per piece was 1.7% of the game thread.
+			 */
 			uint64_t x = 0;
 			for (unsigned k = 0; k < U_PIECE / 8u; ++k) {
 				uint64_t p, q;
@@ -1372,7 +1473,10 @@ static void record_draw(const GfxDraw *d)
 				dst += len;
 			}
 		g_u_shadow_ok = 1;
-		/* the shadow's blocks now: those wholly within need are d's; one partly within, not known */
+		/*
+		 * Shadow blocks now: those wholly within need are d's; one
+		 * partly within is unknown.
+		 */
 		for (int k = 0; k < GFX_NUV; ++k)
 			if (g_uv_block[k].at + g_uv_block[k].n <= need)
 				g_shadow_ver[k] = d->u_ver[k];
@@ -1408,8 +1512,11 @@ void gfxq_scene_done(GfxTex *color, const GfxScene *s)
 	done();
 }
 
-/* the scene renderer's characters (gfx_chars_draw): the frame, then its palette, states and items copied after it;
- * the items' buffers and texture are the game's handles until the render thread runs it */
+/*
+ * Scene renderer characters (gfx_chars_draw): the frame, then its palette,
+ * states and items copied after it. The items' buffers and texture stay the
+ * game's handles until the render thread runs it.
+ */
 void gfxq_chars_draw(const GfxCharFrame *f)
 {
 	if (!f->nitem || !f->nbones)
@@ -1505,14 +1612,23 @@ static void profile_line(void)
 }
 
 #if defined(__SWITCH__)
-/* FFXI_FPS_ADAPT=1 (opt in: the settings app's "Uncapped, 30 when slow"): uncapped, a frame over 16.7 ms waits for
- * the next vblank, so in a crowd frames took 33 ms, then 50, then 33: 20 to 30 fps, never even. Below 40 fps - the frames of 30 at a time (each counted to 50 ms
- * at most: a zone's loading is one long frame) averaging over 25 ms, twice running - each frame is shown for two
- * vblanks instead (the render thread's OP_PRESENT, on the window): an even 30. Uncapped again is tried after a while
- * at 30, when a frame's work looks like it fits 22 ms (the game's time between presents less its waits for the
- * render thread, and the render thread's running its batches less its presents). That estimate is hopeful at 30 (in
- * the field it read 1 to 2 ms where uncapped ran at 44 to 57 fps), so a try that falls below 40 again within 10 s
- * waits twice as long for the next one (4 s, 8, ... 64); one that holds starts the wait over. */
+/*
+ * FFXI_FPS_ADAPT=1 (opt in: the settings app's "Uncapped, 30 when slow").
+ *
+ * Uncapped, a frame over 16.7 ms waits for the next vblank, so in a crowd
+ * frames took 33 ms, then 50, then 33: 20 to 30 fps, never even. So below 40
+ * fps (frames of 30 at a time, each capped at 50 ms since a zone load is one
+ * long frame, averaging over 25 ms twice in a row), each frame is shown for two
+ * vblanks instead (the render thread's OP_PRESENT, on the window): an even 30.
+ *
+ * After a while at 30, uncapped is tried again when a frame's work looks like
+ * it fits in 22 ms. Work is the game's time between presents minus its waits
+ * for the render thread, plus the render thread's batch time minus its
+ * presents. That estimate is optimistic at 30 (in the field it read 1 to 2 ms
+ * where uncapped ran at 44 to 57 fps). So a try that drops below 40 again
+ * within 10 s doubles the wait for the next (4 s, 8, ... 64). One that holds
+ * resets the wait.
+ */
 static void adapt_interval(uint64_t enter, uint64_t leave)
 {
 	static int on = -1;
@@ -1520,8 +1636,11 @@ static void adapt_interval(uint64_t enter, uint64_t leave)
 		rt_last, since, wait_ns = 4000000000ull;
 	static uint32_t n, over;
 	if (on < 0) {
-		/* (off unless asked for: since the busy towns hold 30 by themselves - the d3d8 worker and the GPU's characters -
-         * uncapped's 30 to 60 reads better than a held 30) */
+		/*
+		 * Off unless asked for. Busy towns hold 30 on their own (the
+		 * d3d8 worker and GPU characters), and uncapped's 30 to 60
+		 * reads better than a held 30.
+		 */
 		const char *e = getenv("FFXI_FPS_ADAPT");
 		on = e && *e && *e != '0';
 		rt_last = g_rt_busy_all - g_rt_present_all;
@@ -1551,7 +1670,10 @@ static void adapt_interval(uint64_t enter, uint64_t leave)
 	if (g_interval_want == 1) {
 		over = fms > 25.0 ? over + 1 : 0;
 		if (over >= 2) {
-			/* a try at uncapped that didn't hold: the next waits twice as long */
+			/*
+			 * an uncapped try that didn't hold: the next waits
+			 * twice as long
+			 */
 			wait_ns = leave - since < 10000000000ull ?
 					  (wait_ns < 64000000000ull ?
 						   wait_ns * 2 :
@@ -1597,7 +1719,10 @@ void gfxq_present(GfxTex *backbuffer)
 #if defined(__SWITCH__)
 	adapt_interval(enter, gfx_now_ns());
 	{
-		/* the frame that ended: a long one logged with what it did (thunk.c), and the sampler's frame marks */
+		/*
+		 * End of frame: log a long one with what it did (thunk.c), and
+		 * mark the sampler's frame.
+		 */
 		static uint64_t last, rt_was, lock_was;
 		uint64_t now = gfx_now_ns(), lock = gt_wait_ns();
 		if (last && gfx_profiling)

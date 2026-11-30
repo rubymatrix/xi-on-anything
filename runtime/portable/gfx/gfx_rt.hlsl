@@ -1,21 +1,26 @@
-// Ray tracing (gfx_d3d12.c's rt_*): the scene effects' passes that trace rays through the world the
-// frame's casters make. Built with dxc at build time (tools/build.py rt_shaders: shader model 6.6, for
-// inline ray queries and the descriptor heap read directly) into generated/gfx_rt_dxil.h; the rest of
-// the effects are gfx_hlsl.c's, built at run time. Bound as those are (gfx_d3d12.c fx_pass): FxU at b0,
-// the pass's heap indices at b1 - ft[i] the i-th input, any resource in the heap (the world's
-// acceleration structure and triangles too), fsm[0].x the linear-clamp sampler's slot.
+// Ray tracing (rt_* in gfx_d3d12.c): scene effect passes that trace rays
+// through the world built from the frame's casters. dxc builds this at build
+// time into generated/gfx_rt_dxil.h (tools/build.py rt_shaders, shader model
+// 6.6 for inline ray queries and direct descriptor heap reads). The other
+// effects are gfx_hlsl.c's, built at run time. Bound the same way (fx_pass in
+// gfx_d3d12.c): FxU at b0, the pass's heap indices at b1. ft[i] is the i-th
+// input, any resource in the heap (including the world's acceleration structure
+// and triangles). fsm[0].x is the linear-clamp sampler's slot.
 //
-// The world (rt_capture): every caster's triangles, through its own vertex function, in this frame's
-// view space (x right, y up, z ahead times hand), in one structure of two geometries - the solid casters'
-// triangles, then an alpha test's (leaves, hair, grass: non-opaque, tested where a ray meets them). Each
-// corner two float4s in `tri`: its position, and its first texture coordinates (an alpha test's only).
-// rtp: the solid triangles' count, the alpha-tested casters' table (an SRV's heap index: each its first
-// triangle, its texture's heap index, its sampler's slot, its alpha test - D3DCMPFUNC << 8 | reference),
-// `tri`'s heap index, the table's count.
+// The world (rt_capture): every caster's triangles, run through its own vertex
+// function, in this frame's view space (x right, y up, z ahead times hand). One
+// structure with two geometries: the solid casters' triangles, then
+// alpha-tested ones (leaves, hair, grass: non-opaque, tested where a ray meets
+// them). Each corner is two float4s in `tri`: position, then first texture
+// coordinates (alpha-tested only). rtp: solid triangle count; the alpha-tested
+// caster table (an SRV heap index; per entry: first triangle, texture heap
+// index, sampler slot, alpha test as D3DCMPFUNC << 8 | reference); `tri`'s heap
+// index; table count.
 
 struct FxU
 {
-    // gfx_d3d12.c's FxU, field for field (gfx_hlsl.c's gfx_hlsl_fx says what each holds)
+    // gfx_d3d12.c's FxU, field for field (gfx_hlsl_fx in gfx_hlsl.c explains
+    // each)
     float4 proj, zp, vp, size, ao, grade, hand, up, sun, suncol, sunuv, fogc, fogp, bloom, rays, shadow;
     float4x4 lmat;
     float4 smap, smap2;
@@ -63,7 +68,7 @@ float3 view_pos(float2 px, float z)
     return float3((ndc.x * w - u.proj.z * z) / u.proj.x, (ndc.y * w - u.proj.w * z) / u.proj.y, z);
 }
 
-// the ray through pixel px from the camera (view space), as view_pos makes the point it shows
+// camera ray through pixel px (view space), matching the point view_pos gives
 float3 view_dir(float2 px)
 {
     return normalize(view_pos(px, u.hand.x));
@@ -72,7 +77,7 @@ float3 view_dir(float2 px)
 // corner k of triangle prim: its position
 float3 corner(StructuredBuffer<float4> tri, uint prim, uint k) { return tri[(prim * 3 + k) * 2].xyz; }
 
-// the triangle a ray hit: its face's normal, turned toward the ray's origin
+// face normal of the triangle a ray hit, turned toward the ray's origin
 float3 tri_normal(StructuredBuffer<float4> tri, uint prim, float3 dir)
 {
     float3 a = corner(tri, prim, 0), b = corner(tri, prim, 1), c = corner(tri, prim, 2);
@@ -81,9 +86,10 @@ float3 tri_normal(StructuredBuffer<float4> tri, uint prim, float3 dir)
     return dot(n, dir) > 0.0 ? -n : n;
 }
 
-// The surface's own smooth normal where a ray hit it: the three vertices' (rt_nresolve's: the faces round
-// each corner averaged, but across a crease), across the triangle by where it was hit (bary), on the side
-// the ray came from (geo, the face's, already turned to it)
+// The surface's smooth normal where a ray hit it. Interpolates the three vertex
+// normals (from rt_nresolve: faces around each corner averaged, except across a
+// crease) by the hit's bary, on the side the ray came from (geo, the face
+// normal, already turned toward it).
 float3 smooth_normal(StructuredBuffer<float4> nrm, uint prim, float2 bary, float3 geo)
 {
     float3 n = nrm[prim * 3].xyz * (1.0 - bary.x - bary.y) + nrm[prim * 3 + 1].xyz * bary.x + nrm[prim * 3 + 2].xyz * bary.y;
@@ -93,9 +99,9 @@ float3 smooth_normal(StructuredBuffer<float4> nrm, uint prim, float2 bary, float
     return dot(n, geo) < 0.0 ? -n : n;
 }
 
-// Does an alpha-tested triangle (prim, of all of them) let a ray through where it meets it (bary)? Its
-// caster found in the table by its first triangle; its texture read there, at its corners' coordinates,
-// and tested as the draw tests it.
+// Does an alpha-tested triangle (prim, indexed over all triangles) let a ray
+// through at bary? Finds its caster in the table by first triangle, reads its
+// texture at the corners' coordinates, and tests as the draw does.
 bool alpha_holds(uint prim, float2 bary)
 {
     StructuredBuffer<uint4> tab = ResourceDescriptorHeap[u.rtp.y];
@@ -127,8 +133,8 @@ bool alpha_holds(uint prim, float2 bary)
     }
 }
 
-// the nearest hit along a ray, t in [tmin, tmax]; prim the triangle (of all of them; -1 for none), bary
-// where on it
+// Nearest hit along a ray with t in [tmin, tmax]. prim is the triangle (over
+// all triangles; -1 for none), bary where on it.
 float trace(RaytracingAccelerationStructure world, float3 o, float3 d, float tmin, float tmax, out int prim, out float2 bary)
 {
     RayDesc r;
@@ -153,9 +159,10 @@ float trace(RaytracingAccelerationStructure world, float3 o, float3 d, float tmi
     return trace(world, o, d, tmin, tmax, prim, bary);
 }
 
-// the nearest hit among the solid triangles alone: the bounce light's and the occlusion's rays pass the
-// zone's alpha-tested leaves and grass untested (a field of grass blades, each tested, cost a ray tracer
-// most of a frame at Lufaise; light through a canopy is the sun's maps' to give)
+// Nearest hit among solid triangles only. Bounce light and occlusion rays skip
+// the zone's alpha-tested leaves and grass: testing every grass blade cost a
+// ray tracer most of a frame at Lufaise, and light through a canopy is left to
+// the sun's maps.
 float trace_solid(RaytracingAccelerationStructure world, float3 o, float3 d, float tmin, float tmax, out int prim)
 {
     RayDesc r;
@@ -186,8 +193,9 @@ bool blocked(RaytracingAccelerationStructure world, float3 o, float3 d, float tm
 
 static const uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
-// a pixel's two numbers for ray i this frame: a 4x4 ordered pattern turned by the frame (hist.y) and the
-// ray, the second from a hash of the pixel along an R2 sequence
+// A pixel's two random numbers for ray i this frame: a 4x4 ordered pattern
+// rotated by the frame (hist.y) and the ray, and a hash of the pixel along an
+// R2 sequence.
 float2 pattern(float2 pos, int i)
 {
     int2 cell = int2(pos) & 3;
@@ -204,7 +212,8 @@ void basis(float3 N, out float3 t, out float3 s)
     s = cross(N, t);
 }
 
-// a direction over the hemisphere round N, cosine-weighted, from two numbers in [0, 1)
+// cosine-weighted direction over the hemisphere around N, from two numbers in
+// [0, 1)
 float3 hemi(float3 N, float a, float b)
 {
     float3 t, s;
@@ -213,12 +222,14 @@ float3 hemi(float3 N, float a, float b)
     return normalize(t * (r * cos(phi)) + s * (r * sin(phi)) + N * sqrt(max(1.0 - a, 0.0)));
 }
 
-// How much of the sun reaches p (n its smooth normal, g its face's): rays toward points across the sun's
-// disc - widened to a few degrees, as the shadow maps' penumbra is (sun_soft), so an edge far from its
-// caster is soft - from just off the surface. What stands within sun_min (smap2.z) of p is passed through:
-// a character's clothes, a few centimetres over its body, shaded it in blocks along its polygons, and the
-// low-polygon body itself shadows its own smooth side near the turn from the sun (the terminator). The
-// smooth normal's turn from the sun fades it out as the face's would, but without the facets.
+// How much sun reaches p (n its smooth normal, g its face normal). Rays start
+// just off the surface toward points across the sun's disc, widened to a few
+// degrees like the shadow maps' penumbra (sun_soft), so edges far from their
+// caster are soft. Anything within sun_min (smap2.z) of p is ignored. Otherwise
+// a character's clothes, a few cm over its body, shade it in blocks along its
+// polygons, and the low-poly body shadows its own smooth side near the
+// terminator. The smooth normal's angle to the sun fades the light out as the
+// face normal would, but without facets.
 float sun_seen(RaytracingAccelerationStructure world, float3 p, float3 n, float3 g, float2 pos, int rays)
 {
     float nl = dot(n, u.sun.xyz);
@@ -238,10 +249,10 @@ float sun_seen(RaytracingAccelerationStructure world, float3 p, float3 n, float3
     return smoothstep(0.0, 0.2, nl) * lit / float(rays);
 }
 
-// debug=clay (8): a ray through each pixel against the world, the hit lit from the sun by its smooth
-// normal, its shadow soft (sun_seen, eight rays) - grey where it lands where the drawn depth says, red
-// nearer than it, blue farther or missed, yellow on the sky. Inputs: the depth (0), the world (1), its
-// triangles (2), their normals (3).
+// debug=clay (8): a ray per pixel against the world, the hit lit by the sun
+// using its smooth normal, with a soft shadow (sun_seen, eight rays). Gray
+// where it lands at the drawn depth, red nearer, blue farther or missed, yellow
+// on sky. Inputs: depth (0), world (1), triangles (2), normals (3).
 float4 rt_clay(FO fi) : SV_Target
 {
     Texture2D dt = ResourceDescriptorHeap[IN(0)];
@@ -268,15 +279,18 @@ float4 rt_clay(FO fi) : SV_Target
     return float4(c, 1);
 }
 
-// --- the bounce light traced (rt_gi) -----------------------------------------------------------------------------
-// gfx_hlsl.c's fx_gi gathers the light the sunlit surfaces near a point throw onto it from the sun's map,
-// with nothing between them. Here rays go out from the point instead, over the hemisphere its normal
-// faces (cosine-weighted), and each takes the light of the first surface it meets: as the scene shows
-// it where that surface is on screen (the frame's own colour, darkened where the sun's maps shade it), as
-// the sun sees it where it is in the bounce light's map and lit, and none where neither sees it. A ray
-// that meets nothing within the reach brings nothing (the game's own lighting has the sky). Inputs: the
-// depth (0), the world (1), its triangles (2), the scene as drawn (3), the occlusion and sun (4: fx_ao's,
-// sun in z), the bounce map's depth (5) and colour (6). rgb the light, a the distance.
+// --- traced bounce light (rt_gi) ---
+// gfx_hlsl.c's fx_gi gathers light from the sun's map, with no occlusion test.
+// Here rays go out from the point instead, cosine-weighted over the normal's
+// hemisphere. Each takes the light of the first surface it hits:
+//   - as the scene shows it, if that surface is on screen (the frame's
+//     color, darkened where the sun's maps shade it);
+//   - else as the sun sees it, if it is lit in the bounce light's map;
+//   - else none.
+// A ray that hits nothing within reach brings nothing (the game's lighting
+// covers the sky). Inputs: depth (0), world (1), triangles (2), scene as drawn
+// (3), occlusion and sun (4: fx_ao's, sun in z), bounce map depth (5) and color
+// (6). Output: rgb the light, a the distance.
 
 float3 pos_at(Texture2D dt, float2 px)
 {
@@ -285,7 +299,8 @@ float3 pos_at(Texture2D dt, float2 px)
     return view_pos(px, view_z(dt.Load(int3(int2(px), 0)).r));
 }
 
-// the surface's normal at px (P its point) from the depth: each way the neighbour nearer in depth
+// surface normal at px (P its point) from depth, using the neighbor closer in
+// depth on each axis
 float3 normal_at(Texture2D dt, float2 px, float3 P)
 {
     float3 r = pos_at(dt, px + float2(1, 0)) - P, l = P - pos_at(dt, px - float2(1, 0));
@@ -297,7 +312,8 @@ float3 normal_at(Texture2D dt, float2 px, float3 P)
     return dot(N, P) > 0.0 ? -N : N;
 }
 
-// the light leaving the surface at Q (view space) toward a ray, as the frame or the sun saw it; 0 unseen
+// Light leaving the surface at Q (view space) toward a ray, as the frame or the
+// sun saw it. 0 if unseen.
 float3 radiance(float3 Q, Texture2D dt, Texture2D src, Texture2D occ, Texture2D gd, Texture2D gc)
 {
     float qd = Q.z * u.hand.x;
@@ -368,9 +384,9 @@ float4 rt_gi(FO fi) : SV_Target
     return float4(sum * (u.gi.x * fade / float(NS)), dist);
 }
 
-// The occlusion traced (rt_ao): fx_ao's result (0) with its occlusion (x) traced instead - rays over
-// the hemisphere, each blocked within the radius (ao.x) darkening by how near it is blocked. The depth at
-// 1, the world at 2.
+// Traced occlusion (rt_ao): fx_ao's result (0) with its occlusion (x) traced
+// instead. Rays over the hemisphere, each blocked within the radius (ao.x),
+// darken by how near the block is. Depth at 1, world at 2.
 float4 rt_ao(FO fi) : SV_Target
 {
     Texture2D ao = ResourceDescriptorHeap[IN(0)];
@@ -401,8 +417,8 @@ float4 rt_ao(FO fi) : SV_Target
     return c;
 }
 
-// The bounce light smoothed (rt_giblur): a 5x5 at the step DIR (fsm[1].xy), each texel by how near its
-// distance is to this one's
+// Bounce light blur (rt_giblur): 5x5 at step DIR (fsm[1].xy), each texel
+// weighted by how close its distance is to this one's.
 float4 rt_giblur(FO fi) : SV_Target
 {
     Texture2D g = ResourceDescriptorHeap[IN(0)];
@@ -426,21 +442,23 @@ float4 rt_giblur(FO fi) : SV_Target
     return float4(sw > 0.0 ? s / sw : c.rgb, c.a);
 }
 
-// --- the world's smooth normals (rt_nclear, rt_nsum, rt_nresolve: compute, after each capture) ----------------
-// The capture streams out positions alone: a vertex function's normal is in whatever space its draw lights
-// in, if it has one. So the corners of the world's triangles that share a place (to 1/256 of a unit) are
-// found through a hash table, each place summing the faces' normals round it (each a unit vector, in
-// 1/4096ths: integer atomics), and each corner then takes its place's average - or its own face's where
-// that turns more than 60 degrees from it (a crease: a box's edge stays an edge). Root constants: the
-// triangles (an SRV's heap index), the table and the normals (UAVs'), the count of triangles, the table's
-// mask (its slots less one, a power of two), the corners' count.
+// --- world smooth normals (rt_nclear, rt_nsum, rt_nresolve) ---
+// Compute passes, run after each capture. The capture streams out positions
+// only, since a vertex function's normal is in whatever space its draw lights
+// in, if any. So corners that share a place (to 1/256 unit) are found through a
+// hash table. Each place sums the unit face normals around it, in 1/4096ths for
+// integer atomics. Each corner then takes its place's average, or its own face
+// normal where the average turns more than 60 degrees from it (a crease: a
+// box's edge stays sharp). Root constants: triangles (an SRV heap index), table
+// and normals (UAVs), triangle count, table mask (slots minus one, a power of
+// two), corner count.
 cbuffer NC : register(b0) { uint n_tri, n_table, n_nrm, n_tris, n_mask, n_verts, n_pad0, n_pad1; };
 
 uint3 n_key(float3 p) { return uint3(int3(floor(p * 256.0 + 0.5))); }
 uint n_hash(uint3 k) { return (k.x * 73856093u) ^ (k.y * 19349663u) ^ (k.z * 83492791u); }
 uint n_tag(uint3 k) { return ((k.x * 2654435761u) ^ (k.y * 2246822519u) ^ (k.z * 3266489917u)) | 1u; }
 
-// the slot of p's place (made when it has none; n_mask + 1 when the table is full)
+// slot of p's place (created if missing; n_mask + 1 when the table is full)
 uint n_slot(RWByteAddressBuffer table, float3 p, bool make)
 {
     uint3 k = n_key(p);

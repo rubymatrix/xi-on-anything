@@ -1,6 +1,9 @@
-/* Bounded fresh GPU transfers for FFXI_RENDER_WORKER_MAILBOX. Included once after
- * Vulkan helpers, outside the anonymous namespace. Never retains a GfxTex after
- * issue and never publishes historical keyed-read bytes under a new token. */
+/*
+ * Bounded fresh GPU transfers for FFXI_RENDER_WORKER_MAILBOX. Included once,
+ * after the Vulkan helpers and outside the anonymous namespace. Never keeps a
+ * GfxTex after issue, and never publishes historical keyed-read bytes under a
+ * new token.
+ */
 #if defined(FFXI_ANDROID_VULKAN) && defined(FFXI_RENDER_WORKER_BUILD)
 namespace
 {
@@ -31,7 +34,10 @@ gfx_backend_probe_issue(GfxTex *t, uint32_t face, uint32_t mip,
 		flush_pass_plan();
 		trace_read(t, face, mip, "keyed");
 		probe_diag_read(t, "keyed", request.key);
-		// Producer lifetime poisoning must exclude every CPU-current source.
+		/*
+		 * Producer lifetime poisoning must exclude every CPU-current
+		 * source.
+		 */
 		if (t->shadowValid[0])
 			fail("worker mailbox CPU-current transfer escaped producer poison");
 		for (auto &slot : workerProbeTransfers)
@@ -61,7 +67,10 @@ extern "C" int gfx_backend_probe_poll(gfxprobe::Completion *out,
 			auto &result = out[count++];
 			result.request = slot.request;
 			result.completedSerial = g.completedSerial;
-			// The strict format21/BGRA8 whitelist has byte-identical D3D pixels.
+			/*
+			 * The strict format21/BGRA8 whitelist matches D3D
+			 * pixels byte for byte.
+			 */
 			std::memcpy(result.pixels.data(), slot.transfer.b.cpu,
 				    result.pixels.size());
 			slot.pending = false;

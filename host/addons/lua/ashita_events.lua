@@ -1,42 +1,61 @@
 --[[
-ashita.events: Ashita v4's event names and event tables over the host's xi events.
+ashita.events: Ashita v4's event names and event tables, over the host's xi
+events.
 
-    local events = require('xi.ashita_events')   -- { register, unregister, raise_plugin_event }
+    local events = require('xi.ashita_events')
+    -- { register, unregister, raise_plugin_event }
 
-Ashita event      xi event     what the callback gets
-  load            load         ()
-  unload          unload       ()
-  command         command      e: mode, command, injected, blocked
-  text_in         text_in      e: mode, indent, message, mode_modified, indent_modified,
-                                  message_modified, injected, blocked
-  text_out        text_out     e: mode, message, mode_modified, message_modified, injected, blocked
-  packet_in/out   packet_*     e: id, size, data, data_raw, data_modified, data_modified_raw,
-                                  chunk_size, chunk_data, chunk_data_raw, injected, blocked
-                                  (the *_raw fields are uint8_t* buffers; writes through
-                                  data_modified_raw change the packet like data_modified does)
-  key             key          e: wparam (virtual key), lparam (WM_KEY* flags), blocked
-  key_data        key          e: key (DIK code), down, blocked
-  key_state       frame        e: data, data_raw (uint8_t[256], DIK states), size (read-only here)
-  mouse           mouse        e: message, x, y, delta, blocked
-  d3d_beginscene  frame        (true)            once a frame, before drawing
-  d3d_present     present      (nil, nil, nil, nil)   inside the overlay's (ImGui's) frame
-  d3d_endscene    postrender   (true)
-  plugin_event    message      e: name, data, data_raw, size, blocked
-  xinput_state    frame        e: state (XINPUT_STATE* of the first pad), injected, blocked
-  xinput_button   frame        e: button (bit number in wButtons), state (1 down, 0 up), injected, blocked
-                               (both polled from the pad the game reads; blocking doesn't hide
-                               anything from the game here)
-  dinput_button   dinput_*     e: button (DIJOYSTATE offset: 48 + the button, 32 the D-pad), state (128 down,
-                               0 up; the D-pad's hundredths of a degree, -1 centred), injected, blocked
-  dinput_state    dinput_*     e: data, data_raw (DIJOYSTATE), size, pov (as state above), injected, blocked
-                               (both from the first pad as its own driver numbers it on Windows -
-                               PlayStation, Switch Pro and Stadia orders, else Xbox's - read when the game
-                               reads it; a press blocked in dinput_button is kept from the game)
-  d3d_dp, d3d_dip: accepted, never raised (no per-draw-call hook here); the first registration
-      logs "unsupported: event <name>".
+Ashita event    xi event    what the callback gets
+  load          load        ()
+  unload        unload      ()
+  command       command     e: mode, command, injected, blocked
+  text_in       text_in     e: mode, indent, message, mode_modified,
+                               indent_modified, message_modified, injected,
+                               blocked
+  text_out      text_out    e: mode, message, mode_modified,
+                               message_modified, injected, blocked
+  packet_in/out packet_*    e: id, size, data, data_raw, data_modified,
+                               data_modified_raw, chunk_size, chunk_data,
+                               chunk_data_raw, injected, blocked
+                            The *_raw fields are uint8_t* buffers. Writes
+                            through data_modified_raw change the packet,
+                            as data_modified does.
+  key           key         e: wparam (virtual key), lparam (WM_KEY* flags),
+                               blocked
+  key_data      key         e: key (DIK code), down, blocked
+  key_state     frame       e: data, data_raw (uint8_t[256] of DIK states),
+                               size. Read-only here.
+  mouse         mouse       e: message, x, y, delta, blocked
+  d3d_beginscene frame      (true), once a frame, before drawing
+  d3d_present   present     (nil, nil, nil, nil), inside the overlay's
+                            (ImGui's) frame
+  d3d_endscene  postrender  (true)
+  plugin_event  message     e: name, data, data_raw, size, blocked
+  xinput_state  frame       e: state (XINPUT_STATE* of the first pad),
+                               injected, blocked
+  xinput_button frame       e: button (bit number in wButtons), state
+                               (1 down, 0 up), injected, blocked
+                            Both xinput events poll the pad the game reads.
+                            Blocking hides nothing from the game.
+  dinput_button dinput_*    e: button, state, injected, blocked
+                            button is the DIJOYSTATE offset: 48 + the
+                            button, or 32 for the D-pad. state is 128 down,
+                            0 up. For the D-pad it is hundredths of a
+                            degree, -1 when centred.
+  dinput_state  dinput_*    e: data, data_raw (DIJOYSTATE), size, pov (as
+                               state above), injected, blocked
+                            Both dinput events read the first pad when the
+                            game reads it, with the button order its own
+                            Windows driver uses: PlayStation, Switch Pro
+                            and Stadia orders, else Xbox's. A press blocked
+                            in dinput_button is kept from the game.
+  d3d_dp, d3d_dip           Accepted but never raised. There is no
+                            per-draw-call hook here. The first registration
+                            logs "unsupported: event <name>".
 
-Handlers of the input events run as coroutines, so a handler may coroutine.sleep (the rest runs
-from the task list). Errors in one handler are reported and the next still runs.
+Handlers of the input events run as coroutines, so a handler may
+coroutine.sleep. The rest runs from the task list. An error in one handler is
+reported and the next handler still runs.
 --]]
 
 local ffi = require('ffi')
@@ -84,7 +103,8 @@ local function invoke(fn, where, ...)
     if not ok then util.report(err, where) end
 end
 
--- Calls every handler of an Ashita event; after each, `sync` (if any) folds changes into state.
+-- Calls every handler of an Ashita event. After each one, `sync` (if given)
+-- folds the handler's changes into the state.
 local function each(name, co, sync, ...)
     local list = handlers[name]
     if not list or #list == 0 then return end
@@ -95,9 +115,9 @@ local function each(name, co, sync, ...)
     end
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- buffers for the *_raw fields
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local u8arr = ffi.typeof('uint8_t[?]')
 local u8p = ffi.typeof('uint8_t*')
@@ -110,11 +130,12 @@ local function buffer(s, n)
     return b
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- event builders: xi event table -> Ashita event, and the changes back
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
--- A string field with a raw twin (data_modified / data_modified_raw): the handler may change either.
+-- A string field with a raw twin, like data_modified and data_modified_raw.
+-- The handler may change either.
 local function raw_mt(fields)
     -- fields: raw key -> { string key, size? }
     return {
@@ -138,7 +159,8 @@ local packet_mt = raw_mt({
     chunk_data_raw = { 'chunk_data' },
 })
 
--- Folds a handler's change of a string field and its raw buffer: returns the current string.
+-- Folds a handler's change to a string field or its raw buffer. Returns the
+-- current string.
 local function fold(e, key, raw)
     local s = rawget(e, key)
     if type(s) == 'table' then s = util.bytes(s) end
@@ -147,11 +169,12 @@ local function fold(e, key, raw)
     local was = rawget(e, '__was_' .. raw)
     if buf ~= nil then
         if s ~= was then
-            -- the string was replaced: the buffer follows it
+            -- The string was replaced, so the buffer follows it.
             local n = math.min(#s, ffi.sizeof(buf))
             ffi.copy(buf, s, n)
         else
-            -- writes through the pointer: the string follows them (same length)
+            -- Writes went through the pointer, so the string follows them
+            -- (same length).
             s = ffi.string(buf, #was)
         end
         rawset(e, '__was_' .. raw, s)
@@ -210,7 +233,8 @@ end
 
 local keystate = u8arr(256)
 
--- The first XInput pad as the game reads it (XINPUT_STATE), polled once a frame.
+-- The first XInput pad as the game reads it (XINPUT_STATE), polled once a
+-- frame.
 ffi.cdef[[ typedef struct { uint32_t dwPacketNumber; uint16_t wButtons; uint8_t bLeftTrigger, bRightTrigger;
     int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY; } xi_xinput_state_t; ]]
 local pad_state = ffi.new('xi_xinput_state_t')
@@ -255,10 +279,11 @@ local EVENTS = {
         xi = 'key',
         run = function(xe)
             local code = xe.key or 0
-            -- Ashita's "Block keybinds during game input" (IKeyboard:SetBlockBindsDuringInput, on
-            -- by default): while the chat line is open the handlers don't see keys, so typing a
-            -- bound digit doesn't fire a hotbar, and the game still gets the key. A key whose
-            -- press they didn't see isn't shown released either; one they saw pressed is.
+            -- Ashita's "Block keybinds during game input"
+            -- (IKeyboard:SetBlockBindsDuringInput, on by default). While the
+            -- chat line is open, handlers don't see keys, so typing a bound
+            -- digit doesn't fire a hotbar. The game still gets the key. If
+            -- the handlers missed a key's press, they miss its release too.
             if xe.down then
                 if M.block_during_input and select(2, xi.chat.input()) then
                     hidden[code] = true
@@ -271,7 +296,8 @@ local EVENTS = {
             end
             local lparam = xe.flags
             if not lparam or lparam == 0 then
-                -- repeat 1, scan code, extended, previous state / transition when released
+                -- repeat 1, scan code, extended, previous state / transition
+                -- when released
                 lparam = 1 + bit.lshift(bit.band(code, 0x7F), 16) + (bit.band(code, 0x80) ~= 0 and 0x1000000 or 0)
                 if not xe.down then lparam = lparam + 0xC0000000 end
             end
@@ -337,11 +363,12 @@ local EVENTS = {
         end,
     },
     xinput_button = {
-        -- from the game's own XInput reads (keys.c): a press blocked here stays up for the game
+        -- From the game's own XInput reads (keys.c). A press blocked here
+        -- stays up for the game.
         xi = 'xinput_button',
         run = function(xe)
             if (xe.id or 0) ~= 0 then return end
-            -- button 0 (the D-pad up) comes without key when released
+            -- Button 0 (D-pad up) arrives with no key when released.
             local e = { button = xe.key or 0, state = xe.down and 1 or 0, injected = false,
                 blocked = xe.blocked or false }
             each('xinput_button', true, nil, e)
@@ -351,8 +378,8 @@ local EVENTS = {
     d3d_dp = { never = true },
     d3d_dip = { never = true },
     dinput_button = {
-        -- the first pad as its own DirectInput driver numbers it (keys.c): a press blocked here stays up
-        -- for the game
+        -- The first pad, numbered as its own DirectInput driver numbers it
+        -- (keys.c). A press blocked here stays up for the game.
         xi = 'dinput_button',
         run = function(xe)
             local v = xe.id or 0
@@ -367,7 +394,8 @@ local EVENTS = {
         run = function(xe)
             local data = xe.data or ''
             if #data < 80 then return end
-            -- one buffer for every read (as pad_state): this is raised each time the game reads the pad
+            -- One buffer for every read, as pad_state. This is raised each
+            -- time the game reads the pad.
             ffi.copy(dinput_buf, data, 80)
             local pov = ffi.cast('uint32_t*', dinput_buf + 32)[0]
             each('dinput_state', false, nil, { data = data, data_raw = ffi.cast(u8p, dinput_buf), size = #data,
@@ -376,9 +404,9 @@ local EVENTS = {
     },
 }
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- register / unregister
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local logged = {}
 
@@ -430,7 +458,8 @@ function M.unregister(name, alias)
     return false
 end
 
--- IPluginManager:RaiseEvent: every addon's plugin_event (there are no native plugins here).
+-- IPluginManager:RaiseEvent: every addon's plugin_event (there are no native
+-- plugins here).
 function M.raise_plugin_event(name, data)
     xi.addons.send('ashita.plugin_event:' .. tostring(name), util.bytes(data or ''))
 end

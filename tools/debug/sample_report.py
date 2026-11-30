@@ -1,12 +1,17 @@
-"""Where the game thread's time goes: FFXI_SAMPLE's samples (runtime/portable/sampler_win.c) against
-the host executable's linker map (/MAP), or for a mingw build its llvm-nm listing; on the Switch
-(runtime/portable/sampler_nx.c) `aarch64-none-elf-nm xi-on-anything.elf` with --base 0.
+"""Shows where the game thread's time goes.
+
+Matches FFXI_SAMPLE's samples (runtime/portable/sampler_win.c) against the
+host executable's linker map (/MAP), or a mingw build's llvm-nm listing. On
+the Switch (runtime/portable/sampler_nx.c), use
+`aarch64-none-elf-nm xi-on-anything.elf` with --base 0.
 
   python tools/debug/sample_report.py <samples.bin> <exe.map | exe.nm> [--top 40] [--skip-seconds 0]
 
-Self time is the function a sample stopped in; inclusive time counts every function on the sample's
-stack once. Recompiled game functions are f_<guest address>; everything else is the runtime, the
-CRT, or (outside) a system DLL or the driver, reported with the first host frame that called it.
+Self time is the function a sample stopped in. Inclusive time counts every
+function on the sample's stack once. Recompiled game functions are
+f_<guest address>. Everything else is the runtime, the CRT, or (outside the
+executable) a system DLL or the driver, reported with the first host frame
+that called it.
 """
 import argparse
 import bisect

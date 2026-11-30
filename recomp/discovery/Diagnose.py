@@ -1,5 +1,5 @@
 # diagnostics: where is the code Ghidra did not attach to a function, and which computed jumps
-# are unresolved. Jython, run as a headless post-script against an analysed FFXiMain.
+# are unresolved. Jython headless post-script, run on an analysed FFXiMain.
 # @category FFXIRecomp
 import collections
 

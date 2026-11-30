@@ -1,6 +1,9 @@
-/* Apple's public certificates a development signature carries above the player's own (ios_sign.c):
- * the Worldwide Developer Relations intermediates (G3, G6) and the roots above them. Public, from
- * https://www.apple.com/certificateauthority/ (the same bytes as in any Mac's keychain). */
+/*
+ * Apple's public certificates that a development signature carries above the
+ * player's own (ios_sign.c): the Worldwide Developer Relations intermediates
+ * (G3, G6) and their roots. From https://www.apple.com/certificateauthority/
+ * (the same bytes as in any Mac's keychain).
+ */
 #pragma once
 
 static const unsigned char wwdr_g3[1109] = {

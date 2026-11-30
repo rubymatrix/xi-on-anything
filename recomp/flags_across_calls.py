@@ -1,22 +1,30 @@
-"""Which flags cross a call, in either direction, so that a call or return can leave the arithmetic flags
-(CF PF AF ZF SF OF) out of what it stores and loads (runtime/guest.h, REGS_STORE_CALL) wherever nothing reads
-them on the other side.
+"""Finds which flags cross a call, in either direction.
 
-  - entry readers: functions that read a flag, on some path from their entry, before writing it (MSVC's
-    _RTC_CheckEsp: `jne fail; ret`, the caller's `cmp esi, esp` its ZF). A call to one stores them all.
-  - return readers: functions some caller reads a flag of after the call returns, before writing it. They
-    store them all at their returns.
+A call or return can then leave the arithmetic flags (CF PF AF ZF SF OF)
+out of what it stores and loads (runtime/guest.h REGS_STORE_CALL) when
+nothing on the other side reads them.
 
-A scan follows straight-line code and unconditional direct jumps from an address, and ends:
-  - clean: every tracked flag written before any is read
-  - reads: one read first, or something it can't see past (an indirect jump, a conditional branch before all are
-    written, its budget)
-  - at a return with flags still live: they go back to the caller as they came (the caller's own when nothing
-    stored or loaded them): from an entry, nothing read; after a call site, read if the function is a return
-    reader (its caller reads them)
-  - at a call with flags still live: read if the callee is an entry reader (an indirect call: read)
-Both sets are fixpoints over those. Used by recomp.py when translating (Program.flag_entry, Program.flag_return);
-run on its own it prints the counts:
+  * Entry readers read a flag on some path from entry before writing it.
+    Example: MSVC's _RTC_CheckEsp does `jne fail; ret` on the ZF of the
+    caller's `cmp esi, esp`. A call to one stores all flags.
+  * Return readers are functions whose caller reads a flag after the call
+    returns, before writing it. They store all flags at their returns.
+
+A scan follows straight-line code and unconditional direct jumps from an
+address. It ends as:
+  * clean: every tracked flag is written before any is read.
+  * reads: a flag is read first, or the scan cannot see past something (an
+    indirect jump, a conditional branch before all flags are written, or
+    its budget).
+  * a return with flags still live: they go back to the caller as they
+    came. From an entry, that is no read. After a call site, it is a read
+    if the function is a return reader.
+  * a call with flags still live: a read if the callee is an entry reader
+    or the call is indirect.
+
+Both sets are fixpoints over these scans. recomp.py uses them when
+translating (Program.flag_entry, Program.flag_return). Run alone, it
+prints the counts:
 
   python recomp/flags_across_calls.py <meta.json> <image.dll>
 """
@@ -34,10 +42,11 @@ FLAGS = {
     'of': (X.X86_EFLAGS_TEST_OF, X.X86_EFLAGS_MODIFY_OF | X.X86_EFLAGS_RESET_OF | X.X86_EFLAGS_SET_OF |
            X.X86_EFLAGS_UNDEFINED_OF),
 }
-# Reads by mnemonic, not by capstone's flag bits: it reports none at all for some forms (test r/m8, r8), and a read
-# missed would drop flags something needs. Which flags a conditional reads: its condition's (CC_READS). AF is read only
-# by the BCD adjustments and pushf/lahf (READS_ALL); test, and, or and the shifts leave it undefined, so it isn't
-# tracked.
+# Reads go by mnemonic, not capstone's flag bits. Capstone reports none for
+# some forms (test r/m8, r8), and a missed read would drop flags that code
+# needs. A conditional reads its condition's flags (CC_READS). AF is read
+# only by the BCD adjustments and pushf/lahf (READS_ALL). test, and, or and
+# the shifts leave it undefined, so it is not tracked.
 CC_READS = {
     'o': 'of', 'no': 'of', 'b': 'cf', 'c': 'cf', 'nae': 'cf', 'ae': 'cf', 'nb': 'cf', 'nc': 'cf', 'e': 'zf', 'z': 'zf',
     'ne': 'zf', 'nz': 'zf', 'be': 'cf zf', 'na': 'cf zf', 'a': 'cf zf', 'nbe': 'cf zf', 's': 'sf', 'ns': 'sf',
@@ -47,7 +56,8 @@ CC_READS = {
 READS_ALL = {'pushf', 'pushfd', 'lahf', 'into', 'daa', 'das', 'aaa', 'aas', 'salc'}
 READS_CF = {'adc', 'sbb', 'rcl', 'rcr', 'cmc', 'fcmovb', 'fcmovnb', 'fcmovbe', 'fcmovnbe', 'fcmove', 'fcmovne',
             'fcmovu', 'fcmovnu'}
-# writers by mnemonic (capstone's bits for the rest): all five, or all but CF
+# Writers by mnemonic: all five flags, or all but CF. Capstone's bits cover
+# the rest.
 WRITE_ALL = {'cmp', 'test', 'add', 'sub', 'and', 'or', 'xor', 'neg', 'adc', 'sbb', 'cmpxchg', 'xadd', 'sahf',
              'popf', 'popfd', 'bsf', 'bsr', 'comiss', 'comisd', 'ucomiss', 'ucomisd', 'fcomi', 'fcomip', 'fucomi',
              'fucomip', 'cmpsb', 'cmpsw', 'cmpsd', 'scasb', 'scasw', 'scasd'}
@@ -56,7 +66,7 @@ CLEAN, READS, RET = 'clean', 'reads', 'ret'
 
 
 def reads_of(ins):
-    """The tracked flags ins reads (READS_ALL: all of them)"""
+    """Returns the tracked flags ins reads (all of them for READS_ALL)."""
     mn = ins.mnemonic
     if mn in READS_ALL:
         return set(FLAGS)
@@ -91,9 +101,15 @@ def writes_of(ins):
 
 
 def scan(prog, va, budget=64):
-    """What code from va does with the flags it finds: CLEAN, READS, or a set of the ways it leaves with some still
-    unwritten - RET, ('call', target), target None for an indirect call - when every path ends that way. Both sides
-    of a conditional branch are followed."""
+    """Returns what code from va does with the flags it finds.
+
+    Both sides of a conditional branch are followed.
+
+    Returns:
+        CLEAN, READS, or, when every path leaves with some flags unwritten,
+        the set of ways out: RET or ('call', target). target is None for
+        an indirect call.
+    """
     ends = set()
     work = [(va, frozenset(FLAGS))]
     seen = set()
@@ -145,8 +161,11 @@ def scan(prog, va, budget=64):
 
 
 def entry_readers(prog):
-    """The functions that read a flag at entry, as a fixpoint: a scan that reads, or that reaches an indirect call or a
-    call to one of them with flags unwritten."""
+    """Returns the functions that read a flag at entry.
+
+    A fixpoint: a function is a reader if its scan reads, or reaches an
+    indirect call or a call to a reader with flags unwritten.
+    """
     entry_scan = {e: scan(prog, e) for e in prog.entries}
     entry = set()
     changed = True
@@ -161,10 +180,14 @@ def entry_readers(prog):
 
 
 def analyze(prog):
-    """(entry readers, return readers), or (entry readers, None) when every return must store the flags (a caller
-    reads them after an indirect call, whose callee can't be known)."""
+    """Returns (entry readers, return readers).
+
+    Return readers is None when every return must store the flags. That
+    happens when a caller reads them after an indirect call, whose callee
+    is unknown.
+    """
     entry_scan = {e: scan(prog, e) for e in prog.entries}
-    sites = []  # (function, its call's target or None, the scan after the call)
+    sites = []  # (function, call target or None, scan after the call)
     tails = {}
     for e, ranges in prog.functions.items():
         for lo, hi in ranges:
@@ -206,7 +229,8 @@ def analyze(prog):
             elif callee not in ret:
                 ret.add(callee)
                 changed = True
-        for e in list(ret):  # a return reader's tail jumps return for it
+        # A return reader's tail jumps return for it.
+        for e in list(ret):
             for t in tails.get(e, ()):
                 if t not in ret:
                     ret.add(t)

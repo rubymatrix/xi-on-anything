@@ -1,18 +1,25 @@
-"""Collect the code patches addons make into recomp/meta/builds.json "patches" for the current build.
+"""Collects the code patches addons make into builds.json "patches".
+
+Writes them for the current build in recomp/meta/builds.json.
 
   python3 tools/addons/addon_patches.py <survey log folder>... [--dry-run]
 
-Addons (Ashita's instantchat, macrofix, XIUI...) write bytes over the game's code; recompiled code
-never runs them unless the recompiler has translated a variant with them in place (recomp.py
---patches). The addon host logs every such write as
+Addons (Ashita's instantchat, macrofix, XIUI...) write bytes over the game's
+code. Recompiled code never runs those bytes unless the recompiler has
+translated a variant with them in place (recomp.py --patches). The addon
+host logs every such write as
 
   [addons] codepatch <addon> at=<addr> fn=<function> old=<hex> new=<hex>
 
-(host/addons/patch.c; "?" when a raw ffi store was found by comparison). Run the addons first, e.g.
-`tools/addons/addon_survey.py --kind ashita ... --keep-logs <folder>`, whose per-addon logs (<addon>.log)
-also name the addon behind a "?" line. This replays each addon's writes in order, keeps each byte's
-first patched value, and groups the bytes by addon and game function: one group is one translated
-variant, chosen while all its bytes are in place. The groups replace the build's "patches".
+(host/addons/patch.c; "?" when a raw ffi store was found by comparison).
+
+Run the addons first, e.g.
+`tools/addons/addon_survey.py --kind ashita ... --keep-logs <folder>`. Its
+per-addon logs (<addon>.log) also name the addon behind a "?" line. This
+replays each addon's writes in order, keeps each byte's first patched value,
+and groups the bytes by addon and game function. One group is one translated
+variant, chosen while all its bytes are in place. The groups replace the
+build's "patches".
 """
 import argparse
 import collections

@@ -1,6 +1,7 @@
 # for every scaled-index switch, compare the cases Ghidra attached with how far the table
-# plausibly runs (consecutive entries that point into .text within 64 KB of the jump). A run longer
-# than the attached set means Ghidra may have under-bounded it; review those by hand.
+# seems to run: consecutive entries pointing into .text within 64 KB of the
+# jump. A longer run means Ghidra may have under-bounded it. Review those
+# by hand.
 # Jython headless post-script, read-only.
 # @category FFXIRecomp
 import re
@@ -24,8 +25,8 @@ while it.hasNext():
     m = SCALED.match(ins.toString())
     if m:
         switches.append((ins, int(m.group(2), 16)))
-# MSVC packs a function's tables back to back; a table ends where the next one (or any other
-# referenced object, e.g. a byte index table) begins.
+# MSVC packs a function's tables back to back. A table ends where the next
+# one, or any other referenced object such as a byte index table, begins.
 table_starts = set(t for (_, t) in switches)
 
 lines = []

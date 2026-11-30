@@ -1,22 +1,30 @@
-/* Host <-> guest bridges for the R2 target (32-bit Windows).
+/*
+ * Host <-> guest bridges for the R2 target (32-bit Windows).
  *
- * Every guest thread has its own guest stack and guest TEB. Calls cross the boundary by copying
- * a bounded window of stack arguments, and the number of bytes the callee popped (stdcall) is
- * measured from the stack pointer afterwards, so no signatures are needed:
+ * Every guest thread has its own guest stack and guest TEB. Calls cross the
+ * boundary by copying a bounded window of stack arguments. The bytes the callee
+ * popped (stdcall) are measured from the stack pointer afterwards, so no
+ * signatures are needed:
  *
- *   host -> guest  An entry stub (`push guest_addr ; jmp enter_asm`) sits behind every patched
- *                  function entry. enter_c copies the caller's arguments onto the guest stack,
- *                  runs the translation, then rebuilds the host return: popped bytes, eax/edx,
- *                  callee-saved registers, and an x87 return value if one was left in ST(0).
- *   guest -> host  rt_call_indirect hands any target with no translation (an import, a D3D
- *                  method, a GetProcAddress result) to bridge_native, which copies the guest's
- *                  arguments onto the host stack, calls, and applies the result to the guest.
+ *   host -> guest  An entry stub (`push guest_addr ; jmp enter_asm`) sits
+ *                  behind every patched function entry. enter_c copies the
+ *                  caller's arguments onto the guest stack, runs the
+ *                  translation, then rebuilds the host return: popped bytes,
+ *                  eax/edx, callee-saved registers, and an x87 return value
+ *                  if one was left in ST(0).
+ *   guest -> host  rt_call_indirect hands any target with no translation (an
+ *                  import, a D3D method, a GetProcAddress result) to
+ *                  bridge_native, which copies the guest's arguments onto
+ *                  the host stack, calls, and applies the result to the
+ *                  guest.
  *
- * Both directions keep the x87 control word in step: native code changes it (Direct3D 8 sets
- * single precision on its thread) and the original game code ran under whatever it was set to.
+ * Both directions keep the x87 control word in step. Native code changes it
+ * (Direct3D 8 sets single precision on its thread), and the original game code
+ * ran under whatever it was set to.
  *
- * Nesting is supported: a native call can call back into the guest (window procedures), which
- * builds below the guest stack pointer of the suspended call and restores it on return.
+ * Nesting works: a native call can call back into the guest (window
+ * procedures). The callback builds below the suspended call's guest stack
+ * pointer and restores it on return.
  */
 #include <windows.h>
 
@@ -44,13 +52,16 @@ static volatile LONG
 static volatile LONG g_next_ticket, g_now_serving;
 static __declspec(thread) int t_held;
 
-/* Hand-off policy. Handing the lock over at every native call convoys: the render thread makes
- * thousands of D3D calls a frame, and with a worker waiting each one became a context switch
- * (the in-combat freeze, 2026-09-24). So the lock is a time slice, as on the single-core CPUs
- * this code was written for: short, non-blocking native calls ("leaf" calls, is_leaf) keep it,
- * and a holder gives it to a waiter only once it has held it for QUANTUM, at a safepoint or a
- * leaf call. Calls that may block still always release it, or a guest thread waiting on another
- * would deadlock. */
+/*
+ * Hand-off policy. Handing the lock over at every native call convoys: the
+ * render thread makes thousands of D3D calls a frame, and with a worker waiting
+ * each one became a context switch (the in-combat freeze, 2026-09-24). So the
+ * lock is a time slice, as on the single-core CPUs this code was written for.
+ * Short, non-blocking native calls ("leaf" calls, is_leaf) keep it. A holder
+ * gives it to a waiter only after holding it for QUANTUM, at a safepoint or a
+ * leaf call. Calls that may block always release it, or a guest thread waiting
+ * on another would deadlock.
+ */
 static unsigned long long
 	g_quantum_ticks; /* rdtsc ticks in ~2 ms, calibrated in bridge_init */
 static unsigned long long g_acquired_at; /* rdtsc when the holder took the lock */
@@ -102,15 +113,18 @@ static void lock_yield(void)
 	lock_acquire();
 }
 
-/* --- trace of the boundary --------------------------------------------------------------------
- *
- * Every guest->host call (import, COM method, gamecore function-table slot, FFXi.dll) counted by
- * (target, guest call site), every host->guest entry by (guest function, host return address),
- * and, in order with their first four arguments, the first SEQ_REPEAT occurrences of each pair
- * (so rare calls - a connect, a registry read - are logged however long the run; frame-rate
- * traffic stops after SEQ_REPEAT), up to SEQ_MAX lines. It is the list of
- * shims R3.1 needs and the reference trace later builds are diffed against. Updated under the
- * guest lock, so the tables need no atomics. tools/debug/trace_report.py resolves the addresses. */
+/*
+ * --- trace of the boundary ---
+ * Counts every guest->host call (import, COM method, gamecore function-table
+ * slot, FFXi.dll) by (target, guest call site), and every host->guest entry by
+ * (guest function, host return address). Logs in order, with the first four
+ * arguments, the first SEQ_REPEAT occurrences of each pair, up to SEQ_MAX
+ * lines. Rare calls (a connect, a registry read) are logged however long the
+ * run; frame-rate traffic stops after SEQ_REPEAT. It is the list of shims R3.1
+ * needs and the reference trace later builds are diffed against. Updated under
+ * the guest lock, so the tables need no atomics. tools/debug/trace_report.py
+ * resolves the addresses.
+ */
 typedef struct TraceSlot {
 	uint32_t target, site, count;
 } TraceSlot;
@@ -219,13 +233,16 @@ static void seq_strings(uint32_t target, const uint32_t *a, uint32_t n)
 	}
 }
 
-/* --- leaf calls ---------------------------------------------------------------------------------
- *
- * A leaf call is short and never waits for another guest thread, so the guest lock can stay
- * held across it. Leaf: the named imports below, and anything in the D3D8, DirectSound and
- * DirectInput modules or outside every module (D3D8's heap-built state-setter stubs, 9 M calls in
- * one session). Everything else - Sleep, waits, sockets, file I/O, gamecore, message pumps -
- * releases the lock. Classified once per target, cached; updated under the guest lock. */
+/*
+ * --- leaf calls ---
+ * A leaf call is short and never waits for another guest thread, so the guest
+ * lock can stay held across it. Leaf calls are the named imports below, and
+ * anything in the D3D8, DirectSound and DirectInput modules or outside every
+ * module (D3D8's heap-built state-setter stubs, 9 M calls in one session).
+ * Everything else (Sleep, waits, sockets, file I/O, gamecore, message pumps)
+ * releases the lock. Classified once per target and cached under the guest
+ * lock.
+ */
 static const char *const LEAF_IMPORTS[] = {
 	"HeapAlloc",
 	"HeapFree",
@@ -339,7 +356,7 @@ static LeafSlot *leaf_slot(uint32_t target, uint32_t site)
 	return NULL; /* full: treated as not leaf */
 }
 
-/* Returns how many times the pair has now been seen (0 if the table is full). */
+/* Returns how many times the pair has been seen (0 if the table is full). */
 static uint32_t trace_count(TraceSlot *table, unsigned bits, unsigned *used,
 			    uint32_t target, uint32_t site)
 {
@@ -779,8 +796,11 @@ static BOOL WINAPI ov_IsProcessorFeaturePresent(DWORD feature)
 	}
 }
 
-/* Guest exceptions must be dispatched along the guest's SEH chain (fs:[0] in the guest TEB), not
- * the host's. Not built yet: stop loudly so we learn whether the game raises any. */
+/*
+ * Guest exceptions must be dispatched along the guest's SEH chain (fs:[0] in
+ * the guest TEB), not the host's. That is not built, so stop loudly to learn
+ * whether the game raises any.
+ */
 static void WINAPI ov_RaiseException(DWORD code, DWORD flags, DWORD nargs,
 				     const ULONG_PTR *args)
 {
@@ -825,11 +845,14 @@ static FARPROC WINAPI ov_GetProcAddress(HMODULE mod, LPCSTR name)
 	return GetProcAddress(mod, name);
 }
 
-/* The game reads its own module file: it checksums `.\FFXiMain.dll` (and `.\FFXi.dll`) byte by
- * byte (0x100185b0, called from 0x1001142b) and loads it with LoadLibraryA for its menu string
- * and icon (0x100165c0). Inside the retail launcher that path is now the stand-in, so every access to it by
- * name is redirected to the retail file: the game sees the bytes and resources it shipped with.
- * The Mac platform layer does the same. */
+/*
+ * The game reads its own module file. It checksums `.\FFXiMain.dll` (and
+ * `.\FFXi.dll`) byte by byte (0x100185b0, called from 0x1001142b) and loads it
+ * with LoadLibraryA for its menu string and icon (0x100165c0). Inside the
+ * retail launcher that path is the stand-in, so every access by name is
+ * redirected to the retail file. The game sees the bytes and resources it
+ * shipped with. The Mac platform layer does the same.
+ */
 static char g_retail_path[MAX_PATH];
 static HMODULE g_retail_module;
 
@@ -954,14 +977,17 @@ static DWORD WINAPI watchdog(LPVOID unused)
 	}
 }
 
-/* --- sampling profiler ------------------------------------------------------------------------
- *
- * Every millisecond, each guest thread is sampled: blocked in a native call (by call target),
- * waiting for the guest lock, or running - suspended just long enough to read its instruction
- * pointer, which is attributed to a translated function (the .xlat section, recomp.py), the
- * runtime (the rest of this module), or a native module. Nothing is allocated and no lock taken
- * while a thread is suspended. Every PROF_WINDOW ms the window's totals are appended to
- * <base>.profile.txt with the frame rate (Present calls), then reset. */
+/*
+ * --- sampling profiler ---
+ * Every millisecond each guest thread is sampled: blocked in a native call (by
+ * call target), waiting for the guest lock, or running. A running thread is
+ * suspended just long enough to read its instruction pointer, which is
+ * attributed to a translated function (the .xlat section, recomp.py), the
+ * runtime (the rest of this module), or a native module. Nothing is allocated
+ * and no lock is taken while a thread is suspended. Every PROF_WINDOW ms the
+ * totals are appended to <base>.profile.txt with the frame rate (Present
+ * calls), then reset.
+ */
 #define PROF_WINDOW 5000u
 #define PROF_FNS 8192u
 #define PROF_BLOCK 1024u

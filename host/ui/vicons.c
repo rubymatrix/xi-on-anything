@@ -1,18 +1,26 @@
-/* Status icons drawn from vectors. See vicons.h.
+/*
+ * Status icons drawn from vectors. See vicons.h.
  *
- * Many of the game's ~600 status icons are a few designs repeated: a sword or an orb with a red
- * arrow and "UP" (about 160 effects), the same in blue with "DN", a dark badge with a red or blue
- * crescent and a word (HP, STR, TP, EXP ...), a crosshair, speed lines, an SP orb, a song's note.
- * Each design is a template here, drawn as an SVG document on a 64-unit square and rasterised with
- * nanosvg at the size the texture is wanted. The art is ours; nothing of the game's is copied.
+ * Many of the game's ~600 status icons repeat a few designs: a sword or
+ * an orb with a red arrow and "UP" (about 160 effects), the same in blue
+ * with "DN", a dark badge with a red or blue crescent and a word (HP,
+ * STR, TP, EXP ...), a crosshair, speed lines, an SP orb, a song's note.
+ * Each design is a template here: an SVG document on a 64-unit square,
+ * rasterised with nanosvg at the size the texture needs. The art is ours.
+ * Nothing of the game's is copied.
  *
- * Which icon is which: the game uploads each icon as a 32x32 texture of its own (DXT3), decoded
- * from the status icon DAT (file 87: 0x1800-byte records, the icon at +0x280 as u32 size, u8 type,
- * 16-byte name, a 32-bit DIB, alpha 0 or 0x80; host/addons/res.c reads the rest). An upload is
- * decoded and compared with every icon of that DAT; the nearest is the record it came from (DXT3's
- * error is ~6-8 a channel on average; the next icon is 18 or more away). A template is named by a
- * representative status id and serves every record whose pixels are that icon's exactly, so the
- * effects sharing a design share its template, whatever their ids. */
+ * Recognising icons: the game uploads each icon as its own 32x32 DXT3
+ * texture, decoded from the status icon DAT (file 87). That DAT has
+ * 0x1800-byte records with the icon at +0x280: u32 size, u8 type, a
+ * 16-byte name, then a 32-bit DIB with alpha 0 or 0x80
+ * (host/addons/res.c reads the rest). Each upload is decoded and compared
+ * with every icon in the DAT, and the nearest is its record. DXT3 error
+ * averages ~6-8 per channel, and the next icon is 18 or more away.
+ *
+ * A template is named by a representative status id. It serves every
+ * record whose pixels match that icon exactly, so effects that share a
+ * design share its template, whatever their ids.
+ */
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -53,18 +61,18 @@ enum {
 	T_SONG, /* a lavender orb and a note */
 	T_HASTE, /* a pink orb with a red arrow */
 	T_LEVEL, /* a gold medallion with "LV": level restrictions */
-	T_DIE, /* an ivory die: the corsair's rolls (word "red": red pips; "plus": a cyan plus beside it) */
+	T_DIE, /* ivory die: corsair rolls ("red": red pips, "plus": cyan plus) */
 	T_IMAGERY, /* a dark glass orb with three gold stars: crafting imagery */
-	T_DAZE_SPEED, /* the blue badge, speed lines and a digit: lethargic daze */
-	T_DAZE_SWORD, /* the blue badge, a sword and a digit: sluggish and bewildered daze */
-	T_DAZE_GEM, /* the blue badge, a violet gem and a digit: weakened daze */
+	T_DAZE_SPEED, /* blue badge, speed lines, digit: lethargic daze */
+	T_DAZE_SWORD, /* blue badge, sword, digit: sluggish, bewildered daze */
+	T_DAZE_GEM, /* blue badge, violet gem, digit: weakened daze */
 };
 
 typedef struct Template {
 	uint16_t rep; /* a status id whose icon is this design */
 	uint8_t kind;
 	const char *word; /* T_BADGE_*, T_NAVY */
-	uint32_t color; /* T_NAVY: the word's */
+	uint32_t color; /* T_NAVY: the word's colour */
 } Template;
 
 static const Template g_designs[] = {
@@ -137,8 +145,11 @@ static const Template g_designs[] = {
 };
 #define NDESIGNS (sizeof g_designs / sizeof *g_designs)
 
-/* The one-off designs: an SVG document's contents on the same 64-unit square, one per icon (or per
- * icon its effects share), by a representative status id. Kept by theme in vicons_art_*.inc. */
+/*
+ * One-off designs: SVG contents on the same 64-unit square, one per icon
+ * (or per icon shared by several effects), keyed by a representative
+ * status id. Grouped by theme in vicons_art_*.inc.
+ */
 typedef struct Art {
 	uint16_t rep;
 	const char *body;
@@ -185,8 +196,10 @@ static void sb(Sb *s, const char *fmt, ...)
 		s->len += (size_t)k;
 }
 
-/* A radial gradient over its shape's box (nanosvg takes a box's fractions as percentages): inner
- * colour at (cx, cy), mid at half way, outer at the edge. */
+/*
+ * A radial gradient over its shape's box (nanosvg takes box fractions as
+ * percentages): inner colour at (cx, cy), mid half way, outer at the edge.
+ */
 static void radial(Sb *s, const char *id, float cx, float cy, uint32_t c0,
 		   uint32_t c1, uint32_t c2)
 {
@@ -207,8 +220,10 @@ static void linear(Sb *s, const char *id, float x1, float y1, float x2,
 	   id, x1 * 100, y1 * 100, x2 * 100, y2 * 100, c0, c1, c2);
 }
 
-/* A ring's sector, radii r0..r1 about (32, 32), from angle a0 to a1 in degrees (0 along +x, turning
- * clockwise on screen). */
+/*
+ * A ring sector, radii r0..r1 about (32, 32), from angle a0 to a1 in
+ * degrees (0 along +x, clockwise on screen).
+ */
 static void sector(Sb *s, float r0, float r1, float a0, float a1,
 		   const char *fill)
 {
@@ -223,7 +238,10 @@ static void sector(Sb *s, float r0, float r1, float a0, float a1,
 	   32 + r0 * c0, 32 + r0 * s0);
 }
 
-/* An arrow from (x0, y0) to its point at (x1, y1): a shaft w wide and a head hl long, hw wide. */
+/*
+ * An arrow from (x0, y0) to its point at (x1, y1): a shaft w wide and a
+ * head hl long, hw wide.
+ */
 static void arrow(Sb *s, float x0, float y0, float x1, float y1, float w,
 		  float hl, float hw, uint32_t fill, uint32_t edge)
 {
@@ -293,7 +311,10 @@ static const char *glyph(char c)
 	return "";
 }
 
-/* A word centred on (cx, cy), h units tall at most and maxw wide, its strokes wt wide, outlined. */
+/*
+ * An outlined word centred on (cx, cy), at most h units tall and maxw
+ * wide, with strokes wt wide.
+ */
 static void word(Sb *s, const char *w, float cx, float cy, float h, float maxw,
 		 float wt, uint32_t fill, uint32_t edge, float edge_wt)
 {
@@ -371,7 +392,10 @@ static void note(Sb *s, uint32_t fill, uint32_t edge)
 	   fill, edge, d);
 }
 
-/* A die seen from a corner: an ivory top, two shaded sides, pips on each (red ones for snake eye). */
+/*
+ * A die seen from a corner: ivory top, two shaded sides, pips on each
+ * (red for snake eye).
+ */
 static void die(Sb *s, uint32_t pip)
 {
 	sb(s,
@@ -379,7 +403,7 @@ static void die(Sb *s, uint32_t pip)
 	   "<path fill='#D2CBBA' stroke='#14120E' stroke-width='2.4' stroke-linejoin='round' d='M8 19 L32 33 L32 61 L8 47 Z'/>"
 	   "<path fill='#A69E8E' stroke='#14120E' stroke-width='2.4' stroke-linejoin='round' d='M32 33 L56 19 L56 47 L32 61 Z'/>"
 	   "<path fill='none' stroke='#FFFFFF' stroke-opacity='0.55' stroke-width='1.2' d='M12 19.4 L32 8 L52 19.4'/>");
-	/* one on top, two on the left, three on the right, each squashed to its face */
+	/* 1 pip on top, 2 left, 3 right, each squashed to its face */
 	sb(s, "<ellipse cx='32' cy='19' rx='5' ry='2.9' fill='#%06X'/>", pip);
 	const float left[2][2] = { { 15.2f, 31.6f }, { 24.8f, 48.4f } },
 		    right[3][2] = { { 38, 37.5f }, { 44, 42 }, { 50, 46.5f } };
@@ -619,7 +643,7 @@ static uint8_t (
 		  4]; /* every record's icon, RGBA top-down, alpha 0 or 255 */
 static uint32_t g_nicons;
 static int16_t *
-	g_template_of; /* by record: an index into g_designs (the templates), or -1 */
+	g_template_of; /* per record: template index into g_designs, or -1 */
 
 void vicons_init(ViconsRead read)
 {
@@ -631,7 +655,10 @@ static uint32_t rd32(const uint8_t *p)
 	return (uint32_t)p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* The install's path of a file id: VTABLE.DAT says which ROM folder (1 = ROM), FTABLE.DAT where in it. */
+/*
+ * The install path of a file id. VTABLE.DAT gives the ROM folder
+ * (1 = ROM), FTABLE.DAT the place in it.
+ */
 static int file_path(uint32_t id, char *out, size_t n)
 {
 	for (int r = 1; r <= 9; ++r) {
@@ -779,8 +806,10 @@ static int decode(uint32_t format, const uint8_t *src, uint32_t pitch,
 	return 1;
 }
 
-/* The record whose icon the upload is, or -1: the nearest by colour where opaque, an alpha that
- * disagrees counting as a full 255. */
+/*
+ * The record whose icon the upload is, or -1. Picks the nearest by colour
+ * where opaque. An alpha mismatch counts as a full 255.
+ */
 static int nearest(const uint8_t *u)
 {
 	int best = -1;
@@ -801,7 +830,10 @@ static int nearest(const uint8_t *u)
 		if (e < best_e && opaque)
 			best_e = e, best = (int)i;
 	}
-	/* DXT3 leaves ~6-8 a channel on average where opaque; another icon is 18 or more away */
+	/*
+	 * DXT3 error averages ~6-8 per channel where opaque. Any other icon is
+	 * 18 or more away.
+	 */
 	return best >= 0 && best_e <= 13u * 3u * ICON_PX ? best : -1;
 }
 
