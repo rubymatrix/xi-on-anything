@@ -60,6 +60,24 @@ int main(void)
     vfs_mount("C:\\Game\\USER", path);
     expect("C:\\Game\\USER\\Caf\xE9.dat", root, "/J\xC3\xBCrgen/Caf\xC3\xA9.dat");
 
+    /* host64 on Windows mounts the install at its own UTF-8 path, so the guest prefix holds UTF-8
+     * bytes. They match as they are and are not read as code page 1252. The viewer's mount names
+     * its folder through "..". */
+    vfs_mount("C:\\Users\\J\xC3\xBCrgen\\FFXI", root);
+    expect("C:\\Users\\J\xC3\xBCrgen\\FFXI\\ROM\\119\\51.DAT", root, "/ROM/119/51.DAT");
+    vfs_mount("C:\\Users\\J\xC3\xBCrgen\\FFXI\\..\\Viewer", path);
+    expect("C:\\Users\\J\xC3\xBCrgen\\Viewer\\Caf\xE9.dat", root, "/J\xC3\xBCrgen/Caf\xC3\xA9.dat");
+
+    /* a host folder too long to keep is refused, not cut short */
+    char long_host[VFS_MOUNT_HOST + 8];
+    memset(long_host, 'a', sizeof long_host - 1);
+    long_host[0] = '/', long_host[sizeof long_host - 1] = 0;
+    if (vfs_mount("C:\\Long", long_host) || vfs_host_path("C:\\Long\\x", path, sizeof path))
+    {
+        printf("FAIL: a host folder longer than VFS_MOUNT_HOST was mounted\n");
+        g_failed = 1;
+    }
+
     for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i)
         snprintf(path, sizeof path, "%s%s", root, files[i]), unlink(path);
     for (size_t i = sizeof dirs / sizeof dirs[0]; i-- > 0;)

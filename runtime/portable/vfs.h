@@ -11,12 +11,13 @@
 #include <stddef.h>
 
 void vfs_init(const char* guest_cwd);
-/* Adds a mapping: guest paths under guest_prefix live under host_prefix, a host path used as it is
- * (only the rest of a guest path is converted). Longest prefix wins. A mount keeps VFS_MOUNT_HOST
- * bytes of host_prefix, its terminator included: a Windows path shorter than MAX_PATH (260 UTF-16
- * units) is at most 778 bytes in UTF-8. */
+/* Adds a mapping: guest paths under guest_prefix live under host_prefix. host_prefix is a UTF-8
+ * host path and is used as it is. Only the rest of a guest path is converted from the game's code
+ * page. Longest prefix wins. A Windows path shorter than MAX_PATH (260 UTF-16 units) is at most
+ * 778 bytes in UTF-8, so VFS_MOUNT_HOST holds it. Returns 0, and maps nothing, when there are too
+ * many mounts or a prefix does not fit. */
 #define VFS_MOUNT_HOST 1024
-void vfs_mount(const char* guest_prefix, const char* host_prefix);
+int vfs_mount(const char* guest_prefix, const char* host_prefix);
 
 /* The absolute, normalised guest form of a guest path (GetFullPathNameA). 0 if it does not fit. */
 int vfs_full_path(const char* guest, char* out, size_t n);

@@ -32,9 +32,9 @@ screen and Config > Advanced pages as on the Mac. There are two ways to get it:
 - Your `FINAL FANTASY XI` folder: a retail install
   (`C:\Program Files (x86)\PlayOnline\SquareEnix\FINAL FANTASY XI`) or one from your server.
   The game writes its `USER\` folder (settings, macros) there, unless you pass `--user-dir`.
-  A `--game` or `--data-dir` folder whose path has a character outside ASCII does not work on Windows
-  yet, and a `--user-dir` folder's path can use only characters of the system's code page
-  (Windows-1252 on a Western system).
+  Folder names outside ASCII (`C:\Users\Jürgen`, `C:\ゲーム`) work on Windows 10 version 1903
+  and later. host64 runs with UTF-8 as its code page. On older Windows only ASCII paths work.
+  The game folder's path must stay under 256 bytes in UTF-8.
 
 ## Build
 

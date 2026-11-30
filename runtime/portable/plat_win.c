@@ -207,16 +207,6 @@ static const wchar_t* wide(const char* path, wchar_t* buf, int n)
     return buf;
 }
 
-int plat_win_arg_utf8(const char* arg, char* buf, size_t n)
-{
-    /* an argument that fits n bytes of UTF-8 has at most n UTF-16 units */
-    wchar_t* w = (wchar_t*)malloc(n * sizeof *w);
-    int ok = w && MultiByteToWideChar(CP_ACP, 0, arg, -1, w, (int)n)
-        && WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, (int)n, NULL, NULL);
-    free(w);
-    return ok;
-}
-
 struct PlatFile
 {
     HANDLE h;

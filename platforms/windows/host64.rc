@@ -1,11 +1,15 @@
 // host64's Windows resources: the game's icon (platforms/windows/icon.ico, made from platforms/macos/icon.icns), which
 // Explorer and the taskbar show, and which SDL gives the game's window (it takes the executable's
-// first icon), and the file's description (version resource 1; the numbers are winver.h's
-// VOS_NT_WINDOWS32 and VFT_APP, written out so rc needs no include path). tools/build.py compiles this with rc.exe from the
-// repository's root, so the icon's path is relative to it.
+// first icon), the application manifest (platforms/windows/host64.manifest), and the file's
+// description (version resource 1; the numbers are winver.h's VOS_NT_WINDOWS32 and VFT_APP, written
+// out so rc needs no include path). tools/build.py compiles this with rc.exe from the repository's
+// root, so the icon's path is relative to it.
 LANGUAGE 0x09, 0x01 // English (United States), as the string table below
 
 1 ICON "platforms\\windows\\icon.ico"
+
+// The application manifest (RT_MANIFEST, 24): UTF-8 as the ANSI code page, and long paths
+1 24 "platforms\\windows\\host64.manifest"
 
 1 VERSIONINFO
  FILEVERSION 1,0,0,0
