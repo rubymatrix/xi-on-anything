@@ -6,9 +6,8 @@
 # in the USER folder, and FindFirstFileA and CreateFileA find FTABLE.DAT in the game's folder and the
 # viewer's name dictionary, a stand-in in the data folder (name_dic_test). An all-ASCII run is the control.
 #
-# On Windows host64's arguments are in the ANSI code page, and only the USER mount converts its folder
-# to UTF-8 (host64.c): there the game and data folders keep ASCII names, and the test is skipped on a
-# code page that cannot hold the USER folder's name.
+# On Windows host64's manifest makes UTF-8 its code page (platforms/windows/host64.manifest), so the
+# same names work there on Windows 10 1903 and later.
 #
 # Each game is reached through a link beside a PlayOnlineViewer folder of its own, as in name_dic_test.
 #
@@ -19,16 +18,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 args "$@"
 
 u=$(printf '\303\274') e=$(printf '\303\251') a=$(printf '\303\240')
-if command -v cygpath > /dev/null; then
-    acp=$(reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage' //v ACP | tr -d '\r' | awk '$1 == "ACP" { print $3 }')
-    case "$acp" in
-        1250|1252|1254|1256|1257|1258|65001) ;;
-        *) echo "folder_names_test: skipped (code page $acp cannot hold the USER folder's name)"; exit 0 ;;
-    esac
-    other=g other_data=d
-else
-    other="Caf$e" other_data="D${e}j$a"
-fi
+other="Caf$e" other_data="D${e}j$a"
 data=$(mktemp -d "${TMPDIR:-/tmp}/folders.XXXXXX")
 # the links go first (cmd's rmdir removes a junction and leaves what it points at), then the folder
 unlink_game() {

@@ -1939,10 +1939,12 @@ int main(int argc, char** argv)
     }
     gt_init();
     rt_set_native_handler(thunk_dispatch);
-    /* The game sees Windows paths. On Windows they are the host's own; elsewhere the install
-     * (FINAL FANTASY XI and the viewer folder, side by side as retail installs them) is mounted
-     * where a retail install puts them. */
+    /* The game sees Windows paths. The install (FINAL FANTASY XI and the viewer folder, side by
+     * side as retail installs them) is mounted. On Windows the game sees the install's own path.
+     * Elsewhere it sees the folder where a retail install puts it. The mount keeps the host path
+     * in UTF-8 and the game's code page never touches it (vfs.h). */
     char exe[700], path[700], guest_game[700], host_game[700];
+    char guest_viewer[760], host_viewer[760];
     snprintf(host_game, sizeof host_game, "%s", game);
     if (plat_path_sep == '\\')
         plain_windows_path(host_game); /* from the sign-in screen or appdefaults too, not only argv */
@@ -1951,13 +1953,11 @@ int main(int argc, char** argv)
     if (plat_path_sep == '\\')
         snprintf(guest_game, sizeof guest_game, "%s", host_game);
     else
-    {
-        char host_viewer[760];
         snprintf(guest_game, sizeof guest_game, "C:\\PlayOnline\\SquareEnix\\FINAL FANTASY XI");
-        snprintf(host_viewer, sizeof host_viewer, "%s/../PlayOnlineViewer", host_game);
-        vfs_mount(guest_game, host_game);
-        vfs_mount("C:\\PlayOnline\\SquareEnix\\PlayOnlineViewer", host_viewer);
-    }
+    snprintf(guest_viewer, sizeof guest_viewer, "%s\\..\\PlayOnlineViewer", guest_game);
+    snprintf(host_viewer, sizeof host_viewer, "%s%c..%cPlayOnlineViewer", host_game, plat_path_sep, plat_path_sep);
+    if (!vfs_mount(guest_game, host_game) || !vfs_mount(guest_viewer, host_viewer))
+        rt_log("[recomp] the install's path is too long to mount: %s\n", host_game);
     game = guest_game;
     snprintf(exe, sizeof exe, "%s\\..\\PlayOnlineViewer\\pol.exe", game);
     k32_init(game, exe);
@@ -2075,24 +2075,10 @@ int main(int argc, char** argv)
     {
         char guest_user[760];
         snprintf(guest_user, sizeof guest_user, "%s\\USER", game);
-#if defined(_WIN32) && !defined(FFXI_UWP)
-        /* main's argv is in the ANSI code page and a mount's folder is a UTF-8 host path (vfs.h). Only
-         * the mount takes it converted: the sign-in screen opens tig.dat with fopen, which takes the
-         * ANSI form. (The Xbox app passes UTF-8.) A folder that does not fit a mount in UTF-8 is longer
-         * than MAX_PATH, which host64 cannot open (its arguments lose the \\?\ prefix, plain_windows_path):
-         * it is mounted as given and logged. */
-        char host_user[VFS_MOUNT_HOST];
-        if (plat_win_arg_utf8(user_dir, host_user, sizeof host_user))
-            vfs_mount(guest_user, host_user);
+        if (vfs_mount(guest_user, user_dir))
+            rt_log("[recomp] USER -> %s\n", user_dir);
         else
-        {
-            rt_log("[recomp] USER: --user-dir is longer than a Windows path; the game will not find its USER folder\n");
-            vfs_mount(guest_user, user_dir);
-        }
-#else
-        vfs_mount(guest_user, user_dir);
-#endif
-        rt_log("[recomp] USER -> %s\n", user_dir);
+            rt_log("[recomp] USER: the path is too long to mount: %s\n", user_dir);
     }
     for (unsigned i = 0; i < ndats; ++i)
     {

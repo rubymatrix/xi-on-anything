@@ -367,7 +367,7 @@ def game_objects(env):
 
 
 def host_resources(env, objdir):
-    """platforms/windows/host64.rc (the game's icon and the file's description) as a .res for link."""
+    """platforms/windows/host64.rc (the game's icon, the file's description and its manifest) as a .res for link."""
     res = os.path.join(objdir, 'host64.res')
     os.makedirs(os.path.join(ROOT, objdir), exist_ok=True)
     run(['rc', '/nologo', '/fo', res, 'platforms\\windows\\host64.rc'], env)
@@ -429,7 +429,7 @@ def host64(env):
     # xi.lua to ffi.load the real DLL there rather than map it to ffi.C.
     objs.append(host_resources(env, 'build\\host64'))
     # /MAP: tools/debug/sample_report.py reads FFXI_SAMPLE's samples against it
-    run(['link', '/nologo', '/OUT:build\\host64.exe', '/MAP:build\\host64.map', '/MACHINE:X64', sdl_lib] + HOST_LIBS + objs, env)
+    run(['link', '/nologo', '/OUT:build\\host64.exe', '/MANIFEST:NO', '/MAP:build\\host64.map', '/MACHINE:X64', sdl_lib] + HOST_LIBS + objs, env)
     shutil.copy(os.path.join(SDL3, 'lib', 'x64', 'SDL3.dll'), os.path.join(ROOT, 'build'))
     fsr_dlls('build')
     buildinfo.stamp(os.path.join(ROOT, 'build', 'runtime.json'))
@@ -447,7 +447,7 @@ def host64_gl(env):
     objs += addon_objects(env, CFLAGS64 + queue, 'build\\host64-gl')
     libs = [lib for lib in HOST_LIBS if lib not in GFX_LIBS]
     objs.append(host_resources(env, 'build\\host64-gl'))
-    run(['link', '/nologo', '/OUT:build\\host64-gl.exe', '/MAP:build\\host64-gl.map', '/MACHINE:X64', sdl_lib] + libs + objs, env)
+    run(['link', '/nologo', '/OUT:build\\host64-gl.exe', '/MANIFEST:NO', '/MAP:build\\host64-gl.map', '/MACHINE:X64', sdl_lib] + libs + objs, env)
     shutil.copy(os.path.join(SDL3, 'lib', 'x64', 'SDL3.dll'), os.path.join(ROOT, 'build'))
     buildinfo.stamp(os.path.join(ROOT, 'build', 'runtime.json'))
     print('built build\\host64-gl.exe; run: build\\host64-gl.exe --game "%s" ...' % BUILD['game'])
@@ -462,7 +462,7 @@ def host64_headless(env):
     objs += addon_objects(env, CFLAGS64, 'build\\headless')
     libs = [lib for lib in HOST_LIBS if lib not in GFX_LIBS]
     objs.append(host_resources(env, 'build\\headless'))
-    run(['link', '/nologo', '/OUT:build\\host64-headless.exe', '/MACHINE:X64', sdl_lib] + libs + objs, env)
+    run(['link', '/nologo', '/OUT:build\\host64-headless.exe', '/MANIFEST:NO', '/MACHINE:X64', sdl_lib] + libs + objs, env)
     shutil.copy(os.path.join(SDL3, 'lib', 'x64', 'SDL3.dll'), os.path.join(ROOT, 'build'))
     print('built build\\host64-headless.exe')
 

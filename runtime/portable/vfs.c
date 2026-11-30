@@ -29,14 +29,14 @@ void vfs_init(const char* guest_cwd)
         snprintf(g_cwd, sizeof g_cwd, "%s", full);
 }
 
-void vfs_mount(const char* guest_prefix, const char* host_prefix)
+int vfs_mount(const char* guest_prefix, const char* host_prefix)
 {
-    if (g_nmounts < MAX_MOUNTS)
-    {
-        vfs_full_path(guest_prefix, g_mounts[g_nmounts].guest, sizeof g_mounts[0].guest);
-        snprintf(g_mounts[g_nmounts].host, sizeof g_mounts[0].host, "%s", host_prefix);
-        g_nmounts++;
-    }
+    if (g_nmounts >= MAX_MOUNTS || strlen(host_prefix) >= sizeof g_mounts[0].host ||
+        !vfs_full_path(guest_prefix, g_mounts[g_nmounts].guest, sizeof g_mounts[0].guest))
+        return 0;
+    snprintf(g_mounts[g_nmounts].host, sizeof g_mounts[0].host, "%s", host_prefix);
+    g_nmounts++;
+    return 1;
 }
 
 /* Appends one path onto an absolute one ("C:\a\b"), resolving ".", "..", empty components and
