@@ -13,6 +13,9 @@ change a run. The settings:
 - the MMU, the data cache and floating-point results emulated exactly;
 - EFB and XFB copies written to emulated memory, as the console does.
 
+--play trades exactness for speed (two threads, no cache emulation), to
+play rather than measure.
+
 Dolphin still counts the CPU's time by instruction estimates and does not
 time the GPU at all, so frame times here only point at problems. Measure
 speed on a console.
@@ -53,6 +56,12 @@ CORE = [
     'VISkip = False',
     'WiiSDCard = True',
     'WiiSDCardAllowWrites = True',
+    # No GameCube controllers, as on a Wii with none plugged in: Dolphin's
+    # default one reads the keyboard, and Start on it ends a run.
+    'SIDevice0 = 0',
+    'SIDevice1 = 0',
+    'SIDevice2 = 0',
+    'SIDevice3 = 0',
 ]
 
 GFX = """[Settings]
@@ -66,6 +75,52 @@ ImmediateXFBEnable = False
 DeferEFBCopies = False
 SkipDuplicateXFBs = False
 EFBEmulateFormatChanges = True
+"""
+
+# A DualShock 4 on Wii Remote 1's Classic Controller, the game's gamepad.
+# Buttons by position, as on the Classic Controller: Circle is A, Cross is B.
+# The Mac's mouse is the Wii Remote's pointer, its click the Remote's A.
+DS4 = """[Wiimote1]
+Device = SDL/0/PS4 Controller
+Source = 1
+Extension = Classic
+Buttons/A = `Quartz/0/Keyboard & Mouse:Click 0`
+Buttons/Home = Guide
+IR/Up = `Quartz/0/Keyboard & Mouse:Cursor Y-`
+IR/Down = `Quartz/0/Keyboard & Mouse:Cursor Y+`
+IR/Left = `Quartz/0/Keyboard & Mouse:Cursor X-`
+IR/Right = `Quartz/0/Keyboard & Mouse:Cursor X+`
+Classic/Buttons/A = `Button E`
+Classic/Buttons/B = `Button S`
+Classic/Buttons/X = `Button N`
+Classic/Buttons/Y = `Button W`
+Classic/Buttons/ZL = `Shoulder L`
+Classic/Buttons/ZR = `Shoulder R`
+Classic/Buttons/- = Back
+Classic/Buttons/+ = Start
+Classic/Buttons/Home = Guide
+Classic/Left Stick/Up = `Left Y-`
+Classic/Left Stick/Down = `Left Y+`
+Classic/Left Stick/Left = `Left X-`
+Classic/Left Stick/Right = `Left X+`
+Classic/Right Stick/Up = `Right Y-`
+Classic/Right Stick/Down = `Right Y+`
+Classic/Right Stick/Left = `Right X-`
+Classic/Right Stick/Right = `Right X+`
+Classic/Triggers/L = `Trigger L`
+Classic/Triggers/R = `Trigger R`
+Classic/Triggers/L-Analog = `Trigger L`
+Classic/Triggers/R-Analog = `Trigger R`
+Classic/D-Pad/Up = `Pad N`
+Classic/D-Pad/Down = `Pad S`
+Classic/D-Pad/Left = `Pad W`
+Classic/D-Pad/Right = `Pad E`
+[Wiimote2]
+Source = 0
+[Wiimote3]
+Source = 0
+[Wiimote4]
+Source = 0
 """
 
 LOGGER = """[Logs]
@@ -95,13 +150,41 @@ def dolphin():
     return None
 
 
-def dolphin_ini(work, sd):
+def clone(src, dst):
+    """Copies a file as an APFS clone on macOS (no new disk space)."""
+    if sys.platform == 'darwin' and subprocess.run(
+            ['cp', '-c', src, dst], check=False).returncode == 0:
+        return dst
+    return shutil.copy2(src, dst)
+
+
+# --play: fast enough on a Mac to play, at the cost of exactness. The game
+# still sees the console's clock, so its own frame times stay comparable.
+PLAY = {
+    'CPUThread': 'True',
+    'SyncGPU': 'False',
+    'AccurateCPUCache': 'False',
+}
+
+
+def core(play):
+    if not play:
+        return CORE
+    out = []
+    for ln in CORE:
+        key = ln.split(' = ', maxsplit=1)[0]
+        out.append(f'{key} = {PLAY[key]}' if key in PLAY else ln)
+    return out
+
+
+def dolphin_ini(work, sd, play=False):
     lines = [
         '[Interface]', 'ConfirmStop = False', 'UsePanicHandlers = False',
         '[Analytics]', 'PermissionAsked = True', 'Enabled = False',
         '[AutoUpdate]', 'UpdateTrack = ', '[Display]', 'RenderToMain = False',
+        '[Input]', 'BackgroundInput = True',
         '[Core]'
-    ] + CORE + [
+    ] + core(play) + [
         'WiiSDCardEnableFolderSync = ' + ('True' if sd else 'False'),
         '[General]', 'WiiSDCardPath = ' + str(work / 'sd.raw')
     ]
@@ -139,6 +222,12 @@ def main():
     ap.add_argument('--fail', help='a regex: a matching line fails the run')
     ap.add_argument('--timeout', type=int, default=600, help='seconds')
     ap.add_argument('--work', type=Path, help='the run folder (default: temp)')
+    ap.add_argument('--pad', choices=('ds4', 'none'), default='ds4',
+                    help='the controller on Wii Remote 1 (default: a DS4)')
+    ap.add_argument('--play', action='store_true',
+                    help='faster, less exact emulation, for playing')
+    ap.add_argument('--keep-card', action='store_true',
+                    help='keep the SD card image and files after the run')
     a = ap.parse_args()
 
     exe = dolphin()
@@ -152,10 +241,12 @@ def main():
     sd = None
     if a.sd:
         sd = work / 'sd'
-        shutil.copytree(a.sd, sd)
-    (user / 'Config/Dolphin.ini').write_text(dolphin_ini(work, sd))
+        shutil.copytree(a.sd, sd, copy_function=clone)
+    (user / 'Config/Dolphin.ini').write_text(dolphin_ini(work, sd, a.play))
     (user / 'Config/GFX.ini').write_text(GFX)
     (user / 'Config/Logger.ini').write_text(LOGGER)
+    if a.pad == 'ds4':
+        (user / 'Config/WiimoteNew.ini').write_text(DS4)
     program = work / a.program.name
     shutil.copyfile(a.program, program)
 
@@ -179,6 +270,15 @@ def main():
             lines += f.read_text(errors='replace').splitlines()
             print(f'== {f}')
     print('\n'.join(lines))
+    if not a.keep_card:
+        # The card is the size of everything on it: keep the logs only.
+        logs = work / 'logs'
+        logs.mkdir(exist_ok=True)
+        if sd:
+            for f in (sd / APP_DIR).glob('*.log'):
+                shutil.move(str(f), logs / f.name)
+            shutil.rmtree(sd, ignore_errors=True)
+        (work / 'sd.raw').unlink(missing_ok=True)
     failed = a.fail and any(re.search(a.fail, ln) for ln in lines)
     seen = seen or bool(a.until and any(a.until in ln for ln in lines))
     print(f'--- run folder {work}; until seen: {seen}; failed: {failed}')
