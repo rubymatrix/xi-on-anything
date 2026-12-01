@@ -2116,7 +2116,7 @@ int main(int argc, char **argv)
 	if (!lsb.password)
 		lsb.password = getenv("FFXI_PASSWORD");
 	if (!addon_harness)
-		discord_init();
+		discord_init(server_name);
 	/*
 	 * A launcher's PlayOnline session with --server means a private
 	 * PlayOnline server, and the game's hosts go there too. Decide this

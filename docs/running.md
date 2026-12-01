@@ -136,6 +136,8 @@ overlay (`ROM255` above) work too. Overlays are indexed once at start-up, and th
 | `FFXI_DISCORD=0` | No Discord Rich Presence. |
 | `FFXI_DISCORD_NAME=0` | Rich Presence without the character's name (jobs and zone only). |
 | `FFXI_DISCORD_APP_ID` | The Discord application the presence is shown as, in place of the built-in one. |
+| `FFXI_DISCORD_SERVER` | The server name the presence shows, in place of `--server`. The launcher sets it. |
+| `FFXI_DISCORD_START` | When the presence's elapsed time starts, in Unix seconds. The launcher passes the time it opened. |
 | `FFXI_PROBE=gpu` | Read the game's 16×16 occlusion probe from the GPU. By default it answers "visible" at once, saving 7–8 ms a frame. |
 | `FFXI_PROBE_DRAW=1` | Draw the characters' occlusion probes though nothing reads them. By default the 2025-11-12 build skips them: up to 3 ms of GPU time a frame in crowds. |
 | `FFXI_FADE_SCISSOR=0` | Composite a fading character's scratch target over the whole scene, not just the part it was drawn in. |

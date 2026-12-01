@@ -1,6 +1,6 @@
 /*
- * Discord Rich Presence: shows the character, job and zone on the
- * player's Discord profile.
+ * Discord Rich Presence: shows the sign-in, the main menu, or the
+ * character, job, zone and server on the player's Discord profile.
  *
  * There is no SDK. The Discord client listens on a local socket
  * (discord-ipc-0..9 in $XDG_RUNTIME_DIR, $TMPDIR, $TMP, $TEMP or /tmp;
@@ -32,8 +32,9 @@
 
 #if defined(FFXI_UWP)
 /* no Discord client on the console */
-void discord_init(void)
+void discord_init(const char *server)
 {
+	(void)server;
 }
 void discord_frame(void)
 {
@@ -69,8 +70,8 @@ static char g_app_id[32];
 static uint64_t g_next_poll, g_next_try, g_last_send;
 static char g_sent[1024]; /* the activity Discord has (its JSON), "" if none */
 static char g_pending[1024]; /* the latest one, waiting out the rate limit */
-static int64_t g_start; /* when this character entered the world (Unix seconds) */
-static char g_who[32]; /* whose session g_start times */
+static int64_t g_start; /* the elapsed time's start (Unix seconds) */
+static char g_server[64]; /* the server's name, "" if unknown */
 static unsigned g_nonce;
 static int g_in_game; /* the game's frames have started: its memory can be read */
 
@@ -306,15 +307,17 @@ static void build_activity(char *out, size_t cap)
 	uint32_t me = status ? xi_game_party_member(0) : 0;
 	xi_value name;
 	name.str[0] = '\0';
-	if (status == 0 || !read_field(s_party, "Name", me, &name) ||
-	    !name.str[0]) {
-		g_who[0] = '\0';
-		snprintf(details, sizeof details, "Signing in");
+	if (!g_in_game) {
+		snprintf(details, sizeof(details), "Signing in");
+		snprintf(state, sizeof(state), "%s", g_server);
+	} else if (status == 0) {
+		/* the title screen and the character select */
+		snprintf(details, sizeof(details), "At the main menu");
+		snprintf(state, sizeof(state), "%s", g_server);
+	} else if (!read_field(s_party, "Name", me, &name) || !name.str[0]) {
+		snprintf(details, sizeof(details), "Entering Vana'diel");
+		snprintf(state, sizeof(state), "%s", g_server);
 	} else {
-		if (strcmp(g_who, name.str)) {
-			snprintf(g_who, sizeof g_who, "%s", name.str);
-			g_start = (int64_t)time(NULL);
-		}
 		uint32_t pl = xi_game_player();
 		const char *main = job_abbr(read_num(s_player, "MainJob", pl));
 		const char *sub = job_abbr(read_num(s_player, "SubJob", pl));
@@ -329,24 +332,31 @@ static void build_activity(char *out, size_t cap)
 				snprintf(job, sizeof job, "%s%d", main, lv);
 		}
 		if (g_show_name)
-			snprintf(details, sizeof details,
+			snprintf(details, sizeof(details),
 				 job[0] ? "%s (%s)" : "%s", name.str, job);
 		else
-			snprintf(details, sizeof details, "%s",
+			snprintf(details, sizeof(details), "%s",
 				 job[0] ? job : "In Vana'diel");
 
 		int zone = read_num(s_party, "Zone", me);
 		const ResZone *z = zone > 0 ? res_zone((uint32_t)zone) : NULL;
+		const char *where = "";
 		if (status == 1)
-			snprintf(state, sizeof state, "Zoning");
+			where = "Zoning";
 		else if (z && z->name[0] && z->name[0][0])
-			snprintf(state, sizeof state, "%s", z->name[0]);
+			where = z->name[0];
+		if (where[0] && g_server[0])
+			snprintf(state, sizeof(state), "%s on %s", where,
+				 g_server);
+		else
+			snprintf(state, sizeof(state), "%s",
+				 where[0] ? where : g_server);
 	}
 
 	char d[260], s[260], t[48] = "";
 	json_str(d, sizeof d, details, 128);
 	json_str(s, sizeof s, state, 128);
-	if (g_who[0] && g_start)
+	if (g_start)
 		snprintf(t, sizeof t, ",\"timestamps\":{\"start\":%lld}",
 			 (long long)g_start);
 	snprintf(
@@ -367,11 +377,20 @@ static int send_activity(const char *activity)
 
 /* ---- the hooks ------------------------------------------------------------------------------- */
 
-void discord_init(void)
+void discord_init(const char *server)
 {
 	const char *off = getenv("FFXI_DISCORD");
 	const char *id = getenv("FFXI_DISCORD_APP_ID");
 	const char *nm = getenv("FFXI_DISCORD_NAME");
+	const char *sv = getenv("FFXI_DISCORD_SERVER");
+	const char *start = getenv("FFXI_DISCORD_START");
+
+	if (sv && sv[0])
+		server = sv;
+	snprintf(g_server, sizeof(g_server), "%s", server ? server : "");
+	g_start = start ? strtoll(start, NULL, 10) : 0;
+	if (g_start <= 0)
+		g_start = (int64_t)time(NULL);
 	snprintf(g_app_id, sizeof g_app_id, "%s",
 		 id && id[0] ? id : DISCORD_APP_ID);
 	g_show_name = !(nm && !strcmp(nm, "0"));
