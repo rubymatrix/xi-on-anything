@@ -14,8 +14,8 @@
 
 #ifdef __APPLE__
 #define FX_MTIME(st) (st).st_mtimespec
-#elif defined( \
-	_MSC_VER) /* the UCRT's stat has whole seconds (gfx_gl.c's desktop test build) */
+#elif defined(_WIN32)
+/* stat on Windows (the UCRT, mingw-w64) has whole seconds and no st_mtim. */
 #define FX_MTIME(st) ((struct timespec){ (st).st_mtime, 0 })
 #else
 #define FX_MTIME(st) (st).st_mtim

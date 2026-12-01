@@ -1,9 +1,10 @@
 /*
- * Scene effect settings, shared by the back ends with effects (gfx_metal.m,
- * gfx_vulkan.c). Values come from FFXI_FX_* in the environment, then from the
- * settings file (FFXI_FX_FILE, default fx.txt in the cache folder) while the
- * game runs. fx = 0 means the game's original look. gfx_fx.c holds the keys and
- * defaults. gfx_fx_set and gfx_fx_get (gfx.h) read and write them by key.
+ * Scene effect settings, shared by every back end except gfx_null.c and
+ * Android's Vulkan (gfx_vulkan.cpp). Values come from FFXI_FX_* in the
+ * environment, then from the settings file (FFXI_FX_FILE, default fx.txt in
+ * the cache folder) while the game runs. fx = 0 means the game's original
+ * look. gfx_fx.c holds the keys and defaults. gfx_fx_set and gfx_fx_get
+ * (gfx.h) read and write them by key.
  */
 #pragma once
 

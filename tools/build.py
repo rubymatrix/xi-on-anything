@@ -45,9 +45,11 @@ BUILD_H = os.path.join(ROOT, 'generated', 'build.h')
 SLICE = BUILD and ','.join(BUILD['crt'].values())  # the CRT functions tests/runtime/difftest.c compares
 CFLAGS = ['/nologo', '/O2', '/MT', '/W3', '/std:c11', '/bigobj', '/I', 'runtime', '/I', 'runtime\\win32', '/I',
           'generated']
-# 64-bit hosts: guest memory is a window (guest.h) and the runtime is runtime/portable
-CFLAGS64 = ['/nologo', '/O2', '/MT', '/W3', '/std:c11', '/bigobj', '/DRT_GUEST_WINDOW', '/I', 'runtime', '/I',
-            'runtime\\portable', '/I', 'generated']
+# 64-bit hosts: guest memory is a window (guest.h) and the runtime is
+# runtime/portable. gfx_fx.c needs C11 atomics.
+CFLAGS64 = ['/nologo', '/O2', '/MT', '/W3', '/std:c11',
+            '/experimental:c11atomics', '/bigobj', '/DRT_GUEST_WINDOW',
+            '/I', 'runtime', '/I', 'runtime\\portable', '/I', 'generated']
 
 # Struct offsets the runtime reads, as every build since 2025 has them; a build's "offsets" in
 # recomp/meta/builds.json overrides them (2010-03-16's character list sits 0x970 earlier).
@@ -277,8 +279,12 @@ FFXI_META = BUILD and BUILD['ffxi_meta']
 FFXI_IMAGE = os.path.join(ROOT, 'generated', 'FFXi.unpacked.dll')  # written by tools/prepare.py
 FFXI_RETAIL = os.path.join(ROOT, 'generated', 'FFXi.retail.dll')
 SDL3 = os.environ.get('SDL3_DIR', r'C:\Dev\SDL3\SDL3-3.4.16')  # the SDL3 VC development package, unpacked
-# the graphics back end on Windows: Direct3D 12, its shaders generated as HLSL and compiled at run time
-GFX_SOURCES = ['runtime\\portable\\gfx\\gfx_hlsl.c', 'runtime\\portable\\gfx\\gfx_hlsl_shaders.c', 'runtime\\portable\\gfx\\gfx_d3d12.c']
+# the graphics back end on Windows: Direct3D 12, its shaders generated as
+# HLSL and compiled at run time, and the scene settings (gfx_fx.c)
+GFX_SOURCES = ['runtime\\portable\\gfx\\gfx_fx.c',
+               'runtime\\portable\\gfx\\gfx_hlsl.c',
+               'runtime\\portable\\gfx\\gfx_hlsl_shaders.c',
+               'runtime\\portable\\gfx\\gfx_d3d12.c']
 # gfx_rt.hlsl's entry points and their targets. Ray tracing (inline ray
 # queries, the heap read directly) needs shader model 6.6 and the Windows
 # SDK's dxc at build time. The other shaders are built at run time
@@ -323,10 +329,10 @@ def rt_shaders(env):
                     os.remove(os.path.join(d, name))
 GFX_LIBS = ['d3d12.lib', 'dxgi.lib', 'd3dcompiler.lib', 'dxguid.lib']
 # the OpenGL 4.3 back end (the Switch's, docs/platforms/switch-dev.md), built here to be tested without one: SDL3's GL
-# context, its functions loaded through SDL (no GL library to link); gfx_fx.c wants C11 atomics
+# context, its functions loaded through SDL (no GL library to link)
 GL_SOURCES = ['runtime\\portable\\gfx\\gfx_gl.c', 'runtime\\portable\\gfx\\gfx_msl.c', 'runtime\\portable\\gfx\\gfx_msl_shaders.c',
               'runtime\\portable\\gfx\\gfx_fx.c']
-GL_CFLAGS = ['/experimental:c11atomics', '/DGFX_GL']
+GL_CFLAGS = ['/DGFX_GL']
 HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\d3d8.c', 'runtime\\portable\\winapi\\dsound.c',
              'runtime\\portable\\winapi\\input.c', 'runtime\\portable\\winapi\\dinput.c', 'runtime\\portable\\winapi\\ws2.c', 'host\\host64.c',
              'host\\signin\\lsb_login.c', 'host\\ui\\datui.c', 'host\\ui\\uidraw.c', 'host\\modern.c', 'host\\padmap.c', 'host\\cexi.c', 'host\\discord.c', 'host\\frame.c', 'host\\scene.c', 'host\\ps2fix.c', 'host\\texload.c', 'host\\texcache.c', 'host\\signin\\signin.c', 'host\\sewave.c', 'host\\ui\\ui_art.c', 'host\\ui\\vicons.c',

@@ -1682,6 +1682,24 @@ static void test_fx_settings(void)
 	CHECK(gfx_fx_get("aniso") == 16.0f,
 	      "fx settings: aniso %g (want its default, 16)",
 	      gfx_fx_get("aniso"));
+	/*
+	 * The older effects on the game's own draws stay off unless the
+	 * environment turns them on. So where no scene renderer draws, the
+	 * sun's shadows cannot hold the game's own at Off
+	 * (host/modern.c game_shadows_follow).
+	 */
+	static const char *const older[] = { "light",  "sun",  "ao",	"gi",
+					     "shadow", "rays", "bloom", "fog" };
+	for (size_t i = 0; i < SDL_arraysize(older); ++i)
+		CHECK(gfx_fx_get(older[i]) == 0.0f,
+		      "fx settings: %s %g (want 0: the older effects are off)",
+		      older[i], gfx_fx_get(older[i]));
+	if (!gfx_world_supported())
+		CHECK(!gfx_sun_shadows_on(),
+		      "fx settings: the sun's shadows on with no scene renderer");
+	CHECK(gfx_fx_get("water_lift") == 0.15f,
+	      "fx settings: water_lift %g (want its default, 0.15)",
+	      gfx_fx_get("water_lift"));
 	float was = gfx_fx_get("bloom");
 	gfx_fx_set("bloom", 1.25f);
 	CHECK(gfx_fx_get("bloom") == 1.25f,
@@ -1692,6 +1710,47 @@ static void test_fx_settings(void)
 	CHECK(gfx_fx_get("no_such_setting") == 0.0f,
 	      "fx settings: an unknown key reads %g",
 	      gfx_fx_get("no_such_setting"));
+}
+
+/* The test's own fx.txt beside gfx_test (FFXI_FX_FILE), never the player's. */
+static char g_fx_file[1024];
+
+/*
+ * A settings file cannot turn on what no menu sets any more. A file with the
+ * older effects on leaves them off, while a key the menus still set takes the
+ * file's value.
+ */
+static void test_fx_file(void)
+{
+#ifndef FFXI_ANDROID_VULKAN
+	static const char *const older[] = { "light",  "sun",  "ao",	"gi",
+					     "shadow", "rays", "bloom", "fog" };
+	FILE *f = fopen(g_fx_file, "w");
+
+	CHECK(f, "fx file: cannot write %s", g_fx_file);
+	if (!f)
+		return;
+	fputs("light=2\nsun=0.45\nao=0.8\ngi=1\nshadow=0.3\nrays=0.6\n"
+	      "bloom=0.3\nfog=0.004\nwater_lift=0.3\n",
+	      f);
+	fclose(f);
+	/*
+	 * fx_reload looks at most twice a second, and some back ends call it
+	 * every 30 frames.
+	 */
+	SDL_Delay(600);
+	for (int i = 0; i < 30; ++i)
+		gfx_present(NULL);
+	for (size_t i = 0; i < SDL_arraysize(older); ++i)
+		CHECK(gfx_fx_get(older[i]) == 0.0f,
+		      "fx file: %s %g (want 0: the file cannot turn it on)",
+		      older[i], gfx_fx_get(older[i]));
+	CHECK(gfx_fx_get("water_lift") == 0.3f,
+	      "fx file: water_lift %g (want the file's 0.3)",
+	      gfx_fx_get("water_lift"));
+	remove(g_fx_file);
+	gfx_fx_set("water_lift", 0.15f);
+#endif
 }
 
 static void test_scene_effects(void)
@@ -1745,8 +1804,13 @@ int main(int argc, char **argv)
 	gfx_set_sync_pipelines(1);
 	setenv("FFXI_FX", "1",
 	       1); /* the scene effects run only where a test asks (test_scene_effects) */
-	setenv("FFXI_FX_FILE", "/nonexistent/fx.txt",
-	       1); /* not the player's settings */
+	const char *base = SDL_GetBasePath();
+
+	snprintf(g_fx_file, sizeof(g_fx_file), "%sgfx_test_fx.txt",
+		 base ? base : "");
+	remove(g_fx_file);
+	/* The test's own settings file (test_fx_file), not the player's. */
+	setenv("FFXI_FX_FILE", g_fx_file, 1);
 	if (!gfx_init(win, 1)) {
 		printf("no graphics back end\n");
 		return 1;
@@ -1755,6 +1819,7 @@ int main(int argc, char **argv)
 	g_ds = gfx_tex_create(GFX_TEX_2D, 75, W, H, 1, GFX_USE_DEPTH);
 	gfx_set_targets(g_rt, 0, 0, g_ds);
 	test_fx_settings();
+	test_fx_file();
 	test_clear();
 	test_rhw_edges();
 	test_cull();
