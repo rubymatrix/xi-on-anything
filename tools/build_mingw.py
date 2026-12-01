@@ -2,9 +2,9 @@
 
   python tools/build_mingw.py host64 [--out build\\mingw]
 
-Builds the same game host as tools/build.py host64 (Direct3D 12, SChannel,
-SDL3) with llvm-mingw's clang and lld, so a player's PC needs no Visual
-Studio. The launcher can carry this toolchain because it may be
+Builds the same game host as tools/build.py host64 (Direct3D 12 and 11,
+SChannel, SDL3) with llvm-mingw's clang and lld, so a player's PC needs no
+Visual Studio. The launcher can carry this toolchain because it may be
 redistributed. MSVC may not. llvm-mingw has everything except SDL3, which
 comes from its development package (SDL3_DIR, as for build.py). lld links
 its import library as it is.
@@ -33,8 +33,9 @@ CFLAGS = ['-O2', '-DRT_GUEST_WINDOW', '-fno-strict-aliasing', '-D_CRT_SECURE_NO_
 # the generated C: every label and local is emitted whether used or not (as build_posix.py)
 GEN_WARNINGS = ['-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-unused-function',
                 '-Wno-parentheses-equality', '-Wno-unreachable-code']
-LIBS = ['-lsynchronization', '-lws2_32', '-ladvapi32', '-lbcrypt', '-lsecur32', '-ld3d12', '-ldxgi', '-ld3dcompiler',
-        '-ldxguid', '-lole32', '-luser32', '-lgdi32', '-lshell32', '-lwinmm']
+LIBS = ['-lsynchronization', '-lws2_32', '-ladvapi32', '-lbcrypt', '-lsecur32',
+        '-ld3d12', '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldxguid', '-lole32',
+        '-luser32', '-lgdi32', '-lshell32', '-lwinmm']
 
 # FFXI_PROGRESS=1 (the launcher): the compile's progress as lines of their own, as build_posix.py
 PROGRESS = bool(os.environ.get('FFXI_PROGRESS'))
@@ -168,7 +169,10 @@ def host64(env, out):
         print('@phase compile', flush=True)
     objs = compile_stale(env, gen('all'), OBJ + '/all64', ['-I', 'generated/all'])
     objs += compile_stale(env, gen('ffxi'), OBJ + '/ffxi64', ['-I', 'generated/ffxi'])
-    objs += compile_stale(env, build.PORTABLE + build.HOST_SOURCES, OBJ + '/host64', sdl_inc + gnu(build.HOST_INCLUDES))
+    host = build.PORTABLE + build.HOST_SOURCES + build.MULTI_SOURCES
+    objs += compile_stale(env, host, OBJ + '/host64',
+                          sdl_inc + gnu(build.HOST_INCLUDES) +
+                          gnu(build.MULTI_CFLAGS))
     objs += addon_objects(env, sdl_inc)
     res = os.path.join(OBJ, 'host64.res.o')
     run(env, ['llvm-windres', '-O', 'coff', '-o', res, 'platforms/windows/host64.rc'])
