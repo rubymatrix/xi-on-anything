@@ -970,6 +970,17 @@ static void pump(void)
 					for (unsigned k = 0;
 					     k < n && (*p & 0xC0) == 0x80; ++k)
 						v = (v << 6) | (*p++ & 0x3F);
+					/*
+					 * Phone keyboards type curly quotes
+					 * and dashes. Chat commands need the
+					 * plain ones.
+					 */
+					if (v == 0x2018 || v == 0x2019)
+						v = '\'';
+					else if (v == 0x201C || v == 0x201D)
+						v = '"';
+					else if (v == 0x2013 || v == 0x2014)
+						v = '-';
 					c = v <= 0xFF ? v : '?';
 				}
 				post(w->tid, w->hwnd, WM_CHAR, c, 1);
