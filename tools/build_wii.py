@@ -6,6 +6,10 @@
         the guest window on the MMU, paging to the SD card, files, threads
         and time, one PASS or FAIL line each. Run it in Dolphin or from the
         Homebrew Channel.
+  python3 tools/build_wii.py host
+        the game as build/wii/xi-on-anything.dol: the translation in
+        generated/, the portable runtime, host64 drawing through GX, and the
+        Wii's entry, SDL, sockets and TLS. No addons, no Discord.
 
 Only this build defines FFXI_WII. Every Wii change in shared code sits behind
 it, so the other ports compile exactly as before.
@@ -18,6 +22,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -70,11 +75,15 @@ def stale(obj, key, deps):
 
 
 def compile_one(job):
-    src, obj, extra = job
+    src, obj, extra, own = job
     s = ROOT / src
     obj.parent.mkdir(parents=True, exist_ok=True)
     compiler = tc.tool('gcc')
-    f = flags() + list(extra) + ([] if s.suffix == '.S' else ['-std=gnu11'])
+    if own:
+        f = list(own)
+    else:
+        f = flags() + list(extra) + ([] if s.suffix == '.S' else
+                                     ['-std=gnu11'])
     key = hashlib.sha256(s.read_bytes() +
                          json.dumps([compiler, f]).encode()).hexdigest()
     deps = obj.with_suffix('.d')
@@ -89,10 +98,12 @@ def compile_one(job):
     return str(obj), None
 
 
-def compile_many(srcs, group, extra=()):
-    jobs = [(s, OUT / 'obj' / group / (s.replace('/', '_') + '.o'), extra)
-            for s in srcs]
-    print(f'{group}: {len(jobs)} files', flush=True)
+def compile_many(srcs, group, extra=(), cc=None, quiet=False):
+    """srcs into objects. cc: the whole flag list, in place of flags()."""
+    jobs = [(s, OUT / 'obj' / group / (s.replace('/', '_') + '.o'), extra,
+             cc) for s in srcs]
+    if not quiet:
+        print(f'{group}: {len(jobs)} files', flush=True)
     errors = []
     with concurrent.futures.ThreadPoolExecutor() as ex:
         for name, err in ex.map(compile_one, jobs):
@@ -226,7 +237,7 @@ WRAPS = ('IOS_Open', 'IOS_Close', 'IOS_Seek', 'IOS_Read', 'IOS_Write',
          'aligned_alloc', 'free')
 
 
-def link_dol(objs, name, libs, code_region=False):
+def link_dol(objs, name, libs, code_region=False, link=()):
     """objs into build/wii/<name>.elf and .dol.
 
     code_region: the program has a paged code region (section xicode, at
@@ -237,7 +248,7 @@ def link_dol(objs, name, libs, code_region=False):
     full = OUT / (name + '.full.elf') if code_region else elf
     rsp = OUT / (name + '.rsp')
     rsp.write_text(''.join(f'"{o}"\n' for o in objs))
-    link = ['-Wl,--wrap=' + f for f in WRAPS]
+    link = ['-Wl,--wrap=' + f for f in WRAPS] + list(link)
     if code_region:
         link.append('-Wl,--section-start=xicode=0x20000000')
     run([tc.tool('gcc'), '-g'] + MACHDEP + link + [
@@ -291,6 +302,193 @@ def plat_test(args):
     return dol
 
 
+# --- xiwl: the platform library and the Direct3D 8 device on GX -------------
+# The members the game links. --gc-sections drops what nothing calls.
+XIWL_DIR = ROOT / 'third_party/xiwl'
+XIWL = [
+    ('xbox_d3d8', [
+        'xbox/d3d8/device/' + f + '.c'
+        for f in ('device memory raster vertex draw batch combine texture '
+                  'target texture_cube stencil light vbcache fetchcache '
+                  'dlist').split()
+    ]),
+    ('xbox', ['xbox/gpu/xbox_tex.c']),
+    ('platform', [
+        'wl/platform/' + f + '.c'
+        for f in ('mem_heap mem mem_bats mem_census ring log_ring log_writer '
+                  'io fs gx_common gx_fifo_decode gx_record gx_raw gx_pkt '
+                  'gx_statefull gx_rules fault_note fpowner gx_shadow '
+                  'tex_trace gx_target gx_reach gx_vertex stack tev backtrace '
+                  'net net_stream gx_direct_list gx_direct_list_words fat_map '
+                  'present video_mode xfb profile hwcount hwcount_app hitclock '
+                  'input_shape input_reports shutdown gx_fifo audio_gain '
+                  'sdk_ogc gx_ledger').split()
+    ] + [
+        'wl/platform/wii/' + f + '.c'
+        for f in ('memfast_wii dabr_wii crash_wii fpowner_wii audio_wii '
+                  'backtrace_wii exit_wii fs_wii gx_wii gx_direct_wii '
+                  'gx_raw_wii gx_pkt_wii gx_record_wii gx_flush_wii '
+                  'gx_hang_wii gx_target_wii input_wii log_wii hwcount_wii '
+                  'mem_wii net_wii profile_wii tev_wii thread_wii video_wii '
+                  'sdk_gx sdk_os sdk_vi dvm_cache_wii gx_ledger_wii').split()
+    ]),
+    ('codec', ['wl/codec/gx_tex.c']),
+    ('base', ['wl/base/' + f + '.c' for f in ('base', 'log', 'arena', 'hash')]),
+]
+
+
+def xiwl_flags(lib, src):
+    """xiwl's own options: a release build, -O3 but in wl_base.
+
+    __FILE__ is the path inside the library, wherever the tree is.
+    """
+    f = ['-I' + str(XIWL_DIR), '-isystem', str(tc.LIBOGC / 'include')]
+    f += MACHDEP[1:] + [
+        '-ffunction-sections', '-fdata-sections', '-D__wii__', '-DGEKKO',
+        '-g', '-O2', '-DNDEBUG', '-std=c11', '-ffp-contract=off',
+        '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
+        '-DWL_HITCLOCK_NONE', '-Wall', '-Wextra', '-Wshadow', '-Wconversion',
+        '-Wstrict-prototypes', '-Wmissing-prototypes', '-Wvla', '-Wundef',
+        '-Werror'
+    ]
+    f += [] if lib == 'base' else ['-O3']
+    if src.endswith('dvm_cache_wii.c'):
+        f += ['-Wno-conversion', '-Wno-sign-conversion']
+    if src.endswith('memfast_wii.c'):
+        # Its loops must not turn back into calls of what it replaces.
+        f += ['-fno-builtin', '-fno-tree-loop-distribute-patterns']
+    return f + ['-ffile-prefix-map=' + str(XIWL_DIR) + '/=']
+
+
+# sched_yield that yields (devkitPPC's does not), the paired-single
+# quantisation registers set before main, libogc's GX calls through xiwl's
+# state ledger, and libdvm's disc cache with its straddle bug fixed (taken
+# from xiwl, ahead of libfat's).
+XIWL_GX_WRAPPED = (
+    'SetViewport LoadProjectionMtx LoadPosMtxImm LoadNrmMtxImm LoadTexMtxImm '
+    'SetCurrentMtx SetNumTexGens SetTexCoordGen SetTexCoordGen2 ClearVtxDesc '
+    'SetVtxDesc SetVtxAttrFmt SetArray Begin BeginDispList EndDispList '
+    'CallDispList SetNumChans SetChanCtrl SetChanAmbColor SetChanMatColor '
+    'LoadLightObj SetNumTevStages SetTevOrder SetTevSwapMode SetTevKColorSel '
+    'SetTevKAlphaSel SetTevColorIn SetTevAlphaIn SetTevColorOp SetTevAlphaOp '
+    'SetTevOp SetTevSwapModeTable SetTevKColor SetTevColor SetTevDirect '
+    'SetNumIndStages LoadTexObj LoadTexObjPreloaded LoadTlut SetScissor '
+    'SetBlendMode SetZMode SetZCompLoc SetAlphaCompare SetColorUpdate '
+    'SetAlphaUpdate SetCullMode SetDither SetZTexture SetFog SetPixelFmt '
+    'SetFieldMode SetCopyClear SetCopyFilter SetTexCopySrc '
+    'SetDispCopySrc').split()
+XIWL_LINK = [
+    '-Wl,--wrap=sched_yield', '-Wl,-u,wl_platform_wii_gqr_init',
+    '-Wl,-u,__wrap_GX_Begin'
+] + ['-Wl,--wrap=GX_' + f for f in XIWL_GX_WRAPPED] + [
+    '-Wl,-u,dvmDiscCacheCreate'
+]
+XIWL_LIBS = ['-lwiikeyboard', '-laesnd', '-lasnd']
+
+
+def xiwl():
+    """xiwl's libraries as build/wii/xiwl/libxiwl_<name>.a, a link group."""
+    out = OUT / 'xiwl'
+    out.mkdir(parents=True, exist_ok=True)
+    archives = []
+    for lib, srcs in XIWL:
+        by_flags = {}
+        for src in srcs:
+            by_flags.setdefault(tuple(xiwl_flags(lib, src)), []).append(src)
+        made = {}
+        for f, group in by_flags.items():
+            paths = ['third_party/xiwl/' + g for g in group]
+            made.update(
+                zip(group,
+                    compile_many(paths, 'xiwl-' + lib, cc=f, quiet=True)))
+        objs = [made[src] for src in srcs]
+        a = out / f'libxiwl_{lib}.a'
+        if a.exists():
+            a.unlink()
+        run([tc.tool('ar'), 'rcs', a] + objs)
+        archives.append(str(a))
+    print(f'xiwl: {sum(len(s) for _, s in XIWL)} files', flush=True)
+    return ['-Wl,--start-group'] + archives + ['-Wl,--end-group']
+
+
+# --- the game -------------------------------------------------------------
+# mbedtls' time and entropy come from mbedtls_wii.c (mbedtls_config.h).
+MBEDTLS_CONFIG = [
+    '-I' + (ROOT / PLAT).as_posix(),
+    '-DTF_PSA_CRYPTO_USER_CONFIG_FILE=<mbedtls_config.h>',
+    '-DMBEDTLS_USER_CONFIG_FILE=<mbedtls_config.h>'
+]
+
+
+def desktop_tools():
+    """build.py, build_posix.py and thirdparty.py, the last on devkitPPC.
+
+    thirdparty.py reads its compilers and output folder when imported.
+    """
+    os.environ['XI_CC'] = Path(tc.tool('gcc')).as_posix()
+    os.environ['XI_CXX'] = Path(tc.tool('g++')).as_posix()
+    os.environ['XI_AR'] = Path(tc.tool('ar')).as_posix()
+    os.environ['XI_TP_DIR'] = str(OUT / 'third_party')
+    ogc = '-I' + (tc.LIBOGC / 'include').as_posix()
+    os.environ['XI_TP_CFLAGS'] = ' '.join(
+        MACHDEP + ['-O2', '-ffunction-sections', ogc] +
+        [shlex.quote(f) for f in MBEDTLS_CONFIG])
+    os.environ.update(
+        {k: v for k, v in tc.env().items() if k in ('DEVKITPRO', 'DEVKITPPC')})
+    import build_posix  # pylint: disable=import-outside-toplevel
+    import thirdparty  # pylint: disable=import-outside-toplevel
+    return build_posix, thirdparty
+
+
+# What host64 needs on the Wii beside the shared sources.
+GAME_WII = [
+    f'{PLAT}/{f}' for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c',
+                            'net_wii.c', 'mbedtls_wii.c')
+]
+# The GX graphics back end. The files missing so far are left out.
+GAME_GFX = ['runtime/portable/gfx/gfx_gx.c', f'{PLAT}/gfx_stubs_wii.c']
+
+
+def host(args):
+    """build/wii/xi-on-anything.dol, from the translation in generated/."""
+    del args
+    tc.require()
+    OUT.mkdir(parents=True, exist_ok=True)
+    bp, thirdparty = desktop_tools()
+    gen_all, gen_ffxi = bp.generated('all'), bp.generated('ffxi')
+    if not gen_all or not gen_ffxi or not (ROOT / 'generated/build.h').exists():
+        raise SystemExit('no translation in generated/: run '
+                         'tools/build_posix.py host64 --game <folder> first')
+    thirdparty.build('mbedtls')
+    tls = thirdparty.flags('mbedtls') + MBEDTLS_CONFIG
+    inc = ['-I' + str(ROOT / d) for d in (
+        'runtime/portable/winapi', 'runtime/portable/gfx', 'host',
+        'third_party/sdl3/include')]
+    wl = ['-I' + str(XIWL_DIR), '-ffile-prefix-map=' + str(XIWL_DIR) + '/=']
+    skip = set(bp.GFX_SOURCES) | {'host/discord.c'}
+    gfx = sorted(set(GAME_GFX) | {
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / 'runtime/portable/gfx').glob('gfx_gx_*.c')
+    })
+    gfx = [s for s in gfx if (ROOT / s).exists()]
+    hosts = [s for s in bp.HOST_SOURCES if s not in skip
+             ] + gfx + ['host/addons_none.c']
+    # Ours first: their errors show in seconds, the translation's take a while.
+    objs = compile_many(bp.PORTABLE + hosts, 'host',
+                        inc + tls + wl + ['-Dmain=xi_host_main'])
+    entry = [s for s in WII if not s.endswith('dvm_cache_fix.c')]
+    objs += compile_many(entry + GAME_WII, 'entry',
+                         inc + tls + wl + ['-DXI_WII_XIWL'])
+    for mod, part in (('all', gen_all), ('ffxi', gen_ffxi)):
+        objs += compile_many(part, 'gen-' + mod,
+                             ['-I' + str(ROOT / 'generated' / mod), '-w',
+                              '-Os'])
+    return link_dol(objs, 'xi-on-anything',
+                    [thirdparty.archive('mbedtls')] + xiwl() + XIWL_LIBS +
+                    LIBS,
+                    link=XIWL_LINK)
+
+
 def in_docker(argv):
     """Runs this script in devkitPro's image, with the tree mounted."""
     print('devkitPro not found here: building in ' + tc.IMAGE, flush=True)
@@ -315,10 +513,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     sub = ap.add_subparsers(dest='target', required=True)
     sub.add_parser('plat-test')
+    sub.add_parser('host')
     a = ap.parse_args()
     if not tc.DKP and tc.docker():
         sys.exit(in_docker(sys.argv[1:]))
-    {'plat-test': plat_test}[a.target](a)
+    {'plat-test': plat_test, 'host': host}[a.target](a)
 
 
 if __name__ == '__main__':

@@ -128,6 +128,14 @@ typedef struct Dev {
 	uint32_t last[256 / 4 +
 		      64]; /* the gamepad's last formatted state, for buffered data */
 	uint32_t pad_seq;
+#ifdef FFXI_WII
+	/*
+	 * DIPROP_AXISMODE absolute: the mouse reports its position, the sum
+	 * of its motion. The game on the Wii moves its cursor by the change.
+	 */
+	int mouse_abs;
+	int32_t mouse_pos[3];
+#endif
 } Dev;
 
 #define MAX_DEVS 16
@@ -467,6 +475,10 @@ static void DD_SetProperty(Guest *g)
 		d->buffer_size = rd32(ph + 16);
 		RET(DI_OK, 3);
 	case 2: /* DIPROP_AXISMODE: absolute (0) is all there is */
+#ifdef FFXI_WII
+		if (d->kind == D_MOUSE)
+			d->mouse_abs = rd32(ph + 16) == 0;
+#endif
 		RET(DI_OK, 3);
 	case 4: /* DIPROP_RANGE */
 	case 5: /* DIPROP_DEADZONE */
@@ -633,6 +645,10 @@ static void DD_GetDeviceState(Guest *g)
 		input_mouse(&v[0], &v[1], &v[2], b, 1);
 		memset(out, 0, n);
 #ifdef FFXI_WII
+		for (int i = 0; i < 3 && d->mouse_abs; ++i) {
+			d->mouse_pos[i] += v[i];
+			v[i] = d->mouse_pos[i];
+		}
 		for (int i = 0; i < 3; ++i)
 			v[i] = (int32_t)__builtin_bswap32((uint32_t)v[i]);
 		memcpy(out, v, n < 12 ? n : 12);

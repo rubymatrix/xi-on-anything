@@ -1,0 +1,27 @@
+REGEDIT4
+
+; The Wii's game settings, loaded over ffxi.reg (--reg). A 640x480 window,
+; a 512x512 background, 512x384 menus and the lowest settings, to keep the
+; game's memory small.
+[HKEY_LOCAL_MACHINE\SOFTWARE\PlayOnlineUS\SquareEnix\FinalFantasyXI]
+"0001"=dword:00000280
+"0002"=dword:000001e0
+"0003"=dword:00000200
+"0004"=dword:00000200
+"0037"=dword:00000200
+"0038"=dword:00000180
+"0018"=dword:00000000
+"0019"=dword:00000000
+"0029"=dword:00000004
+"0011"=dword:00000000
+"0017"=dword:00000000
+"0000"=dword:00000000
+; Sound off for now: the game never starts its sound system. The opening
+; movie off: there is no DirectShow to play it.
+"0007"=dword:00000000
+"0022"=dword:00000000
+; The gamepad: padmode000's six flags (enable, force feedback, sliders,
+; hats, when inactive, XInput) and padsin000, the PC client's default
+; button map. Without them the game never reads a pad.
+"padmode000"="1,0,1,1,1,1"
+"padsin000"="8,9,13,12,10,0,1,3,2,15,-1,-1,14,-33,-33,32,32,-36,-36,35,35,6,7,5,4,11,-1"

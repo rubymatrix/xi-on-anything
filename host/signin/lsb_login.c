@@ -76,7 +76,9 @@ typedef SOCKET sock_t;
 #include <sys/time.h>
 #include <errno.h>
 #include <fcntl.h>
-#if !defined(__SWITCH__) /* the Switch: no terminal (read_secret) */
+#if defined(FFXI_WII)
+/* the Wii: no terminal (read_secret) */
+#elif !defined(__SWITCH__) /* the Switch: no terminal (read_secret) */
 #include <termios.h>
 #endif
 #include <unistd.h>
@@ -85,6 +87,10 @@ typedef int sock_t;
 #if defined(__EMSCRIPTEN__) /* the browser: sockets over the local server's WebSocket */
 #include "net_web.h"
 #define sock_close wn_close
+#elif defined(FFXI_WII)
+/* libogc's sockets, with what they lack (platforms/wii/net_wii.h) */
+#include "net_wii.h"
+#define sock_close ni_close
 #else
 #define sock_close close
 #endif
@@ -1170,7 +1176,10 @@ int net_resolve_ipv4(const char *name, uint32_t *out)
 
 int read_secret(const char *prompt, char *out, size_t n)
 {
-#if defined(FFXI_UWP) || defined(__SWITCH__)
+#if defined(FFXI_WII)
+	(void)prompt, (void)out, (void)n;
+	return 0; /* no terminal: the app asks */
+#elif defined(FFXI_UWP) || defined(__SWITCH__)
 	(void)prompt, (void)out, (void)n;
 	return 0; /* no terminal: the app asks */
 #elif defined(_WIN32)

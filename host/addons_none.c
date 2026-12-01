@@ -11,8 +11,17 @@ void addons_init(const AddonsSetup *s)
 {
 	(void)s;
 }
+#ifdef FFXI_WII
+#include "host_wii.h"
+
+/* Frames presented, for the Wii's watchdog (platforms/wii/main_wii.c). */
+unsigned long xi_addons_frames;
+#endif
 void addons_frame(void)
 {
+#ifdef FFXI_WII
+	__atomic_add_fetch(&xi_addons_frames, 1, __ATOMIC_RELAXED);
+#endif
 }
 void addons_shutdown(void)
 {

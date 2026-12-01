@@ -42,6 +42,10 @@ typedef int host_sock;
 #if defined(__EMSCRIPTEN__) /* the browser: sockets over the local server's WebSocket */
 #include "../net_web.h"
 #define host_close wn_close
+#elif defined(FFXI_WII)
+/* libogc's sockets, with what they lack (platforms/wii/net_wii.h) */
+#include "net_wii.h"
+#define host_close ni_close
 #else
 #define host_close close
 #endif

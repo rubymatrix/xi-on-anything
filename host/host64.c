@@ -151,6 +151,9 @@
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
 #include "scene.h"
+#ifdef FFXI_WII
+#include "wii_wide.h"
+#endif
 #include "ps2fix.h"
 #include "texload.h"
 #include "texcache.h"
@@ -1338,6 +1341,51 @@ static void upscale_background(void)
 		bw, bh, w, h);
 }
 #endif
+#ifdef FFXI_WII
+
+/*
+ * The Wii at 16:9 (wii_wide.h): the game's window 850 x 480 and its menus
+ * 680 x 384, platforms/wii/wii.reg's sizes in the wide shape. Read by the
+ * game, never saved.
+ */
+static void wide_registry(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+
+	if (!xi_wii_wide())
+		return;
+	reg_override_dword(KEY, "0001", XI_WIDE_W);
+	reg_override_dword(KEY, "0002", XI_WIDE_H);
+	reg_override_dword(KEY, "0037", XI_WIDE_MENU_W);
+	reg_override_dword(KEY, "0038", XI_WIDE_MENU_H);
+	fprintf(stderr, "[recomp] 16:9: the window %dx%d, the menus %dx%d\n",
+		XI_WIDE_W, XI_WIDE_H, XI_WIDE_MENU_W, XI_WIDE_MENU_H);
+}
+
+/*
+ * The game's gamepad switched on. Without padmode000 the game never reads
+ * a pad, and without padsin000 no button does anything. wii.reg has both;
+ * these are for a card whose files lack them. FFXI_WII_PADMODE overrides
+ * padmode000.
+ */
+static void pad_registry(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+	const char *pm = getenv("FFXI_WII_PADMODE");
+	char m[64], s[256];
+
+	if (pm && *pm)
+		reg_set_string(KEY, "padmode000", pm);
+	else if (!reg_get_string(KEY, "padmode000", m, sizeof(m)))
+		reg_set_string(KEY, "padmode000", "1,0,1,1,1,1");
+	if (!reg_get_string(KEY, "padsin000", s, sizeof(s)))
+		reg_set_string(
+			KEY, "padsin000",
+			"8,9,13,12,10,0,1,3,2,15,-1,-1,14,-33,-33,32,32,-36,-36,35,35,6,7,5,4,11,-1");
+}
+#endif
 
 #if defined(FFXI_SAVE_USER_DATA) && defined(FFXI_MOBILE)
 /*
@@ -2383,6 +2431,10 @@ int main(int argc, char **argv)
 	reg_init(regs, nregs, overlay);
 	for (unsigned i = 0; i < nfinals; ++i)
 		reg_load_final(finals[i]);
+#ifdef FFXI_WII
+	wide_registry();
+	pad_registry();
+#endif
 #if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 	upscale_background();
 #endif
