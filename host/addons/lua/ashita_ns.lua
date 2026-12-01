@@ -341,7 +341,9 @@ M.regex = util.partial(regex, 'ashita.regex')
 --------------------------------------------------------------------------------
 
 local tasks = {}
-local by_co = setmetatable({}, { __mode = 'k' })
+-- A task holds its coroutine. LuaJIT's weak keys are not ephemerons,
+-- so values must be weak too. The scheduler owns pending tasks.
+local by_co = setmetatable({}, { __mode = 'kv' })
 
 local function track(t)
     by_co[t.co] = t
