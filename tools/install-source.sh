@@ -10,7 +10,7 @@
 #
 # It installs Xcode's command line tools if missing (clang, git: Apple shows a
 # dialog, click Install). It puts the sources in
-# ~/Library/Application Support/FFXIRecompile/source and runs tools/setup.py
+# ~/Library/Application Support/xi-on-anything/source and runs tools/setup.py
 # there. That translates and compiles the game's code on this Mac from the
 # player's own game files, and puts "Final Fantasy XI.app" in /Applications.
 #
@@ -22,7 +22,12 @@ main() {
     set -e
     local repo="${FFXI_REPO:-https://github.com/ff-on-anything/xi-on-anything.git}"
     local branch="${FFXI_BRANCH:-main}"
-    local src="${FFXI_SOURCE:-$HOME/Library/Application Support/FFXIRecompile/source}"
+    local base="$HOME/Library/Application Support"
+    local src="${FFXI_SOURCE:-$base/xi-on-anything/source}"
+    # The folder's old name. The game and tools/paths.py move it the same way.
+    if [ -d "$base/FFXIRecompile" ] && [ ! -e "$base/xi-on-anything" ]; then
+        mv "$base/FFXIRecompile" "$base/xi-on-anything"
+    fi
 
     if [ "$(uname -s)" != "Darwin" ]; then
         echo "This installer is for macOS. On Windows, see the README." >&2

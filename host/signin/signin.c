@@ -29,6 +29,7 @@
 #include "../ui/datui.h"
 #include "gfx.h"
 #include "keychain.h"
+#include "../prefpath.h"
 #include "lsb_login.h"
 #include "plat.h"
 #include "../sewave.h"
@@ -2369,7 +2370,7 @@ int signin_run(const SigninSetup *setup, SigninResult *out)
 	if (setup->data_dir)
 		SDL_strlcpy(dir, setup->data_dir, sizeof dir);
 	else {
-		char *pref = SDL_GetPrefPath("FFXIRecompile", "FFXI");
+		char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
 		SDL_strlcpy(dir, pref ? pref : ".", sizeof dir);
 		SDL_free(pref);
 	}

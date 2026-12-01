@@ -49,6 +49,7 @@
 
 #include "build.h"
 #include "cachedir.h"
+#include "prefpath.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "ui/datui.h"
 #include "frame.h"
@@ -5006,7 +5007,7 @@ void modern_init(const ModernSetup *setup)
 		SDL_strlcpy(g_data_dir, setup->data_dir, sizeof g_data_dir);
 	else {
 		/* The sign-in screen's default. */
-		char *pref = SDL_GetPrefPath("FFXIRecompile", "FFXI");
+		char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
 		SDL_strlcpy(g_data_dir, pref ? pref : "", sizeof g_data_dir);
 		SDL_free(pref);
 	}

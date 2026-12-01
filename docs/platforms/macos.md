@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/
    isn't writable) and starts it.
 
 Run the line again to update, or when your server hands out a new game version. The build log
-is `~/Library/Application Support/FFXIRecompile/source/build/setup.log`. From a clone,
+is `~/Library/Application Support/xi-on-anything/source/logs/setup.log`. From a clone,
 `./setup.command` does the same.
 
 ## Option 3: build by hand
@@ -89,7 +89,7 @@ and the window theme. Cmd+Q, the Dock's Quit and Ctrl+C quit at any time.
 
 | Where | What |
 | --- | --- |
-| `~/Library/Application Support/FFXIRecompile/FFXI/` | `signin.cfg`, `settings.reg`, `saved.reg` (the game's saves), `modern.cfg` (Config > Advanced settings), `host64.log` when started from Finder, an optional `background.png` |
+| `~/Library/Application Support/xi-on-anything/FFXI/` | `signin.cfg`, `settings.reg`, `saved.reg` (the game's saves), `modern.cfg` (Config > Advanced settings), `host64.log` when started from Finder, an optional `background.png` |
 | `.../FFXI/ashita`, `.../FFXI/windower` | Ashita and Windower addons (`tools/setup.py` fetches them) |
 | `~/Library/Caches/FFXI` | `fx.txt` (Config > Advanced's graphics settings) and caches such as shaders. Deleting it resets those settings |
 

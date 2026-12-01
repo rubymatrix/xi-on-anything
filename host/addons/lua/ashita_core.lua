@@ -437,7 +437,7 @@ local PacketManager = object(class('IPacketManager', PKT))
 local ADDONS_PLUGIN = {}
 function ADDONS_PLUGIN:GetName() return 'Addons' end
 function ADDONS_PLUGIN:GetAuthor() return 'Ashita Development Team' end
-function ADDONS_PLUGIN:GetDescription() return 'Lua addons (hosted by FFXIRecompile).' end
+function ADDONS_PLUGIN:GetDescription() return 'Lua addons (hosted by xi-on-anything).' end
 function ADDONS_PLUGIN:GetLink() return 'https://www.ashitaxi.com/' end
 function ADDONS_PLUGIN:GetVersion() return 4.30 end
 function ADDONS_PLUGIN:GetInterfaceVersion() return 4.30 end

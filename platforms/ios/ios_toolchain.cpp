@@ -1,4 +1,4 @@
-// The phone's compiler and linker: LLVM 18's clang and lld (build/ios-llvm,
+// The phone's compiler and linker: LLVM 18's clang and lld (the ios-llvm toolchain,
 // tools/build_ios.py toolchain), called in the app's own process.
 //
 // iOS lets an app start no programs. So where Android's BuildActivity runs

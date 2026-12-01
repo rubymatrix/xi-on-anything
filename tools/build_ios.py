@@ -36,6 +36,7 @@ sys.path.insert(0, HERE)
 import build  # noqa: E402
 import build_posix  # noqa: E402
 import buildinfo  # noqa: E402
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 
 ROOT = build.ROOT
 MIN_IOS = '17.0'
@@ -250,7 +251,8 @@ def host(t, embed=False, split=False):
     return exe, bool(pol_libs)
 
 
-LLVM_RESOURCE = os.path.join(ROOT, 'build', 'ios-llvm', 'ios', 'lib', 'clang', '18', 'include')
+LLVM_RESOURCE = os.path.join(paths.toolchain('ios-llvm'), 'ios', 'lib',
+                             'clang', '18', 'include')
 
 
 def tbd_for_arm64(text):
@@ -393,7 +395,8 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
                 if not os.path.exists(dest):
                     shutil.copyfile(full, dest)
     else:
-        print('no build/ios-llvm (build it first): the kit has Xcode clang\'s headers, not LLVM 18\'s')
+        print('no ios-llvm toolchain (tools/build_ios_deps.sh): the kit '
+              "has Xcode clang's headers, not LLVM 18's")
 
     # the phone's clang: this SDK's target, the kit's headers in place of the SDK's and Xcode's
     prefix = ['-target', t.arch[1], '-isysroot', '@KIT@/sdk', '-resource-dir', '@KIT@/resource', '-Wno-unknown-warning-option']
@@ -507,9 +510,11 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
     return dylib, False
 
 
-LLVM_SRC = os.path.join(ROOT, 'build', 'android-llvm', 'src', 'llvm-project-18.1.8.src')
-PYTHON_XCF = os.path.join(ROOT, 'build', 'ios-python', 'cross-build', 'iOS', 'Python.xcframework')
-CAPSTONE = os.path.join(ROOT, 'build', 'ios-capstone')
+LLVM_SRC = os.path.join(paths.toolchain('android-llvm'), 'src',
+                        'llvm-project-18.1.8.src')
+PYTHON_XCF = os.path.join(paths.toolchain('ios-python'), 'cross-build', 'iOS',
+                          'Python.xcframework')
+CAPSTONE = paths.toolchain('ios-capstone')
 
 
 def toolchain(t):
@@ -519,16 +524,18 @@ def toolchain(t):
     - libxitoolchain.a (platforms/ios/ios_toolchain.cpp, ios_sign.c,
       ios_python.c) and toolchain.json (the LLVM archives and the rest it
       links)
-    - Python.xcframework (CPython for iOS from build/ios-python, CPython's
-      Apple/ build)
+    - Python.xcframework (CPython for iOS from the ios-python toolchain,
+      CPython's Apple/ build)
     - site/ (pefile and capstone's binding) and libcapstone.dylib
     - the kit and the translator (game_kit) as xi/
     The launcher's Xcode project links and copies them in
     (scripts/ios-bundle.sh).
     """
-    llvm = os.path.join(ROOT, 'build', 'ios-llvm', 'sim' if t.sdk == 'iphonesimulator' else 'ios')
+    llvm = os.path.join(paths.toolchain('ios-llvm'),
+                        'sim' if t.sdk == 'iphonesimulator' else 'ios')
     if not os.path.isdir(os.path.join(llvm, 'lib')):
-        raise SystemExit('no %s: build LLVM for iOS first (build/ios-llvm/build%s.sh)' % (llvm, '-sim' if t.sdk == 'iphonesimulator' else ''))
+        raise SystemExit(f'no {llvm}: build LLVM for iOS first '
+                         '(tools/build_ios_deps.sh llvm)')
     if not os.path.isdir(PYTHON_XCF):
         raise SystemExit('no %s: build CPython for iOS first (its Apple/ build)' % PYTHON_XCF)
     out = os.path.join(t.out, 'bundle')

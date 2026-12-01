@@ -63,7 +63,7 @@ static void fatal_box(uint32_t addr, const char *what)
 		msg, sizeof msg,
 		"The recompiled FFXiMain stopped at guest address %08X:\n\n%s\n\nDetails are in FFXiMain.recomp.log.",
 		addr, what);
-	MessageBoxA(NULL, msg, "FFXIRecompile", MB_OK | MB_ICONERROR);
+	MessageBoxA(NULL, msg, "xi-on-anything", MB_OK | MB_ICONERROR);
 }
 
 /*

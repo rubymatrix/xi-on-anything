@@ -418,7 +418,7 @@ void bridge_trace_dump(void)
 	if (!f)
 		return;
 	fprintf(f,
-		"# FFXIRecompile boundary trace. image %08x delta %08x; calls %u entries %u dropped %u; guest threads live %ld\n",
+		"# xi-on-anything boundary trace. image %08x delta %08x; calls %u entries %u dropped %u; guest threads live %ld\n",
 		rt_image_lo, rt_reloc_delta, g_calls_used, g_entries_used,
 		g_trace_dropped, g_live_threads);
 	HMODULE mods[512];

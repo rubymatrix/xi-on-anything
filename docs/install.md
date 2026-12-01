@@ -69,7 +69,7 @@ Each answer starts from your current setting, so Enter keeps it on an update. `-
 
 Run the line again to update, or when your server hands out a new game version. To name the
 folder: `curl -fsSL .../tools/install-source.sh | bash -s -- --game ~/Games/"FINAL FANTASY XI"`.
-The build log is `~/Library/Application Support/FFXIRecompile/source/build/setup.log`. In a clone
+The build log is `~/Library/Application Support/xi-on-anything/source/logs/setup.log`. In a clone
 of this repo, `./setup.command` does the same with the clone.
 
 There is no source installer on Linux or Windows: see [Building](building.md).

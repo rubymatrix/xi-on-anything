@@ -14,7 +14,7 @@
 #   (default)       --settings-only: the questions and what the build would get, in seconds
 #   --full          build and install the app into the sandbox (a whole build: several minutes)
 #   --saved         start from copies of this Mac's saved files (~/Library/Application Support/
-#                   FFXIRecompile/FFXI), as an update would
+#                   xi-on-anything/FFXI), as an update would
 #   --sandbox dir   use (or reuse) this folder: a second run there is an update of the first
 #
 # Without --game, the game is the FINAL FANTASY XI folder next to this
@@ -52,7 +52,7 @@ git -C "$here" push -q -f "$sandbox/repo.git" "$commit:refs/heads/install-test"
 
 if [ -n "$saved" ]; then
     mkdir -p "$sandbox/data"
-    real="$HOME/Library/Application Support/FFXIRecompile/FFXI"
+    real="$(python3 "$here/tools/paths.py" game-data)"
     for f in signin.cfg settings.reg modern.cfg; do
         [ -f "$real/$f" ] && cp "$real/$f" "$sandbox/data/"
     done

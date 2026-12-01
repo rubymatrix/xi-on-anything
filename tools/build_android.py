@@ -36,6 +36,7 @@ from pathlib import Path
 # script's folder on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import android_translation  # noqa: E402
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 from android_toolchain import CACHE, MAKE, ROOT, SDK, SDL, TC  # noqa: E402
 import build  # noqa: E402
 import build_posix  # noqa: E402
@@ -379,7 +380,7 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
         + all_objs
         + [libmain, sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
     )
-    llvm = ROOT / 'build/android-llvm/android/bin/llvm'
+    llvm = Path(paths.toolchain('android-llvm')) / 'android/bin/llvm'
     if llvm.is_file():  # the phone's compiler (LLVM's multi-call driver, cross-built for Android)
         shutil.copyfile(llvm, OUT / 'lib_llvm.so')
         run([STRIP, '--strip-all', OUT / 'lib_llvm.so'])
@@ -398,17 +399,19 @@ PY_SYSTEM_LIBS = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libz.so', 'lib
 def python_runtime():
     """Packages the phone's Python for phone_kit.py.
 
-    CPython for Android (build/android-python, made by CPython's own
+    CPython for Android (<toolchains>/android-python, made by CPython's own
     Android/android.py) goes into the APK's libraries as lib_python.so (the
     interpreter) and libpython3.14.so. <OUT>/pyhome (an asset) holds the
     standard library phone_kit.py needs, its extension modules, pefile, and
     capstone's Python binding with libcapstone.so built for Android (x86
     only).
     """
-    prefix = ROOT / 'build/android-python/src/Python-3.14.7/cross-build/aarch64-linux-android/prefix'
-    capstone_so = ROOT / 'build/android-python/capstone/build/libcapstone.so'
+    py = Path(paths.toolchain('android-python'))
+    prefix = py / 'src/Python-3.14.7/cross-build/aarch64-linux-android/prefix'
+    capstone_so = py / 'capstone/build/libcapstone.so'
     if not (prefix / 'lib/libpython3.14.so').is_file() or not capstone_so.is_file():
-        print('no Android Python (build/android-python): the APK will not translate on the phone')
+        print(f'no Android Python ({py}): '
+              'the APK will not translate on the phone')
         for stale in ('pyhome', 'lib_python.so', 'libpython3.14.so'):
             shutil.rmtree(OUT / stale, ignore_errors=True) if stale == 'pyhome' else (OUT / stale).unlink(missing_ok=True)
         return

@@ -1235,7 +1235,7 @@ static int db_load_extension(lua_State *L) {
     char *errmsg = NULL;
 
 #if defined(SQLITE_OMIT_LOAD_EXTENSION)
-    /* FFXIRecompile: SQLite is built without extension loading (native code from addons) */
+    /* xi-on-anything: SQLite is built without extension loading (native code from addons) */
     (void)db, (void)extname, (void)entrypoint;
     result = SQLITE_ERROR;
     errmsg = sqlite3_mprintf("extension loading is not available");

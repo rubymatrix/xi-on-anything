@@ -241,7 +241,7 @@ host64 with its control port (`FFXI_CONTROL`), the frame log, and the
 report. The control port gets through the lobby (Enter, since each choice is
 the default) and loads the addon.
 
-    python3 tools/replay/replay.py run suite.txt [--play "city effects"]   # then generated/runs/<date>-suite/report.txt
+    python3 tools/replay/replay.py run suite.txt [--play "city effects"]   # then logs/runs/<date>-suite/report.txt
     python3 tools/replay/replay.py shots suite.txt                          # a frame capture at each READY
     python3 tools/replay/replay.py play suite.txt                           # a session to watch: !replay in chat
 

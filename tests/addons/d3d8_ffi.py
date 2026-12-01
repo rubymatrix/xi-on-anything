@@ -32,9 +32,9 @@ HERE = os.path.join(ROOT, 'tests', 'addons')
 
 
 def default_ashita():
-    if sys.platform == 'darwin':
-        return os.path.expanduser('~/Library/Application Support/FFXIRecompile/FFXI/ashita')
-    return os.path.join(os.environ.get('APPDATA', ''), 'FFXIRecompile', 'FFXI', 'ashita')
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import paths  # pylint: disable=import-outside-toplevel
+    return os.path.join(paths.game_data(), 'ashita')
 
 
 def run(a, data, script):

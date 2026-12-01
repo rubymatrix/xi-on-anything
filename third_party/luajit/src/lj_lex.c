@@ -260,7 +260,7 @@ static void lex_string(LexState *ls, TValue *tv)
       case '\\': case '\"': case '\'': break;
       case LEX_EOF: continue;
       default:
-	/* FFXIRecompile (Windower dialect): an unknown escape stands for the
+	/* xi-on-anything (Windower dialect): an unknown escape stands for the
 	** character itself ("\%" is "%", "\." is "."), as in Lua 5.1.
 	*/
 	if (!lj_char_isdigit(c))

@@ -24,9 +24,9 @@ It keeps its files in its data folder (or `--data-dir`):
 
 | system | data folder |
 | --- | --- |
-| macOS | `~/Library/Application Support/FFXIRecompile/FFXI/` |
-| Windows | `%APPDATA%\FFXIRecompile\FFXI\` |
-| Linux | `~/.local/share/FFXIRecompile/FFXI/` |
+| macOS | `~/Library/Application Support/xi-on-anything/FFXI/` |
+| Windows | `%APPDATA%\xi-on-anything\FFXI\` |
+| Linux | `~/.local/share/xi-on-anything/FFXI/` |
 
 The data folder holds:
 

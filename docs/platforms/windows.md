@@ -96,7 +96,7 @@ pages.
 
 | Where | What |
 | --- | --- |
-| `%APPDATA%\FFXIRecompile\FFXI\` | `signin.cfg`, `settings.reg`, `saved.reg`, `modern.cfg`, `addons.cfg`, addons (`xi\`, `ashita\`, `windower\`), optional `textures\`, and `patch.<version>.ver` for an install without a `patch.ver` |
+| `%APPDATA%\xi-on-anything\FFXI\` | `signin.cfg`, `settings.reg`, `saved.reg`, `modern.cfg`, `addons.cfg`, addons (`xi\`, `ashita\`, `windower\`), optional `textures\`, and `patch.<version>.ver` for an install without a `patch.ver` |
 | `%LOCALAPPDATA%\FFXI\` | `fx.txt` (the saved graphics settings) and caches (shaders and the like) |
 | beside `host64.exe` | `patch.<version>.ver`, only when there is no data folder (no sign-in screen and no `--data-dir`) |
 
