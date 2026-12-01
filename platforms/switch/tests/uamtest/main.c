@@ -46,11 +46,12 @@ static double ms_since(u64 t0)
 }
 
 /*
- * The game's programs from DIR/keys.bin, the game's FFXI_GL_KEYLOG
- * (gfx_gl.c keylog_put: "XKL1", sizeof(LibKey), the key, the vertex and pixel
- * token counts and tokens). Each program's deko3d GLSL (gfx_dk_generate) is
- * compiled a stage at a time, as the back end does. Both texts and both DKSH
- * go to DIR/game/<n>_vs|fs.glsl|dksh for uam.exe on the PC to check.
+ * The game's programs from DIR/keys.bin, the game's FFXI_GL_PROGRAM_LOG
+ * (gfx_gl.c program_log_put: "XKL1", sizeof(LibKey), the key, the vertex
+ * and pixel token counts and tokens). Each program's deko3d GLSL
+ * (gfx_dk_generate) is compiled a stage at a time, as the back end does.
+ * Both texts and both DKSH go to DIR/game/<n>_vs|fs.glsl|dksh for uam.exe on
+ * the PC to check.
  */
 typedef struct LibKey {
 	GfxVsKey vs;
@@ -73,7 +74,7 @@ static void game_keys(FILE *log)
 	uint8_t *b = (uint8_t *)read_all(DIR "/keys.bin", &n);
 	if (!b) {
 		fprintf(log, "game: no " DIR
-			     "/keys.bin (the game's FFXI_GL_KEYLOG)\n");
+			     "/keys.bin (the game's FFXI_GL_PROGRAM_LOG)\n");
 		return;
 	}
 	mkdir(DIR "/game", 0777);
