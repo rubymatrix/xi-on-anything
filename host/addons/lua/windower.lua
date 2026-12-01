@@ -189,7 +189,10 @@ function coroutine.schedule(fn, time)
     return co
 end
 
+-- Windower's close takes nil and other non-coroutines without complaint.
+-- Addons close their timer slots before the first one is set.
 function coroutine.close(co)
+    if type(co) ~= 'thread' then return false end
     local t = scheduled[co]
     if t then
         xi.tasks.cancel(t)

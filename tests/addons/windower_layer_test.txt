@@ -39,6 +39,11 @@ packet_out ad 00 01 00 01 02 03 04
 lua wlayer windower.packets.last_incoming(0x0AC):sub(5)
 lua wlayer windower.packets.inject_outgoing(0x0AD, 'b9b7H':pack(0x0AD, 2, 0) .. 'ABCD')
 packet_out 15 00 01 00 00 00 00 00
+# Windower's coroutine.close takes nil (addons close unset timer slots)
+lua wlayer coroutine.close(nil)
+lua wlayer windower.ffxi.get_mob_name(windower.ffxi.get_player().id)
+lua wlayer windower.ffxi.drop_item(3, 2)
+frames 1
 @login
 frames 2
 command //wl unreg

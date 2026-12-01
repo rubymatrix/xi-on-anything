@@ -173,7 +173,7 @@ windower.register_event('incoming chunk', function(id, original, modified, injec
 end)
 
 windower.register_event('outgoing chunk', function(id, original, modified, injected, blocked)
-    if id == 0x0AD then say('outgoing chunk', ('%03x'):format(id), #original, injected) end
+    if id == 0x0AD or id == 0x028 then say('outgoing chunk', ('%03x'):format(id), #original, injected) end
 end)
 
 windower.register_event('unhandled command', function(cmd, ...)
