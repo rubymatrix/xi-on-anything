@@ -37,6 +37,9 @@
 #include "../runtime/portable/gfx/gfx_queue.h"
 #include "gthread.h"
 #include "gwin.h"
+#ifdef FFXI_WII
+#include "gxchars.h"
+#endif
 #include "scene.h"
 
 #if defined(FFXI_SCENE_MGR) && defined(FFXI_SCENE_DEV) &&                 \
@@ -1279,6 +1282,23 @@ static void cv_bones(GfxCharVertex *v, uint16_t da, uint16_t db, uint32_t remap)
 	v->mirror = (uint32_t)(da >> 14) | (uint32_t)(db >> 14) << 2;
 }
 
+#ifdef FFXI_WII
+/*
+ * The guest's little-endian texture coordinates as the host's floats. The
+ * GPU back ends copy at the upload; GX keeps the pointer but never comes
+ * here (gfx_world_supported is 0 there).
+ */
+static void upload_uv(GfxBuf *uv, uint32_t uvmem, uint32_t total)
+{
+	float *u = (float *)malloc((size_t)total * 8);
+
+	for (uint32_t i = 0; u && i < 2 * total; ++i)
+		u[i] = rdf32(uvmem + 4 * i);
+	if (u)
+		gfx_buf_upload(uv, u, total * 8);
+	free(u);
+}
+#endif
 /*
  * The mesh's vertices and texture coordinates on the GPU, built the first time
  * it is drawn.
@@ -1340,7 +1360,11 @@ static GfxBuf *mesh_vb(uint32_t res, uint32_t vbuf, uint32_t total,
 			gfx_buf_upload(m->vb, v, total * (uint32_t)sizeof *v);
 			free(v);
 			m->uv = gfx_buf_create(total * 8);
+#ifdef FFXI_WII
+			upload_uv(m->uv, uvmem, total);
+#else
 			gfx_buf_upload(m->uv, GUEST_PTR(uvmem), total * 8);
+#endif
 			m->res = res, m->src = src, m->n = total;
 			++g_ccount.built;
 			return *uv_out = m->uv, m->vb;
@@ -1712,8 +1736,13 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 			g_pal = (float *)realloc(g_pal, (size_t)g_cappal * 64);
 		}
 		palbase = g_npal;
+#ifdef FFXI_WII
+		for (uint32_t i = 0; i < 16 * nb; ++i)
+			g_pal[16 * (size_t)g_npal + i] = rdf32(pal + 4 * i);
+#else
 		memcpy(g_pal + 16 * (size_t)g_npal, GUEST_PTR(pal),
 		       (size_t)nb * 64);
+#endif
 		g_npal += nb;
 		last_pal = pal, last_base = palbase, last_nb = nb,
 		last_npal = g_npal;
@@ -2007,10 +2036,66 @@ static void self_shadow(uint32_t model)
 }
 #endif
 
+#ifdef FFXI_WII
+static void mesh_draw_body(Guest *g);
+
+/* A mesh's draws are a character's for the GX back end, whoever draws them. */
+static void mesh_draw(Guest *g)
+{
+	d3d8_chars_scope(1);
+	mesh_draw_body(g);
+	d3d8_chars_scope(0);
+}
+
+/*
+ * The mesh's own skeleton's palette and bone count, from the part of its
+ * model whose mesh list holds it. Both 0 when not found.
+ */
+static void own_palette(uint32_t mesh, uint32_t model, uint32_t *pal,
+			uint32_t *nb)
+{
+	*pal = 0;
+	*nb = 0;
+	for (uint32_t part = rd32(model + 0x44), k = 0; part && k < 16 && !*pal;
+	     part = rd32(part + 4), ++k)
+		for (uint32_t m = rd32(part + 0x20), j = 0; m && j < 256;
+		     m = rd32(m + 4), ++j)
+			if (m == mesh) {
+				uint32_t h = rd32(part + 0xc);
+				uint32_t sk2 = h ? rd32(h) : 0;
+
+				*pal = rd32(part + 0x14);
+				*nb = sk2 ? rd16(sk2 + 0x32) : 0;
+				break;
+			}
+}
+
+/* With the scene renderer off, gxchars may draw the mesh: 1 when it did. */
+static int mesh_draw_gx(Guest *g)
+{
+	uint32_t model = rt_arg(g, 1), handle = rd32(g->ecx + 8);
+	uint32_t mgr = rd32(FFXI_SCENE_RES_MGR), pal, nb;
+	uint32_t res = mgr && handle ?
+			       guest_thiscall(FFXI_SCENE_RES_GET, mgr, 1,
+					      (uint32_t[]){ handle }) :
+			       0;
+
+	own_palette(g->ecx, model, &pal, &nb);
+	return gxchars_mesh_draw(g, res, model, pal, nb);
+}
+
+static void mesh_draw_body(Guest *g)
+{
+	if ((!g_on && !g_chars_only) || g_flushing || g_chars_off) {
+		if (!g_on && !g_flushing && gxchars_on() && mesh_draw_gx(g))
+			return;
+		rt_orig_mesh_draw(g);
+#else
 static void mesh_draw(Guest *g)
 {
 	if ((!g_on && !g_chars_only) || g_flushing || g_chars_off) {
 		rt_orig_mesh_draw(g);
+#endif
 		return;
 	}
 	uint32_t mesh = g->ecx, model = rt_arg(g, 1), handle = rd32(mesh + 8);
@@ -2180,10 +2265,16 @@ static void chars_frame(void)
 	uint32_t l = g_scratch + 0x180, dev = rd32(FFXI_SCENE_DEV);
 	memset(GUEST_PTR(l), 0, 0x68);
 	wr32(l, 3);
+#ifdef FFXI_WII
+	for (int c = 0; c < 3; ++c)
+		wrf32(l + 4 + 4u * c, 0.5f);
+	wrf32(l + 0x44, 1.0f);
+#else
 	float half = 0.5f, one = 1.0f;
 	for (int c = 0; c < 3; ++c)
 		memcpy(GUEST_PTR(l + 4 + 4u * c), &half, 4);
 	memcpy(GUEST_PTR(l + 0x44), &one, 4);
+#endif
 	g_wf[0] = g_wf[1] = g_wf[2] = 0.0f;
 	if (dev && (guest_thiscall(FFXI_SCENE_LIGHT_FACTOR, dev, 1,
 				   (uint32_t[]){ l }) &
@@ -2465,10 +2556,20 @@ void scene_setup(void)
 		rt_log("[recomp] scene: build %s has no scene renderer addresses; the game draws its zone\n",
 		       FFXI_BUILD);
 #endif
+#ifdef FFXI_WII
+#ifdef HAVE_CHARS
+	gxchars_setup(rt_wrap_mesh_draw == mesh_draw);
+#else
+	gxchars_setup(0);
+#endif
+#endif
 }
 
 void scene_frame(void)
 {
+#ifdef FFXI_WII
+	gxchars_frame();
+#endif
 #ifdef HAVE_CHARS
 #ifdef HAVE_SCENE
 	if (g_chars_only && gfx_fx_get("scene") < 0.5f) {

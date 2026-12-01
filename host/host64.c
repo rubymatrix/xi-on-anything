@@ -153,6 +153,22 @@
 #include "scene.h"
 #ifdef FFXI_WII
 #include "wii_wide.h"
+#include "calclight.h"
+#include "envfast.h"
+#include "fastsqrt.h"
+#include "ftol.h"
+#include "gxchars.h"
+#include "gxchars_core.h"
+#include "gxworld.h"
+#include "gxzone.h"
+#include "host_wii.h"
+#include "kzdraw.h"
+#include "kzpose.h"
+#include "mathfast.h"
+#include "memsites.h"
+#include "uifast.h"
+#include "uipkt.h"
+void codesets_frame(void); /* runtime/portable/codesets.c */
 #endif
 #include "ps2fix.h"
 #include "texload.h"
@@ -876,8 +892,14 @@ static int g_water_log;
 
 static int water_dir(uint32_t cc)
 {
+#ifdef FFXI_WII
+	/* The guest's bytes in their order, on a big-endian host too. */
+	char n[5] = { (char)cc, (char)(cc >> 8), (char)(cc >> 16),
+		      (char)(cc >> 24), 0 };
+#else
 	char n[5];
 	memcpy(n, &cc, 4), n[4] = 0;
+#endif
 	static const char *const prefix[] = { "miz",  "umi",  "sea",
 					      "taki", "kawa", "wat" };
 	for (size_t i = 0; i < sizeof prefix / sizeof prefix[0]; ++i)
@@ -955,6 +977,22 @@ extern GuestFn rt_hook_lod_pick;
 #ifdef FFXI_HOOK_LOD_PICK2
 extern GuestFn rt_hook_lod_pick2;
 #endif
+#ifdef FFXI_WII
+/*
+ * --lod: 1 near, 2 near only where the game draws the object (what it culls
+ * by distance stays culled), 0 as the game picks: the Wii's default, as the
+ * PS2 picks.
+ */
+static int g_lod_near;
+/* This frame's: the settings file's lod over --lod. */
+static int g_lod_near_now;
+static int g_lod_log;
+/*
+ * Picks: no near model, one model in every slot, levels, changed, and those
+ * the game did not draw.
+ */
+static uint32_t g_lod_count[5];
+#else
 static int g_lod_near =
 	1; /* --lod: 1 near (the default), 0 as the game picks */
 static int
@@ -962,17 +1000,41 @@ static int
 static int g_lod_log;
 static uint32_t g_lod_count
 	[4]; /* picks: no near model, one model in every slot, levels, changed */
+#endif
 
+#ifdef FFXI_WII
+/* --lod's word: 1 near, 2 drawn, 0 game, -1 none of them. */
+static int lod_parse(const char *s)
+{
+	if (!strcmp(s, "near"))
+		return 1;
+	if (!strcmp(s, "drawn"))
+		return 2;
+	return strcmp(s, "game") ? -1 : 0;
+}
+
+#endif
 static uint32_t lod_pick_model(uint32_t obj, uint32_t model)
 {
 	uint32_t near = rd32(obj + 0x18);
 	if (g_lod_log) {
 		uint32_t mid = rd32(obj + 0x14), far = rd32(obj + 0x10);
 		++g_lod_count[!near ? 0 : near == mid && near == far ? 1 : 2];
+#ifdef FFXI_WII
+		if (g_lod_near_now && near && near != model &&
+		    (model || g_lod_near_now == 1))
+			++g_lod_count[3];
+		if (near && !model)
+			++g_lod_count[4];
+	}
+	return g_lod_near_now && near && (model || g_lod_near_now == 1) ? near :
+									  model;
+#else
 		if (g_lod_near_now && near && near != model)
 			++g_lod_count[3];
 	}
 	return g_lod_near_now && near ? near : model;
+#endif
 }
 
 static void lod_pick(Guest *g)
@@ -981,9 +1043,20 @@ static void lod_pick(Guest *g)
 	 * The scene renderer may then take the instance. The light list and
 	 * moving flag are the walk's arguments.
 	 */
+#ifdef FFXI_WII
+	uint32_t model = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
+					 rd32(g->esp + 0x1d8),
+					 (int)rd32(g->esp + 0x1e0));
+
+	/* gxworld may then draw the rest of the instance itself (0 back). */
+	if (gxworld_on())
+		model = gxworld_pick(g, model);
+	g->ebx = model;
+#else
 	g->ebx = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
 				 rd32(g->esp + 0x1d8),
 				 (int)rd32(g->esp + 0x1e0));
+#endif
 }
 
 static void lod_pick2(Guest *g)
@@ -994,9 +1067,16 @@ static void lod_pick2(Guest *g)
 static void lod_frame(void)
 {
 	float live = gfx_fx_get("lod");
+#ifdef FFXI_WII
+	if (live >= 0.5f && live < 1.5f)
+		g_lod_near_now = g_lod_near ? g_lod_near : 1;
+	else
+		g_lod_near_now = live >= 1.5f ? 0 : g_lod_near;
+#else
 	g_lod_near_now = live >= 0.5f && live < 1.5f ? 1 :
 			 live >= 1.5f		     ? 0 :
 						       g_lod_near;
+#endif
 	if (!g_lod_log)
 		return;
 	static uint64_t last;
@@ -1006,10 +1086,20 @@ static void lod_frame(void)
 	if (now - last < 1000000000ull)
 		return;
 	last = now;
+#ifdef FFXI_WII
+	rt_log("[recomp] lod: %u picks/s - %u no near model, %u one model, %u with levels; %u changed (%s); %u the game did not draw%s\n",
+	       g_lod_count[0] + g_lod_count[1] + g_lod_count[2], g_lod_count[0],
+	       g_lod_count[1], g_lod_count[2], g_lod_count[3],
+	       g_lod_near_now == 2 ? "near where drawn" :
+	       g_lod_near_now	   ? "near" :
+				     "as the game picks",
+	       g_lod_count[4], g_lod_near_now == 1 ? " (near drew them)" : "");
+#else
 	rt_log("[recomp] lod: %u picks/s - %u no near model, %u one model, %u with levels; %u changed (%s)\n",
 	       g_lod_count[0] + g_lod_count[1] + g_lod_count[2], g_lod_count[0],
 	       g_lod_count[1], g_lod_count[2], g_lod_count[3],
 	       g_lod_near_now ? "near" : "as the game picks");
+#endif
 	memset(g_lod_count, 0, sizeof g_lod_count);
 }
 
@@ -1024,9 +1114,16 @@ static void setup_lod(void)
 #if defined(FFXI_HOOK_LOD_PICK) && defined(FFXI_HOOK_LOD_PICK2)
 	rt_hook_lod_pick = lod_pick;
 	rt_hook_lod_pick2 = lod_pick2;
+#ifdef FFXI_WII
+	rt_log("[recomp] lod: %s\n",
+	       g_lod_near == 2 ? "near models where the game draws" :
+	       g_lod_near      ? "near models at every distance" :
+				 "as the game picks");
+#else
 	rt_log("[recomp] lod: %s\n", g_lod_near ?
 					     "near models at every distance" :
 					     "as the game picks");
+#endif
 #else
 	(void)lod_pick, (void)lod_pick2;
 	if (g_lod_near)
@@ -1169,6 +1266,10 @@ static void setup_cull_prime(void)
 	       FFXI_BUILD);
 #endif
 }
+#ifdef FFXI_WII
+
+#include "ps2limits.inc"
+#endif
 
 /*
  * The Mog House.
@@ -1384,6 +1485,43 @@ static void pad_registry(void)
 		reg_set_string(
 			KEY, "padsin000",
 			"8,9,13,12,10,0,1,3,2,15,-1,-1,14,-33,-33,32,32,-36,-36,35,35,6,7,5,4,11,-1");
+}
+#endif
+#ifdef FFXI_WII
+
+int xi_wii_audio_on(void) __attribute__((weak)); /* platforms/wii/sdl_wii.c */
+
+/*
+ * FFXI_REG_<nnnn>=<hex> reads one of the game's numbered DWORD settings as
+ * that value, never saved: A/B runs without another registry file on the
+ * card. The game's sound is on while the Wii's audio is (wii.reg has it
+ * off for FFXI_WII_AUDIO=0); FFXI_REG_0007 still wins.
+ */
+static void reg_env_overrides(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+
+	if (xi_wii_audio_on && xi_wii_audio_on()) {
+		reg_override_dword(KEY, "0007", 1);
+		fprintf(stderr,
+			"[recomp] registry 0007 read as 0x1: the game's sound on for the Wii's audio\n");
+	}
+	for (int i = 0; i < 100; ++i) {
+		char name[8], env[24];
+		const char *v;
+		uint32_t d;
+
+		snprintf(name, sizeof(name), "%04d", i);
+		snprintf(env, sizeof(env), "FFXI_REG_%s", name);
+		v = getenv(env);
+		if (!v || !*v)
+			continue;
+		d = (uint32_t)strtoul(v, NULL, 16);
+		reg_override_dword(KEY, name, d);
+		fprintf(stderr, "[recomp] registry %s read as %#x (%s)\n", name,
+			d, env);
+	}
 }
 #endif
 
@@ -1634,10 +1772,18 @@ static uint8_t *vicons_read(const char *rel, size_t *size)
 	return plat_read_file(path, size);
 }
 
+#ifdef FFXI_WII
+/* The levers: FFXI_LEVERS, FFXI_LEVER_AB. After everything they drive. */
+#include "levers.inc"
+
+#endif
 static void present_hook(void)
 {
 #if defined(FFXI_ANDROID_VULKAN)
 	benchmark_frame();
+#endif
+#ifdef FFXI_WII
+	levers_frame();
 #endif
 	if (g_profile_shims) {
 		static uint64_t last;
@@ -1652,6 +1798,21 @@ static void present_hook(void)
 	fix_draw_distance();
 	lod_frame();
 	scene_frame();
+#ifdef FFXI_WII
+	gxzone_frame();
+	kzpose_frame();
+	dispobj_frame();
+	mathfast_frame();
+	kzdraw_frame();
+	calclight_frame();
+	ftol_frame();
+	uifast_frame();
+	uipkt_frame();
+	envfast_frame();
+	fastsqrt_frame();
+	gxworld_frame();
+	gxshadow_frame();
+#endif
 	modern_frame();
 	cexi_frame();
 	shadow_focus();
@@ -1659,6 +1820,17 @@ static void present_hook(void)
 		addons_frame();
 	discord_frame();
 	watermark_frame();
+#ifdef FFXI_WII
+	heap_log_frame();
+	visit_log_poll();
+	faultmap_frame();
+#ifdef HAVE_CHARS_CAP
+	if (g_cap_mode)
+		chars_cap_log();
+#endif
+	memsites_frame();
+	codesets_frame();
+#endif
 #ifdef FFXI_MOBILE
 	display_fit_frame();
 	chat_keyboard();
@@ -1869,6 +2041,9 @@ static void pref_migrate(void)
 
 int main(int argc, char **argv)
 {
+#ifdef FFXI_WII
+	xi_levers_boot();
+#endif
 	for (int i = 1; i < argc; ++i)
 		if (!strcmp(argv[i], "--features")) {
 			print_features();
@@ -2146,6 +2321,14 @@ int main(int argc, char **argv)
 			}
 			draw_given = 1;
 		} else if (!strcmp(argv[i], "--lod")) {
+#ifdef FFXI_WII
+			g_lod_near = lod_parse(argv[i + 1]);
+			if (g_lod_near < 0) {
+				fprintf(stderr,
+					"--lod: near (the world's most detailed models at every distance), drawn (the same where the game draws the object) or game (as the game picks)\n");
+				return 2;
+			}
+#else
 			if (strcmp(argv[i + 1], "near") &&
 			    strcmp(argv[i + 1], "game")) {
 				fprintf(stderr,
@@ -2153,6 +2336,7 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			g_lod_near = !strcmp(argv[i + 1], "near");
+#endif
 			lod_given = 1;
 		} else if (!strcmp(argv[i], "--cexi")) {
 			if ((cexi = cexi_parse(argv[i + 1])) < 0) {
@@ -2195,7 +2379,11 @@ int main(int argc, char **argv)
 	    !parse_draw_distance(app_val, &g_draw_world, &g_draw_entities))
 		g_draw_world = g_draw_entities = 1.0f;
 	if (!lod_given && app_default("FFXILod", app_val, sizeof app_val))
+#ifdef FFXI_WII
+		g_lod_near = lod_parse(app_val) > 0 ? lod_parse(app_val) : 0;
+#else
 		g_lod_near = !strcmp(app_val, "near");
+#endif
 	if (!cexi_given && app_default("FFXICexi", app_val, sizeof app_val) &&
 	    (cexi = cexi_parse(app_val)) < 0)
 		cexi = CEXI_OFF;
@@ -2434,6 +2622,9 @@ int main(int argc, char **argv)
 #ifdef FFXI_WII
 	wide_registry();
 	pad_registry();
+#ifdef FFXI_WII
+	reg_env_overrides();
+#endif
 #endif
 #if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 	upscale_background();
@@ -2643,8 +2834,17 @@ int main(int argc, char **argv)
 	 * Status icons drawn from vectors (host/ui/vicons.c).
 	 * FFXI_VECTOR_ICONS=0 keeps the game's.
 	 */
+#ifdef FFXI_WII
+	/*
+	 * Off by default on the Wii (FFXI_VECTOR_ICONS=1): it keeps every
+	 * status icon decoded, 2.5 MB of heap, and rasterises each on the CPU.
+	 */
+	if (getenv("FFXI_VECTOR_ICONS") &&
+	    strcmp(getenv("FFXI_VECTOR_ICONS"), "0")) {
+#else
 	if (!getenv("FFXI_VECTOR_ICONS") ||
 	    strcmp(getenv("FFXI_VECTOR_ICONS"), "0")) {
+#endif
 		snprintf(g_vicons_game, sizeof g_vicons_game, "%s", game);
 		vicons_init(vicons_read);
 		d3d8_set_texture_source(vicons_texture);
@@ -2656,8 +2856,31 @@ int main(int argc, char **argv)
 	texload_setup();
 	texcache_setup(data_dir);
 	scene_setup();
+#ifdef FFXI_WII
+	gxzone_setup();
+	kzpose_setup();
+	mathfast_setup();
+	kzdraw_setup();
+	calclight_setup();
+	ftol_setup();
+	uifast_setup();
+	uipkt_setup();
+	envfast_setup();
+	{
+		/* rt_lookup_any keeps the thunks' targets. */
+		const char *ln = getenv("FFXI_LOOKUP_NEG");
+
+		if (ln && ln[0] == '1')
+			rt_lookup_neg = 1;
+	}
+	fastsqrt_setup();
+	gxworld_setup();
+#endif
 	frame_setup();
 	setup_cull_prime();
+#ifdef FFXI_WII
+	setup_ps2_heap();
+#endif
 	cexi_init(cexi, game);
 	addons_packet_tap(moghouse_tap);
 	{
