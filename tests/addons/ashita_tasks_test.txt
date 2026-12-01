@@ -1,0 +1,10 @@
+# Finished tasks can be collected; pending tasks remain cancellable.
+frames 1
+load ashtest ashita
+frames 2
+lua ashtest seen = setmetatable({}, { __mode = 'k' }) for i = 1, 50 do seen[ashita.tasks.oncef(1, function() end)] = true end
+frames 2
+lua ashtest collectgarbage('collect') collectgarbage('collect') local n = 0 for _ in pairs(seen) do n = n + 1 end return 'finished tasks still held: ' .. n
+lua ashtest cancelled_ran = false survived = false pending = ashita.tasks.oncef(3, function() cancelled_ran = true end) ashita.tasks.oncef(3, function() survived = true end) collectgarbage('collect') coroutine.kill(pending)
+frames 5
+lua ashtest return 'cancelled task ran: ' .. tostring(cancelled_ran) .. '; pending task ran: ' .. tostring(survived)
