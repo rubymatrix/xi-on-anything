@@ -1,5 +1,7 @@
 #!/bin/sh
 # Completed Ashita tasks are collected, and pending tasks remain cancellable.
+#
+#   tests/addons/ashita_tasks_test.sh --game <FFXI folder> [--update]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/common.sh"
