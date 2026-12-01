@@ -5,6 +5,7 @@
  * DirectInput's mouse is. Gamepads are SDL gamepads, presented in the layout an Xbox controller
  * has under DirectInput (the one FFXI's gamepad configuration is written around). */
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "input.h"
@@ -416,13 +417,135 @@ void input_hold_pads(int hold)
 			      "read again");
 	SDL_SetAtomicInt(&g_hold, hold != 0);
 }
+
+/*
+ * Camera zoom from the pad. Hold L and push the right stick up or down:
+ * that turns the mouse wheel, which the game zooms with on a PC. Up zooms
+ * in. One step comes at once, then 8 to 30 a second as the stick goes
+ * further.
+ *
+ * L is the game's Autorun by default, so its press waits. Released within
+ * ZOOM_WAIT_NS without the stick, the game gets a short tap of L. Held
+ * longer, the game sees it held. If the stick moves first, the press
+ * belongs to the zoom and the game never sees it. While L waits or zooms,
+ * the game sees the stick's up and down at rest; left and right still
+ * turn the camera.
+ *
+ * On by default on the Switch (FFXI_PAD_ZOOM=0 turns it off), elsewhere
+ * with FFXI_PAD_ZOOM=1.
+ */
+#define ZOOM_DEAD 10000 /* stick travel (of 32767) before the wheel turns */
+#define ZOOM_WAIT_NS 300000000ull /* L alone this long is the game's */
+#define ZOOM_TAP_NS 80000000ull /* a tap of L: a few game frames */
+
+static int zoom_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_PAD_ZOOM");
+#if defined(__SWITCH__)
+		on = !(e && *e == '0');
+#else
+		on = e && *e == '1';
+#endif
+	}
+	return on;
+}
+
+enum { Z_IDLE, Z_WAIT, Z_ZOOM, Z_PASS };
+static int g_zstate; /* L, as the zoom has it */
+static uint64_t g_zsince; /* when L went down */
+static uint64_t g_ztap_until; /* a tap of L the game sees until then */
+
+/*
+ * Called on each read of the pad (the game reads it every frame): tracks
+ * L and sends the wheel steps owed since the last read.
+ */
+static void zoom_tick(SDL_Gamepad *p)
+{
+	/* acc: the steps owed, in billionths of a step */
+	static uint64_t last, acc;
+	static int was;
+
+	if (!zoom_on())
+		return;
+	uint64_t now = rt_monotonic_ns(),
+		 dt = last && now > last ? now - last : 0;
+	last = now;
+	if (dt > 100000000u)
+		dt = 100000000u; /* (a gap between reads: no burst after it) */
+	int l = !SDL_GetAtomicInt(&g_hold) &&
+		SDL_GetGamepadButton(p, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+	int v = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_RIGHTY);
+	int a = v < 0 ? -v : v;
+
+	if (!l) {
+		if (g_zstate == Z_WAIT) /* a tap: the game's L now */
+			g_ztap_until = now + ZOOM_TAP_NS;
+		g_zstate = Z_IDLE;
+	} else if (g_zstate == Z_IDLE) {
+		g_zstate = Z_WAIT;
+		g_zsince = now;
+	}
+	if (g_zstate == Z_WAIT && a >= ZOOM_DEAD)
+		g_zstate = Z_ZOOM;
+	else if (g_zstate == Z_WAIT && now - g_zsince >= ZOOM_WAIT_NS)
+		g_zstate = Z_PASS;
+	if (g_zstate != Z_ZOOM || a < ZOOM_DEAD) {
+		was = 0;
+		acc = 0;
+		return;
+	}
+	if (!was) {
+		was = 1;
+		acc = 1000000000u; /* the first step at once */
+	}
+	acc += dt * (uint64_t)(8 + 22 * (a - ZOOM_DEAD) / (32767 - ZOOM_DEAD));
+	/*
+	 * An SDL wheel event at the window's centre, as a real wheel sends.
+	 * user32.c's pump turns it into WM_MOUSEWHEEL, which the game zooms
+	 * on, and DirectInput's wheel (input_sdl_event).
+	 */
+	SDL_Window *win = SDL_GetKeyboardFocus();
+	int ww = 0, wh = 0;
+
+	if (win)
+		SDL_GetWindowSize(win, &ww, &wh);
+	while (acc >= 1000000000u) {
+		acc -= 1000000000u;
+		SDL_Event e;
+
+		memset(&e, 0, sizeof(e));
+		e.type = SDL_EVENT_MOUSE_WHEEL;
+		e.wheel.timestamp = SDL_GetTicksNS();
+		e.wheel.windowID = win ? SDL_GetWindowID(win) : 0;
+		/* Stick up is negative; the wheel turned forward zooms in. */
+		e.wheel.y = v < 0 ? 1.0f : -1.0f;
+		e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+		e.wheel.mouse_x = (float)ww * 0.5f,
+		e.wheel.mouse_y = (float)wh * 0.5f;
+		SDL_PushEvent(&e);
+	}
+}
+
 static Sint16 pad_axis(SDL_Gamepad *p, SDL_GamepadAxis a)
 {
-	return SDL_GetAtomicInt(&g_hold) ? 0 : SDL_GetGamepadAxis(p, a);
+	if (SDL_GetAtomicInt(&g_hold))
+		return 0;
+	if (a == SDL_GAMEPAD_AXIS_RIGHTY && zoom_on() &&
+	    (g_zstate == Z_WAIT || g_zstate == Z_ZOOM))
+		return 0;
+	return SDL_GetGamepadAxis(p, a);
 }
+
 static bool pad_button(SDL_Gamepad *p, SDL_GamepadButton b)
 {
-	return !SDL_GetAtomicInt(&g_hold) && SDL_GetGamepadButton(p, b);
+	if (SDL_GetAtomicInt(&g_hold))
+		return false;
+	if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && zoom_on())
+		return g_zstate == Z_PASS || rt_monotonic_ns() < g_ztap_until;
+	return SDL_GetGamepadButton(p, b);
 }
 
 static int16_t flip(int16_t v)
@@ -433,6 +556,9 @@ static int16_t flip(int16_t v)
 int input_xpad(int index, XPad *x)
 {
 	SDL_Gamepad *p = pad(index);
+
+	if (p)
+		zoom_tick(p);
 	memset(x, 0, sizeof *x);
 	if (!p)
 		return 0;
@@ -471,6 +597,9 @@ int input_xpad(int index, XPad *x)
 int input_pad_dinput(int index, uint8_t state[80], uint32_t xbits[32])
 {
 	SDL_Gamepad *p = pad(index);
+
+	if (p)
+		zoom_tick(p);
 	memset(state, 0, 80);
 	memset(xbits, 0, 32 * sizeof *xbits);
 	if (!p)
@@ -591,6 +720,9 @@ void input_rumble(int index, uint16_t low, uint16_t high)
 int input_pad_state(int index, PadState *s)
 {
 	SDL_Gamepad *p = pad(index);
+
+	if (p)
+		zoom_tick(p);
 	memset(s, 0, sizeof *s);
 	s->pov = 0xFFFFFFFFu;
 	if (!p)

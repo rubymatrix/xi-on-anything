@@ -371,3 +371,7 @@ files. A town's hitches when players come into view are their model DATs read th
 The controller works like an Xbox controller on the PC builds, with A/B as chosen above. In handheld mode,
 a quick tap on the touch screen clicks there; the D-pad and stick move through menus. Text fields and the
 chat line open the Switch's keyboard.
+
+To zoom the camera, hold **L** and push the right stick up (in) or down (out). L on its own still works
+as the game's L: a quick press is a tap, a longer one is held. Add `FFXI_PAD_ZOOM=0` to `run.args` to
+turn the zoom off.

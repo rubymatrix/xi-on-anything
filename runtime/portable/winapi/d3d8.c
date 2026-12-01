@@ -167,9 +167,38 @@ static void d3dw_after_sync(void)
 		obj_destroy_now(g_dead[i]);
 }
 
+/*
+ * The last records the worker ran, for bad_texture's report: the op, the
+ * shim as an offset from d3dw_run (for addr2line), the first argument words.
+ */
+static struct {
+	uint32_t op;
+	intptr_t fn;
+	uint32_t w[4];
+} g_whist[8];
+static uint32_t g_whist_n;
+
 static void d3dw_run(uint32_t op, const void *body, uint32_t bytes)
 {
 	(void)bytes;
+	{
+		uint32_t k = g_whist_n++ % 8;
+
+		g_whist[k].op = op;
+		g_whist[k].fn = 0;
+		memset(g_whist[k].w, 0, sizeof(g_whist[k].w));
+		if (op == W_CALL || op == W_FAST) {
+			Shim fn = op == W_CALL ? ((const WCall *)body)->fn :
+						 ((const WFast *)body)->fn;
+			g_whist[k].fn = (intptr_t)fn - (intptr_t)d3dw_run;
+			if (op == W_FAST) {
+				const WFast *c = (const WFast *)body;
+
+				memcpy(g_whist[k].w, c + 1,
+				       4u * (c->nwords < 4 ? c->nwords : 4));
+			}
+		}
+	}
 	switch (op) {
 	case W_CALL: {
 		const WCall *c = (const WCall *)body;
@@ -594,7 +623,12 @@ static uint32_t obj_new(int kind)
 
 static Obj *obj(uint32_t p)
 {
-	if (!p)
+	/*
+	 * Ours are heap blocks: 8 past a 16-byte boundary, in committed
+	 * memory. Anything else is not read. The game has passed a garbage
+	 * texture pointer, and reading it faulted on unmapped memory.
+	 */
+	if (!p || (p & 7) || !gwin_is_committed(p))
 		return NULL;
 	uint32_t i = rd32(p + 4);
 	if (!i || i >= g_nobjs)
@@ -2882,9 +2916,54 @@ static void IDirect3DDevice8_GetTexture(Guest *g)
 	RET(D3D_OK, 3);
 }
 
+/*
+ * A texture pointer that is not one of our objects (see obj). The first
+ * few are logged with the caller, or with the worker's last records when
+ * the worker saw it (its record changed after the game's thread made it).
+ */
+static int bad_texture(Guest *g, uint32_t p, uint32_t stage, const char *where)
+{
+	if (!p || (!(p & 7) && gwin_is_committed(p)))
+		return 0;
+	static unsigned int said;
+
+	if (said < 6) {
+		said++;
+		rt_log("[d3d8] SetTexture: stage %u given %08x (%s)\n", stage,
+		       p, where);
+		rt_log("[d3d8]   d3dw_run at %p, the last records:\n",
+		       (void *)d3dw_run);
+		if (!d3dw_on_worker()) {
+			/* The caller less the DLL's move (RD); the stack. */
+			uint32_t sp = g->esp, w[12];
+
+			for (int i = 0; i < 12; ++i)
+				w[i] = rd32(sp + 4u * (uint32_t)i);
+			rt_log("[d3d8]   called from %08x (RD %08x)\n",
+			       w[0] - (uint32_t)RD, (uint32_t)RD);
+			rt_log("[d3d8]   stack %08x %08x %08x %08x %08x %08x\n",
+			       w[0], w[1], w[2], w[3], w[4], w[5]);
+			rt_log("[d3d8]   stack %08x %08x %08x %08x %08x %08x\n",
+			       w[6], w[7], w[8], w[9], w[10], w[11]);
+		}
+		for (uint32_t i = 0; i < 8; ++i) {
+			uint32_t k = (g_whist_n + i) % 8;
+
+			rt_log("[d3d8]   op %u fn %+lld words %08x %08x %08x %08x\n",
+			       g_whist[k].op, (long long)g_whist[k].fn,
+			       g_whist[k].w[0], g_whist[k].w[1],
+			       g_whist[k].w[2], g_whist[k].w[3]);
+		}
+	}
+	return 1;
+}
+
 static void IDirect3DDevice8_SetTexture(Guest *g)
 {
 	if (ARG(1) >= 8)
+		RET(D3DERR_INVALIDCALL, 3);
+	if (bad_texture(g, ARG(2), ARG(1),
+			d3dw_on_worker() ? "on the worker" : "the game's call"))
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
 	State *s = target(&m);
@@ -7373,6 +7452,10 @@ static int front_same(Shim fn, Guest *g)
 		v = &g_fm.tss[ARG(1)][ARG(2)],
 		ok = &g_fm.tss_ok[ARG(1)][ARG(2)], want = ARG(3),
 		g_ws.tss_calls++, same = &g_ws.tss_same;
+	else if (fn == IDirect3DDevice8_SetTexture && ARG(1) < 8 &&
+		 bad_texture(g, ARG(2), ARG(1),
+			     "the game's call, recording it"))
+		return 0;
 	else if (fn == IDirect3DDevice8_SetTexture && ARG(1) < 8)
 		v = &g_fm.tex[ARG(1)], ok = &g_fm.tex_ok[ARG(1)], want = ARG(2),
 		g_ws.tex_calls++, same = &g_ws.tex_same;

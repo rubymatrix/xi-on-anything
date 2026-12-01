@@ -2005,6 +2005,21 @@ int main(int argc, char **argv)
 			}
 			g_fps_limit = (uint32_t)n, g_fps_divisor = 0;
 			fps_given = 1;
+		} else if (!strcmp(argv[i], "--aspect")) {
+			/* g_aspect: 0 auto, -1 off, else the shape */
+			float a = 0.0f;
+
+			if (!strcmp(argv[i + 1], "auto"))
+				g_aspect = 0.0f;
+			else if (!strcmp(argv[i + 1], "off"))
+				g_aspect = -1.0f;
+			else if (parse_aspect(argv[i + 1], &a) && a > 0)
+				g_aspect = a;
+			else {
+				fprintf(stderr,
+					"--aspect: auto, off, or a shape as w:h (4:3) or a ratio (1.333)\n");
+				return 2;
+			}
 		} else if (!strcmp(argv[i], "--ui-aspect")) {
 			if (!parse_aspect(argv[i + 1], &ui_aspect)) {
 				fprintf(stderr,

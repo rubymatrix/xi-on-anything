@@ -595,9 +595,20 @@ static struct {
 	DkResHandle vtex[4], ftex[8];
 	DkGpuAddr ib;
 	int ib_fmt;
+	uint32_t known; /* K_* bits: set in this list since S.valid was 0 */
 } S;
 
-/*
+enum {
+	K_BLEND = 1u << 0,
+	K_STENCIL = 1u << 1,
+	K_BIAS = 1u << 2,
+	K_FTEX = 1u << 3, /* + the stage, 8 bits */
+};
+
+/* deko3d's memory on the CPU. A command buffer's control memory is a chain of 1 KB chunks (a frame's ~100 full
+ * barriers take four), and dkCmdBufClear keeps only the newest of the chain, its link overwritten: the others leaked,
+ * 3 KB a frame, the heap gone in an hour and a half. The chunks a list took are noted here and, at its clear, all
+ * but the newest (deko3d's own free one until the next list, whose first chunk it is) are kept for later ones.
  * deko3d's CPU memory. A command buffer's control memory is a chain of 1 KB
  * chunks (a frame's ~100 full barriers take four). dkCmdBufClear keeps only the
  * newest, overwriting its link, so the others leaked: 3 KB a frame, the heap
@@ -605,6 +616,7 @@ static struct {
  * its clear all but the newest are kept for later lists. deko3d frees the
  * newest itself once the next list starts in it.
  */
+
 #define CTL_CHUNK 1024u
 static void *g_ctl_new[1024]; /* taken since the last clear, in order */
 static uint32_t g_ctl_nnew;
@@ -1871,8 +1883,12 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 	DkColorWriteState cws = { (uint32_t)(p->write_mask & 15) };
 	if (!S.valid || memcmp(&S.cs, &cs, sizeof cs))
 		dkCmdBufBindColorState(cb, &cs), S.cs = cs;
-	if (p->blend && (!S.valid || memcmp(&S.bs, &bs, sizeof bs)))
-		dkCmdBufBindBlendState(cb, 0, &bs), S.bs = bs;
+	if (p->blend &&
+	    (!(S.known & K_BLEND) || memcmp(&S.bs, &bs, sizeof(bs)))) {
+		dkCmdBufBindBlendState(cb, 0, &bs);
+		S.bs = bs;
+		S.known |= K_BLEND;
+	}
 	if (!S.valid || S.cws.masks != cws.masks)
 		dkCmdBufBindColorWriteState(cb, &cws), S.cws = cws;
 	/* depth and stencil */
@@ -1895,11 +1911,15 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 		ds.stencilFrontCompareOp = ds.stencilBackCompareOp =
 			compare(k->sfunc);
 		uint32_t sv[3] = { k->swrite, d->stencil_ref & 0xFF, k->sread };
-		if (!S.valid || memcmp(S.stencil, sv, sizeof sv))
+
+		if (!(S.known & K_STENCIL) ||
+		    memcmp(S.stencil, sv, sizeof(sv))) {
 			dkCmdBufSetStencil(cb, DkFace_FrontAndBack,
 					   (uint8_t)sv[0], (uint8_t)sv[1],
-					   (uint8_t)sv[2]),
-				memcpy(S.stencil, sv, sizeof sv);
+					   (uint8_t)sv[2]);
+			memcpy(S.stencil, sv, sizeof(sv));
+			S.known |= K_STENCIL;
+		}
 	}
 	if (!S.valid || memcmp(&S.ds, &ds, sizeof ds))
 		dkCmdBufBindDepthStencilState(cb, &ds), S.ds = ds;
@@ -1932,9 +1952,13 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 		 */
 		float units = (float)-d->zbias,
 		      factor = -(float)d->zbias * 0.5f;
-		if (!S.valid || S.bias[0] != units || S.bias[1] != factor)
-			dkCmdBufSetDepthBias(cb, units, 0.0f, factor),
-				S.bias[0] = units, S.bias[1] = factor;
+		if (!(S.known & K_BIAS) || S.bias[0] != units ||
+		    S.bias[1] != factor) {
+			dkCmdBufSetDepthBias(cb, units, 0.0f, factor);
+			S.bias[0] = units;
+			S.bias[1] = factor;
+			S.known |= K_BIAS;
+		}
 	}
 	/* Scissor: the draw's, or the whole target. */
 	uint32_t w, h;
@@ -2033,6 +2057,8 @@ void gfx_draw(const GfxDraw *d)
 	uint32_t n = vertex_count(d->prim, d->count);
 	if (!n)
 		return;
+	if (!S.valid)
+		S.known = 0;
 	uint64_t t0 = gfx_now_ns();
 	if (!bind_targets()) {
 		gfx_prof_skip(GFX_SKIP_NO_TARGET);
@@ -2119,10 +2145,12 @@ void gfx_draw(const GfxDraw *d)
 			t = want == 2 ? g_dummycube : g_dummy2d;
 		DkResHandle hnd = dkMakeTextureHandle((uint32_t)t->desc,
 						      sampler(&d->samp[i]));
-		if (!S.valid || S.ftex[i] != hnd)
+		if (!(S.known & (K_FTEX << i)) || S.ftex[i] != hnd) {
 			dkCmdBufBindTexture(cb, DkStage_Fragment,
-					    UNIT0 + (uint32_t)i, hnd),
-				S.ftex[i] = hnd;
+					    UNIT0 + (uint32_t)i, hnd);
+			S.ftex[i] = hnd;
+			S.known |= K_FTEX << i;
+		}
 	}
 	if (!S.valid || S.prog != p) {
 		DkShader const *sh[2] = { &p->sh[0], &p->sh[1] };

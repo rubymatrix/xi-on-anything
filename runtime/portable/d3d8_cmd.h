@@ -208,10 +208,16 @@ static void d3dw_start(int can)
          * runs until it waits, so one sharing the render thread's core took turns with it); FFXI_D3D_WORKER_CORE */
 		const char *ce = getenv("FFXI_D3D_WORKER_CORE");
 		if (plat_thread_start_core(d3dw_worker, NULL,
-					   ce && *ce ? atoi(ce) : 2))
+					   ce && *ce ? atoi(ce) : 2)) {
+			/*
+			 * Before the worker's first record: it makes
+			 * textures, which are guest heap blocks, while the
+			 * game's thread runs.
+			 */
 			g_w.threaded = 1,
 			rt_set_log_lock(d3dw_log_lock, d3dw_log_unlock);
-		else {
+			gheap_threaded();
+		} else {
 			fprintf(stderr,
 				"[d3d8] FFXI_D3D_WORKER=1: no worker thread; the calls are recorded and run at once\n");
 			g_w.mode = 1;
