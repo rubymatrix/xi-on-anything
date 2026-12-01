@@ -1943,8 +1943,8 @@ static int stand_in(const char *data_dir, const char *argv0, const char *name,
 	return 1;
 }
 
+#include <SDL3/SDL.h> /* pref_migrate and main, Windows too */
 #ifndef _WIN32
-#include <SDL3/SDL.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
