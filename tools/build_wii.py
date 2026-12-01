@@ -75,6 +75,25 @@ def stale(obj, key, deps):
     return False
 
 
+# Sources whose code is mostly cold: -Os, their hot parts -O2 by attribute.
+OS_SOURCES = ('runtime/portable/winapi/dsound.c', f'{PLAT}/sdl_wii.c')
+# XI_WII_BSS_OLD=1: these tables and queues at their desktop sizes.
+BSS_OLD_SOURCES = ('runtime/portable/gwin.c',
+                   'runtime/portable/winapi/user32.c')
+
+
+def per_file(src):
+    f = ['-Os'] if src in OS_SOURCES else []
+    if os.environ.get('XI_WII_BSS_OLD') == '1' and src in BSS_OLD_SOURCES:
+        f.append('-DFFXI_WII_BSS_OLD')
+    return f
+
+
+def memfast_old():
+    """XI_WII_MEMFASTOLD=1: newlib's memcpy and friends, not xiwl's."""
+    return os.environ.get('XI_WII_MEMFASTOLD') == '1'
+
+
 def compile_one(job):
     src, obj, extra, own = job
     s = ROOT / src
@@ -83,8 +102,8 @@ def compile_one(job):
     if own:
         f = list(own)
     else:
-        f = flags() + list(extra) + ([] if s.suffix == '.S' else
-                                     ['-std=gnu11'])
+        f = flags() + list(extra) + per_file(src) + (
+            [] if s.suffix == '.S' else ['-std=gnu11'])
     key = hashlib.sha256(s.read_bytes() +
                          json.dumps([compiler, f]).encode()).hexdigest()
     deps = obj.with_suffix('.d')
@@ -286,7 +305,8 @@ WII = [
 LIBS = ['-lfat', '-lwiiuse', '-lbte', '-logc', '-lm']
 PLAT_TEST = [
     'runtime/portable/plat_posix.c', 'runtime/portable/gwin.c',
-    f'{PLAT}/tests/wii_plat_test.c', f'{PLAT}/tests/wii_pager_test.c'
+    'runtime/portable/memsites.c', f'{PLAT}/tests/wii_plat_test.c',
+    f'{PLAT}/tests/wii_pager_test.c'
 ] + WII
 
 
@@ -355,6 +375,10 @@ def xiwl_flags(lib, src):
         '-Werror'
     ]
     f += [] if lib == 'base' else ['-O3']
+    # The platform library's memcpy and friends replace newlib's everywhere,
+    # through the link's wraps (XIWL_LINK).
+    if lib == 'platform' and not memfast_old():
+        f.append('-DWL_MEMFAST_WRAP=1')
     if src.endswith('dvm_cache_wii.c'):
         f += ['-Wno-conversion', '-Wno-sign-conversion']
     if src.endswith('memfast_wii.c'):
@@ -385,6 +409,13 @@ XIWL_LINK = [
     '-Wl,-u,__wrap_GX_Begin'
 ] + ['-Wl,--wrap=GX_' + f for f in XIWL_GX_WRAPPED] + [
     '-Wl,-u,dvmDiscCacheCreate'
+] + ([] if memfast_old() else [
+    '-Wl,--wrap=memcpy,--wrap=memmove,--wrap=memset,--wrap=memcmp',
+    '-Wl,-u,__wrap_memcpy'
+])
+# The game's square roots through fastsqrt.c.
+FASTSQRT_LINK = [
+    '-Wl,--wrap=sqrtf,--wrap=sqrt,--wrap=__ieee754_sqrtf,--wrap=__ieee754_sqrt'
 ]
 XIWL_LIBS = ['-lwiikeyboard', '-laesnd', '-lasnd']
 
@@ -446,10 +477,23 @@ def desktop_tools():
 # What host64 needs on the Wii beside the shared sources.
 GAME_WII = [
     f'{PLAT}/{f}' for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c',
-                            'net_wii.c', 'mbedtls_wii.c')
+                            'net_wii.c', 'mbedtls_wii.c', 'fastsqrt.c',
+                            'tests/wii_pager_test.c')
+] + ['runtime/portable/memsites.c', 'runtime/portable/codesets.c']
+# The Wii's native versions of hot game functions and its GX drawing of the
+# zone and the characters (host/*.inc come in through host64.c).
+GAME_HOST = [
+    f'host/{f}.c' for f in (
+        'calclight', 'envfast', 'ftol', 'gxchars', 'gxchars_core', 'gxworld',
+        'gxzone', 'gxzone_core', 'kzdraw', 'kzpose', 'kzpose_core',
+        'kzpose_fast', 'kzpose_trace', 'mathfast', 'uifast', 'uipkt')
 ]
-# The GX graphics back end. The files missing so far are left out.
-GAME_GFX = ['runtime/portable/gfx/gfx_gx.c', f'{PLAT}/gfx_stubs_wii.c']
+# The GX graphics back end and what it reads the game's frames with.
+GAME_GFX = [
+    'runtime/portable/gfx/gfx_gx.c', 'runtime/portable/gfx/gx_native.c',
+    'runtime/portable/gfx/gx_nui.c', f'{PLAT}/efb_probe.c',
+    f'{PLAT}/zone_time.c'
+]
 
 
 # The Wii's own translation, apart from the other ports': XI_TRANSLATE_WII
@@ -505,7 +549,7 @@ def host(args):
     })
     gfx = [s for s in gfx if (ROOT / s).exists()]
     hosts = [s for s in bp.HOST_SOURCES if s not in skip
-             ] + gfx + ['host/addons_none.c']
+             ] + gfx + GAME_HOST + ['host/addons_none.c']
     # Ours first: their errors show in seconds, the translation's take a while.
     objs = compile_many(bp.PORTABLE + hosts, 'host',
                         inc + tls + wl + ['-Dmain=xi_host_main'])
@@ -520,7 +564,7 @@ def host(args):
     return link_dol(objs, 'xi-on-anything',
                     [thirdparty.archive('mbedtls')] + xiwl() + XIWL_LIBS +
                     LIBS,
-                    link=XIWL_LINK)
+                    link=XIWL_LINK + FASTSQRT_LINK)
 
 
 def in_docker(argv):
