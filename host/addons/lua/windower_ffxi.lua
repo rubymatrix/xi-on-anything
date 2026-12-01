@@ -175,6 +175,11 @@ return function(windower, h)
         return i and mob(i) or nil
     end
 
+    function ffxi.get_mob_name(id)
+        local m = ffxi.get_mob_by_id(id)
+        return m and m.name or nil
+    end
+
     local function target_index(sub)
         -- a flag byte, not a slot: the game leaves values other than 1 in it
         local active = num(game.target(P('target_t', 'IsSubTargetActive'))) ~= 0
@@ -657,6 +662,11 @@ return function(windower, h)
     function ffxi.cancel_buff(id) out(0x0F1, u16(id) .. u16(0)) end
     function ffxi.lot_item(slot) out(0x041, u8(slot) .. u8(0) .. u16(0)) end
     function ffxi.pass_item(slot) out(0x042, u8(slot) .. u8(0) .. u16(0)) end
+    -- the drop packet (0x028): count, bag, inventory index
+    function ffxi.drop_item(index, count, bag)
+        count = count or (ffxi.get_items(bag or 0, index) or {}).count
+        out(0x028, u32(count or 1) .. u8(bag_id(bag) or 0) .. u8(index) .. u16(0))
+    end
     function ffxi.stack_items(bag) out(0x03A, u8(bag_id(bag) or 0) .. u8(0) .. u16(0)) end
 
     -- Item moves (0x029): count, from bag, to bag, from index, to index.
