@@ -10,6 +10,9 @@
 
 #include "../gthread.h"
 #include "../gwin.h"
+#ifdef FFXI_WII
+#include "../memsites.h"
+#endif
 #include "k32.h"
 #include "pe.h"
 #include "../plat.h"
@@ -240,7 +243,17 @@ static void sh_HeapDestroy(Guest *g)
 }
 static void sh_HeapAlloc(Guest *g)
 {
+#ifdef FFXI_WII
+	uint32_t p;
+
+	/* FFXI_MEM_SITES: who asked. */
+	memsites_enter(g);
+	p = gheap_alloc(ARG(2), (ARG(1) & HEAP_ZERO_MEMORY) != 0);
+	memsites_leave();
+	RET(p, 3);
+#else
 	RET(gheap_alloc(ARG(2), (ARG(1) & HEAP_ZERO_MEMORY) != 0), 3);
+#endif
 }
 static void sh_HeapFree(Guest *g)
 {
@@ -263,9 +276,19 @@ static void sh_HeapCompact(Guest *g)
 static void sh_HeapReAlloc(Guest *g)
 {
 	uint32_t flags = ARG(1);
+#ifdef FFXI_WII
+	uint32_t p;
+
+	memsites_enter(g);
+	p = gheap_realloc(ARG(2), ARG(3), (flags & HEAP_ZERO_MEMORY) != 0,
+			  (flags & HEAP_REALLOC_IN_PLACE_ONLY) != 0);
+	memsites_leave();
+	RET(p, 4);
+#else
 	RET(gheap_realloc(ARG(2), ARG(3), (flags & HEAP_ZERO_MEMORY) != 0,
 			  (flags & HEAP_REALLOC_IN_PLACE_ONLY) != 0),
 	    4);
+#endif
 }
 
 #define MEM_COMMIT 0x1000u
@@ -278,7 +301,13 @@ static void sh_VirtualAlloc(Guest *g)
 	uint32_t addr = ARG(0), size = ARG(1), type = ARG(2);
 	uint32_t a = addr;
 	if (type & MEM_RESERVE) {
+#ifdef FFXI_WII
+		memsites_enter(g);
+#endif
 		a = gwin_reserve(addr & ~0xFFFFu, size + (addr & 0xFFFFu));
+#ifdef FFXI_WII
+		memsites_leave();
+#endif
 		if (!a)
 			RET(0, 4);
 		if (addr)
@@ -804,6 +833,11 @@ static uint32_t sleep1_us(void)
 static void sh_Sleep(Guest *g)
 {
 	uint32_t ms = ARG(0);
+#ifdef FFXI_WII
+	/* The game thread's sleep, and its wait for the guest lock after. */
+	int game = gt_is_game();
+	uint64_t t0 = game ? rt_monotonic_ns() : 0, t1;
+#endif
 	gt_unlock();
 	if (ms == 1 && sleep1_us())
 		plat_sleep_us(sleep1_us());
@@ -811,7 +845,14 @@ static void sh_Sleep(Guest *g)
 		plat_sleep_ms(ms);
 	else
 		plat_yield();
+#ifdef FFXI_WII
+	t1 = game ? rt_monotonic_ns() : 0;
+#endif
 	gt_lock();
+#ifdef FFXI_WII
+	if (game)
+		gt_game_sleep_note(t1 - t0, rt_monotonic_ns() - t1);
+#endif
 	RET(0, 1);
 }
 

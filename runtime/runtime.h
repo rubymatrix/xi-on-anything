@@ -63,6 +63,21 @@ typedef struct RtModule {
 void rt_add_module(const RtModule *m, uint32_t runtime_base);
 /* The translation at a runtime guest address, in FFXiMain or any added module. */
 GuestFn rt_lookup_any(uint32_t runtime_addr);
+#ifdef FFXI_WII
+/*
+ * 1: rt_lookup_any also caches targets in no image or module (the imports'
+ * thunks), so rt_call_indirect sends them to the native handler without the
+ * range checks and the longjmp scan. 0, the default: only translations are
+ * cached. Set at the start or between frames (the lookupneg lever).
+ */
+extern int rt_lookup_neg;
+/*
+ * The Wii's per-thread lookup cache: the entries this thread wants, asked
+ * before its first lookup (0: LOOKUP_CACHE), and freed at the thread's end.
+ */
+void rt_lookup_thread_entries(uint32_t n);
+void rt_lookup_thread_exit(void);
+#endif
 
 #include <stdio.h>
 

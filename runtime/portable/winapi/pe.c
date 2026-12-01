@@ -5,6 +5,9 @@
 #include <string.h>
 
 #include "../gwin.h"
+#ifdef FFXI_WII
+#include "../memsites.h"
+#endif
 #include "pe.h"
 #include "../plat.h"
 #include "thunk.h"
@@ -206,8 +209,17 @@ int pe_load(const char *retail_path)
 		    rt_image_text_rva,	 rt_image_text_size,
 		    rt_image_packed_rva, rt_image_packed_len,
 		    rt_image_reloc_rva };
+#ifdef FFXI_WII
+	memsites_label("the images (FFXiMain.dll, FFXi.dll)");
+	int mapped = map_build(retail_path, &b, rt_image_base);
+
+	memsites_label(NULL);
+	if (!mapped)
+		return 0;
+#else
 	if (!map_build(retail_path, &b, rt_image_base))
 		return 0;
+#endif
 	rt_set_image(rt_image_base); /* at the preferred base: RD = 0 */
 #if defined(XI_WII_TRANSLATION)
 	if (!rt_rdata_check())
@@ -222,8 +234,17 @@ int pe_load_module(const char *retail_path, const RtModule *m,
 	Build b = { m->name,	   m->base,	  m->timestamp,
 		    m->size,	   m->text_rva,	  m->text_size,
 		    m->packed_rva, m->packed_len, m->reloc_rva };
+#ifdef FFXI_WII
+	memsites_label("the images (FFXiMain.dll, FFXi.dll)");
+	int mapped = map_build(retail_path, &b, load_base);
+
+	memsites_label(NULL);
+	if (!mapped)
+		return 0;
+#else
 	if (!map_build(retail_path, &b, load_base))
 		return 0;
+#endif
 	rt_add_module(m, load_base);
 	return 1;
 }

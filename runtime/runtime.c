@@ -228,20 +228,119 @@ typedef struct {
 	uint32_t target, gen;
 	GuestFn fn;
 } LookupEnt;
+#ifdef FFXI_WII
+/*
+ * Each thread's cache comes from the heap at its first lookup. libogc copies
+ * the whole thread-local block for every thread, so a 48 KB array there
+ * costs that much per thread. The host thread keeps LOOKUP_CACHE entries;
+ * plat_thread_start asks for fewer (rt_lookup_thread_entries). A smaller
+ * cache only misses more. With no memory a thread keeps one entry.
+ */
+/* The cache: an array of LookupEnt. */
+static LOOKUP_TLS void *t_lk;
+static LOOKUP_TLS uint32_t t_lk_mask, t_lk_want;
+static LOOKUP_TLS LookupEnt t_lk_one;
+
+void rt_lookup_thread_entries(uint32_t n)
+{
+	t_lk_want = n;
+}
+
+static __attribute__((noinline)) LookupEnt *lookup_make(void)
+{
+	uint32_t n = t_lk_want ? t_lk_want : LOOKUP_CACHE;
+	LookupEnt *b;
+
+	while (n & (n - 1))
+		n &= n - 1;
+	/* gen 0 never matches: g_lookup_gen starts at 1. */
+	b = (LookupEnt *)calloc(n, sizeof(*b));
+	if (!b) {
+		b = &t_lk_one;
+		n = 1;
+	}
+	t_lk_mask = n - 1;
+	t_lk = b;
+	return b;
+}
+
+void rt_lookup_thread_exit(void)
+{
+	LookupEnt *b = (LookupEnt *)t_lk;
+
+	t_lk = NULL;
+	t_lk_mask = 0;
+	if (b && b != &t_lk_one)
+		free(b);
+}
+
+static inline LookupEnt *lookup_ent(uint32_t target)
+{
+	LookupEnt *b = (LookupEnt *)t_lk;
+
+	if (__builtin_expect(!b, 0))
+		b = lookup_make();
+	return &b[(target ^ (target >> 12)) & t_lk_mask];
+}
+
+/*
+ * With rt_lookup_neg set, a target outside every image and module (an
+ * import's thunk) is cached too, as an entry with no function and the top
+ * bit of its generation set. Only rt_call_indirect reads that. An address
+ * inside an image with no translation is never kept: it may be a setjmp's
+ * resume point, which rt_longjmp_check must see.
+ */
+int rt_lookup_neg;
+#define LOOKUP_NATIVE 0x80000000u
+#else
 static LOOKUP_TLS LookupEnt t_lookup[LOOKUP_CACHE];
+#endif
 
 GuestFn rt_lookup_any(uint32_t target)
 {
+#ifdef FFXI_WII
+	LookupEnt *e = lookup_ent(target);
+#else
 	LookupEnt *e =
 		&t_lookup[(target ^ (target >> 12)) & (LOOKUP_CACHE - 1)];
+#endif
 	if (e->target == target && e->gen == g_lookup_gen && e->fn)
 		return e->fn;
+#ifdef FFXI_WII
+	if (e->target == target && e->gen == (g_lookup_gen | LOOKUP_NATIVE))
+		return NULL;
+#endif
 	GuestFn fn = lookup_uncached(target);
 	if (fn)
 		e->target = target, e->gen = g_lookup_gen, e->fn = fn;
 	return fn;
 }
 
+#ifdef FFXI_WII
+static inline int lookup_is_native(uint32_t target)
+{
+	const LookupEnt *e = lookup_ent(target);
+
+	return e->target == target &&
+	       e->gen == (g_lookup_gen | LOOKUP_NATIVE) && !e->fn;
+}
+
+static void lookup_keep_native(uint32_t target)
+{
+	LookupEnt *e;
+
+	if (target >= rt_image_lo && target < rt_image_hi)
+		return;
+	for (unsigned int i = 0; i < g_nmodules; ++i)
+		if (target >= g_modules[i].lo && target < g_modules[i].hi)
+			return;
+	e = lookup_ent(target);
+	e->target = target;
+	e->gen = g_lookup_gen | LOOKUP_NATIVE;
+	e->fn = NULL;
+}
+
+#endif
 #if defined(RT_WATERMARK)
 void watermark_probe(Guest *g,
 		     uint32_t target); /* runtime/portable/watermark.c */
@@ -320,7 +419,20 @@ void rt_call_indirect(Guest *g, uint32_t target)
 		fn(g);
 		return;
 	}
+#ifdef FFXI_WII
+	if (__atomic_load_n(&rt_lookup_neg, __ATOMIC_RELAXED) &&
+	    lookup_is_native(target)) {
+		if (g_native && g_native(g, target))
+			return;
+	} else {
+		rt_longjmp_check(g, target);
+		/* Not reached when the guest's longjmp took it. */
+		if (__atomic_load_n(&rt_lookup_neg, __ATOMIC_RELAXED))
+			lookup_keep_native(target);
+	}
+#else
 	rt_longjmp_check(g, target);
+#endif
 	/* Not a translated function: an import (IAT slot holding a host API address) or a bug.
      * The platform layer decides; without one this is fatal. */
 	if (g_native && g_native(g, target))

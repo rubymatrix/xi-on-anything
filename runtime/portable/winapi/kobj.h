@@ -37,6 +37,10 @@ uint32_t k_duplicate(uint32_t h);
 /* Waitables. */
 uint32_t k_event(int manual, int initial);
 int k_event_set(uint32_t h, int state); /* 1 set, 0 reset */
+#ifdef FFXI_WII
+/* Set unless the objects' lock is held: 1 set, 0 busy, -1 none. */
+int k_event_try_set(uint32_t h);
+#endif
 uint32_t k_mutex(int owned);
 int k_mutex_release(uint32_t h);
 uint32_t k_semaphore(int32_t initial, int32_t max);

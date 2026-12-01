@@ -730,6 +730,33 @@ extern void wl_platform_wii_gqr_init(void) __attribute__((weak));
 extern int xi_stack_paint(void *base, uint32_t size, uint32_t fn)
 	__attribute__((weak));
 extern void xi_stack_done(int slot) __attribute__((weak));
+/* Weak: the tests link no runtime. runtime.h declares them. */
+#pragma weak rt_lookup_thread_entries
+#pragma weak rt_lookup_thread_exit
+
+/*
+ * FFXI_WII_TLS_LOOKUP_KB, default 6: a game thread's indirect-call cache
+ * (runtime.c). The game's other threads (sound, timers, loaders) do short
+ * work and went 10 KB deep at most. 48 is the host thread's full cache. A
+ * miss only looks the target up again.
+ */
+static void wii_lookup_size(void)
+{
+	static uint32_t entries;
+
+	if (!rt_lookup_thread_entries)
+		return;
+	if (!entries) {
+		const char *e = getenv("FFXI_WII_TLS_LOOKUP_KB");
+		uint32_t kb = e && atoi(e) > 0 ? (uint32_t)atoi(e) : 6u;
+
+		/* 12 bytes an entry on the Wii. */
+		entries = (kb << 10) / 12u;
+		if (!entries)
+			entries = 1;
+	}
+	rt_lookup_thread_entries(entries);
+}
 
 /* Set up a new thread before it reads any thread-local. */
 static pthread_t wii_thread_begin(void)
@@ -741,6 +768,7 @@ static pthread_t wii_thread_begin(void)
 	if (wl_platform_wii_gqr_init)
 		wl_platform_wii_gqr_init();
 	LWP_SetThreadPriority(LWP_GetSelf(), 64); /* below the watchdog */
+	wii_lookup_size();
 	return self;
 }
 
@@ -757,6 +785,8 @@ static void wii_thread_end(const ThreadStart *s, pthread_t self, int slot)
 	if (xi_stack_done)
 		xi_stack_done(slot);
 	bounces_free();
+	if (rt_lookup_thread_exit)
+		rt_lookup_thread_exit();
 	xi_tls_thread_exit();
 	if (s->reap) {
 		/*

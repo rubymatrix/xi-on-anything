@@ -32,6 +32,18 @@ void gt_init(void);
 void gt_lock(void);
 void gt_unlock(void);
 int gt_holds(void);
+#ifdef FFXI_WII
+/* Whether this is the game's thread (the one that called gt_init). */
+int gt_is_game(void);
+/*
+ * The game thread's Sleep calls since the start, in microseconds asleep and
+ * waiting for the guest lock after. 32-bit: read differences. The loading
+ * join polls Sleep(1), so this is where its time goes.
+ */
+void gt_game_sleep_note(uint64_t slept_ns, uint64_t lock_ns);
+void gt_game_sleep_stats(uint32_t *calls, uint32_t *slept_us,
+			 uint32_t *lock_us);
+#endif
 uint64_t
 gt_wait_ns(void); /* the calling thread's time waiting in gt_lock, all along */
 /* Who kept the game thread waiting (FFXI_PROFILE's long frames, thunk.c): with a thread watched, the longest any other
