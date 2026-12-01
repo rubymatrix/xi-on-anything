@@ -8,6 +8,7 @@
 int main(void)
 {
 	SDL_Window *window;
+	SDL_Event event = { 0 }, got;
 	Uint64 ns = SDL_GetTicksNS();
 
 	assert(ns > 0);
@@ -22,6 +23,19 @@ int main(void)
 	assert(SDL_GetKeyboardFocus() == NULL);
 	uwp_focus(1);
 	assert(SDL_GetKeyboardFocus() == window);
+	while (SDL_PollEvent(&got)) {
+	}
+	assert(!SDL_PushEvent(NULL));
+	event.type = SDL_EVENT_MOUSE_WHEEL;
+	event.wheel.y = 1.0f;
+	assert(SDL_PushEvent(&event));
+	event.wheel.y = 2.0f;
+	assert(SDL_PollEvent(&got));
+	assert(got.type == SDL_EVENT_MOUSE_WHEEL);
+	assert(got.wheel.y == 1.0f);
+	assert(got.common.timestamp > 0);
+	assert(got.common.timestamp == event.common.timestamp);
+	assert(!SDL_PollEvent(&got));
 	SDL_DestroyWindow(window);
 	assert(SDL_GetKeyboardFocus() == NULL);
 	puts("sdl_uwp_test: ok");
