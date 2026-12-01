@@ -785,9 +785,11 @@ static uint32_t obj_new(int kind)
 			if (!g_obj_pages[k / OBJ_PAGE])
 				g_obj_pages[k / OBJ_PAGE] =
 					(Obj *)calloc(OBJ_PAGE, sizeof(Obj));
-		if (!g_nobjs)
-			OBJ_AT(g_nobjs++)->kind =
-				O_FREE; /* index 0 is never an object */
+		if (!g_nobjs) {
+			/* index 0 is never an object */
+			OBJ_AT(0)->kind = O_FREE;
+			g_nobjs = 1;
+		}
 		i = g_nobjs++;
 	}
 	g_free_hint = i + 1;
