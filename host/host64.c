@@ -2037,6 +2037,121 @@ static void pref_migrate(void)
 		fprintf(stderr, "could not move %s to %s: %s\n", old, root,
 			SDL_GetError());
 }
+
+/* Whether a file can be made in dir, which is made if missing. */
+static int dir_writable(const char *dir)
+{
+	char probe[1100];
+	PlatStat st;
+
+	if (!plat_stat(dir, &st) && !plat_mkdir(dir))
+		return 0;
+	snprintf(probe, sizeof(probe), "%s%cxi-write-test.tmp", dir,
+		 plat_path_sep);
+	PlatFile *f =
+		plat_file_open(probe, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
+	if (!f)
+		return 0;
+	plat_file_close(f);
+	plat_unlink(probe);
+	return 1;
+}
+
+/* Copies the files under from into to, over any already there. */
+static void copy_tree(const char *from, const char *to, int depth)
+{
+	PlatDir *d = depth < 8 ? plat_dir_open(from) : NULL;
+	const char *name;
+
+	if (!d)
+		return;
+	plat_mkdir(to);
+	while ((name = plat_dir_next(d))) {
+		char a[1100], b[1100];
+		PlatStat st;
+		size_t size;
+
+		snprintf(a, sizeof(a), "%s%c%s", from, plat_path_sep, name);
+		snprintf(b, sizeof(b), "%s%c%s", to, plat_path_sep, name);
+		if (!plat_stat(a, &st))
+			continue;
+		if (st.is_dir) {
+			copy_tree(a, b, depth + 1);
+			continue;
+		}
+		unsigned char *data = plat_read_file(a, &size);
+		PlatFile *f =
+			data ? plat_file_open(b, PLAT_WRITE | PLAT_CREATE |
+							 PLAT_TRUNCATE) :
+			       NULL;
+		if (f) {
+			plat_file_write(f, data, (uint32_t)size);
+			plat_file_close(f);
+		}
+		free(data);
+	}
+	plat_dir_close(d);
+}
+
+/*
+ * A USER folder the game can write, when the install's is not one.
+ *
+ * The game saves cnf.dat (Config) at every zone change and reads it back. If
+ * the save fails, Config goes back to what the file held. A retail install on
+ * Windows sits in Program Files, which only administrators can write. The
+ * retail client is 32-bit, so Windows sends its writes to the VirtualStore
+ * instead. host64 is 64-bit and gets no such help.
+ *
+ * Then USER moves to the data folder. Its first use takes a copy of the
+ * install's USER, with the VirtualStore's files over it, as retail sees them.
+ * Returns the folder (malloc'd), or NULL to keep the install's.
+ */
+static char *user_fallback(const char *host_game, const char *data_dir)
+{
+	char user[1100], virt[1100], *out;
+	PlatStat st;
+
+	snprintf(user, sizeof(user), "%s%cUSER", host_game, plat_path_sep);
+	if (dir_writable(user))
+		return NULL;
+	char *pref = data_dir ? NULL :
+				SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+	const char *base = data_dir ? data_dir : pref;
+
+	if (!base) {
+		rt_log("[recomp] USER: %s can't be written, and there is no data folder: Config changes will not be saved\n",
+		       user);
+		return NULL;
+	}
+	size_t n = strlen(base);
+	int sep = n && (base[n - 1] == '/' || base[n - 1] == '\\');
+
+	out = malloc(1100);
+	snprintf(out, 1100, "%s%sUSER", base, sep ? "" : "/");
+	SDL_free(pref);
+	if (plat_path_sep == '\\')
+		for (char *c = out; *c; ++c)
+			if (*c == '/')
+				*c = '\\';
+	if (!plat_stat(out, &st)) {
+		copy_tree(user, out, 0);
+		const char *local = getenv("LOCALAPPDATA");
+
+		/* "C:\Program Files (x86)\..." -> "<local>\VirtualStore\Program Files (x86)\..." */
+		if (local && host_game[0] && host_game[1] == ':') {
+			snprintf(virt, sizeof(virt), "%s\\VirtualStore%s\\USER",
+				 local, host_game + 2);
+			copy_tree(virt, out, 0);
+		}
+		plat_mkdir(out);
+		rt_log("[recomp] USER: %s can't be written, so it moves to %s (copied once from the install)\n",
+		       user, out);
+	} else {
+		rt_log("[recomp] USER: %s can't be written, so it is %s\n",
+		       user, out);
+	}
+	return out;
+}
 #endif
 
 int main(int argc, char **argv)
@@ -2716,6 +2831,10 @@ int main(int argc, char **argv)
 			"1000", p);
 	}
 	vfs_init(game);
+#if !defined(FFXI_UWP) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+	if (!user_dir)
+		user_dir = user_fallback(host_game, data_dir);
+#endif
 	if (user_dir) {
 		char guest_user[760];
 		snprintf(guest_user, sizeof guest_user, "%s\\USER", game);
