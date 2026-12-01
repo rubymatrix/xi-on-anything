@@ -310,6 +310,39 @@ static float u2f(uint32_t u)
 	return f;
 }
 
+#if defined(FFXI_WII)
+/*
+ * The game's structures of 32-bit words (matrices, the viewport, materials,
+ * lights, rectangles, declaration tokens) are little-endian in guest memory.
+ * The Wii is big-endian, so each word's bytes are turned on the way in and
+ * on the way out.
+ */
+static void words_in(void *host, const void *guest, size_t bytes)
+{
+	const uint8_t *p = guest;
+	uint32_t *o = host;
+	size_t k;
+
+	for (k = 0; k < bytes / 4; ++k, p += 4)
+		o[k] = (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+		       (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void words_out(void *guest, const void *host, size_t bytes)
+{
+	uint8_t *p = guest;
+	const uint32_t *v = host;
+	size_t k;
+
+	for (k = 0; k < bytes / 4; ++k, p += 4) {
+		p[0] = (uint8_t)v[k];
+		p[1] = (uint8_t)(v[k] >> 8);
+		p[2] = (uint8_t)(v[k] >> 16);
+		p[3] = (uint8_t)(v[k] >> 24);
+	}
+}
+
+#endif
 /* FFXI_DRAWLOG (see cap_present) */
 static const char *g_cap_path;
 static void scene_forget(GfxTex *t);
@@ -2643,7 +2676,11 @@ static void IDirect3DDevice8_Clear(Guest *g)
 	int32_t few[4 * 16],
 		*rects = n <= 16 ? few : (int32_t *)malloc(16u * n);
 	if (n)
+#if defined(FFXI_WII)
+		words_in(rects, ARGP(2), 16u * n);
+#else
 		memcpy(rects, ARGP(2), 16u * n);
+#endif
 	scale_to_target(vp, rects, n);
 	gfx_clear(n, n ? rects : NULL, ARG(3), ARG(4), u2f(ARG(5)), ARG(6), vp);
 	if (rects != few)
@@ -2659,7 +2696,11 @@ static void IDirect3DDevice8_SetTransform(Guest *g)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
 	State *s = target(&m);
+#if defined(FFXI_WII)
+	words_in(s->xf[i], ARGP(2), 64);
+#else
 	memcpy(s->xf[i], ARGP(2), 64);
+#endif
 	if (i >= 16 && i < 24)
 		s->ver_texm = state_ver();
 	raise_top(&g_xf_top, (uint32_t)i + 1);
@@ -2673,7 +2714,11 @@ static void IDirect3DDevice8_GetTransform(Guest *g)
 	int i = xf_index(ARG(1));
 	if (i < 0)
 		RET(D3DERR_INVALIDCALL, 3);
+#if defined(FFXI_WII)
+	words_out(ARGP(2), g_dev.cur.xf[i], 64);
+#else
 	memcpy(ARGP(2), g_dev.cur.xf[i], 64);
+#endif
 	RET(D3D_OK, 3);
 }
 
@@ -2684,7 +2729,11 @@ static void IDirect3DDevice8_MultiplyTransform(Guest *g)
 	if (i < 0)
 		RET(D3DERR_INVALIDCALL, 3);
 	float a[16], r[16];
+#if defined(FFXI_WII)
+	words_in(a, ARGP(2), 64);
+#else
 	memcpy(a, ARGP(2), 64);
+#endif
 	const float *b = g_dev.cur.xf[i];
 	for (int y = 0; y < 4; ++y)
 		for (int x = 0; x < 4; ++x)
@@ -2707,7 +2756,11 @@ static void IDirect3DDevice8_SetViewport(Guest *g)
 {
 	Mask *m;
 	State *s = target(&m);
+#if defined(FFXI_WII)
+	words_in(s->vp, ARGP(1), 24);
+#else
 	memcpy(s->vp, ARGP(1), 24);
+#endif
 	if (m)
 		m->vp = 1;
 	RET(D3D_OK, 2);
@@ -2715,7 +2768,11 @@ static void IDirect3DDevice8_SetViewport(Guest *g)
 
 static void IDirect3DDevice8_GetViewport(Guest *g)
 {
+#if defined(FFXI_WII)
+	words_out(ARGP(1), g_dev.cur.vp, 24);
+#else
 	memcpy(ARGP(1), g_dev.cur.vp, 24);
+#endif
 	RET(D3D_OK, 2);
 }
 
@@ -2723,7 +2780,11 @@ static void IDirect3DDevice8_SetMaterial(Guest *g)
 {
 	Mask *m;
 	State *s = target(&m);
+#if defined(FFXI_WII)
+	words_in(s->mat, ARGP(1), 68);
+#else
 	memcpy(s->mat, ARGP(1), 68);
+#endif
 	if (m)
 		m->mat = 1;
 	RET(D3D_OK, 2);
@@ -2731,7 +2792,11 @@ static void IDirect3DDevice8_SetMaterial(Guest *g)
 
 static void IDirect3DDevice8_GetMaterial(Guest *g)
 {
+#if defined(FFXI_WII)
+	words_out(ARGP(1), g_dev.cur.mat, 68);
+#else
 	memcpy(ARGP(1), g_dev.cur.mat, 68);
+#endif
 	RET(D3D_OK, 2);
 }
 
@@ -2742,7 +2807,11 @@ static void IDirect3DDevice8_SetLight(Guest *g)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
 	State *s = target(&m);
+#if defined(FFXI_WII)
+	words_in(s->light[i].v, ARGP(2), 104);
+#else
 	memcpy(s->light[i].v, ARGP(2), 104);
+#endif
 	raise_top(&g_light_top, i + 1);
 	if (m)
 		m->light[i] = 1;
@@ -2753,7 +2822,11 @@ static void IDirect3DDevice8_GetLight(Guest *g)
 {
 	if (ARG(1) >= MAX_LIGHTS)
 		RET(D3DERR_INVALIDCALL, 3);
+#if defined(FFXI_WII)
+	words_out(ARGP(2), g_dev.cur.light[ARG(1)].v, 104);
+#else
 	memcpy(ARGP(2), g_dev.cur.light[ARG(1)].v, 104);
+#endif
 	RET(D3D_OK, 3);
 }
 
@@ -2791,7 +2864,11 @@ static void IDirect3DDevice8_SetClipPlane(Guest *g)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
 	State *s = target(&m);
+#if defined(FFXI_WII)
+	words_in(s->clip[ARG(1)], ARGP(2), 16);
+#else
 	memcpy(s->clip[ARG(1)], ARGP(2), 16);
+#endif
 	if (m)
 		m->clip[ARG(1)] = 1;
 	RET(D3D_OK, 3);
@@ -4529,7 +4606,11 @@ static uint32_t *copy_tokens(uint32_t p, uint32_t end, uint32_t *n)
 		k++;
 	k++;
 	uint32_t *t = (uint32_t *)malloc(4 * k);
+#if defined(FFXI_WII)
+	words_in(t, GUEST_PTR(p), 4 * k);
+#else
 	memcpy(t, GUEST_PTR(p), 4 * k);
+#endif
 	*n = k;
 	return t;
 }
@@ -5089,6 +5170,9 @@ static int build_draw(GfxDraw *d)
 	memcpy(d->u.wvp, xc.wvp, 64);
 	memcpy(d->u.wv, xc.wv, 64);
 	memcpy(d->u.wvit, xc.wvit, 64);
+#if defined(FFXI_WII)
+	memcpy(d->proj, s->xf[3], 64);
+#endif
 	if (!s->ver_texm || have[GFX_UV_TEXM] != s->ver_texm) {
 		for (int i = 0; i < 8; ++i)
 			memcpy(d->u.texm[i], s->xf[16 + i], 64);
@@ -7293,7 +7377,11 @@ static void VertexBuffer_GetDesc(Guest *g)
 			  b->pool,
 			  b->size,
 			  b->fvf };
+#if defined(FFXI_WII)
+	words_out(ARGP(1), v, sizeof(v));
+#else
 	memcpy(ARGP(1), v, sizeof v);
+#endif
 	RET(D3D_OK, 2);
 }
 
@@ -7304,7 +7392,11 @@ static void IndexBuffer_GetDesc(Guest *g)
 		RET(D3DERR_INVALIDCALL, 2);
 	uint32_t v[5] = { b->format, RT_INDEXBUFFER, b->usage, b->pool,
 			  b->size };
+#if defined(FFXI_WII)
+	words_out(ARGP(1), v, sizeof(v));
+#else
 	memcpy(ARGP(1), v, sizeof v);
+#endif
 	RET(D3D_OK, 2);
 }
 

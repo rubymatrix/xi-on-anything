@@ -219,6 +219,13 @@ typedef struct GfxDraw {
 	uint32_t ibuf_off;
 	uint32_t vertex_start;
 	uint64_t site; /* the game's return addresses, the innermost two (FFXI_GPU_TIMES only; 0 otherwise) */
+#if defined(FFXI_WII)
+	/*
+	 * D3DTS_PROJECTION as the game set it. The GX back end gives its
+	 * device the transforms apart (u.wvp has it multiplied in).
+	 */
+	float proj[16];
+#endif
 } GfxDraw;
 
 /* The SDL_WindowFlags a window the back end draws into must be created with (SDL_WINDOW_VULKAN for
