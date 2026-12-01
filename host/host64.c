@@ -1487,7 +1487,7 @@ static void pad_registry(void)
 			"8,9,13,12,10,0,1,3,2,15,-1,-1,14,-33,-33,32,32,-36,-36,35,35,6,7,5,4,11,-1");
 }
 #endif
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 
 int xi_wii_audio_on(void) __attribute__((weak)); /* platforms/wii/sdl_wii.c */
 
@@ -2622,9 +2622,9 @@ int main(int argc, char **argv)
 #ifdef FFXI_WII
 	wide_registry();
 	pad_registry();
-#ifdef FFXI_WII
-	reg_env_overrides();
 #endif
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+	reg_env_overrides();
 #endif
 #if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 	upscale_background();

@@ -2159,7 +2159,7 @@ static void lv_registry(void)
 		{ "kmgate", NULL,
 		  "1: the PS2's m_UpdateCount gate on KmItem::Proc (Proc__6KmItemFv 0x403b38: the update count "
 		  "unchanged, return): f_1021dad0 runs its guest prefix, then returns 1 without the tail when this+0x14 equalled the "
-		  "index's +0x198c0 at entry; the calls it lets by take the native tail. 0 every call's tail. FFXI_KMITEM_DRY=1 counts "
+		  "index's +0x198c8 at entry; the calls it lets by take the native tail. 0 every call's tail. FFXI_KMITEM_DRY=1 counts "
 		  "the calls it would skip and those that changed something ([uifast] line)",
 		  LV_RUNTIME, "0 (FFXI_KMITEM_GATE)", 1, 0, 1,
 		  "FFXI_KMITEM_GATE", NULL, lv_kmgate_set, lv_kmgate_get, 0, "",

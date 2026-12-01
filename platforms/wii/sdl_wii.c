@@ -8,6 +8,10 @@
  * to the audio interface's DMA (the direct output, below); with
  * FFXI_WII_AUDIO=0 it is mixed and dropped, paced to the clock, as the game
  * still needs DirectSound's cursors to move and its notifications to fire.
+ *
+ * Off the console (host tests, the big-endian host under qemu-ppc) it builds
+ * without libogc: no controller, and the audio interface is a thread that
+ * ticks every 10 ms by the clock and drops what is mixed.
  */
 #include <errno.h>
 #include <math.h>
@@ -22,6 +26,7 @@
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
+#ifdef __wii__
 #include <malloc.h>
 #include <ogc/audio.h>
 #include <ogc/cache.h>
@@ -29,13 +34,18 @@
 #include <ogc/lwp.h>
 #include <ogc/lwp_watchdog.h>
 #include <ogc/semaphore.h>
+#else
+#include <semaphore.h>
+#endif
 
 #include "ai_ring.h"
 #include "dsound.h"
 #include "dsound_mix.h"
+#ifdef __wii__
 #include "exit_wii.h"
-#include "input.h"
 #include "mmu_wii.h"
+#endif
+#include "input.h"
 #include "pads_wii.h"
 #include "plat.h"
 #include "runtime.h"
@@ -48,7 +58,12 @@
 #define lock(l) pthread_mutex_lock(l)
 #define unlock(l) pthread_mutex_unlock(l)
 
+#ifdef __wii__
 #define APP_DIR "sd:/apps/xi-on-anything"
+#else
+/* The working directory's, unless FFXI_DATA_DIR says. */
+#define APP_DIR "wii-host"
+#endif
 /* 640, or 850 when the game draws for 16:9. */
 #define VIEW_W xi_wii_view_w()
 #define VIEW_H 480
@@ -731,8 +746,14 @@ static void mouse_move(float x, float y)
 	e.motion.y = y;
 	push(&e);
 }
+/* The game's own SetCursorPos calls, for FFXI_WII_PAD_LOG. */
+static uint32_t g_warps;
+static float g_warp_x, g_warp_y;
 bool SDL_WarpMouseGlobal(float x, float y)
 {
+	++g_warps;
+	g_warp_x = x;
+	g_warp_y = y;
 	mouse_move(x, y);
 	return true;
 }
@@ -742,6 +763,7 @@ void SDL_WarpMouseInWindow(SDL_Window *w, float x, float y)
 	SDL_WarpMouseGlobal(x, y);
 }
 
+#ifdef __wii__
 static void mouse_button(int button, int down)
 {
 	lock(&g_mlock);
@@ -782,6 +804,7 @@ static void mouse_wheel(int notches)
 	e.wheel.mouse_y = y;
 	push(&e);
 }
+#endif
 
 /*
  * The controller: Wii Remote 1 and its Classic Controller, read once a
@@ -804,6 +827,7 @@ static struct {
 
 static void audio_report(void);
 
+#ifdef __wii__
 static void gamepad_event(Uint32 type, int button, int down)
 {
 	SDL_Event e;
@@ -822,6 +846,38 @@ static void gamepad_event(Uint32 type, int button, int down)
 }
 
 /*
+ * FFXI_WII_PAD_LOG=1: [padlog] lines with the readings and what the game
+ * is given, when the buttons, the connection or the pointer change, at
+ * most 400 of them. pads_wii.c logs the pointer's own state.
+ */
+static int pad_log(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_PAD_LOG");
+
+		on = e && *e && *e != '0';
+	}
+	return on;
+}
+
+static int log_reading(const struct XiPadIn *in, const struct XiPadOut *out)
+{
+	static int lines, conn = -1, ir = -1;
+	static uint32_t ib, ob;
+
+	if (lines >= 400 || (in->buttons == ib && out->buttons == ob &&
+			     in->connected == conn && in->ir_valid == ir))
+		return 0;
+	ib = in->buttons;
+	ob = out->buttons;
+	conn = in->connected;
+	ir = in->ir_valid;
+	return ++lines;
+}
+
+/*
  * Brings the game's cursor to the pointer (xi_pad_cursor_step). It is
  * measured against the cursor object (FFXI_MOUSE_CURSOR) in the
  * interface's units (FFXI_UI_RECT). A build without those addresses gets
@@ -833,7 +889,10 @@ static void cursor_follow(const struct XiPadOut *out,
 {
 	static struct XiPadCursor c;
 	static float lx = -1, ly;
+	static uint32_t log_ms, given;
+	static int32_t last_dx, last_dy;
 	int32_t cx = -1, cy = -1, uw = 0, uh = 0, dx, dy;
+	uint32_t now;
 
 #if defined(FFXI_MOUSE_CURSOR) && defined(FFXI_UI_RECT)
 	uint32_t obj = rd32(FFXI_MOUSE_CURSOR);
@@ -850,8 +909,12 @@ static void cursor_follow(const struct XiPadOut *out,
 	xi_pad_cursor_aim(&c, out);
 	if (uw > 0 && uh > 0 && uw <= 4096 && uh <= 4096) {
 		if (xi_pad_cursor_step(&c, view->w, view->h, uw, uh, cx, cy,
-				       &dx, &dy))
+				       &dx, &dy)) {
 			input_mouse_set(dx, dy);
+			++given;
+			last_dx = dx;
+			last_dy = dy;
+		}
 	} else if (out->move) {
 		if (lx >= 0)
 			input_mouse_set((int32_t)lrintf(out->mx - lx),
@@ -859,6 +922,16 @@ static void cursor_follow(const struct XiPadOut *out,
 		lx = out->mx;
 		ly = out->my;
 	}
+	now = (uint32_t)ticks_to_millisecs(gettime());
+	if (!pad_log() || now - log_ms < 1000u)
+		return;
+	log_ms = now;
+	rt_log("[padlog] cursor: the game's at (%d, %d) of %dx%d%s, the pointer's (%.0f, %.0f) of %.0fx%.0f, settling %d, motion given %u times (last %d, %d), the game's warps %u (last at %.0f, %.0f)\n",
+	       (int)cx, (int)cy, (int)uw, (int)uh,
+	       uw > 0 ? "" : " (not measured: the pointer's own motion)",
+	       (double)c.tx, (double)c.ty, (double)view->w, (double)view->h,
+	       c.settle, given, (int)last_dx, (int)last_dy, g_warps,
+	       (double)g_warp_x, (double)g_warp_y);
 }
 
 static int pads_wanted(void)
@@ -911,6 +984,19 @@ static void pad_store(const struct XiPadIn *in, const struct XiPadOut *out)
 	}
 }
 
+/* The reads' cost, every 4096 of them: about two minutes of frames. */
+static void pad_cost(void)
+{
+	uint32_t polls, worst;
+	uint64_t ticks;
+
+	xi_wii_pads_cost(&polls, &ticks, &worst);
+	if (polls && !(polls & 4095u))
+		rt_log("[wii] controls: %u reads, %.1f us a read on average, %.1f us at most\n",
+		       polls, (double)ticks_to_microsecs(ticks) / polls,
+		       (double)ticks_to_microsecs(worst));
+}
+
 static void pad_poll(void)
 {
 	static struct XiPadState st;
@@ -932,6 +1018,20 @@ static void pad_poll(void)
 	}
 	xi_wii_pads_scan(&in);
 	xi_pad_map(&st, &in, &view, &out);
+	if (pad_log() && log_reading(&in, &out))
+		rt_log("[padlog] Remote 1 %s, buttons %08x, pointer %s (%.0f, %.0f), left stick %.2f -> the game: buttons %08x, cursor %s (%.0f, %.0f), mouse %s, left stick %d,%d\n",
+		       !in.connected ? "none" :
+		       in.classic    ? "with its Classic Controller" :
+				       "alone",
+		       in.buttons, in.ir_valid ? "on the TV" : "off",
+		       (double)in.ir_x, (double)in.ir_y, (double)in.lmag,
+		       out.buttons, out.move ? "moved" : "still",
+		       (double)out.mx, (double)out.my,
+		       out.left	 ? "left" :
+		       out.right ? "right" :
+				   "up",
+		       (int)out.axes[SDL_GAMEPAD_AXIS_LEFTX],
+		       (int)out.axes[SDL_GAMEPAD_AXIS_LEFTY]);
 	pad_store(&in, &out);
 	if (out.move)
 		mouse_move(out.mx, out.my);
@@ -946,7 +1046,9 @@ static void pad_poll(void)
 	}
 	if (out.wheel)
 		mouse_wheel(out.wheel);
+	pad_cost();
 }
+#endif
 
 /*
  * The game's pump, every frame on its thread. Once the way out has begun,
@@ -954,8 +1056,10 @@ static void pad_poll(void)
  */
 static void poll_input(void)
 {
+#ifdef __wii__
 	xi_wii_exit_point();
 	pad_poll();
+#endif
 	audio_report();
 }
 
@@ -1613,6 +1717,12 @@ void SDL_CloseAudioDevice(SDL_AudioDeviceID dev)
  */
 /* A block's most frames: 10 ms at 48 kHz. */
 #define DIRECT_MAXF 480u
+#ifdef __wii__
+#define al32(n) memalign(32, (n))
+#else
+/* n is a multiple of 32. */
+#define al32(n) aligned_alloc(32, (n))
+#endif
 /*
  * The mixer's LWP priority: above the game's 64 and net_stream's 70,
  * under the way out's 72 and the watchdog's 75.
@@ -1660,11 +1770,18 @@ static inline void st64(uint64_t *p, uint64_t v)
 }
 static sem_t g_mix_sem;
 
+#ifdef __wii__
 /* The time base: safe in the interrupt. */
 static uint64_t out_us(void)
 {
 	return ticks_to_microsecs(gettime());
 }
+#else
+static uint64_t out_us(void)
+{
+	return now_ns() / 1000u;
+}
+#endif
 
 static uint32_t ld32(const uint32_t *p)
 {
@@ -1784,8 +1901,13 @@ static void out_tick(void)
 	st64(&g_d_tick_us, now);
 	b = air_tick(&g_ring);
 	p = b == AIR_MUTE ? g_mute : g_blk[b];
+#ifdef __wii__
 	AUDIO_InitDMA((u32)(uintptr_t)p, g_bframes * 4u);
 	LWP_SemPost(g_mix_sem);
+#else
+	(void)p;
+	sem_post(&g_mix_sem);
+#endif
 }
 
 /*
@@ -1808,11 +1930,14 @@ static void mix_step(void)
 	}
 	for (int s; (s = air_take(&g_ring)) >= 0;) {
 		direct_fill(g_blk[s], g_bframes);
+#ifdef __wii__
 		DCFlushRange(g_blk[s], g_bframes * 4u);
+#endif
 		air_ready(&g_ring);
 	}
 }
 
+#ifdef __wii__
 static void *mix_thread(void *arg)
 {
 	(void)arg;
@@ -1822,6 +1947,35 @@ static void *mix_thread(void *arg)
 	}
 	return NULL;
 }
+#else
+static void mix_thread(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		while (sem_wait(&g_mix_sem) != 0 && errno == EINTR)
+			;
+		mix_step();
+	}
+}
+
+/*
+ * The interface off the console: a tick every 10 ms by the clock. Late
+ * ticks are made up at once, which the hardware's are not.
+ */
+static void tick_thread(void *arg)
+{
+	uint64_t start = now_ns(), n = 0;
+
+	(void)arg;
+	for (;;) {
+		uint64_t due = start + ++n * 10000000ull, now = now_ns();
+
+		if (due > now)
+			sleep_ns(due - now);
+		out_tick();
+	}
+}
+#endif
 
 /*
  * Every pump, on the game's thread: when the interface has given no
@@ -1911,9 +2065,9 @@ static int direct_alloc(size_t bytes)
 
 	air_init(&g_ring);
 	g_acc = (int32_t *)malloc(2 * DIRECT_MAXF * sizeof(*g_acc));
-	g_mute = (int16_t *)memalign(32, bytes);
+	g_mute = (int16_t *)al32(bytes);
 	for (unsigned int i = 0; i < AIR_N; ++i)
-		g_blk[i] = (int16_t *)memalign(32, bytes);
+		g_blk[i] = (int16_t *)al32(bytes);
 	ok = g_acc && g_mute;
 	for (unsigned int i = 0; i < AIR_N; ++i)
 		ok = ok && g_blk[i];
@@ -1924,14 +2078,17 @@ static int direct_alloc(size_t bytes)
 		return 0;
 	}
 	memset(g_mute, 0, bytes);
-	DCFlushRange(g_mute, bytes);
-	for (unsigned int i = 0; i < AIR_N; ++i) {
+	for (unsigned int i = 0; i < AIR_N; ++i)
 		memset(g_blk[i], 0, bytes);
+#ifdef __wii__
+	DCFlushRange(g_mute, bytes);
+	for (unsigned int i = 0; i < AIR_N; ++i)
 		DCFlushRange(g_blk[i], bytes);
-	}
+#endif
 	return 1;
 }
 
+#ifdef __wii__
 /* The mixer's thread and the interface's DMA, the mute block first. */
 static int direct_run(size_t bytes)
 {
@@ -1958,6 +2115,23 @@ static int direct_run(size_t bytes)
 	LWP_SemPost(g_mix_sem);
 	return 1;
 }
+#else
+/*
+ * The mixer's thread and the clock's ticks. FFXI_WII_AUDIO_PACED=0 starts
+ * neither: the test ticks and mixes itself.
+ */
+static int direct_run(size_t bytes)
+{
+	const char *e = getenv("FFXI_WII_AUDIO_PACED");
+
+	(void)bytes;
+	if (e && e[0] == '0')
+		return 1;
+	return sem_init(&g_mix_sem, 0, 0) == 0 &&
+	       plat_thread_start(mix_thread, NULL) &&
+	       plat_thread_start(tick_thread, NULL);
+}
+#endif
 
 /*
  * The output, once (dsound's direct open, or a voice's first sound): 1
@@ -1977,7 +2151,12 @@ static int direct_start(void)
 		state = direct_alloc(bytes) && direct_run(bytes) ? 1 : -1;
 		if (state > 0) {
 			__atomic_store_n(&g_live, 1, __ATOMIC_RELEASE);
-			rt_log("[audio] the output: the interface's DMA, %u Hz, %u blocks of %u bytes at %p, mute %p, accumulator %p, mixer's stack %p (%u KB) at priority %d (FFXI_WII_AUDIO=0: dropped)\n",
+			rt_log("[audio] the output: %s, %u Hz, %u blocks of %u bytes at %p, mute %p, accumulator %p, mixer's stack %p (%u KB) at priority %d (FFXI_WII_AUDIO=0: dropped)\n",
+#ifdef __wii__
+			       "the interface's DMA",
+#else
+			       "ticked by the clock, dropped",
+#endif
 			       (unsigned int)g_rate, AIR_N, (unsigned int)bytes,
 			       (void *)g_blk[0], (void *)g_mute, (void *)g_acc,
 			       g_mix_stack, (unsigned int)(MIX_STACK >> 10),
@@ -2013,14 +2192,25 @@ uint32_t xi_audio_direct_open(void (*mix)(int32_t *acc, uint32_t frames))
 int xi_audio_pin(uint32_t ea, uint32_t size);
 int xi_audio_pin(uint32_t ea, uint32_t size)
 {
+#ifdef __wii__
 	return !xi_mmu_ready() || xi_mmu_pin(ea, size);
+#else
+	(void)ea;
+	(void)size;
+	return 1;
+#endif
 }
 
 void xi_audio_unpin(uint32_t ea, uint32_t size);
 void xi_audio_unpin(uint32_t ea, uint32_t size)
 {
+#ifdef __wii__
 	if (xi_mmu_ready())
 		xi_mmu_unpin(ea, size);
+#else
+	(void)ea;
+	(void)size;
+#endif
 }
 
 /*
@@ -2031,10 +2221,12 @@ void xi_audio_unpin(uint32_t ea, uint32_t size)
 void xi_audio_exit(void);
 void xi_audio_exit(void)
 {
+#ifdef __wii__
 	if (__atomic_load_n(&g_live, __ATOMIC_ACQUIRE)) {
 		AUDIO_RegisterDMACallback(NULL);
 		AUDIO_StopDMA();
 	}
+#endif
 	__atomic_store_n(&g_live, 0, __ATOMIC_RELEASE);
 }
 

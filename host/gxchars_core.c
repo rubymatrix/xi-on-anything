@@ -1218,10 +1218,11 @@ int gxc_compile(struct GxcMesh *m, uint32_t res, uint32_t ibmem,
 		uint32_t ibsize)
 {
 	enum { MAXSTEPS = 4096 };
-	if (m->prog)
+	if (m->prog) {
 		/* (the caller released its lists) */
 		gxc_prog_free(m->prog, NULL);
-	m->prog = NULL;
+		m->prog = NULL;
+	}
 	uint32_t cmd = rd32(res + 0x36);
 
 	if (!cmd)

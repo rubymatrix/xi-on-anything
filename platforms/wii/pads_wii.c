@@ -1,6 +1,8 @@
 #include "pads_wii.h"
 
 #include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,6 +47,43 @@ static struct XiPadGrace g_grace[WPAD_MAX_WIIMOTES];
 static uint64_t g_home_since;
 static uint32_t g_home_ms;
 static int g_gc_start;
+static uint32_t g_ir_log_ms;
+/* The game's reads: how many, their time and the longest, in ticks. */
+static uint32_t g_polls, g_max;
+static uint64_t g_ticks;
+
+/* Lines noted under the lock and logged after it. */
+#define NOTES 2
+struct notes {
+	char line[NOTES][200];
+	int n;
+};
+
+static void note(struct notes *n, const char *fmt, ...)
+	__attribute__((format(printf, 2, 3)));
+static void note(struct notes *n, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (n->n >= NOTES)
+		return;
+	va_start(ap, fmt);
+	vsnprintf(n->line[n->n++], sizeof(n->line[0]), fmt, ap);
+	va_end(ap);
+}
+
+/* FFXI_WII_PAD_LOG=1: the pointer's state once a second. */
+static int pad_log(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_PAD_LOG");
+
+		on = e && *e && *e != '0';
+	}
+	return on;
+}
 
 /* FFXI_WII_PAD=0: no controller, and the Remotes stay buttons only. */
 static int pads_on(void)
@@ -64,29 +103,63 @@ static int pads_on(void)
  * channel at once, so libogc turns each Remote's camera on as it connects,
  * before a Classic Controller's handshake.
  */
-static void ir_preset(void)
+static void ir_preset(struct notes *n)
 {
 	static int tries;
 	s32 f = WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);
 	s32 v = WPAD_SetVRes(WPAD_CHAN_ALL, (u32)XI_PAD_IR_W, (u32)XI_PAD_IR_H);
 
 	g_preset = f == WPAD_ERR_NONE && v == WPAD_ERR_NONE;
-	if (!g_preset && !tries++)
-		xi_logf("[wii] controls: no pointer format (%d, %d), trying again",
-			(int)f, (int)v);
+	if (g_preset || !tries++)
+		note(n,
+		     "[wii] controls: the pointer's format asked for on every channel (WPAD_SetDataFormat %d, SetVRes %d)%s",
+		     (int)f, (int)v,
+		     g_preset ? "" : ": failed, again at every scan");
 }
 
-static void ir_check(int chan, const WPADData *d, u32 type, uint32_t now_ms)
+static void ir_check(int chan, const WPADData *d, u32 type, uint32_t now_ms,
+		     struct notes *n)
 {
+	struct XiPadIr *ir = &g_ir[chan];
 	int irrep = (d->data_present & WPAD_DATA_IR) != 0;
-	int a = xi_pad_ir_step(&g_ir[chan], g_preset, (int)type, irrep, now_ms);
+	int a = xi_pad_ir_step(ir, g_preset, (int)type, irrep, now_ms);
+	s32 f = WPAD_ERR_NONE, v = WPAD_ERR_NONE;
+	char err[64] = "";
 
 	if (a == XI_PAD_IR_SET_ON) {
-		WPAD_SetDataFormat(chan, WPAD_FMT_BTNS_ACC_IR);
-		WPAD_SetVRes(chan, (u32)XI_PAD_IR_W, (u32)XI_PAD_IR_H);
+		f = WPAD_SetDataFormat(chan, WPAD_FMT_BTNS_ACC_IR);
+		v = WPAD_SetVRes(chan, (u32)XI_PAD_IR_W, (u32)XI_PAD_IR_H);
 	} else if (a == XI_PAD_IR_SET_OFF) {
-		WPAD_SetDataFormat(chan, WPAD_FMT_BTNS_ACC);
+		f = WPAD_SetDataFormat(chan, WPAD_FMT_BTNS_ACC);
 	}
+	if (f != WPAD_ERR_NONE || v != WPAD_ERR_NONE)
+		snprintf(err, sizeof(err),
+			 ": WPAD_SetDataFormat %d, SetVRes %d", (int)f, (int)v);
+	else if (a != XI_PAD_IR_SET_OFF)
+		return;
+	note(n,
+	     "[wii] controls: Wii Remote %d's pointer %s (%s; re-arm %d of %d)%s",
+	     chan + 1,
+	     a == XI_PAD_IR_SET_OFF ? "turned off, to be turned on again" :
+				      "turned on",
+	     !ir->rearms		  ? "first seen" :
+	     ir->why == XI_PAD_IR_WHY_EXP ? "its extension changed" :
+					    "no IR in its reports",
+	     ir->rearms, XI_PAD_IR_REARMS, err);
+}
+
+static void ir_log(const WPADData *d, u32 type, struct notes *n)
+{
+	const struct XiPadIr *ir = &g_ir[0];
+
+	note(n,
+	     "[wii] pointer: Wii Remote 1 format %s, its reports %s IR, extension %d, sensor bar %s, dots %d, on the TV %d at (%.0f, %.0f), re-arms %d",
+	     ir->phase == XI_PAD_IR_ON	? "on" :
+	     ir->phase == XI_PAD_IR_OFF ? "off (re-arming)" :
+					  "unset",
+	     (d->data_present & WPAD_DATA_IR) ? "carry" : "carry no", (int)type,
+	     d->ir.raw_valid ? "seen" : "not seen", (int)d->ir.num_dots,
+	     d->ir.valid, (double)d->ir.x, (double)d->ir.y, ir->rearms);
 }
 
 static void reading(const WPADData *d, u32 type, int ir_on, struct XiPadIn *r)
@@ -128,7 +201,9 @@ void xi_wii_pads_scan(struct XiPadIn *in)
 	uint64_t t0 = gettime();
 	uint32_t now_ms = (uint32_t)ticks_to_millisecs(t0);
 	int wd = !in && pads_on();
-	int home = 0;
+	int home = 0, log_now;
+	struct notes n = { .n = 0 };
+	uint64_t now;
 
 	pthread_mutex_lock(&g_lock);
 	WPAD_ScanPads();
@@ -139,7 +214,10 @@ void xi_wii_pads_scan(struct XiPadIn *in)
 				 __ATOMIC_RELAXED);
 	}
 	if (wd && !g_preset)
-		ir_preset();
+		ir_preset(&n);
+	log_now = wd && pad_log() && now_ms - g_ir_log_ms >= 1000u;
+	if (log_now)
+		g_ir_log_ms = now_ms;
 	for (int chan = 0; chan < WPAD_MAX_WIIMOTES; ++chan) {
 		u32 type = 0;
 		s32 res = WPAD_Probe(chan, &type);
@@ -154,7 +232,9 @@ void xi_wii_pads_scan(struct XiPadIn *in)
 		memset(&r, 0, sizeof(r));
 		if (d) {
 			if (wd)
-				ir_check(chan, d, type, now_ms);
+				ir_check(chan, d, type, now_ms, &n);
+			if (log_now && chan == 0)
+				ir_log(d, type, &n);
 			reading(d, type, g_ir[chan].phase == XI_PAD_IR_ON, &r);
 		}
 		xi_pad_grace(&g_grace[chan], d != NULL,
@@ -163,12 +243,27 @@ void xi_wii_pads_scan(struct XiPadIn *in)
 			     now_ms, &r);
 		if (!r.connected)
 			xi_pad_ir_gone(&g_ir[chan]);
+		else if (log_now && chan == 0 && !d)
+			note(&n,
+			     "[wii] pointer: Wii Remote 1 not ready (WPAD %d)",
+			     (int)res);
 		home |= xi_pad_home(&r);
 		if (chan == 0 && in)
 			*in = r;
 	}
-	note_home(home, gettime());
+	now = gettime();
+	note_home(home, now);
+	if (in) {
+		uint64_t t = now - t0;
+
+		++g_polls;
+		g_ticks += t;
+		if (t > g_max)
+			g_max = (uint32_t)t;
+	}
 	pthread_mutex_unlock(&g_lock);
+	for (int i = 0; i < n.n; ++i)
+		xi_logf("%s", n.line[i]);
 }
 
 uint32_t xi_wii_pads_home_ms(void)
@@ -179,4 +274,13 @@ uint32_t xi_wii_pads_home_ms(void)
 int xi_wii_pads_gc_start(void)
 {
 	return __atomic_load_n(&g_gc_start, __ATOMIC_RELAXED);
+}
+
+void xi_wii_pads_cost(uint32_t *polls, uint64_t *ticks, uint32_t *max_ticks)
+{
+	pthread_mutex_lock(&g_lock);
+	*polls = g_polls;
+	*ticks = g_ticks;
+	*max_ticks = g_max;
+	pthread_mutex_unlock(&g_lock);
 }

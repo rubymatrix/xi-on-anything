@@ -45,7 +45,7 @@
 #include "../gwin.h"
 #include "../cachedir.h"
 #include "../plat.h"
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "../gfx/gfx_gx.h"
 #include "../gfx/gfx_z4hoist.h"
 #include "../gfx/gx_nui.h"
@@ -56,7 +56,7 @@
 #include "user32.h"
 #if defined(FFXI_ANDROID_VULKAN)
 #include "build.h" /* FFXI_WRAP_PROBE_CTOR/DTOR, when the Android translation wraps them */
-#elif defined(FFXI_WII)
+#elif defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "build.h" /* FFXI_BUILD: the draw kinds' ranges are one build's */
 #endif
 #include "d3d8_cmd.h" /* the D3D calls recorded for a worker thread (FFXI_D3D_WORKER), or run at once */
@@ -290,7 +290,7 @@ static void d3dw_run(uint32_t op, const void *body, uint32_t bytes)
 
 #define USAGE_RENDERTARGET 1u
 #define USAGE_DEPTHSTENCIL 2u
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #define USAGE_DYNAMIC 0x200u
 #endif
 
@@ -322,7 +322,7 @@ static float u2f(uint32_t u)
 	return f;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The game's structures of 32-bit words (matrices, the viewport, materials,
  * lights, rectangles, declaration tokens) are little-endian in guest memory.
@@ -373,7 +373,7 @@ static uint32_t g_halo_src,
 static float
 	g_halo_depth; /* the halo's model's depth at the copy-down, for the cap (fix_halo_max); 0 none */
 static void scene_present(void);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * FFXI_UI_BATCH's pending batch of interface quads (ui_batch_flush, below) goes
  * to the back end first wherever something else could draw, read or free what
@@ -474,7 +474,7 @@ typedef struct Obj {
 	uint32_t serial; /* vertex and index buffers: new at creation and at every lock that writes (range_cached) */
 	uint8_t face, level; /* surfaces of a texture: where in it */
 	uint8_t dirty; /* surfaces of a texture: guest memory is newer than the GPU's copy */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * a texture level held once, on the GPU: its guest copy freed after its
 	 * upload (tex_once)
@@ -491,7 +491,7 @@ typedef struct Obj {
 	uint32_t pw,
 		ph; /* render-target textures drawn at the screen's resolution (native_size): gpu's
                           * size, where the game sees width x height; 0 when they are the same */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * ... drawn smaller instead: the character shadow's
 	 * (FFXI_GX_SHADOWSIZE, shadow_size)
@@ -515,7 +515,7 @@ typedef struct Obj {
 	/* the occlusion probe's 16x16 surface with the worker on (probe_lock_now): the sky probe's answers, apart from
      * mem - which the game reads at once and the other probes' answers (fully visible) fill */
 	uint32_t sky_mem;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * one counter's value, new at the object's making and at each change of
 	 * what a draw of it samples: guest bytes written (mark_dirty), SetLOD,
@@ -688,7 +688,7 @@ static Obj *g_obj_pages[OBJ_PAGES];
 static uint32_t g_nobjs, g_free_hint = 1;
 static uint32_t
 	g_obj_made; /* objects made so far (d3dw_check_buffers: a zone's load makes many) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static uint32_t g_obj_gen;
 /*
  * (the zone's read set's generation: documented where the stores bump it,
@@ -796,7 +796,7 @@ static uint32_t obj_new(int kind)
 	memset(o, 0, sizeof *o);
 	g_ws.creates++;
 	o->kind = (uint8_t)kind;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	o->gen = ++g_obj_gen;
 #endif
 	o->refs = 1;
@@ -824,7 +824,7 @@ static Obj *obj(uint32_t p)
 
 static uint32_t obj_release(uint32_t p);
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * the number the front's held gates are held under: another at every close of
  * the runtime's segment and at every entry of d3d8.c's from elsewhere (the
@@ -888,7 +888,7 @@ static void buffer_changed(uint32_t iface, int released)
 static void obj_destroy(Obj *o)
 {
 	g_ws.destroys++;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (o->gpu)
 		UI_FLUSH(D3D8_UB_FREE);
 	if (o->kind == O_VB || o->kind == O_IB)
@@ -933,7 +933,7 @@ static uint32_t obj_addref(uint32_t p)
 
 static uint32_t obj_release(uint32_t p)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * a release while the deferred setters owe references (another stage's
 	 * or stream's bind, an object's destruction from the host's walks,
@@ -1007,7 +1007,7 @@ static void bind(uint32_t *slot, uint32_t p)
 
 static uint32_t obj_mem(Obj *o)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (!o->mem) {
 		memsites_label(
 			o->kind == O_VB ?
@@ -1021,7 +1021,7 @@ static uint32_t obj_mem(Obj *o)
 	if (!o->mem)
 #endif
 		o->mem = gheap_alloc(o->size ? o->size : 16, 1);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		memsites_label(NULL);
 	}
 #endif
@@ -1041,7 +1041,7 @@ static uint32_t new_surface(uint32_t fmt, uint32_t w, uint32_t h,
 	s->size = fmt_size(fmt, w, h);
 	s->container = container;
 	if (!container && (usage & (USAGE_RENDERTARGET | USAGE_DEPTHSTENCIL)))
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		obj_gpu(s, gfx_tex_create(GFX_TEX_2D, fmt, w, h, 1,
 					  (usage & USAGE_DEPTHSTENCIL) ?
 						  GFX_USE_DEPTH :
@@ -1071,7 +1071,7 @@ static GfxTex *surface_gpu(const Obj *s, uint32_t *face, uint32_t *level)
 static int gpu_owned(const Obj *s)
 {
 	uint32_t f, l;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	return ((s->usage & (USAGE_RENDERTARGET | USAGE_DEPTHSTENCIL)) ||
 		s->gpu_only) &&
 #else
@@ -1080,7 +1080,7 @@ static int gpu_owned(const Obj *s)
 	       surface_gpu(s, &f, &l);
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * FFXI_D3D_TEX_ONCE=1: a texture level the game wrote is held once. After its
  * upload its guest copy is freed and the level becomes the GPU's, as a render
@@ -1112,18 +1112,18 @@ static void drop_copy(Obj *s)
 #endif
 static void mark_dirty(Obj *s)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_LOCK);
 #endif
 	s->dirty = 1;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	const int bump = !(g_hoist_mut & ZPM_DIRTY_OUT);
 
 	if (bump)
 		s->gen = ++g_obj_gen;
 #endif
 	Obj *t = s->container ? obj(s->container) : NULL;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (t) {
 		t->dirty = 1;
 		t->edge0 = 0;
@@ -1177,7 +1177,7 @@ typedef struct PackEntry {
 	char *path;
 	GfxTex *tex;
 	uint8_t tried; /* loaded, or failed to */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t rw,
 		/*
 		 * the replacement's own size, once loaded (FFXI_UI_BATCH's tall
@@ -1218,7 +1218,7 @@ void d3d8_texture_pack(const char *dir)
 		size_t n = strlen(dir) + strlen(name) + 2;
 		char *path = (char *)malloc(n);
 		snprintf(path, n, "%s%c%s", dir, plat_path_sep, name);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		PackEntry e = { hash, w,    h,	  pad, pad_min, NULL,
 				0,    path, NULL, 0,   0,	0 };
 #else
@@ -1248,7 +1248,7 @@ void d3d8_texture_pack(const char *dir)
 }
 
 /* A DDS file's texture: DXT1/3/5 only, every level in the file. NULL if it is not one. */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static GfxTex *load_dds(const char *path, uint32_t *ow, uint32_t *oh)
 #else
 static GfxTex *load_dds(const char *path)
@@ -1288,7 +1288,7 @@ static GfxTex *load_dds(const char *path)
 	if (!t)
 		rt_log("[recomp] textures: %s is not a DXT1/3/5 DDS with its levels; not used\n",
 		       path);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	else
 		*ow = w, *oh = h;
 #endif
@@ -1405,7 +1405,7 @@ static GfxTex *texture_replacement(const Obj *t, const Obj *level0,
 			continue;
 		if (!e->tried) {
 			e->tried = 1;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			e->tex = load_dds(e->path, &e->rw, &e->rh);
 #else
 			e->tex = load_dds(e->path);
@@ -1483,7 +1483,7 @@ static GfxTex *texture_for_draw(uint32_t p, int *kind)
 				gfx_tex_upload(t->gpu, s->face, s->level,
 					       GUEST_PTR(s->mem),
 					       fmt_pitch(s->format, s->width));
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 				if (i == 0) {
 					const GfxTex *was = t->repl;
 					const uint8_t was_mips = t->repl_mips;
@@ -1494,7 +1494,7 @@ static GfxTex *texture_for_draw(uint32_t p, int *kind)
 						t, s, &t->repl_pad,
 						&t->repl_pad_min,
 						&t->repl_entry, &t->repl_mips);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 					/*
 					 * (a draw of it samples another
 					 * texture: the ways' generation)
@@ -1600,7 +1600,7 @@ typedef struct Shader {
 	uint32_t nfunc;
 	Layout lay; /* vertex shaders */
 	uint32_t hash; /* of func: the back end's key */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * new at each CreateVertexShader, never one before: V names a
 	 * declaration by it, not by its handle, which a deleted shader's slot
@@ -1664,7 +1664,7 @@ static void default_light(Light *l)
 	l->v[18] = f2u(1.0f); /* direction (0, 0, 1) */
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void xform(float *out, const float *v, float w, const float *m);
 
 /*
@@ -1963,11 +1963,11 @@ static void (*g_ui_trace)(int kind, uint32_t a, uint32_t b, uint32_t c,
 #endif
 static void state_defaults(State *s, uint32_t w, uint32_t h, int zbuffer)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_ub_sgen++;
 #endif
 	memset(s, 0, sizeof *s);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_lc_epoch++; /* (the device's own state starts over) */
 	R_BUMP(), g_lgen++, g_world_gen++, g_lval++, CG_BUMP();
 #endif
@@ -2026,7 +2026,7 @@ static void state_defaults(State *s, uint32_t w, uint32_t h, int zbuffer)
 }
 
 /* The state a setter writes: the block being recorded, or the device. */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void (*g_state_touch)(
 	void); /* d3d8_set_state_touch (host/gxworld.c's dry check) */
 static void (*g_call_trace)(
@@ -2043,7 +2043,7 @@ static State *target_q(Mask **m)
 static State *target(Mask **m)
 #endif
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_ub_sgen++;
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_TOUCH, 0, 0, 0, 0);
@@ -2057,7 +2057,7 @@ static State *target(Mask **m)
 	*m = NULL;
 	return &g_dev.cur;
 }
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static State *target(Mask **m)
 {
 	State *s = target_q(m);
@@ -2143,7 +2143,7 @@ static void state_copy(State *to, const State *from, const Mask *m)
 	}
 	for (int i = 0; i < g_xf_top; ++i)
 		if (m->xf[i]) {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			lc_xf_store(to, i, to->xf[i], from->xf[i]);
 #else
 			memcpy(to->xf[i], from->xf[i], 64);
@@ -2157,7 +2157,7 @@ static void state_copy(State *to, const State *from, const Mask *m)
 		memcpy(to->mat, from->mat, sizeof to->mat);
 	for (int i = 0; i < g_light_top; ++i) {
 		if (m->light[i])
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			lc_light_store(to, (uint32_t)i, to->light[i].v,
 				       from->light[i].v);
 #else
@@ -2193,7 +2193,7 @@ static void state_copy(State *to, const State *from, const Mask *m)
 		to->ver_vsc = state_ver();
 	if (!to->ver_psc)
 		to->ver_psc = state_ver();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (to == &g_dev.cur && !(g_hoist_mut & 2u))
 		R_BUMP(), g_lgen++, g_world_gen++, g_lval++,
 			/*
@@ -2473,7 +2473,7 @@ static void IDirect3DDevice8_TestCooperativeLevel(Guest *g)
 {
 	RET(D3D_OK, 1);
 }
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * 512 MB on every target. Logged (the first three calls, then every 1000th) to
  * see whether the game asks at all: the PS2's 4 MB of VRAM would only mean
@@ -2482,7 +2482,7 @@ static void IDirect3DDevice8_TestCooperativeLevel(Guest *g)
 #endif
 static void IDirect3DDevice8_GetAvailableTextureMem(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	static unsigned int calls;
 
 	if (++calls <= 3 || calls % 1000 == 0)
@@ -2550,7 +2550,7 @@ static void IDirect3DDevice8_ShowCursor(Guest *g)
 
 static void IDirect3DDevice8_Reset(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_OTHER);
 #endif
 	g_ws.resets++;
@@ -2571,7 +2571,7 @@ static void IDirect3DDevice8_Reset(Guest *g)
 	if (bb->mem)
 		gheap_free(bb->mem), bb->mem = 0;
 	gfx_tex_destroy(bb->gpu);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	obj_gpu(bb, gfx_tex_create(GFX_TEX_2D, bb->format, bb->width,
 				   bb->height, 1, GFX_USE_RT));
 #else
@@ -2585,7 +2585,7 @@ static void IDirect3DDevice8_Reset(Guest *g)
 		if (z->mem)
 			gheap_free(z->mem), z->mem = 0;
 		gfx_tex_destroy(z->gpu);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		obj_gpu(z, gfx_tex_create(GFX_TEX_2D, z->format, z->width,
 					  z->height, 1, GFX_USE_DEPTH));
 #else
@@ -2638,7 +2638,7 @@ static int probe_forced(void)
  * its state and answer as before. Not the sun flare's probe (character 0), whose answer is read. */
 void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zseg_forget(); /* (the gates' inputs written) */
 #endif
 	g_probe_wrapped = 1;
@@ -2657,7 +2657,7 @@ void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 	g_gpu_skip_seen = 0;
 	orig(g);
 	g_gpu_skip = 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zseg_forget();
 #endif
 }
@@ -2751,7 +2751,7 @@ static void world_draw_begin(Guest *g)
 
 void d3d8_set_occlusion(int mode)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zseg_forget();
 #endif
 #if defined(FFXI_ANDROID_VULKAN)
@@ -2851,7 +2851,7 @@ static void present_back(Guest *g)
 	RET(D3D_OK, 5);
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * a measure for the Wii's stage Z3 where its back end is not: each zone draw's
  * packet (a static zone vertex buffer's DrawPrimitive, the shape Z1's tag
@@ -3005,13 +3005,13 @@ static void ui_batch_present(void);
 #endif
 static void IDirect3DDevice8_Present(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_PRESENT);
 #endif
 	d3dw_check_buffers(); /* (the worker idle: Present waits for it) */
 	ws_frame();
 	WORLD_FLUSH();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	ui_batch_present();
 #endif
 	water_flush();
@@ -3021,7 +3021,7 @@ static void IDirect3DDevice8_Present(Guest *g)
 	cap_present();
 	scene_present();
 	ui_present();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	lc_present();
 	zp_present();
 	cq_present();
@@ -3033,7 +3033,7 @@ static void IDirect3DDevice8_Present(Guest *g)
 		g_overlay(bb->gpu, bb->width, bb->height);
 	if (g_capture_path[0])
 		capture_frame(bb);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* (interface quads the present hook drew: this frame's) */
 	UI_FLUSH(D3D8_UB_PRESENT);
 	z3_census_frame();
@@ -3198,7 +3198,7 @@ int d3d8_resize(uint32_t w, uint32_t h)
 {
 	d3dw_sync_at(
 		"d3d8_resize"); /* (the device's state is the worker's while it runs) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zseg_forget();
 	UI_FLUSH(D3D8_UB_OTHER);
 #endif
@@ -3214,7 +3214,7 @@ int d3d8_resize(uint32_t w, uint32_t h)
 		gheap_free(bb->mem), bb->mem = 0;
 	scene_forget(bb->gpu);
 	gfx_tex_destroy(bb->gpu);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	obj_gpu(bb,
 		gfx_tex_create(GFX_TEX_2D, bb->format, w, h, 1, GFX_USE_RT));
 #else
@@ -3228,7 +3228,7 @@ int d3d8_resize(uint32_t w, uint32_t h)
 			gheap_free(z->mem), z->mem = 0;
 		scene_forget(z->gpu);
 		gfx_tex_destroy(z->gpu);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		obj_gpu(z, gfx_tex_create(GFX_TEX_2D, z->format, w, h, 1,
 					  GFX_USE_DEPTH));
 #else
@@ -3239,7 +3239,7 @@ int d3d8_resize(uint32_t w, uint32_t h)
 	/* the interface's targets: drawn at the new screen size (their contents are drawn again each frame) */
 	for (uint32_t i = 1; i < g_nobjs; ++i) {
 		Obj *t = OBJ_AT(i);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		/* the shadow's target keeps its own size */
 		if (t->kind != O_TEXTURE || !t->pw || t->shrunk)
 #else
@@ -3255,7 +3255,7 @@ int d3d8_resize(uint32_t w, uint32_t h)
 		gfx_tex_destroy(t->gpu);
 		t->pw = pw == t->width && ph == t->height ? 0 : pw,
 		t->ph = t->pw ? ph : 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		obj_gpu(t, gfx_tex_create(GFX_TEX_2D, t->format, pw, ph, 1,
 					  GFX_USE_RT));
 #else
@@ -3348,7 +3348,7 @@ static int native_size(uint32_t w, uint32_t h, uint32_t *pw, uint32_t *ph)
 
 /* a surface of a texture native_size enlarged */
 static int surface_scaled(const Obj *s)
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 {
 	Obj *t = s->container ? obj(s->container) : NULL;
 
@@ -3366,7 +3366,7 @@ static int surface_resized(const Obj *s)
 	return t && t->pw;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * --- the character shadow's target at the PS2's size ------- FFXI draws its
  * player's projected shadow into a 512x512 target (made once, by the shadow's
@@ -3507,7 +3507,7 @@ static void scale_to_target(uint32_t *vp, int32_t *rects, uint32_t nrects)
 	}
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * --- the menus' target on the Wii ---
  * FFXI draws its menus into a render target and lays it over the back buffer
@@ -3693,7 +3693,7 @@ static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 		}
 	uint32_t pw = 0, ph = 0;
 	if (kind == O_TEXTURE && (usage & USAGE_RENDERTARGET) && nl == 1 &&
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	    pool != 2 && shadow_size(w, h, &pw, &ph)) {
 		obj(p)->pw = pw, obj(p)->ph = ph, obj(p)->shrunk = 1;
 		rt_log("[recomp] d3d8: the character shadow's %ux%u render target (made from %08x) drawn at %ux%u (FFXI_GX_SHADOWSIZE)\n",
@@ -3708,7 +3708,7 @@ static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 		       h, pw, ph);
 	}
 	if (pool != 2) /* system memory textures are only ever copied from */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		obj_gpu(obj(p),
 			gfx_tex_create(
 				kind == O_CUBE ? GFX_TEX_CUBE : GFX_TEX_2D, fmt,
@@ -3725,7 +3725,7 @@ static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 	return p;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * where the game made a render target or a depth surface: gfx_gx.c logs it with
  * the target's address there, and names it so in its per-target lines
@@ -3733,6 +3733,7 @@ static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 static uint64_t guest_site(uint32_t esp);
 static void made_at(Guest *g, uint32_t p)
 {
+#ifdef FFXI_WII
 	Obj *o = obj(p);
 
 	if (o && o->gpu &&
@@ -3742,6 +3743,10 @@ static void made_at(Guest *g, uint32_t p)
 		gfx_gx_target_site(o->gpu, (uint32_t)site,
 				   (uint32_t)(site >> 32));
 	}
+#else
+	(void)g;
+	(void)p;
+#endif
 }
 
 #endif
@@ -3751,7 +3756,7 @@ static void IDirect3DDevice8_CreateTexture(Guest *g)
 	wr32(ARG(7), 0);
 	if (!ARG(1) || !ARG(2) || !format_ok(ARG(4), RT_TEXTURE, ARG(5)))
 		RET(D3DERR_INVALIDCALL, 8);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * (the shadow's target known by where the game makes it: shadow_size)
 	 */
@@ -3779,7 +3784,7 @@ static void IDirect3DDevice8_CreateCubeTexture(Guest *g)
 	wr32(ARG(6), 0);
 	if (!ARG(1) || !format_ok(ARG(3), RT_CUBETEXTURE, ARG(4)))
 		RET(D3DERR_INVALIDCALL, 7);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t p = new_texture(O_CUBE, ARG(1), ARG(1), ARG(2), ARG(3), ARG(4),
 				 ARG(5));
 	made_at(g, p);
@@ -3797,7 +3802,7 @@ static void IDirect3DDevice8_CreateVolumeTexture(Guest *g)
 	RET(D3DERR_NOTAVAILABLE, 9);
 }
 
-#if !defined(FFXI_WII)
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 #define USAGE_DYNAMIC 0x200u
 
 #endif
@@ -3855,7 +3860,7 @@ static void IDirect3DDevice8_CreateIndexBuffer(Guest *g)
 /* CreateRenderTarget(Width, Height, Format, MultiSample, Lockable, ppSurface) */
 static void IDirect3DDevice8_CreateRenderTarget(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t p =
 		new_surface(ARG(3), ARG(1), ARG(2), USAGE_RENDERTARGET, 0, 0);
 	made_at(g, p);
@@ -3870,7 +3875,7 @@ static void IDirect3DDevice8_CreateRenderTarget(Guest *g)
 /* CreateDepthStencilSurface(Width, Height, Format, MultiSample, ppSurface) */
 static void IDirect3DDevice8_CreateDepthStencilSurface(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t p =
 		new_surface(ARG(3), ARG(1), ARG(2), USAGE_DEPTHSTENCIL, 0, 0);
 	made_at(g, p);
@@ -3896,7 +3901,7 @@ static void IDirect3DDevice8_CreateImageSurface(Guest *g)
 static void IDirect3DDevice8_CopyRects(Guest *g)
 {
 	g_ws.copies++;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_COPY);
 #endif
 	WORLD_FLUSH();
@@ -3909,14 +3914,14 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 		RET(D3D_OK, 6);
 	Obj *dc = d->container ? obj(d->container) : NULL;
 	if (dc)
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		dc->wr_known = 0,
 		dc->edge0 =
 #else
 		dc->wr_known =
 #endif
 			0; /* copied into: what it holds isn't followed (fade_scissor) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (surface_resized(s) || surface_resized(d)) {
 		if (ui_stale_surface(s) || ui_stale_surface(d))
 			ui_guard(D3D8_UI_GUARD_READ,
@@ -3927,7 +3932,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 		static int said;
 		if (!said)
 			said = 1,
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			rt_log("[recomp] d3d8: CopyRects with a render target drawn at another size is skipped\n");
 #else
 			rt_log("[recomp] d3d8: CopyRects with a render target drawn larger is skipped\n");
@@ -3937,7 +3942,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 	uint32_t sface, slevel, dface, dlevel;
 	GfxTex *sg = surface_gpu(s, &sface, &slevel);
 	GfxTex *dg = surface_gpu(d, &dface, &dlevel);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * (FFXI_UI_DIRECT: the back buffer's picture changed, or the stretch's
 	 * texture)
@@ -3951,7 +3956,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 	uint32_t sp = fmt_pitch(s->format, s->width),
 		 dp = fmt_pitch(d->format, d->width);
 	uint8_t *sm = NULL, *dm = NULL;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (s->gpu_only && !d_gpu)
 		++g_tex_once_reads;
 #endif
@@ -4000,7 +4005,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 	}
 	if (!d_gpu)
 		mark_dirty(d);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	drop_copy(s); /* (held once: the copies made for this go again) */
 	drop_copy(d);
 #endif
@@ -4010,12 +4015,12 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 /* SetRenderTarget(pRenderTarget, pNewZStencil): NULL render target keeps the current one */
 static void IDirect3DDevice8_SetRenderTarget(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_TARGET);
 #endif
 	WORLD_FLUSH();
 	water_flush();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	R_BUMP(),
 		/* (the render target and the depth surface are in R) */
 		CG_BUMP();
@@ -4023,7 +4028,7 @@ static void IDirect3DDevice8_SetRenderTarget(Guest *g)
 	if (ARG(1)) {
 		bind(&g_dev.rt, ARG(1));
 		Obj *rt = obj(ARG(1));
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		/*
 		 * (FFXI_UI_DIRECT: the menus' surface drawn into the back
 		 * buffer)
@@ -4035,7 +4040,7 @@ static void IDirect3DDevice8_SetRenderTarget(Guest *g)
 			uint32_t *vp = g_dev.cur.vp;
 			vp[0] = vp[1] = 0, vp[2] = rt->width,
 			vp[3] = rt->height, vp[4] = 0, vp[5] = f2u(1.0f);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_ub_sgen++;
 #endif
 		}
@@ -4073,7 +4078,7 @@ static void apply_targets(void);
 /* Clear(Count, pRects, Flags, Color, Z, Stencil): D3DRECTs are x1, y1, x2, y2 */
 static void IDirect3DDevice8_Clear(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_CLEAR);
 #endif
 	WORLD_FLUSH();
@@ -4097,7 +4102,7 @@ static void IDirect3DDevice8_Clear(Guest *g)
 		if (t)
 			t->unread = 0;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t flags = ARG(3);
 
 	if (flags &
@@ -4159,13 +4164,13 @@ static void IDirect3DDevice8_Clear(Guest *g)
 	int32_t few[4 * 16],
 		*rects = n <= 16 ? few : (int32_t *)malloc(16u * n);
 	if (n)
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		words_in(rects, ARGP(2), 16u * n);
 #else
 		memcpy(rects, ARGP(2), 16u * n);
 #endif
 	scale_to_target(vp, rects, n);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	gfx_clear(n, n ? rects : NULL, flags, ARG(4), u2f(ARG(5)), ARG(6), vp);
 #else
 	gfx_clear(n, n ? rects : NULL, ARG(3), ARG(4), u2f(ARG(5)), ARG(6), vp);
@@ -4178,7 +4183,7 @@ static void IDirect3DDevice8_Clear(Guest *g)
 /* --- IDirect3DDevice8: state ----------------------------------------------------------------------------- */
 static void IDirect3DDevice8_SetTransform(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_TRANSFORM, ARG(1), ARG(2), 0, g->esp);
 #endif
@@ -4186,7 +4191,7 @@ static void IDirect3DDevice8_SetTransform(Guest *g)
 	if (i < 0)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 	{
 		float t[16];
@@ -4211,7 +4216,7 @@ static void IDirect3DDevice8_GetTransform(Guest *g)
 	int i = xf_index(ARG(1));
 	if (i < 0)
 		RET(D3DERR_INVALIDCALL, 3);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(2), g_dev.cur.xf[i], 64);
 #else
 	memcpy(ARGP(2), g_dev.cur.xf[i], 64);
@@ -4226,7 +4231,7 @@ static void IDirect3DDevice8_MultiplyTransform(Guest *g)
 	if (i < 0)
 		RET(D3DERR_INVALIDCALL, 3);
 	float a[16], r[16];
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_in(a, ARGP(2), 64);
 #else
 	memcpy(a, ARGP(2), 64);
@@ -4239,7 +4244,7 @@ static void IDirect3DDevice8_MultiplyTransform(Guest *g)
 				       a[y * 4 + 2] * b[8 + x] +
 				       a[y * 4 + 3] * b[12 + x];
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	lc_xf_store(s, i, s->xf[i], r);
@@ -4258,7 +4263,7 @@ static void IDirect3DDevice8_MultiplyTransform(Guest *g)
 static void IDirect3DDevice8_SetViewport(Guest *g)
 {
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	words_in(s->vp, ARGP(1), 24);
@@ -4273,7 +4278,7 @@ static void IDirect3DDevice8_SetViewport(Guest *g)
 
 static void IDirect3DDevice8_GetViewport(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(1), g_dev.cur.vp, 24);
 #else
 	memcpy(ARGP(1), g_dev.cur.vp, 24);
@@ -4283,12 +4288,12 @@ static void IDirect3DDevice8_GetViewport(Guest *g)
 
 static void IDirect3DDevice8_SetMaterial(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_MATERIAL, ARG(1), 0, 0, g->esp);
 #endif
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	words_in(s->mat, ARGP(1), 68);
@@ -4305,7 +4310,7 @@ static void IDirect3DDevice8_SetMaterial(Guest *g)
 
 static void IDirect3DDevice8_GetMaterial(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(1), g_dev.cur.mat, 68);
 #else
 	memcpy(ARGP(1), g_dev.cur.mat, 68);
@@ -4315,7 +4320,7 @@ static void IDirect3DDevice8_GetMaterial(Guest *g)
 
 static void IDirect3DDevice8_SetLight(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_LIGHT, ARG(1), ARG(2), 0, g->esp);
 #endif
@@ -4323,7 +4328,7 @@ static void IDirect3DDevice8_SetLight(Guest *g)
 	if (i >= MAX_LIGHTS)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 	{
 		uint32_t t[26];
@@ -4345,7 +4350,7 @@ static void IDirect3DDevice8_GetLight(Guest *g)
 {
 	if (ARG(1) >= MAX_LIGHTS)
 		RET(D3DERR_INVALIDCALL, 3);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(2), g_dev.cur.light[ARG(1)].v, 104);
 #else
 	memcpy(ARGP(2), g_dev.cur.light[ARG(1)].v, 104);
@@ -4355,7 +4360,7 @@ static void IDirect3DDevice8_GetLight(Guest *g)
 
 static void IDirect3DDevice8_LightEnable(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_LIGHT_ENABLE, ARG(1), ARG(2), 0, g->esp);
 #endif
@@ -4363,7 +4368,7 @@ static void IDirect3DDevice8_LightEnable(Guest *g)
 	if (i >= MAX_LIGHTS)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 #else
 	State *s = target(&m);
@@ -4371,14 +4376,14 @@ static void IDirect3DDevice8_LightEnable(Guest *g)
 	if (!s->light[i].v[0]) /* never set: D3D enables a default light */
 	{
 		default_light(&s->light[i]);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (s == &g_dev.cur)
 			g_lc_light_gen[i]++, g_lgen++, g_lval++;
 #endif
 		if (m)
 			m->light[i] = 1;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (s == &g_dev.cur && s->light[i].enabled != (ARG(2) != 0) &&
 	    !(g_hoist_mut & 64u))
 		g_lgen++, g_lval++;
@@ -4404,7 +4409,7 @@ static void IDirect3DDevice8_SetClipPlane(Guest *g)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
 	State *s = target(&m);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_in(s->clip[ARG(1)], ARGP(2), 16);
 #else
 	memcpy(s->clip[ARG(1)], ARGP(2), 16);
@@ -4416,7 +4421,7 @@ static void IDirect3DDevice8_SetClipPlane(Guest *g)
 
 static void IDirect3DDevice8_SetRenderState(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_RS, ARG(1), ARG(2), 0, g->esp);
 	if (g_ui_trace)
@@ -4426,7 +4431,7 @@ static void IDirect3DDevice8_SetRenderState(Guest *g)
 	if (i >= 256)
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	st_rs(s, i, ARG(2));
@@ -4452,7 +4457,7 @@ static void IDirect3DDevice8_BeginStateBlock(Guest *g)
 	if (g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 1);
 	g_dev.rec = (Block *)calloc(1, sizeof(Block));
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	RET(g_dev.rec ? D3D_OK : 0x8007000Eu /* E_OUTOFMEMORY */, 1);
 #else
 	RET(D3D_OK, 1);
@@ -4473,7 +4478,7 @@ static void IDirect3DDevice8_ApplyStateBlock(Guest *g)
 	Block *b = block_of(ARG(1));
 	if (!b || g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 2);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_ub_sgen++;
 #endif
 	state_copy(&g_dev.cur, &b->s, &b->m);
@@ -4596,7 +4601,7 @@ static int bad_texture(Guest *g, uint32_t p, uint32_t stage, const char *where)
 
 static void IDirect3DDevice8_SetTexture(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_TEX, ARG(1), ARG(2), 0, 0);
 #endif
@@ -4606,7 +4611,7 @@ static void IDirect3DDevice8_SetTexture(Guest *g)
 			d3dw_on_worker() ? "on the worker" : "the game's call"))
 		RET(D3DERR_INVALIDCALL, 3);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	st_texture(s, ARG(1), ARG(2));
@@ -4629,7 +4634,7 @@ static void IDirect3DDevice8_GetTextureStageState(Guest *g)
 
 static void IDirect3DDevice8_SetTextureStageState(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_call_trace)
 		g_call_trace(D3D8_TR_TSS, ARG(1), ARG(2), ARG(3), g->esp);
 	if (g_ui_trace)
@@ -4638,7 +4643,7 @@ static void IDirect3DDevice8_SetTextureStageState(Guest *g)
 	if (ARG(1) >= 8 || ARG(2) >= 32)
 		RET(D3DERR_INVALIDCALL, 4);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	st_tss(s, ARG(1), ARG(2), ARG(3));
@@ -5086,9 +5091,16 @@ static int shine_draw(uint32_t prim, uint32_t count, uint32_t indices,
 		rt_log(kind == 1 ?
 			       "[recomp] d3d8: shine: sphere-mapped shine drawn as on the PS2 (fix_shine)\n" :
 			       "[recomp] d3d8: shine: the light's highlight drawn as on the PS2 (fix_shine)\n");
+#ifdef FFXI_WII
+	/* The Wii's draws copy the texture matrices only when this changes. */
+	s->ver_texm = state_ver();
+#endif
 	draw(prim, count, 0, indices, isize, 0, 0);
 	memcpy(s->tss[1], keep, sizeof keep);
 	memcpy(s->xf[17], keep_m, sizeof keep_m);
+#ifdef FFXI_WII
+	s->ver_texm = state_ver();
+#endif
 	s->rs[60] = tf, s->tex[1] = tex1;
 	return 1;
 }
@@ -5947,21 +5959,21 @@ static int button_body(uint32_t prim, uint32_t count, uint32_t data,
 }
 
 /* DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void (*g_dp_trace)(uint32_t prim, uint32_t start, uint32_t count,
 			  int site); /* d3d8_set_dp_trace */
 static uint32_t g_dp_trace_range[2];
 #endif
 static void IDirect3DDevice8_DrawPrimitive(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_OTHER, 0, 0, 0, 0);
 #endif
 	dis_before_draw();
 	g_cap_esp = g->esp;
 	world_draw_begin(g);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_dp_trace) {
 		/* the wrapper's caller, as world_site reads it */
 		uint32_t a = rd32(g->esp + 0x20), lo = g_dp_trace_range[0] + RD,
@@ -5982,14 +5994,14 @@ static void IDirect3DDevice8_DrawPrimitive(Guest *g)
 
 /* DrawIndexedPrimitive(PrimitiveType, minIndex, NumVertices, startIndex, primCount): the vertex range
  * comes from the indices themselves, not minIndex and NumVertices */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void (*g_draw_trace)(
 	uint32_t prim, uint32_t start,
 	uint32_t count); /* d3d8_set_draw_trace (stage B's dry check) */
 #endif
 static void IDirect3DDevice8_DrawIndexedPrimitive(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_OTHER, 0, 0, 0, 0);
 	if (g_draw_trace)
@@ -6120,7 +6132,7 @@ static uint32_t inset_quad(uint32_t data, const Obj *t)
 	g_cap_inset = -1;
 	Obj *rt = obj(g_dev.rt);
 	Obj *rtt = rt && rt->container ? obj(rt->container) : NULL;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (!rtt || !rtt->pw || rtt->shrunk || g_dev.cur.tss[0][16] != 1 ||
 	    !t->width || !t->height)
 #else
@@ -6160,7 +6172,7 @@ static uint32_t inset_quad(uint32_t data, const Obj *t)
 	return buf;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* The COM method's work, and d3d8_host_draw_up's. */
 static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		    uint32_t stride)
@@ -6264,7 +6276,7 @@ static void IDirect3DDevice8_DrawPrimitiveUP(Guest *g)
  * IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride) */
 static void IDirect3DDevice8_DrawIndexedPrimitiveUP(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_OTHER, 0, 0, 0, 0);
 #endif
@@ -6275,7 +6287,7 @@ static void IDirect3DDevice8_DrawIndexedPrimitiveUP(Guest *g)
 	     ARG(8));
 	bind(&g_dev.cur.stream[0], 0);
 	g_dev.cur.stride[0] = 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_dev.cur.ib)
 		R_BUMP_NZ(); /* (the index buffer, in R) */
 #endif
@@ -6291,7 +6303,7 @@ static uint32_t *copy_tokens(uint32_t p, uint32_t end, uint32_t *n)
 		k++;
 	k++;
 	uint32_t *t = (uint32_t *)malloc(4 * k);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_in(t, GUEST_PTR(p), 4 * k);
 #else
 	memcpy(t, GUEST_PTR(p), 4 * k);
@@ -6408,7 +6420,7 @@ static uint32_t token_hash(const uint32_t *t, uint32_t n)
 
 /* CreateVertexShader(pDeclaration, pFunction, pHandle, Usage). Handles are odd: D3D8 tells a shader
  * from an FVF code (bit 0 always clear) by that bit. */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static uint32_t g_vs_serial;
 #endif
 static void IDirect3DDevice8_CreateVertexShader(Guest *g)
@@ -6428,7 +6440,7 @@ static void IDirect3DDevice8_CreateVertexShader(Guest *g)
 		s->nfunc = 0;
 	decl_layout(s->decl, s->ndecl, &s->lay);
 	s->hash = s->func ? token_hash(s->func, s->nfunc) : 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	s->serial = ++g_vs_serial;
 #endif
 	wr32(ARG(3), ((i + 1) << 1) | 1);
@@ -6444,12 +6456,12 @@ static Shader *vs_of(uint32_t h)
 
 static void IDirect3DDevice8_SetVertexShader(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_ui_trace)
 		g_ui_trace(D3D8_UIT_VS, ARG(1), 0, 0, 0);
 #endif
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * (V: the shader's handle is read by value; its constants are the
 	 * program's, never a zone draw's)
@@ -6512,7 +6524,7 @@ static void IDirect3DDevice8_SetVertexShaderConstant(Guest *g)
 		RET(D3DERR_INVALIDCALL, 4);
 	Mask *m;
 	State *s = target(&m);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_in(s->vsc[r], ARGP(2), 16 * n);
 #else
 	memcpy(s->vsc[r], ARGP(2), 16 * n);
@@ -6529,7 +6541,7 @@ static void IDirect3DDevice8_GetVertexShaderConstant(Guest *g)
 	uint32_t r = ARG(1), n = ARG(3);
 	if (r >= NVSC || n > NVSC - r)
 		RET(D3DERR_INVALIDCALL, 4);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(2), g_dev.cur.vsc[r], 16 * n);
 #else
 	memcpy(ARGP(2), g_dev.cur.vsc[r], 16 * n);
@@ -6542,7 +6554,7 @@ static void IDirect3DDevice8_SetStreamSource(Guest *g)
 	if (ARG(1) >= NSTREAMS)
 		RET(D3DERR_INVALIDCALL, 4);
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m);
 
 	st_stream(s, ARG(1), ARG(2), ARG(3));
@@ -6609,7 +6621,7 @@ static void IDirect3DDevice8_CreatePixelShader(Guest *g)
 static void IDirect3DDevice8_SetPixelShader(Guest *g)
 {
 	Mask *m;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	State *s = target_q(&m); /* (V, by value) */
 
 	if (s == &g_dev.cur && s->ps != ARG(1))
@@ -6648,7 +6660,7 @@ static void IDirect3DDevice8_SetPixelShaderConstant(Guest *g)
 		RET(D3DERR_INVALIDCALL, 4);
 	Mask *m;
 	State *s = target(&m);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_in(s->psc[r], ARGP(2), 16 * n);
 #else
 	memcpy(s->psc[r], ARGP(2), 16 * n);
@@ -6725,7 +6737,7 @@ static uint32_t prim_vertices(uint32_t prim, uint32_t n)
 	}
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * what apply_targets last gave the back end (a pending FFXI_UI_BATCH batch's,
  * given again at its flush)
@@ -6749,7 +6761,7 @@ static void apply_targets(void)
 	Obj *ds = obj(g_dev.ds);
 	GfxTex *c = rt ? surface_gpu(rt, &cf, &cl) : NULL;
 	GfxTex *z = ds ? surface_gpu(ds, &df, &dl) : NULL;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (z && rt && (g_ui_alias || ui_depth_off()) && surface_scaled(rt))
 		/*
 		 * FFXI_UI_DEPTH: the menus' z = 0 under LESSEQUAL always
@@ -6776,12 +6788,12 @@ static void apply_targets(void)
 	targets_of(&c, &cf, &cl, &z);
 #endif
 	gfx_set_targets(c, cf, cl, z);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_targets.c = c, g_targets.cf = cf, g_targets.cl = cl, g_targets.z = z;
 #endif
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * one device, one draw at a time (a pending FFXI_UI_BATCH batch's too: every
  * draw built after it started sends it out first)
@@ -6887,7 +6899,7 @@ static void water_lift(GfxDraw *d, const State *s)
 		d->u.wvp[12 + j] += r[j];
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * within a character mesh's draw (host/scene.c's mesh_draw wrap): its draws
  * tagged (GfxDraw.chars) for the GX back end's charsresend
@@ -7104,7 +7116,7 @@ static int build_draw(GfxDraw *d)
 	/* (wvp, wv, wvit and texm are written below whatever the draw) */
 	memset(d->u.mat_d, 0, offsetof(GfxU, light) - offsetof(GfxU, mat_d));
 	memset(d->tex, 0, sizeof(GfxDraw) - offsetof(GfxDraw, tex));
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	d->chars = g_chars_scope > 0;
 #endif
 
@@ -7184,7 +7196,7 @@ static int build_draw(GfxDraw *d)
 	memcpy(d->u.wvp, xc.wvp, 64);
 	memcpy(d->u.wv, xc.wv, 64);
 	memcpy(d->u.wvit, xc.wvit, 64);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	memcpy(d->proj, s->xf[3], 64);
 #endif
 	if (!s->ver_texm || have[GFX_UV_TEXM] != s->ver_texm) {
@@ -7228,7 +7240,7 @@ static int build_draw(GfxDraw *d)
 			d->vs.src_ambient = (uint8_t)rs[147],
 			d->vs.src_emissive = (uint8_t)rs[148];
 		}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		fill_lights(d, s);
 #else
 		const float *view = s->xf[2];
@@ -7524,7 +7536,7 @@ static void ui_mark(float x0, float x1, float y0, float y1)
 
 static void ui_present(void)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	ui_direct_present();
 #endif
 	g_ui_nbars = 0;
@@ -7789,7 +7801,7 @@ static void cap_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
 			W[13], W[14]);
 	}
 	fprintf(f, "\n  stack");
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (!g_cap_esp) /* (d3d8_host_draw's: no guest stack) */
 		fprintf(f, " (the host's draw)");
 	for (uint32_t a = g_cap_esp, k = 0;
@@ -8254,7 +8266,7 @@ static void scene_note(GfxDraw *d)
 	}
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * scene_note's steady state, for a zone draw the hoist drew: 0 when scene_note
  * would do more than count (end the scene, start one, take the camera, count
@@ -8499,7 +8511,7 @@ static void scene_trace(GfxTex *world_before)
 static void scene_present(void)
 {
 	scene_finish("present");
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #endif
 	GfxTex *world_before = g_scene.world;
 	/* next frame's world: this frame's busiest target */
@@ -8538,14 +8550,14 @@ static void scene_present(void)
 	g_scene.wcam_rt = NULL;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "d3d8_wii_ui.inc"
 #endif
 static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 			uint32_t indices, uint32_t index_size, uint32_t up_data,
 			uint32_t up_stride, uint32_t n);
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * A draw into a render-target texture: its edge texels (d3d8_shadow_cull_exact)
  * are kept only when the draw is scissored one texel in from every edge (the
@@ -8584,7 +8596,7 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 	if (!n)
 		return;
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	int half = -1;
 
 	if (up_data && !indices && ub_on())
@@ -8723,7 +8735,7 @@ static int game_shadow_hidden(const GfxDraw *d)
 /* FFXI_GPU_TIMES: the draw's return address, and the next value up the guest stack that follows a call (as
  * FFXI_DRAWLOG's stack does), for the back end's GPU time per call site. The game draws through wrappers, so the
  * first is one of a few; the second is mostly the wrapper's caller, sometimes a stale local of the wrapper's. */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * d3d8_host_draw's draws' site (d3d8_set_host_site): they have no guest stack
  */
@@ -8731,7 +8743,7 @@ static uint64_t g_host_site;
 #endif
 static uint64_t draw_site(void)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	return g_cap_esp ? guest_site(g_cap_esp) : g_host_site;
 }
 
@@ -8774,7 +8786,7 @@ static uint64_t guest_site(uint32_t esp)
 	return (uint64_t)up << 32 | ra;
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * a point through the draw's matrix into the projected box acc (x0, y0, x1,
  * y1); 0: behind the eye
@@ -8840,7 +8852,7 @@ static int draw_rect(const GfxDraw *d, uint32_t first, uint32_t n,
 	}
 	if (!stride || (uint64_t)(first + n) * stride > size)
 		return 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	float acc[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 #else
 	const float *m = d->u.wvp;
@@ -8848,7 +8860,7 @@ static int draw_rect(const GfxDraw *d, uint32_t first, uint32_t n,
 #endif
 	for (uint32_t i = 0; i < n; ++i) {
 		uint32_t at = base + (first + i) * stride + off;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (!rect_add(d->u.wvp, u2f(rd32(at)), u2f(rd32(at + 4)),
 			      u2f(rd32(at + 8)), acc))
 #else
@@ -8858,14 +8870,14 @@ static int draw_rect(const GfxDraw *d, uint32_t first, uint32_t n,
 		if (!(cw > 1e-4f))
 #endif
 			return 0;
-#if !defined(FFXI_WII)
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 		float cx = (x * m[0] + y * m[4] + z * m[8] + m[12]) / cw,
 		      cy = (x * m[1] + y * m[5] + z * m[9] + m[13]) / cw;
 		x0 = cx < x0 ? cx : x0, x1 = cx > x1 ? cx : x1,
 		y0 = cy < y0 ? cy : y0, y1 = cy > y1 ? cy : y1;
 #endif
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	return rect_end(d, acc, r);
 }
 
@@ -8881,7 +8893,7 @@ static int box_rect(const GfxDraw *d, const float *box, int32_t r[4])
 	    y0 < -1e6f || y1 > 1e6f)
 #endif
 		return 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	float acc[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 
 	for (int k = 0; k < 8; ++k)
@@ -8973,7 +8985,7 @@ static Obj *wr_target(void)
 	Obj *t = rt && rt->container ? obj(rt->container) : NULL;
 	return t && t->wr_track ? t : NULL;
 }
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "d3d8_wii_draw.inc"
 #endif
 
@@ -9014,7 +9026,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 {
 	if (d3d8_probe_draws > 0 && !d3dw_on_worker())
 		--d3d8_probe_draws, probe_draw_log(prim, count);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_count_draws++, g_count_verts += n;
 #endif
 	if (g_gpu_skip) {
@@ -9029,7 +9041,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		if (g_gpu_skip)
 			return;
 	}
-#if !defined(FFXI_WII)
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 	static int sites = -1;
 	if (sites < 0)
 		sites = getenv("FFXI_GPU_TIMES") && *getenv("FFXI_GPU_TIMES");
@@ -9037,13 +9049,13 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	GfxDraw *d = &g_draw;
 	if (!build_draw(d))
 		return;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (gpu_sites())
 #else
 	if (sites)
 #endif
 		d->site = draw_site();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_drawkinds)
 		d->kind = drawkind_of_stack(g_cap_esp);
 #endif
@@ -9052,7 +9064,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		return;
 	}
 	uint32_t first = start, nverts = n;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	const struct GfxNative *native = NULL;
 
 	if (g_native && indices && !up_data && index_size == 2 &&
@@ -9125,7 +9137,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		    prim != 6 /* fans are rebuilt from the indices */)
 			d->ibuf = gb, d->ibuf_off = indices - ib->mem;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* (FFXI_UI_DIRECT: the menus' first quad or composite, not drawn) */
 	if ((ui_direct() || ui_depth_off() || g_ui_frame_direct) &&
 	    !ui_draw(d, prim, count, first, nverts, up_data, up_stride))
@@ -9146,7 +9158,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 #endif
 		return;
 	scene_note(d);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_cap && !native)
 #else
 	if (g_cap)
@@ -9185,7 +9197,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	Obj *wt = g_fade_scissor ? wr_target() : NULL;
 	if (wt && wt->wr_known) {
 		int32_t r[4];
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (native ? box_rect(d, native->box, r) :
 			     draw_rect(d, first, nverts, up_data, up_stride,
 				       r)) {
@@ -9202,7 +9214,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		} else
 			wt->wr_known = 0;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (!d->scissor[2]) {
 		/*
 		 * (the shadow's target drawn smaller: its draws one texel in
@@ -9220,7 +9232,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	edge_note_draw(d);
 #endif
 	apply_targets();
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	const struct GfxNative *zone = NULL;
 
 	if (g_zone_fn && !native && !indices && !up_data &&
@@ -9287,7 +9299,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		cap_dump_target(g_cap_n - 1);
 }
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "d3d8_wii_host.inc"
 #endif
 /* --- resources: IDirect3DResource8, textures, buffers, surfaces ------------------------------------------ */
@@ -9334,14 +9346,14 @@ static void Resource_GetType(Guest *g)
 
 static void Texture_SetLOD(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* (a texture's sampling, which a pending batch's draw would read) */
 	UI_FLUSH(D3D8_UB_STATE);
 #endif
 	Obj *o = obj(ARG(0));
 	uint32_t old = o ? o->lod : 0;
 	if (o && o->pool == 1) /* managed textures only */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	{
 		const uint32_t lod = ARG(1) < o->levels ? ARG(1) :
 							  o->levels - 1;
@@ -9561,7 +9573,7 @@ static uint64_t android_surface_probe_key(Guest *guest, const Obj *surface,
 static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 		      uint32_t flags ANDROID_PROBE_ARGUMENT(uint64_t probe_key))
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_LOCK);
 #endif
 	uint32_t pitch = fmt_pitch(s->format, s->width), bits = obj_mem(s);
@@ -9575,7 +9587,7 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 		if (!(flags & LOCK_READONLY))
 			g_ws.tex_lock_bytes += s->size;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (gpu_owned(s) && surface_resized(s)) {
 		if (ui_stale_surface(s))
 			ui_guard(D3D8_UI_GUARD_READ,
@@ -9591,7 +9603,7 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 		static int said;
 		if (!said)
 			said = 1,
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			rt_log("[recomp] d3d8: a lock of a %ux%u render target drawn at another size reads nothing\n",
 #else
 			rt_log("[recomp] d3d8: a lock of a %ux%u render target drawn larger reads nothing\n",
@@ -9626,7 +9638,7 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 			 *   desktop also reads other small read-only locks
 			 *   late.
 			 */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			if (s->gpu_only)
 				++g_tex_once_reads;
 #endif
@@ -9678,7 +9690,7 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 				  obj(s->container) :
 				  NULL;
 		if (sc)
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			sc->wr_known = 0,
 			sc->edge0 =
 #else
@@ -9699,7 +9711,7 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 
 static void unlock_rect(Obj *s)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_LOCK);
 	if (!s->gpu_locked) {
 		drop_copy(s);
@@ -9707,7 +9719,7 @@ static void unlock_rect(Obj *s)
 	if (!s->gpu_locked)
 #endif
 		return;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	}
 #endif
 	uint32_t face, level;
@@ -9715,7 +9727,7 @@ static void unlock_rect(Obj *s)
 	gfx_tex_upload(g, face, level, GUEST_PTR(s->mem),
 		       fmt_pitch(s->format, s->width));
 	s->gpu_locked = 0;
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	drop_copy(s);
 #endif
 }
@@ -9723,7 +9735,7 @@ static void unlock_rect(Obj *s)
 /* LockRect(Level, pLockedRect, pRect, Flags) */
 static void Texture_LockRect(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_LOCK);
 #endif
 	WORLD_FLUSH();
@@ -9913,7 +9925,7 @@ static void Buffer_Lock(Guest *g)
 		wr32(ARG(3), b->fmem + off);
 		RET(D3D_OK, 5);
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_zgx_market && b->kind == O_VB && b->vb_locks != UINT8_MAX)
 		++b->vb_locks;
 	if (!(ARG(4) & LOCK_READONLY)) {
@@ -9960,7 +9972,7 @@ static void Buffer_Unlock(Guest *g)
 		g_ws.unlock_bytes += b->lk_n;
 		b->lk_write = 0, b->lk_n = 0;
 	}
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* drop any zone list an ordinary draw built during the lock */
 	if (b && b->vb_locks && b->vb_locks != UINT8_MAX && !--b->vb_locks)
 		buffer_changed(ARG(0), 0);
@@ -9979,7 +9991,7 @@ static void VertexBuffer_GetDesc(Guest *g)
 			  b->pool,
 			  b->size,
 			  b->fvf };
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(1), v, sizeof(v));
 #else
 	memcpy(ARGP(1), v, sizeof v);
@@ -9994,7 +10006,7 @@ static void IndexBuffer_GetDesc(Guest *g)
 		RET(D3DERR_INVALIDCALL, 2);
 	uint32_t v[5] = { b->format, RT_INDEXBUFFER, b->usage, b->pool,
 			  b->size };
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	words_out(ARGP(1), v, sizeof(v));
 #else
 	memcpy(ARGP(1), v, sizeof v);
@@ -10023,7 +10035,7 @@ static void Surface_GetDesc(Guest *g)
 /* LockRect(pLockedRect, pRect, Flags) */
 static void Surface_LockRect(Guest *g)
 {
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	UI_FLUSH(D3D8_UB_LOCK);
 #endif
 	WORLD_FLUSH();
@@ -11121,7 +11133,7 @@ void d3d8_init(void)
 	const char *w = getenv("FFXI_D3D_WORKER");
 	if (w && *w == '1')
 		thunk_pre_rule("d3d8.dll", d3dw_pre, d3dw_exempt);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	thunk_register_pre(D3D8, zq_entry_hook);
 #endif
 }
@@ -11299,7 +11311,7 @@ int d3d8_world_begin(uint32_t vp[6], uint32_t game_vp[6])
 {
 	d3dw_sync_at(
 		"d3d8_world_begin"); /* (the device's state is the worker's while it runs) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	zseg_forget(); /* (the host's own entry) */
 	UI_FLUSH(
 		D3D8_UB_WORLD); /* (the interface quads before it came first) */

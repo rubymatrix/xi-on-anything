@@ -24,3 +24,6 @@ uint32_t xi_wii_pads_home_ms(void);
 
 /* Start held on GameCube port 1 as of the last scan. */
 int xi_wii_pads_gc_start(void);
+
+/* The game's scans: how many, their time and the longest, in ticks. */
+void xi_wii_pads_cost(uint32_t *polls, uint64_t *ticks, uint32_t *max_ticks);

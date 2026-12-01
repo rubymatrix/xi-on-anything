@@ -281,7 +281,11 @@ struct XiPadIr {
 	int exp;
 	uint32_t since;
 	int rearms;
+	/* The last re-arm's reason: XI_PAD_IR_WHY_EXP or XI_PAD_IR_WHY_NOIR. */
+	int why;
 };
+#define XI_PAD_IR_WHY_EXP 1
+#define XI_PAD_IR_WHY_NOIR 2
 
 /*
  * A Remote seen with extension exp, its last report carrying IR or not.
@@ -297,11 +301,13 @@ static inline int xi_pad_ir_step(struct XiPadIr *s, int preset, int exp,
 		s->since = now_ms;
 		s->rearms = 0;
 		return preset ? XI_PAD_IR_NONE : XI_PAD_IR_SET_ON;
-	case XI_PAD_IR_ON:
+	case XI_PAD_IR_ON: {
 		int stale = !ir_reports &&
 			    now_ms - s->since >= XI_PAD_IR_CHECK_MS;
 
 		if (s->rearms < XI_PAD_IR_REARMS && (exp != s->exp || stale)) {
+			s->why = exp != s->exp ? XI_PAD_IR_WHY_EXP :
+						 XI_PAD_IR_WHY_NOIR;
 			s->phase = XI_PAD_IR_OFF;
 			s->exp = exp;
 			s->since = now_ms;
@@ -310,6 +316,7 @@ static inline int xi_pad_ir_step(struct XiPadIr *s, int preset, int exp,
 		}
 		s->exp = exp;
 		return XI_PAD_IR_NONE;
+	}
 	default:
 		if ((!ir_reports && now_ms - s->since >= XI_PAD_IR_OFF_MS) ||
 		    now_ms - s->since >= XI_PAD_IR_OFF_MAX_MS) {

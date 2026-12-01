@@ -100,7 +100,7 @@ static void km_wrap_native(Guest *g)
 	 * so it is read first
 	 */
 	const int same = g_km_gate && base0 &&
-			 rd32(self + 0x14) == rd32(base0 + 0x198c0);
+			 rd32(self + 0x14) == rd32(base0 + KM_SERIAL);
 	int r = km_prefix(self, base0);
 
 	if (r >= 0) {
@@ -172,7 +172,7 @@ static void km_wrap_dry(Guest *g)
 	 * time (the serial it keeps at this+0x14, the flag it sets set already)
 	 */
 	/* The PS2's gate: the update count unchanged since the last call. */
-	const int serial_same = rd32(self + 0x14) == rd32(base0 + 0x198c0);
+	const int serial_same = rd32(self + 0x14) == rd32(base0 + KM_SERIAL);
 	const int r = km_prefix(self, base0);
 	const uint32_t base = rd32(FFXI_KM_ITEMS + RD), cont = rd32(self);
 

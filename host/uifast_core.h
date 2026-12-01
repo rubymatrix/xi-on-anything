@@ -8,7 +8,7 @@
  *                       0xffff, its +4 0); if (p && p[0x28] & 1) clear it
  *     count = the words of slots 1..n-1 that are 0, n the size byte
  *
- * The item table is guest memory at base + 0x9860, 81 slots of 0x2c bytes per
+ * The item table is guest memory at base + 0x9868, 81 slots of 0x2c bytes per
  * container, little-endian on every host, with 32-bit wrapping address
  * arithmetic. A struct KmWin is a window of guest memory (all of it, or the dry
  * check's copy of the 18 containers); an access outside it is refused.
@@ -53,14 +53,16 @@ enum {
 	KM_SLOTS = 0x51, /* the loop's count (cmp al, 0x51) */
 	/* the first container's slot 0, from the item index's base */
 	KM_ITEM_BYTES = 0x2c,
-	KM_TABLE = 0x9860,
-	KM_TABLE1 = 0x988c, /* its slot 1 (f_100eba10's start) */
+	KM_TABLE = 0x9868,
+	KM_TABLE1 = 0x9894, /* its slot 1 (f_100eba10's start) */
 	/*
 	 *  the sizes' bytes, from the base (f_100eba80: base + cont +
 	 *  this)
 	 */
-	KM_SIZES = 0x19889,
+	KM_SIZES = 0x19891,
 	KM_CONTS = 18, /* the containers OnCalc runs */
+	/* the index's update count (f_1021d990) */
+	KM_SERIAL = 0x198c8,
 };
 
 /* f_100eb5d0's address of a slot, in the translation's 32-bit arithmetic */

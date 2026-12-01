@@ -640,10 +640,11 @@ static void dry(Guest *g)
 		    g_st.steps_guest[0] == st.steps_guest[0] &&
 		    g_st.steps_guest[1] == st.steps_guest[1] &&
 		    g_st.steps_guest[2] == st.steps_guest[2] &&
-		    g_st.steps_guest[3] == st.steps_guest[3])
+		    g_st.steps_guest[3] == st.steps_guest[3]) {
 			dump_record(&g0, args0);
-		g_dump_left--;
-		g_dump_done++;
+			g_dump_left--;
+			g_dump_done++;
+		}
 	} else
 #endif
 	{

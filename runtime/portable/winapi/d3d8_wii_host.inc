@@ -103,6 +103,8 @@ void d3d8_host_transform(uint32_t ts, const uint32_t words[16])
 	State *s = target_q(&m);
 
 	lc_xf_store(s, i, s->xf[i], words);
+	if (i >= 16 && i < 24)
+		s->ver_texm = state_ver();
 	raise_top(&g_xf_top, (uint32_t)i + 1);
 	if (m)
 		m->xf[i] = 1;
@@ -206,6 +208,7 @@ void d3d8_host_vs(uint32_t handle)
 			     ++k) {
 				memcpy(s->vsc[reg + k],
 				       &sh->decl[i + 1 + 4 * k], 16);
+				s->ver_vsc = state_ver();
 				raise_top(&g_vsc_top, reg + k + 1);
 				if (m)
 					m->vsc[reg + k] = 1;
@@ -2679,13 +2682,13 @@ void d3d8_state_save(void *out)
 	struct D3d8Saved *v = (struct D3d8Saved *)out;
 	const State *s = &g_dev.cur;
 
-	memcpy(v->rs, s->rs, sizeof(v->rs)),
-		memcpy(v->tss, s->tss, sizeof(v->tss)),
-		memcpy(v->tex, s->tex, sizeof(v->tex));
+	memcpy(v->rs, s->rs, sizeof(v->rs));
+	memcpy(v->tss, s->tss, sizeof(v->tss));
+	memcpy(v->tex, s->tex, sizeof(v->tex));
 	memcpy(v->xf, s->xf, sizeof(v->xf));
-	memcpy(v->vp, s->vp, sizeof(v->vp)),
-		memcpy(v->mat, s->mat, sizeof(v->mat)),
-		memcpy(v->light, s->light, sizeof(v->light));
+	memcpy(v->vp, s->vp, sizeof(v->vp));
+	memcpy(v->mat, s->mat, sizeof(v->mat));
+	memcpy(v->light, s->light, sizeof(v->light));
 	memcpy(v->clip, s->clip, sizeof(v->clip));
 	memcpy(v->stream, s->stream, sizeof(v->stream));
 	memcpy(v->stride, s->stride, sizeof(v->stride));
@@ -2706,9 +2709,10 @@ void d3d8_state_load(const void *in)
 	for (int i = 0; i < 8; ++i)
 		bind(&s->tex[i], v->tex[i]);
 	memcpy(s->xf, v->xf, sizeof(v->xf));
-	memcpy(s->vp, v->vp, sizeof(v->vp)),
-		memcpy(s->mat, v->mat, sizeof(v->mat)),
-		memcpy(s->light, v->light, sizeof(v->light));
+	s->ver_texm = state_ver();
+	memcpy(s->vp, v->vp, sizeof(v->vp));
+	memcpy(s->mat, v->mat, sizeof(v->mat));
+	memcpy(s->light, v->light, sizeof(v->light));
 	g_lc_epoch++; /* (d3d8_state_load: the whole of it at once) */
 	R_BUMP(), g_lgen++, g_world_gen++, g_lval++, CG_BUMP();
 	memcpy(s->clip, v->clip, sizeof(v->clip));
