@@ -218,7 +218,7 @@ static void parse_value(RegKey *k, const char *line)
 		unquote(p + 1, s, sizeof s);
 		set_value(k, name, REG_SZ, s, (uint32_t)strlen(s) + 1);
 	} else if (!strncmp(p, "dword:", 6)) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		/* A value holds the guest's little-endian bytes. */
 		uint32_t v =
 			__builtin_bswap32((uint32_t)strtoul(p + 6, NULL, 16));
@@ -294,7 +294,7 @@ static void save_key(FILE *f, RegKey *k, const char *path)
 			if (v->type == REG_DWORD && v->size == 4) {
 				uint32_t d;
 				memcpy(&d, v->data, 4);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 				d = __builtin_bswap32(d);
 #endif
 				fprintf(f, "dword:%08x\n", d);
@@ -443,7 +443,7 @@ static void sh_RegQueryValueExA(Guest *g)
 				if (!size_p || rd32(size_p) < 4)
 					r = ERROR_MORE_DATA;
 				else
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 					wr32(data, g_over[i].v);
 #else
 					memcpy(GUEST_PTR(data), &g_over[i].v,
@@ -647,7 +647,7 @@ void reg_set_string(const char *path, const char *name, const char *value)
 
 void reg_set_dword(const char *path, const char *name, uint32_t v)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	v = __builtin_bswap32(v);
 #endif
 	RegKey *k = key_from_header(path, 1);
@@ -667,7 +667,7 @@ int reg_get_dword(const char *path, const char *name, uint32_t *out)
 	if (!v || v->size != 4)
 		return 0;
 	memcpy(out, v->data, 4);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	*out = __builtin_bswap32(*out);
 #endif
 	return 1;

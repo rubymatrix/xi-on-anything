@@ -15,8 +15,11 @@
 #pragma fp_contract(off)
 #endif
 
-#ifdef FFXI_WII
-/* The kernels read guest floats natively, wrong on the big-endian Wii. */
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST) || defined(XI_WII_HOST_TEST)
+/*
+ * The kernels read guest floats natively, wrong on the big-endian Wii and
+ * its builds under qemu-ppc.
+ */
 #define GEOMETRY_NONE 1
 #else
 #if defined(__aarch64__)

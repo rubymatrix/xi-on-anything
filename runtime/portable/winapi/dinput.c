@@ -561,7 +561,7 @@ static void DD_Unacquire(Guest *g)
 }
 
 /* the gamepad's state, laid out by the data format; also used to diff for buffered data */
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 /* The device states are the guest's little-endian structs. The Wii is not. */
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -599,12 +599,12 @@ static void pad_format(Dev *d, uint8_t *out)
 			int64_t lo = d->min[m->index], hi = d->max[m->index];
 			int32_t r = (int32_t)(lo + ((int64_t)v + 32768) *
 							   (hi - lo) / 65535);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 			put32(out + m->ofs, (uint32_t)r);
 #else
 			memcpy(out + m->ofs, &r, 4);
 #endif
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		} else if (m->src == SRC_POV)
 			put32(out + m->ofs,
 			      m->index == 0 ? s.pov : 0xFFFFFFFFu);
@@ -697,7 +697,7 @@ static void DD_GetDeviceData(Guest *g)
 				    !memcmp(now + m->ofs, last + m->ofs, w))
 					continue;
 				uint32_t v = 0;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 				v = w == 4 ? get32(now + m->ofs) : now[m->ofs];
 #else
 				memcpy(&v, now + m->ofs, w);

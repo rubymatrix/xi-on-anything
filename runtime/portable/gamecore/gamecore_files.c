@@ -40,7 +40,7 @@ static uint32_t rol32(uint32_t x, int n)
 {
 	return (x << n) | (x >> (32 - n));
 }
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 
 /* The cipher's words are little-endian bytes. The Wii is big-endian. */
 static uint32_t ld32(const uint8_t *p)
@@ -86,7 +86,7 @@ static void core_key(uint64_t key64, CoreKey *key)
 	uint32_t lo = (uint32_t)key64, hi = (uint32_t)(key64 >> 32);
 	uint32_t a = ror32(hi, 16), b = rol32(lo, 8);
 	uint8_t s[8];
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	st32(s, a);
 	st32(s + 4, b);
 #else
@@ -98,7 +98,7 @@ static void core_key(uint64_t key64, CoreKey *key)
 		uint8_t c = (uint8_t)(s[i] + s[i - 1] - 0x2c);
 		s[i] = (uint8_t)((s[i - 1] << 2) ^ c ^ 0x45);
 	}
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	core_key_k0(ld64(s), key);
 #else
 	uint64_t k0;
@@ -131,7 +131,7 @@ static int core_decrypt_with(const uint8_t *in, uint8_t *out, uint32_t n,
 			x[k] = (uint8_t)(((c ^ d) + 0xc0 - key.s[idx]) & 0xff);
 			d = c;
 		}
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		uint64_t v = ld64(x);
 #else
 		uint64_t v;
@@ -141,14 +141,14 @@ static int core_decrypt_with(const uint8_t *in, uint8_t *out, uint32_t n,
 		v ^= tweak(off);
 		v ^= key.k[idx];
 		v = (v >> 32) | (v << 32);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		st64(out + off, v);
 #else
 		memcpy(out + off, &v, 8);
 #endif
 		sum += out[off] + out[off + 4];
 	}
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	return n >= 8 && before == ld32(out + n - 4);
 #else
 	uint32_t check;
@@ -174,7 +174,7 @@ static uint64_t byte_stage(const uint8_t *block, uint32_t ctr, uint8_t s)
 		x[k] = (uint8_t)(((block[k] ^ d) + 0xc0 - s) & 0xff);
 		d = block[k];
 	}
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	return ld64(x);
 #else
 	uint64_t v;
@@ -252,7 +252,7 @@ static void core_encrypt(uint8_t *plain, uint8_t *out, uint32_t n,
 	uint32_t sum = 0;
 	for (uint32_t off = 0; off + 8 < n; off += 8)
 		sum += plain[off] + plain[off + 4];
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	st32(plain + n - 4, sum);
 #else
 	memcpy(plain + n - 4, &sum, 4);
@@ -261,7 +261,7 @@ static void core_encrypt(uint8_t *plain, uint8_t *out, uint32_t n,
 	core_key(key64, &key);
 	for (uint32_t off = 0; off < n; off += 8) {
 		unsigned idx = (off >> 3) & 31;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		uint64_t v = ld64(plain + off);
 #else
 		uint64_t v;
@@ -272,7 +272,7 @@ static void core_encrypt(uint8_t *plain, uint8_t *out, uint32_t n,
 		v ^= tweak(off);
 		v += key.k[idx];
 		uint8_t x[8], d = (uint8_t)(((off >> 3) ^ 0x45) & 0xff);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		st64(x, v);
 #else
 		memcpy(x, &v, 8);
@@ -567,7 +567,7 @@ int gamecore_make_patch_ver(const char *version, uint8_t out[0x120])
 	if (len >= 0x100)
 		return 0;
 	memcpy(plain + 0x18, version, len);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	st32(plain + 0x118, 0x118);
 #else
 	uint32_t payload = 0x118;
@@ -651,7 +651,7 @@ static void s912_opt_find(Guest *g)
 {
 	if (!g_opt)
 		RETC(0);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	uint64_t key = rd64(ARG(0));
 #else
 	uint64_t key;
@@ -912,7 +912,7 @@ static void s1298_cdata_encode(Guest *g)
 	uint64_t key = cdata_key(ARGS(5));
 	uint8_t header[0x200] = { 0 };
 	strncpy((char *)header, ARGS(4), 255);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	st32(header + 0x108, (uint32_t)size);
 	st32(header + 0x1f8, 0x1f8);
 #else
@@ -924,7 +924,7 @@ static void s1298_cdata_encode(Guest *g)
 	uint32_t pn = (uint32_t)size + 8;
 	uint8_t *payload = (uint8_t *)malloc(pn);
 	memcpy(payload, GUEST_PTR(src), (size_t)size);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	st32(payload + size, (uint32_t)size);
 #else
 	memcpy(payload + size, &size, 4);
@@ -946,7 +946,7 @@ static void s1297_cdata_decode(Guest *g)
 	uint8_t header[0x200];
 	if (!core_decrypt(GUEST_PTR(in), header, 0x200, key))
 		RETC(0xFFFFE3E2u);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	int32_t size = (int32_t)ld32(header + 0x108);
 #else
 	int32_t size;

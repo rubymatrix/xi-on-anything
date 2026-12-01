@@ -37,7 +37,7 @@ const char *thunk_name_at(uint32_t thunk);
 
 /* Adds a NULL-terminated table of shims (k32.c and friends call this from their init). */
 void thunk_register(const ShimDef *defs);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * Every shim of a table registered before (found by its address) calls pre
  * first, at each call; NULL for none. d3d8.c's hook closes the packet

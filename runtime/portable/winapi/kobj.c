@@ -155,7 +155,7 @@ int k_event_set(uint32_t h, int state)
 	return 1;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * k_event_set that never waits for the objects' lock: 0 when another
  * thread holds it (try again later), 1 set, -1 no such event. For the Wii's

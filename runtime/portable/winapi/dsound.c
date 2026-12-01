@@ -16,7 +16,7 @@
  * a locked-and-written buffer. Buffer state is shared with that thread under
  * one mutex.
  */
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The Wii's direct output (sdl_wii.c xi_audio_direct_open) has no SDL
  * stream. The output's thread calls ds_mix_direct for each block: an
@@ -40,7 +40,7 @@
 #include "dsound.h"
 #include "../gthread.h"
 #include "../gwin.h"
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "dsound_mix.h"
 #include "../memsites.h"
 #endif
@@ -80,7 +80,7 @@ typedef struct Data /* the sample memory, shared by DuplicateSoundBuffer */
 {
 	uint32_t mem, size;
 	int refs;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* Its pages are pinned and the mixer may read it; the sweep's mark. */
 	int pinned, mark;
 #endif
@@ -94,7 +94,7 @@ typedef struct Buf {
 	uint32_t flags;
 	Data *data;
 	uint16_t channels, bits, block;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * Notifications the mixer could not set yet, marked by bit 0 of
 	 * their notify_ev (a handle's bit 0 is 0).
@@ -118,7 +118,7 @@ static int32_t g_ds_refs;
 static uint32_t g_vtbl_ds, g_vtbl_buf, g_vtbl_notify;
 static float g_master = 1.0f;
 static DsStats g_st;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The output is dropped (FFXI_WII_AUDIO=0, or the direct output did not
  * start): the mixer moves the cursors, stops, loops and signals as before,
@@ -191,7 +191,7 @@ static Buf *buf(uint32_t p)
 		       NULL;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The buffer of a COM pointer and the index read from it. buf_index runs
  * before g_mix is taken, so no guest page is touched with it held: the
@@ -218,7 +218,7 @@ static uint32_t cursor_bytes(const Buf *b)
 	return (uint32_t)(b->pos >> 32) * b->block;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * Under g_mix: sets notification i's event. The direct mixer sets it only
  * when the objects' lock is free, else leaves it pending (pend_flush).
@@ -283,7 +283,7 @@ static void notify_crossed(Buf *b, uint32_t from, uint32_t to, int wrapped)
 		uint32_t o = b->notify_off[i];
 		if (o != DSBPN_OFFSETSTOP &&
 		    (wrapped ? (o >= from || o < to) : (o >= from && o < to))) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			notify_signal(b, i);
 #else
 			k_event_set(b->notify_ev[i], 1);
@@ -297,7 +297,7 @@ static void notify_stop(Buf *b)
 {
 	for (uint32_t i = 0; i < b->nnotify; ++i)
 		if (b->notify_off[i] == DSBPN_OFFSETSTOP) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			notify_signal(b, i);
 #else
 			k_event_set(b->notify_ev[i], 1);
@@ -333,7 +333,7 @@ static void mix(float *out, int frames)
 		uint32_t start = cursor_bytes(b);
 		int wrapped = 0;
 		for (int f = 0; f < frames; ++f) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			/* Skipped: only the cursor's walk below. */
 			if (g_mix_skip)
 				goto walk;
@@ -350,7 +350,7 @@ static void mix(float *out, int frames)
 					  l;
 			out[2 * f] += l * b->gain_l;
 			out[2 * f + 1] += r * b->gain_r;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 walk:
 #endif
 			b->pos += step;
@@ -373,7 +373,7 @@ walk:
 	}
 	if (playing > g_st.peak_playing)
 		g_st.peak_playing = playing;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* Silence, as cleared above. */
 	if (g_mix_skip)
 		return;
@@ -402,7 +402,7 @@ static void SDLCALL audio_callback(void *user, SDL_AudioStream *stream,
 	}
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* --- the direct output: its thread is above the game's and never waits --- */
 
 /* The output's thread: frames it could not take g_mix for. */
@@ -613,7 +613,7 @@ static int audio_open_direct(void)
 #endif
 static int audio_open(void)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_direct)
 		return 1;
 	if (!g_stream && audio_open_direct())
@@ -651,7 +651,7 @@ static uint32_t com_new(uint32_t vtbl, uint32_t index)
 static void buf_free(Buf *b)
 {
 	if (b->data && --b->data->refs == 0) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		/* Released while playing or before the sweep, under g_pin. */
 		if (b->data->pinned) {
 			b->data->pinned = 0;
@@ -719,7 +719,7 @@ static void DS_Release(Guest *g)
 	RET((uint32_t)(g_ds_refs > 0 ? --g_ds_refs : 0), 1);
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* Each format the game makes, logged once: the mixer is tuned by them. */
 static void format_seen(const Buf *f, const Data *data)
 {
@@ -887,11 +887,11 @@ static void DS_GetCaps(Guest *g)
 static void DS_DuplicateSoundBuffer(Guest *g)
 {
 	wr32(ARG(2), 0);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t op = ARG(1), oi = buf_index(op);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *o = buf_at(op, oi);
 #else
 	Buf *o = buf(ARG(1));
@@ -901,7 +901,7 @@ static void DS_DuplicateSoundBuffer(Guest *g)
 		SDL_UnlockMutex(g_mix);
 		RET(DSERR_INVALIDPARAM, 3);
 	}
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *src = o; /* the table does not move */
 #else
 	Buf *src = buf(ARG(1)); /* o is unchanged: the table does not move */
@@ -980,14 +980,14 @@ static void DSB_AddRef(Guest *g)
 
 static void DSB_Release(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 
 	if (g_direct)
 		SDL_LockMutex(g_pin);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -996,7 +996,7 @@ static void DSB_Release(Guest *g)
 	if (b && (n = (uint32_t)--b->refs) == 0)
 		buf_free(b);
 	SDL_UnlockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_direct)
 		SDL_UnlockMutex(g_pin);
 #endif
@@ -1018,11 +1018,11 @@ static void DSB_GetCaps(Guest *g)
 /* GetCurrentPosition(pdwCurrentPlayCursor, pdwCurrentWriteCursor) */
 static void DSB_GetCurrentPosition(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1090,11 +1090,11 @@ static void DSB_GetFrequency(Guest *g)
 
 static void DSB_GetStatus(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1143,7 +1143,7 @@ static void DSB_Lock(Guest *g)
 }
 
 /* Play(dwReserved1, dwPriority, dwFlags) */
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The direct output pins the buffer's pages before it plays, on this
  * thread and without g_mix, since the pin may wait for the card. g_pin
@@ -1194,7 +1194,7 @@ static void play_direct(Guest *g, uint32_t self, uint32_t idx, uint32_t flags)
 #endif
 static void DSB_Play(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 
 	if (g_direct) {
@@ -1203,7 +1203,7 @@ static void DSB_Play(Guest *g)
 	}
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1219,11 +1219,11 @@ static void DSB_Play(Guest *g)
 
 static void DSB_SetCurrentPosition(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1253,11 +1253,11 @@ static void DSB_SetVolume(Guest *g)
 	int32_t v = (int32_t)ARG(1);
 	if (v > 0 || v < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1277,11 +1277,11 @@ static void DSB_SetPan(Guest *g)
 	int32_t p = (int32_t)ARG(1);
 	if (p > 10000 || p < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1299,11 +1299,11 @@ static void DSB_SetFrequency(Guest *g)
 	uint32_t f = ARG(1);
 	if (f && (f < 100 || f > 200000))
 		RET(DSERR_INVALIDPARAM, 2);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1316,11 +1316,11 @@ static void DSB_SetFrequency(Guest *g)
 
 static void DSB_Stop(Guest *g)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1328,7 +1328,7 @@ static void DSB_Stop(Guest *g)
 	if (b && b->playing) {
 		b->playing = 0;
 		notify_stop(b);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		/* Its pages are let go from the pump. */
 		g_sweep = 1;
 #endif
@@ -1351,7 +1351,7 @@ static void DSB_Restore(Guest *g)
 static void DSN_SetNotificationPositions(Guest *g)
 {
 	uint32_t n = ARG(1), p = ARG(2);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
 	/* Read before g_mix. */
 	uint32_t off[MAX_NOTIFY], ev[MAX_NOTIFY];
@@ -1362,7 +1362,7 @@ static void DSN_SetNotificationPositions(Guest *g)
 	}
 #endif
 	SDL_LockMutex(g_mix);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
 #else
 	Buf *b = buf(ARG(0));
@@ -1374,7 +1374,7 @@ static void DSN_SetNotificationPositions(Guest *g)
 		    3);
 	}
 	b->nnotify = n;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	b->pend_n = 0;
 	/* A handle's bit 0 is 0 (kobj.c's are 0x100 + 4n): it marks pending. */
 	for (uint32_t i = 0; i < n; ++i) {
@@ -1507,7 +1507,7 @@ static uint32_t make_vtbl(const char *iface, const char *const *names)
 	return v;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 unsigned int dsound_missed(void)
 {
 	return __atomic_load_n(&g_missed, __ATOMIC_RELAXED);
@@ -1523,7 +1523,7 @@ void dsound_stats(DsStats *out)
 
 void dsound_report(void)
 {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	direct_sweep();
 #endif
 #if !defined(__SWITCH__)

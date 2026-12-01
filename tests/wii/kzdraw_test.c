@@ -376,6 +376,12 @@ static void standin(Guest *g, int id)
 	 */
 	if (id == S_ATT_SET)
 		v[n - 1] &= 0xffu;
+	/*
+	 * f_10038a70 only stores a constant, so the translation does not pass
+	 * it ecx: the game's call leaves the last callee's there.
+	 */
+	if (id == S_COL_A)
+		v[1] = 0;
 	if (id != S_RAMP)
 		rec(OP_CALL, n, v);
 	if (id != S_RAMP)
@@ -681,9 +687,11 @@ static void make_light(uint32_t at)
 	wr32(at + 4 * 22, f2u(frand(0, 1))), wr32(at + 4 * 23, odd_float()),
 		wr32(at + 4 * 24, f2u(frand(0, 1)));
 	wr32(at + 4 * 25, f2u(frand(0, 3)));
-	if (pick(5) == 0) /* (a point light's usual range and quadratic term) */
+	/* A point light's usual range and quadratic term. */
+	if (pick(5) == 0) {
 		wrf(at + 4 * 19, frand(1, 40));
-	wrf(at + 4 * 23, frand(0, 1));
+		wrf(at + 4 * 23, frand(0, 1));
+	}
 }
 
 static void make_case(struct Case *c, uint32_t *regs)

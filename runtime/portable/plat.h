@@ -25,6 +25,13 @@ extern const char plat_path_sep;
  * (malloc, stacks, static data) stays below PLAT_HOST_TOP, under FFXi.dll's image at 0x0F000000,
  * and gwin hands the guest everything above it. */
 #define PLAT_HOST_TOP 0x0F000000u
+#ifdef FFXI_FLAT_GUEST
+/*
+ * The Wii's flat guest window on a 32-bit Linux host, for the runtime on a
+ * big-endian host away from the console (qemu-ppc). Returns 1 on success.
+ */
+int plat_window(uint32_t size);
+#endif
 #ifdef FFXI_WII
 /*
  * The Wii. The guest window is the MMU's addresses from 0 (mmu_wii.h), and

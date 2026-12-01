@@ -42,6 +42,11 @@
 #include "build.h"
 #include "wii_gxshadow_test.h"
 
+/*
+ * A translation made with XI_RECOMP_FRCW=1 (build.h FFXI_FRCW) rounds no result
+ * by a 24-bit control word, so its 24-bit rows run at 53 bits with the rounding
+ * mode kept.
+ */
 static unsigned int TEST_CW(unsigned int w)
 {
 #if defined(FFXI_FRCW)

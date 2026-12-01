@@ -320,8 +320,8 @@ static const uint32_t k_rg[][2] = {
 	 *  the slots 0x10458468..0x10458608, the ambient 0x10458388, around
 	 *  them
 	 */
-	{ 0x00455000u, 0x400u },
-	{ 0x00488080u, 0x40u }, /* the top light 0x1048b4b8 */
+	{ 0x00458000u, 0x700u },
+	{ 0x0048b480u, 0x40u }, /* the top light 0x1048b4b8 */
 	{ STACK_LO, STACK_N },
 };
 enum { RG_N = ARRAY_SIZE(k_rg) };

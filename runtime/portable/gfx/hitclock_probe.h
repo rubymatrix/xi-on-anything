@@ -20,9 +20,10 @@
 #define HC_END(part) wl_hitclock_end(part)
 #define HC_DRAWN() wl_hitclock_drawn()
 #else
-#define HC_HIT_BEGIN(kind) ((void)(kind))
-#define HC_HIT_END(kind) ((void)(kind))
-#define HC_BEGIN(part) ((void)(part))
-#define HC_END(part) ((void)(part))
+/* The parts' names are xiwl's: a build without it has none to evaluate. */
+#define HC_HIT_BEGIN(kind) ((void)sizeof(#kind))
+#define HC_HIT_END(kind) ((void)sizeof(#kind))
+#define HC_BEGIN(part) ((void)sizeof(#part))
+#define HC_END(part) ((void)sizeof(#part))
 #define HC_DRAWN() ((void)0)
 #endif

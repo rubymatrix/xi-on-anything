@@ -1,0 +1,347 @@
+{
+  "_comment": "xi's own tests on xiwl's device, kept outside third_party/xiwl; the xiwl-test build adds them to its tests/manifest.json. Sources are relative to third_party/xiwl.",
+  "exes": {
+    "test_xi_creator_prelit": {
+      "sources": [["../../tests/wii/wii_creator_prelit_test.c", ["-I${XIWL}"]]],
+      "libs": ["wl_xbox_d3d8", "wl_gxsoft", "wl_xbox", "wl_gfx", "wl_platform", "wl_codec", "wl_base"],
+      "link": [],
+      "tests": [{"name": "test_xi_creator_prelit", "args": [], "labels": ["be", "unit"]}]
+    },
+    "test_xi_uibatch_gx": {
+      "sources": [
+        [
+          "../../tests/wii/wii_uibatch_gx_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [
+        "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+      ],
+      "tests": [
+        {
+          "name": "test_xi_uibatch_gx",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_shot_strips": {
+      "sources": [
+        [
+          "../../tests/wii/wii_shot_strips_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_shot_strips",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_crowdtex": {
+      "sources": [
+        [
+          "../../tests/wii/wii_crowdtex_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_crowdtex",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_colourinst": {
+      "sources": [
+        [
+          "../../tests/wii/wii_colourinst_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_colourinst",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_lightcache": {
+      "sources": [
+        [
+          "../../tests/wii/wii_lightcache_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_lightcache",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_upwriter": {
+      "sources": [
+        [
+          "../../tests/wii/wii_upwriter_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [
+        "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+      ],
+      "tests": [
+        {
+          "name": "test_xi_upwriter",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_shadowchain": {
+      "sources": [
+        [
+          "../../tests/wii/wii_shadowchain_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [
+        "-Wl,--wrap=wl_tev_apply_unchecked_ex,--wrap=wl_gx_direct_begin,--wrap=wl_gx_direct_layout,--wrap=wl_gx_direct_array,--wrap=wl_gx_direct_array_words,--wrap=wl_gx_direct_lighting,--wrap=wl_gx_direct_position_matrix,--wrap=wl_gx_direct_texgen,--wrap=wl_gx_direct_projection,--wrap=wl_gx_direct_viewport,--wrap=wl_gx_direct_scissor,--wrap=wl_gx_direct_blend,--wrap=wl_gx_direct_zmode,--wrap=wl_gx_direct_zcompare_early,--wrap=wl_gx_direct_alpha_compare,--wrap=wl_gx_direct_color_update,--wrap=wl_gx_direct_cull,--wrap=wl_gx_direct_texture"
+      ],
+      "tests": [
+        {
+          "name": "test_xi_shadowchain",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_rawlazy_gx": {
+      "sources": [
+        [
+          "../../tests/wii/wii_rawlazy_gx_test.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "tests/platform/gx_stub/gx_stub.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "wl/platform/tev.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "wl/platform/wii/tev_wii.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "wl/platform/gx_shadow.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "tests/platform/gx_stub/tex_trace_stub.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "wl/platform/wii/gx_raw_wii.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ],
+        [
+          "wl/platform/wii/gx_pkt_wii.c",
+          [
+            "-I${XIWL}/tests/platform/gx_stub",
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_rawlazy_gx",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    },
+    "test_xi_litkeep": {
+      "sources": [
+        [
+          "../../tests/wii/wii_litkeep_test.c",
+          [
+            "-I${XIWL}",
+            "-isystem${XIWL}/third_party/greatest"
+          ]
+        ]
+      ],
+      "libs": [
+        "wl_xbox_d3d8",
+        "wl_gxsoft",
+        "wl_xbox",
+        "wl_gfx",
+        "wl_platform",
+        "wl_codec",
+        "wl_base"
+      ],
+      "link": [],
+      "tests": [
+        {
+          "name": "test_xi_litkeep",
+          "args": [],
+          "labels": [
+            "be",
+            "unit"
+          ]
+        }
+      ]
+    }
+  }
+}

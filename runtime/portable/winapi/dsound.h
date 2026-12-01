@@ -1,6 +1,6 @@
 /* DirectSound 8 on SDL3 audio (dsound.c). */
 #pragma once
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include <stdint.h>
 #endif
 
@@ -17,7 +17,7 @@ typedef struct DsStats {
 		qi_last; /* QueryInterface asked for something we lack: the IID's first dword */
 	unsigned fail_tag, fail_ch, fail_bits, fail_rate,
 		fail_flags; /* the last buffer refused */
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/* The sample memory: live bytes, and the largest buffer made. */
 	unsigned int live_bytes, largest;
 	/*
@@ -32,7 +32,7 @@ typedef struct DsStats {
 #endif
 } DsStats;
 void dsound_stats(DsStats *out);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* The direct output: blocks its thread found g_mix busy for. */
 unsigned int dsound_missed(void);
 /*

@@ -36,9 +36,10 @@ unsigned char *rt_guest_base;
  * 0x7FFEFFFF, k32_misc.c), as an app may reserve without the Extended Virtual Addressing entitlement;
  * nothing is handed out above it. The thunks above (thunk.h) are call targets, never memory.
  * FFXI_GUEST_2GB: the same window elsewhere (the Switch, where every committed page is physical memory). */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 /* The Wii: the MMU's addresses 0 to 512 MB (mmu_wii.h). Guest addresses are
  * host addresses there, and FFXiMain sits at its own base, 0x10000000.
+ * FFXI_FLAT_GUEST: the same window on a 32-bit Linux host (plat_posix.c).
  */
 #define WINDOW 0x20000000ull
 #elif defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
@@ -91,7 +92,7 @@ int gwin_init(void)
 		return 0;
 	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)
 		g_used[g] = 1;
-#elif defined(FFXI_WII)
+#elif defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	if (!plat_window((uint32_t)WINDOW))
 		return 0;
 	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)

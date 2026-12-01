@@ -23,7 +23,7 @@ typedef struct Thunk {
 		prof_calls; /* the game thread's time in it since the last report */
 	uint64_t frame_ns; /* ... in this frame (thunk_frame_end), when frame_tag is the frame's */
 	uint32_t frame_calls, frame_tag;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	void (*table_pre)(void); /* thunk_register_pre's */
 #endif
 } Thunk;
@@ -36,7 +36,7 @@ static Thunk *g_thunks;
 static unsigned g_count, g_cap;
 static const ShimDef *g_tables[32];
 static unsigned g_ntables;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void (*g_table_pres[32])(void);
 #endif
 static struct {
@@ -83,7 +83,7 @@ void thunk_register(const ShimDef *defs)
 		g_tables[g_ntables++] = defs;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* The pre of the table that holds this thunk's shim, or NULL. */
 static void (*table_pre_for(const char *full, Shim shim))(void)
 {
@@ -139,7 +139,7 @@ uint32_t thunk_for(const char *dll, const char *name)
 	strcpy(t->name, full);
 	t->shim = find_shim(dll, name);
 	t->pre = pre_for(full);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	t->table_pre = table_pre_for(full, t->shim);
 #endif
 	return THUNK_BASE + g_count++ * THUNK_STRIDE;
@@ -271,7 +271,7 @@ int thunk_dispatch(Guest *g, uint32_t target)
 		return 0;
 	Shim s = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].shim;
 	ThunkPre pre = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].pre;
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	void (*table_pre)(void) =
 		g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].table_pre;
 

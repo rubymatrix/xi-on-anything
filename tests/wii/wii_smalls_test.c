@@ -645,7 +645,7 @@ static void km_case(struct Run *ru)
 	wr8(KM_SELF + 6, (uint8_t)rn(2));
 	wr32(KM_SELF + 8, rn(4) ? rn(90) : rn(2000));
 	wr32(KM_SELF + 0x14, (uint32_t)rng());
-	wr32(B + 0x198c0, (uint32_t)rng());
+	wr32(B + KM_SERIAL, (uint32_t)rng());
 	g_zone_ret = rn(10) == 0 ? (rn(2) ? 0u : 0x100u | 1u) : 1u;
 	g_serial_ret = rn(8) == 0 ? 0u : 1u;
 	g_list_ret = rn(3) == 0;
@@ -663,14 +663,14 @@ static void km_case(struct Run *ru)
 		wr32(KM_SELF + 8, e + rn(3));
 	}
 	if (rn(3) == 0)
-		wr32(KM_SELF + 0x14, rd32(B + 0x198c0));
+		wr32(KM_SELF + 0x14, rd32(B + KM_SERIAL));
 	ru->ecx = KM_SELF, ru->nargs = 0, ru->argbytes = 0, ru->ret_st0 = 0,
 	ru->check_al = 1, ru->events = !g_km_dry_run;
 	if (g_km_dry_run)
 		g_stub_mut = 0;
 	ru->name = "kmitem";
 	g_expect_diff = 0;
-	if (g_km_gate_run && rd32(KM_SELF + 0x14) == rd32(B + 0x198c0) &&
+	if (g_km_gate_run && rd32(KM_SELF + 0x14) == rd32(B + KM_SERIAL) &&
 	    g_items_base && rd8(KM_SELF + 4) == 1 &&
 	    (g_zone_ret & 0xffu) == 1u && (g_serial_ret & 0xffu) == 1u) {
 		/*

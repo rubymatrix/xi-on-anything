@@ -76,7 +76,11 @@ int main(int argc, char **argv)
 		printf("cannot reserve the guest window\n");
 		return 1;
 	}
+#ifdef FFXI_FLAT_GUEST
+	printf("guest window at 0\n");
+#else
 	printf("guest window at %p\n", (void *)rt_guest_base);
+#endif
 	gt_init();
 	k32_init(
 		game_dir,

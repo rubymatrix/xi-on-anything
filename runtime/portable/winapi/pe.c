@@ -12,7 +12,7 @@
 #include "../plat.h"
 #include "thunk.h"
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 /* The file's fields are little-endian; the Wii is not. */
 static uint32_t rd32b(const unsigned char *p)
 {

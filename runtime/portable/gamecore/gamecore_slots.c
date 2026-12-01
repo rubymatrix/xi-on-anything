@@ -211,7 +211,7 @@ static void s936_auth_block(Guest *g)
 	 * was.
 	 */
 	for (unsigned i = sizeof g_auth_block; i + 4 <= 0x40; i += 4) {
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 		uint32_t v = rd32(ARG(0) + i);
 
 		if (v >= rt_image_lo && v < rt_image_hi)

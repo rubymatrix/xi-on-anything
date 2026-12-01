@@ -178,7 +178,7 @@ typedef struct GfxSampler {
 	uint32_t border;
 } GfxSampler;
 
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * Draws whose vertices are the host's own arrays (the Wii's GX back end only;
  * NULL in every other packet). The packet's state is the game's as ever.
@@ -329,7 +329,7 @@ typedef struct GfxDraw {
 	uint8_t caster; /* an opaque draw of the frame's 3D scene: it casts the sun's shadow */
 	uint8_t water; /* a draw of the game's water: its vertices came from a water model (d3d8.c) */
 	uint8_t fill; /* D3DFILLMODE */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * Drawn inside a character mesh (d3d8_chars_scope): the back end may
 	 * send its whole state. 2: a group to be sent whole.
@@ -357,7 +357,7 @@ typedef struct GfxDraw {
 	uint32_t ibuf_off;
 	uint32_t vertex_start;
 	uint64_t site; /* the game's return addresses, the innermost two (FFXI_GPU_TIMES only; 0 otherwise) */
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	/*
 	 * D3DTS_PROJECTION as the game set it. The GX back end gives its
 	 * device the transforms apart (u.wvp has it multiplied in).

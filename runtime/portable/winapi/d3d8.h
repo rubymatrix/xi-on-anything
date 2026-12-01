@@ -1,10 +1,10 @@
 /* Direct3D 8 for 64-bit hosts (d3d8.c): the D3D8 front end the Metal renderer goes under. */
 #pragma once
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include <stddef.h>
 #endif
 #include <stdint.h>
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "gfx_zpkt.h"
 #endif
 
@@ -33,7 +33,7 @@ uint32_t d3d8_window(void);
 /* The size the frame is shown at: the device window's client area, else the back buffer's; 0x0
  * before the device exists. */
 void d3d8_screen_size(uint32_t *w, uint32_t *h);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * the game's draw calls and the vertices they asked for since the start
  * (host/levers.inc counts its windows' with them)
@@ -125,7 +125,7 @@ int d3d8_occlusion(void);
  */
 typedef struct GfxBuf GfxBuf;
 void d3d8_set_world_flush(void (*fn)(void));
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * a character mesh's draw entered (1) or left (0): host/scene.c's mesh_draw
  * wrap around the game's draw or gxchars'; the draws between tagged
@@ -179,7 +179,7 @@ void d3d8_world_sampler_fix(uint32_t iface, GfxSampler *s);
 /* the scene renderer drew the world into the current target with this camera: a scene for the effects (scene.c) */
 void d3d8_world_scene(const float view[16], const float proj[16],
 		      const uint32_t vp[6]);
-#if defined(FFXI_WII)
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 
 /*
  * The menus' target on the Wii: FFXI_UI_DIRECT's and FFXI_UI_DEPTH's counts

@@ -379,6 +379,22 @@ void plat_decommit(void *p, size_t size)
 	xi_mmu_decommit((uint32_t)(uintptr_t)p, (uint32_t)size);
 }
 #else
+#ifdef FFXI_FLAT_GUEST
+/*
+ * The Wii's flat window (gwin.c) on a 32-bit Linux host: guest addresses are
+ * host addresses from 0 to size. The program is linked above the window, and
+ * this reserves the window before the host's own memory can take any of it.
+ */
+int plat_window(uint32_t size)
+{
+	void *p = mmap(
+		(void *)(uintptr_t)0x00100000u, size - 0x00100000u, PROT_NONE,
+		MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+		-1, 0);
+
+	return p == (void *)(uintptr_t)0x00100000u;
+}
+#endif
 void *plat_reserve(size_t size)
 {
 	void *p = mmap(NULL, size, PROT_NONE,
@@ -1753,6 +1769,53 @@ static int64_t bc_read(PlatFile *f, void *buf, uint32_t n)
 }
 #endif
 
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+/*
+ * FFXI_FILE_TRACE=<file>: every path opened, once, appended to <file>. It
+ * lists the game files a run reads, which are the ones the SD card needs.
+ */
+static void file_trace(const char *path)
+{
+	static int on = -1;
+	static FILE *out;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static char **seen;
+	static size_t nseen, cap;
+	size_t i = 0;
+
+	if (on == 0)
+		return;
+	pthread_mutex_lock(&lock);
+	if (on < 0) {
+		const char *t = getenv("FFXI_FILE_TRACE");
+
+		out = t && *t ? fopen(t, "a") : NULL;
+		on = out != NULL;
+	}
+	if (!out)
+		goto done;
+	while (i < nseen && strcmp(seen[i], path))
+		++i;
+	if (i < nseen)
+		goto done;
+	if (nseen == cap) {
+		size_t ncap = cap ? cap * 2 : 256;
+		char **n = (char **)realloc(seen, ncap * sizeof(*n));
+
+		if (!n)
+			goto done;
+		seen = n;
+		cap = ncap;
+	}
+	seen[nseen] = strdup(path);
+	if (seen[nseen])
+		++nseen;
+	fprintf(out, "%s\n", path);
+	fflush(out);
+done:
+	pthread_mutex_unlock(&lock);
+}
+#endif
 #ifdef FFXI_WII
 /*
  * Log a file the game could not open, with its error, once per path. Missing
@@ -1929,6 +1992,7 @@ static PlatFile *direct_open(const char *path, int o, uint64_t t_open)
 	f->size = dsize;
 	f->dhash = dat_path_hash(path);
 	t_error = PLAT_OK;
+	file_trace(path);
 	return f;
 }
 
@@ -2261,6 +2325,9 @@ PlatFile *plat_file_open(const char *path, int flags)
 		ft_name(f->path_hash, path),
 			ft_note('o', f->path_hash, (flags & PLAT_WRITE) ? 1 : 0,
 				0, open_t0, rt_monotonic_ns());
+#endif
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+	file_trace(path);
 #endif
 	t_error = PLAT_OK;
 	return f;
