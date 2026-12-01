@@ -207,6 +207,15 @@ static int push(const SDL_Event *e)
 	return ok;
 }
 
+bool SDL_PushEvent(SDL_Event *event)
+{
+	if (!event)
+		return false;
+	if (!event->common.timestamp)
+		event->common.timestamp = SDL_GetTicksNS();
+	return push(event);
+}
+
 bool SDL_PollEvent(SDL_Event *e)
 {
 	AcquireSRWLockExclusive(&g_qlock);

@@ -23,8 +23,8 @@ int main(void)
 	assert(SDL_GetKeyboardFocus() == NULL);
 	uwp_focus(1);
 	assert(SDL_GetKeyboardFocus() == window);
-	while (SDL_PollEvent(&got)) {
-	}
+	while (SDL_PollEvent(&got))
+		;
 	assert(!SDL_PushEvent(NULL));
 	event.type = SDL_EVENT_MOUSE_WHEEL;
 	event.wheel.y = 1.0f;
