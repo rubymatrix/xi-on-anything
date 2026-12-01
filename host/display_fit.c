@@ -10,8 +10,7 @@ enum {
 	MIN_UI_W =
 		640, /* web port's floor. Game windows need at least 512x448. */
 	MIN_UI_H = 480,
-	MAX_UI_H =
-		1200, /* above this, interface text is too small to read */
+	MAX_UI_H = 1200, /* above this, interface text is too small to read */
 };
 
 void display_policy(const DisplayIn *in, DisplayOut *out)
@@ -85,17 +84,17 @@ static int read_window(SDL_Window *win, DisplayIn *in)
 	if (cw <= 0 || ch <= 0)
 		return 0;
 #ifdef __ANDROID__
-	float k = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(
-		win)); /* a point is a dp */
+	float k = SDL_GetDisplayContentScale(
+		SDL_GetDisplayForWindow(win)); /* a point is a dp */
 	g_coords = k > 0.0f ? k : 1.0f;
 #endif
 	in->win_w = (int)lroundf((float)cw / g_coords),
 	in->win_h = (int)lroundf((float)ch / g_coords);
 	in->density = (float)pw / (float)in->win_w;
 	SDL_Rect safe;
-	if (SDL_GetWindowSafeArea(
-		    win,
-		    &safe)) /* sides only; home bar overlaps */
+
+	/* sides only; home bar overlaps */
+	if (SDL_GetWindowSafeArea(win, &safe))
 		in->safe_x = (int)lroundf((float)safe.x / g_coords),
 		in->safe_y = 0,
 		in->safe_w = (int)lroundf((float)safe.w / g_coords),

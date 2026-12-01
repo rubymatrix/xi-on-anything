@@ -814,8 +814,7 @@ typedef struct Widget {
 	const char *opt[MAX_OPTS];
 	float x0, y0, x1, y1; /* where it was drawn, for the mouse */
 	float ox0[MAX_OPTS], ox1[MAX_OPTS];
-	float tx,
-		ts; /* fields: x of first shown char, and text scale */
+	float tx, ts; /* fields: x of first shown char, and text scale */
 	int skip; /* ... and how many characters scrolled off its left */
 } Widget;
 
@@ -847,8 +846,7 @@ typedef struct Ui {
 	Uint64 auto_at; /* an automatic sign-in (cfg.auto_signin) starts then; 0 for none */
 	int auto_done; /* tried, stopped or failed: not again this run */
 	Uint64 anim_at; /* when the window began opening, or closing */
-	int closing,
-		close_result; /* signin_run returns this once closed */
+	int closing, close_result; /* signin_run returns this once closed */
 	Uint64 press_at; /* the last button pressed: when, which control, which option */
 	int press_w, press_o;
 	SePlayer *se; /* the menus' sounds (SND_*), if there is audio */

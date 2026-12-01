@@ -69,8 +69,7 @@ int keychain_set(const char *key, const char *password)
 	CFRelease(change);
 	CFRelease(q);
 	CFRelease(data);
-	if (st !=
-	    errSecSuccess) /* -34018: errSecMissingEntitlement */
+	if (st != errSecSuccess) /* -34018: errSecMissingEntitlement */
 		fprintf(stderr, "[keychain] not saved: OSStatus %d\n", (int)st);
 	return st == errSecSuccess;
 }
@@ -422,8 +421,7 @@ int keychain_available(void)
  * Switch, stdio belongs to the main thread.
  */
 #define KC_DIR "sdmc:/switch/xi-on-anything/data/keychain"
-#define KC_PLAIN \
-	128 /* length byte, password, zeros: all files the same size */
+#define KC_PLAIN 128 /* length byte, password, zeros: all files the same size */
 #define KC_MAGIC 0x314B4958u /* "XIK1" */
 
 /* Fixed key sources, so a console always derives the same keys. */

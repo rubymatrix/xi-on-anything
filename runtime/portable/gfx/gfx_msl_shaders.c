@@ -92,8 +92,7 @@ static int nparams(uint32_t op, int ps)
 
 static const char *const SWZ = "xyzw";
 
-static int
-	g_wgsl; /* translating to WGSL (Sb.glsl 2) */
+static int g_wgsl; /* translating to WGSL (Sb.glsl 2) */
 
 /* a source operand as a float4 expression */
 static void src_expr(char *out, size_t n, uint32_t t, int ps)

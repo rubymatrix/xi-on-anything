@@ -80,8 +80,7 @@ enum {
 	TOGGLE = 44, /* points: Apple's smallest tap target */
 	TOGGLE_MARGIN =
 		16, /* from the safe area's corner where there is no bar (an iPad) */
-	BAR_TOP =
-		44, /* down a phone's bar, clear of its ~62 pt corner */
+	BAR_TOP = 44, /* down a phone's bar, clear of its ~62 pt corner */
 };
 #define EDIT_HOLD_NS \
 	600000000 /* hold the toggle this long to edit the layout */
@@ -136,11 +135,9 @@ static float g_scale =
 static float g_stick_x, g_stick_y; /* the stick's resting place */
 static int g_editing; /* the layout is being edited (the toggle held) */
 static int g_group; /* the group add() puts controls in */
-static float g_off
-	[G_COUNT]
-	[2]; /* each group's offset, as a fraction of the safe area */
-static char g_shape
-	[32]; /* window size in points ("874x402"); one layout each */
+static float g_off[G_COUNT]
+		  [2]; /* each group's offset, as a fraction of the safe area */
+static char g_shape[32]; /* window size in points ("874x402"); one layout each */
 static SDL_Window *g_win; /* the window last laid out for */
 static SDL_FRect g_safe; /* its safe area, in points */
 
@@ -200,8 +197,7 @@ static void escape(SDL_WindowID window, const char *why)
 static SDL_AtomicInt g_frames;
 enum {
 	SEEN_FRAMES = 2,
-	RECHECK_MS =
-		16, /* how often a waiting release checks again */
+	RECHECK_MS = 16, /* how often a waiting release checks again */
 	WAIT_MS = 400,
 };
 static int seen(int frame, Uint64 at)
@@ -501,8 +497,7 @@ static void layout(SDL_Window *win, int controls)
 	g_safe = (SDL_FRect){ sx, sy, sw, sh };
 	char shape[32];
 	snprintf(shape, sizeof shape, "%dx%d", w, h);
-	if (strcmp(shape,
-		   g_shape)) /* new window shape: load its layout */
+	if (strcmp(shape, g_shape)) /* new window shape: load its layout */
 		snprintf(g_shape, sizeof g_shape, "%s", shape), load_layout();
 	g_group = G_NONE;
 	/*
@@ -703,8 +698,7 @@ static void apply(const Control *c, int down)
 		key(g_key_window, (SDL_Scancode)c->btn, down);
 	else if (c->ctl == C_BUTTON)
 		g_down[c->btn] = down, want_button(c->btn, down);
-	else if (c->ctl ==
-		 C_TRIGGER) /* full range; released at its minimum */
+	else if (c->ctl == C_TRIGGER) /* full range; released at its minimum */
 		want_axis(c->btn,
 			  down ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
 }
@@ -824,8 +818,7 @@ static void finger_up(const SDL_TouchFingerEvent *e, Finger *f, float x,
 		      float y)
 {
 	int over = f->ctl >= 0 &&
-		   hit(x, y) ==
-			   f->ctl; /* like iOS: fires on release over it */
+		   hit(x, y) == f->ctl; /* like iOS: fires on release over it */
 	if (f->what == C_TOGGLE && over) {
 		if (g_editing) /* a tap while editing: done */
 			g_editing = 0, save_layout();
@@ -983,9 +976,8 @@ static bool SDLCALL touch(void *unused, SDL_Event *e)
 	    e->type != SDL_EVENT_FINGER_CANCELED)
 		return true;
 	if (e->type == SDL_EVENT_FINGER_DOWN && SDL_GetAtomicInt(&g_pad_used)) {
-		SDL_SetAtomicInt(
-			&g_pad_used,
-			0); /* show controls; no other effect */
+		SDL_SetAtomicInt(&g_pad_used,
+				 0); /* show controls; no other effect */
 		SDL_LockMutex(g_lock);
 		refresh(SDL_GetWindowFromID(e->tfinger.windowID));
 		SDL_UnlockMutex(g_lock);
@@ -1119,9 +1111,8 @@ static void refresh(SDL_Window *win)
 			g_hidden ? "off (put away)" :
 				   "off (a controller in use)");
 	}
-	if (g_shown &&
-	    !g_pad) /* pad_attach runs on the game thread only */
-	{
+	/* pad_attach runs on the game thread only */
+	if (g_shown && !g_pad) {
 		pad_attach();
 		if (g_pad)
 			input_prefer_pad((uint32_t)g_vid);

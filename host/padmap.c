@@ -13,11 +13,9 @@ enum {
 	MAX_BUTTONS = 64,
 	MAX_HATS = 4,
 	MAX_EXTRA = 24,
-	PUSHED =
-		16384, /* half its travel: pushed */
+	PUSHED = 16384, /* half its travel: pushed */
 	AT_REST = 8192, /* back within this counts as released */
-	RELEASE_MS =
-		1500, /* max wait for release after a recording */
+	RELEASE_MS = 1500, /* max wait for release after a recording */
 };
 
 static const struct {
@@ -231,9 +229,8 @@ static char g_path[1100];
 static SDL_Joystick *g_js;
 static SDL_JoystickID g_id;
 static char g_name[128], g_guid[40];
-static char g_extra
-	[MAX_EXTRA]
-	[48]; /* other fields (guide, misc1, platform...) */
+/* other fields (guide, misc1, platform...) */
+static char g_extra[MAX_EXTRA][48];
 static int g_nextra;
 static int g_listen = -1, g_releasing;
 static Uint64 g_t0;
@@ -242,8 +239,7 @@ static Uint8 g_seen_up[MAX_BUTTONS], g_hat_seen_centred[MAX_HATS];
 static Uint8 g_pad_up[SDL_GAMEPAD_BUTTON_COUNT +
 		      2]; /* PADMAP_BUTTONS: seen released, triggers last */
 static int g_pad_got = -1;
-static int
-	g_wanted; /* page open: padmap_poll picks up new controllers */
+static int g_wanted; /* page open: padmap_poll picks up new controllers */
 static Uint64 g_retry_at; /* when to look for one again */
 
 /* ---- the mapping ---- */
@@ -383,8 +379,7 @@ void padmap_init(const char *data_dir)
 		 n && (data_dir[n - 1] == '/' || data_dir[n - 1] == '\\') ?
 			 "" :
 			 "/");
-	if (!strcmp(path,
-		    g_path)) /* sign-in already loaded it */
+	if (!strcmp(path, g_path)) /* sign-in already loaded it */
 		return;
 	SDL_strlcpy(g_path, path, sizeof g_path);
 	int added = SDL_AddGamepadMappingsFromFile(g_path);
@@ -525,8 +520,7 @@ void padmap_listen(int c)
 		g_hat_seen_centred[h] = SDL_GetJoystickHat(g_js, h) ==
 					SDL_HAT_CENTERED;
 	g_listen = c, g_releasing = 0, g_t0 = SDL_GetTicks();
-	input_hold_pads(
-		1); /* the game sees the pads at rest while recording */
+	input_hold_pads(1); /* the game sees the pads at rest while recording */
 }
 
 /* 1 when buttons are up, hats centred and axes back near their start. */
@@ -550,9 +544,8 @@ static int let_go(void)
 /* Stores what was pressed as control c's value. 1 if anything was. */
 static int record(int c)
 {
-	if (c ==
-	    PADMAP_BUTTONS) /* next button pressed, as SDL maps it */
-	{
+	/* next button pressed, as SDL maps it */
+	if (c == PADMAP_BUTTONS) {
 		SDL_Gamepad *gp = SDL_GetGamepadFromID(g_id);
 		for (int b = 0; gp && b < SDL_GAMEPAD_BUTTON_COUNT + 2; ++b) {
 			int down =
@@ -576,9 +569,9 @@ static int record(int c)
 	    nb = SDL_GetNumJoystickButtons(g_js),
 	    nh = SDL_GetNumJoystickHats(g_js);
 	char *v = g_val[c];
-	if (padmap_is_axis(
-		    c)) /* furthest axis, reversed if pushed back */
-	{
+
+	/* furthest axis, reversed if pushed back */
+	if (padmap_is_axis(c)) {
 		int best = -1, delta = 0;
 		for (int a = 0; a < na && a < MAX_AXES; ++a) {
 			int d = SDL_GetJoystickAxis(g_js, a) - g_base[a];
@@ -654,8 +647,7 @@ int padmap_poll(void)
 	int c = g_listen;
 	if (record(c)) {
 		g_listen = -1, g_releasing = 1, g_t0 = now;
-		if (c !=
-		    PADMAP_BUTTONS) /* game's own map: caller sets it */
+		if (c != PADMAP_BUTTONS) /* game's own map: caller sets it */
 			take(c), apply();
 		return 1;
 	}

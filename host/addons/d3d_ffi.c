@@ -665,8 +665,7 @@ typedef struct Device {
 	DState s;
 	uint32_t frame;
 	DState *blocks[256];
-	uint8_t block_full
-		[256]; /* captured whole (Create/CaptureStateBlock) */
+	uint8_t block_full[256]; /* captured whole (Create/CaptureStateBlock) */
 	int recording; /* a state block being recorded: its index + 1 */
 } Device;
 

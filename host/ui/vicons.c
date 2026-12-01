@@ -642,8 +642,8 @@ static uint8_t (
 	*g_icons)[ICON_PX *
 		  4]; /* every record's icon, RGBA top-down, alpha 0 or 255 */
 static uint32_t g_nicons;
-static int16_t *
-	g_template_of; /* per record: template index into g_designs, or -1 */
+static int16_t
+	*g_template_of; /* per record: template index into g_designs, or -1 */
 
 void vicons_init(ViconsRead read)
 {

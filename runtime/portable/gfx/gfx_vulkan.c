@@ -122,8 +122,7 @@ enum {
 	B_U = 0,
 	B_STREAM0 = 1,
 	B_SHADOW = 5,
-	B_RT_OUT =
-		6, /* ray tracing capture (GfxVsKey.shadow 2): corners out */
+	B_RT_OUT = 6, /* ray tracing capture (GfxVsKey.shadow 2): corners out */
 	B_RT_C = 7,
 	B_TEX0 = 8,
 	B_WATER_U = 16,
@@ -145,12 +144,10 @@ enum {
 struct GfxTex {
 	VkImage img;
 	VmaAllocation mem;
-	VkImageView
-		view; /* what is sampled: all levels, swizzled if needed */
+	VkImageView view; /* what is sampled: all levels, swizzled if needed */
 	VkImageView
 		mipview; /* a large target's whole chain, once scene-filtered */
-	VkImageView *
-		rtv; /* attachment views per face and level, made lazily */
+	VkImageView *rtv; /* attachment views per face and level, made lazily */
 	VkFormat vf;
 	VkImageAspectFlags aspect;
 	int type, use, conv;
@@ -163,8 +160,8 @@ struct GfxTex {
 	uint32_t mips; /* t->levels, or a whole chain for a large target */
 	uint32_t filled; /* the levels uploaded so far, a bit each */
 	uint64_t scene; /* mips match level 0 (scene filter); 0 once redrawn */
-	VkImageView *
-		levelv; /* per-level sampled views, made lazily (AO depth) */
+	/* per-level sampled views, made lazily (AO depth) */
+	VkImageView *levelv;
 	/*
 	 * A render target's depth: the one its first level was last drawn with,
 	 * and the one its world casters were last drawn with. The scene effects
@@ -233,8 +230,7 @@ typedef struct Frame {
 	uint64_t value; /* timeline value of its last submission */
 	Trash *trash;
 	uint32_t ntrash, cap;
-	VkSemaphore
-		acquired; /* swapchain image's, waited on by the present */
+	VkSemaphore acquired; /* swapchain image's, waited on by the present */
 } Frame;
 
 static VkInstance g_inst;
@@ -246,13 +242,11 @@ static VmaAllocator g_vma;
 static VkPhysicalDeviceProperties g_props;
 static int g_has_bc, g_has_aniso, g_has_lines, g_has_mirror_once,
 	g_has_large_points;
-static int
-	g_has_clamp; /* depth clamp instead of clip (shadow casters) */
-static int
-	g_has_rt; /* ray queries and what rt_capture needs (gfx_init) */
+static int g_has_clamp; /* depth clamp instead of clip (shadow casters) */
+static int g_has_rt; /* ray queries and what rt_capture needs (gfx_init) */
 static float g_max_aniso;
-static VkFormat
-	g_depth_format; /* D24S8/D24X8: D32_SFLOAT_S8_UINT if supported */
+/* D24S8/D24X8: D32_SFLOAT_S8_UINT if supported */
+static VkFormat g_depth_format;
 static PFN_vkCmdPushDescriptorSetKHR p_push;
 
 static VkSemaphore g_tl; /* the timeline: one step per submission */
@@ -275,8 +269,8 @@ static uint8_t
 	g_ts_pass[FRAMES]
 		 [TS_MAX]; /* each frame's timed passes' GFX_PASS_* in order */
 static uint32_t g_ts_n[FRAMES]; /* how many */
-static uint8_t g_ts_state
-	[FRAMES]; /* 0 untimed, 1 reset and start written, 2 end too */
+/* 0 untimed, 1 reset and start written, 2 end too */
+static uint8_t g_ts_state[FRAMES];
 static uint64_t
 	g_ts_mask; /* the queue's valid timestamp bits; 0: no timestamps */
 static double g_ts_period; /* ns a tick */
@@ -288,8 +282,7 @@ static int g_pass_ts = -1; /* the open pass's ts_begin, for its ts_end */
 static VkCommandBuffer g_upcb; /* uploads to submit ahead of g_cb */
 static uint64_t g_cb_index = 1;
 static int g_in_pass, g_dirty;
-static int
-	g_up_dirty; /* new-texture clear since the uploads' last barrier */
+static int g_up_dirty; /* new-texture clear since the uploads' last barrier */
 
 static VkDescriptorSetLayout g_dsl, g_util_dsl;
 static VkPipelineLayout g_layout, g_util_layout;
@@ -657,8 +650,7 @@ static void ts_read(uint32_t slot)
 				  2 * n * sizeof(uint64_t), t, sizeof(uint64_t),
 				  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
 		/* as gfx_metal.m: from its start or last pass's end */
-		uint64_t last =
-			0;
+		uint64_t last = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			uint64_t a = t[2 * i] & g_ts_mask,
 				 z = t[2 * i + 1] & g_ts_mask;
@@ -906,8 +898,7 @@ static VkCommandBuffer cmd(void)
 {
 	if (!g_cb) {
 		g_cb = new_cb();
-		g_dirty =
-			1; /* earlier submissions may still be writing */
+		g_dirty = 1; /* earlier submissions may still be writing */
 		g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
 		ts_frame_start(g_cb);
 		if (g_gt_on > 0 && !g_gt[g_frame].n)
@@ -973,8 +964,8 @@ static void gpu_sync(void)
 }
 
 /* n bytes of this frame's ring, with the buffer and offset for binding */
-static const uint8_t *
-	g_ring_base; /* the last ring() chunk: its bytes and size */
+/* the last ring() chunk: its bytes and size */
+static const uint8_t *g_ring_base;
 static uint32_t g_ring_size;
 
 static void *ring(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
@@ -1675,8 +1666,7 @@ static void copy_out(const GfxTex *t, const uint8_t *s, uint32_t w, uint32_t h,
 		if (!t->conv)
 			memcpy(d, s + (size_t)y * row, (size_t)w * bpp);
 		/* the float world target: saturated, as the tonemap's input */
-		else if (t->conv ==
-			 CONV_F16)
+		else if (t->conv == CONV_F16)
 			for (uint32_t x = 0; x < w; ++x) {
 				const uint16_t *p =
 					(const uint16_t *)(s + (size_t)y * row +
@@ -2902,19 +2892,16 @@ typedef struct Caster {
 	VkBuffer vb[GFX_NSTREAMS], ub, ib;
 	VkDeviceSize voff[GFX_NSTREAMS], uoff, ioff;
 	/* whole CPU buffer each is bound from, and size */
-	const uint8_t *
-		vbp[GFX_NSTREAMS];
+	const uint8_t *vbp[GFX_NSTREAMS];
 	size_t vblen[GFX_NSTREAMS];
 	const uint8_t *ibp;
 	size_t iblen;
-	const GfxU *
-		up; /* uniforms as bound: g_caster_u, not the ring */
+	const GfxU *up; /* uniforms as bound: g_caster_u, not the ring */
 	/*
 	 * Textures for an alpha test and the bounce light's map (in color). The
 	 * cache keeps only an alpha test's.
 	 */
-	VkImageView
-		tex[8];
+	VkImageView tex[8];
 	GfxSampler samp[8];
 	VkPrimitiveTopology prim;
 	uint32_t n, vstart;
@@ -2953,11 +2940,10 @@ static void casters_clear(void)
  * (post_bloom; gfx_metal.m's glow_new).
  */
 typedef struct Glow {
-	const GfxTex *
-		rt; /* target, compared only (gfx_tex_destroy drops glows) */
+	const GfxTex
+		*rt; /* target, compared only (gfx_tex_destroy drops glows) */
 	VkFormat fmt; /* the format its pipeline was built for */
-	VkImageView
-		depth; /* depth attachment tested (VK_NULL_HANDLE: none) */
+	VkImageView depth; /* depth attachment tested (VK_NULL_HANDLE: none) */
 	int stencil; /* that attachment has stencil */
 	VkPipeline pipe;
 	VkViewport vp;
@@ -4271,8 +4257,7 @@ static struct {
 	int hist_at; /* which of hist[] the frame before wrote */
 	uint64_t hist_serial; /* the frame it was written (0: none) */
 	float prev_view[16], prev_proj[16], prev_cam[3];
-	float last_cam
-		[3]; /* camera at the last scene (a jump: a new place) */
+	float last_cam[3]; /* camera at the last scene (a jump: a new place) */
 	GfxTex *smap, *smapn,
 		*sdummy; /* the sun's shadow maps (far, near), a stand-in */
 	/*
@@ -4770,10 +4755,7 @@ static void fx_pass(GfxTex *target, uint32_t level, int load, VkPipeline p,
 	w[0].pBufferInfo = &bi;
 	for (int i = 0; i < 9; ++i) {
 		/* 1..6 are t0..t5, 9 t6, 7 and 8 the sun maps */
-		int t = i < 6 ? i :
-			i == 8 ?
-				6 :
-				-1;
+		int t = i < 6 ? i : i == 8 ? 6 : -1;
 		if (t >= 0)
 			ii[i] = (VkDescriptorImageInfo){
 				(g_fx.mip_in >> t) & 1 ? g_fx.mipsamp :
@@ -4822,8 +4804,7 @@ enum { SUN_CACHE_FRAMES = 60 * 30, SUN_CACHE_MAX = 8192 };
  * kept within this many times the far map's reach (sun_distance, 100 at least),
  * plus 200
  */
-#define SUN_CACHE_FAR \
-	4.0f
+#define SUN_CACHE_FAR 4.0f
 #define SUN_COPY_BYTES \
 	(48u * 1024 * 1024) /* the copies' vertices and indices, all told */
 
@@ -4850,8 +4831,7 @@ typedef struct Cached {
 	 */
 	Caster c;
 	float clip_world[16];
-	float pos[3],
-		cam[3]; /* its place, and the camera's, when last seen */
+	float pos[3], cam[3]; /* its place, and the camera's, when last seen */
 	uint64_t seen, replayed;
 	int32_t next; /* the next entry with its key, -1 none */
 	uint32_t copy_bytes; /* a copy's vertices and indices */
@@ -4868,8 +4848,7 @@ static uint32_t g_ncache, g_cache_cap, g_copy_bytes;
  * Where a trim left the cache past SUN_CACHE_MAX (else 0). The next trim waits
  * for a quarter more.
  */
-static uint32_t
-	g_ncache_over;
+static uint32_t g_ncache_over;
 static Map g_cache_map; /* CacheKey -> the first entry's index + 1 */
 static float g_cache_cam[3];
 
@@ -5309,8 +5288,7 @@ static void sun_cache_update(const float *clip_world, const float *view,
 		 * its textures are the bounce light's, which draws this frame's
 		 * casters only
 		 */
-		if (!alpha_tested(
-			    &c->lib.fs))
+		if (!alpha_tested(&c->lib.fs))
 			memset(ce->c.tex, 0, sizeof ce->c.tex);
 		/*
 		 * The uniforms as of this frame: in place, unless a frame the
@@ -5716,8 +5694,7 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 		gfx_sun_fit(s, invV, L, 0.5f, gd, GI_MAP, &gk);
 		if (sun_draw(g_fx.gimap, g_fx.gicol, invP, invV, &gk, 0) &&
 		    gfx_mat_inverse(inv, gk.lmat)) {
-			fx_uniforms(
-				u); /* unread, but the pass binds them */
+			fx_uniforms(u); /* unread, but the pass binds them */
 			for (uint32_t lv = 1; lv < 4; ++lv) {
 				VkImageView prev =
 					level_view(g_fx.gicol, lv - 1);
@@ -5757,11 +5734,9 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
  * Rays are traced inline (ray queries) from the scene effects' passes
  * (RT_GLSL). None are traced where the device cannot (g_has_rt).
  */
-#define RT_REACH \
-	150.0f /* cached casters further than this are left out */
+#define RT_REACH 150.0f /* cached casters further than this are left out */
 /* alpha tests' textures a frame (set 1): those past it trace as solid */
-#define RT_TEXS \
-	1024
+#define RT_TEXS 1024
 #define RT_TEXS_S "1024"
 
 /*
@@ -7475,8 +7450,7 @@ void gfx_lamps(const GfxWorldLight *l, uint32_t n)
 }
 
 /* fixed zone light (scene.c, weather record): the modern fog is a light dust */
-static int
-	g_fixed_light;
+static int g_fixed_light;
 void gfx_set_fixed_light(int fixed)
 {
 	g_fixed_light = fixed != 0;
@@ -7513,8 +7487,7 @@ static void lamp_zone_cubes(void);
 typedef struct ShU {
 	float m[GFX_SHADOW_CASCADES][16];
 	/* reach from the camera, texel, depth range (world units), valid */
-	float cas[GFX_SHADOW_CASCADES]
-		 [4];
+	float cas[GFX_SHADOW_CASCADES][4];
 	float cbox[GFX_SHADOW_CASCADES]
 		  [4]; /* the characters in the map, with a margin */
 	float dir[4], cam[4];
@@ -7524,8 +7497,7 @@ typedef struct ShU {
 	 * The characters' layers (last frame's): 0 is fitted round those near
 	 * the camera, 1 and on are the first cascades'.
 	 */
-	float cm[GFX_SHADOW_CASCADES]
-		[16];
+	float cm[GFX_SHADOW_CASCADES][16];
 	/*
 	 * World units a texel in the fitted layer (0: none), 1 / its size, the
 	 * penumbra's width (1 the sun's), how much the lamps fill the shadow
@@ -7586,8 +7558,7 @@ static struct {
 		float cm[2][16]; /* their matrices */
 		float cbox[2][4]; /* their characters' boxes, with a margin */
 		/* fitted layer's matrix, texel (0 none), half size */
-		float tm[16], ttx,
-			chs;
+		float tm[16], ttx, chs;
 		/*
 		 * Where each character's part (vertex buffer and mirror) was.
 		 * Open addressing; cap is a power of two.
@@ -7597,8 +7568,7 @@ static struct {
 		uint32_t cap;
 	} lag;
 } g_shd;
-static uint32_t g_shd_drawn
-	[2]; /* character draws into layers since last log */
+static uint32_t g_shd_drawn[2]; /* character draws into layers since last log */
 
 static void char_at(const GfxCharFrame *cf, const GfxCharItem *it, float at[3])
 {
@@ -7745,8 +7715,7 @@ static int shadow_init(uint32_t size)
 	    !g_shd.cmap || !g_shd.cmt) {
 		end_pass(); /* (a pass of the game's may hold them) */
 		/* the zone's layers are kept: only a new size redraws them */
-		if (g_shd.size != size ||
-		    !g_shd.zmap)
+		if (g_shd.size != size || !g_shd.zmap)
 			gfx_tex_destroy(g_shd.zmap),
 				g_shd.zmap = tex_array(VK_FORMAT_D32_SFLOAT,
 						       size,
@@ -7951,10 +7920,9 @@ static void shadow_chars_pass(const GfxCharFrame *cf,
 			      uint32_t nmat, const float *reach)
 {
 	const float *M = mats[0];
-	float lim =
-		1.0f +
-		2.0f * sqrtf(M[0] * M[0] + M[4] * M[4] +
-			     M[8] * M[8]); /* the square plus two units */
+	float lim = 1.0f +
+		    2.0f * sqrtf(M[0] * M[0] + M[4] * M[4] +
+				 M[8] * M[8]); /* the square plus two units */
 	float far2 = g_fxs.scene_shadow_char_far * g_fxs.scene_shadow_char_far;
 	for (uint32_t layer = 0; layer < nmat; ++layer) {
 		int ts = shadow_pass_begin(tex, layer, GFX_PASS_SHADOW_CHARS,
@@ -8008,9 +7976,7 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 		1.0f / sqrtf(M[0] * M[0] + M[4] * M[4] +
 			     M[8] * M[8]); /* cascade 0's half size, world */
 	/* a 1.5 unit margin (the places are hips and feet), 2 at least */
-	float m = 1.5f / half0,
-	      minhs = 2.0f /
-		      half0;
+	float m = 1.5f / half0, minhs = 2.0f / half0;
 	float e = 0.5f * fmaxf(hi[0] - lo[0], hi[1] - lo[1]) + m;
 	float hs = *hs_kept > 0.0f ? *hs_kept : 1.0f;
 	if (e > hs || e < hs * (1.0f / 3.0f))
@@ -8188,8 +8154,7 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 		g_shd.lc =
 			*f->chars; /* (the frame's characters so far, in arrays the host may have grown since) */
 	if (f->redraw >= 0 && f->redraw < (int32_t)nc)
-		shadow_zone(
-			f); /* between the game's draws; resumed after */
+		shadow_zone(f); /* between the game's draws; resumed after */
 	/* The characters' layers they read: last frame's, if it drew them */
 	if (g_shd.lag.serial && g_shd.lag.serial + 1 == g_serial) {
 		memcpy(u->cm[0], g_shd.lag.tm, 64);
@@ -8954,8 +8919,7 @@ static void lamps_bin(const float *view, const float *proj,
 	float *L = (float *)ring(g_lamps.lsz, RING_ALIGN, &g_lamps.lb,
 				 &g_lamps.lo);
 	static uint16_t
-		T[4096 *
-		  32]; /* binned here, then copied to the ring once */
+		T[4096 * 32]; /* binned here, then copied to the ring once */
 	memset(T, 0, g_lamps.tsz);
 	for (uint32_t i = 0; i < g_lamps.n; ++i) {
 		const GfxWorldLight *l = &g_lamps.l[i];
@@ -8987,10 +8951,7 @@ static void lamps_bin(const float *view, const float *proj,
 			float vz = l->pos[0] * view[2] + l->pos[1] * view[6] +
 				   l->pos[2] * view[10] + view[14];
 			/* along the view, toward what is seen */
-			float depth =
-				proj[11] < 0.0f ?
-					-vz :
-					vz;
+			float depth = proj[11] < 0.0f ? -vz : vz;
 			if (depth < -r)
 				continue;
 		}
@@ -11017,8 +10978,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 	}
 	vkCmdEndRendering(cb);
 	g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
-	full_barrier(
-		cb); /* corners written before the builds read them */
+	full_barrier(cb); /* corners written before the builds read them */
 	if (!vsolid) /* GI and AO rays trace the solid ones */
 		return 0;
 	/*
@@ -12423,8 +12383,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		u.fv[2] = fmaxf(g_fxs.fog_ground, 0.0f) * wm,
 		u.fv[3] = 1.0f / fmaxf(g_fxs.fog_ground_size, 1.0f);
 		/* noise offset, kept so speed changes don't jump */
-		static double drift,
-			last_t;
+		static double drift, last_t;
 		double t = (double)gfx_now_ns() * 1e-9,
 		       dt = last_t > 0.0 ? fmin(t - last_t, 0.25) : 0.0;
 		last_t = t,
@@ -12664,9 +12623,8 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 	if (glows && full_depth && s->proj[11] != 0.0f)
 		post_lamp_glows(color, s, depth, vx, vy, vw, vh);
 	if ((shafts || vol) && full_depth && s->proj[11] != 0.0f)
-		post_shafts(
-			color, s, depth, vx, vy, vw,
-			vh); /* before DOF, bloom and the fog volume */
+		post_shafts(color, s, depth, vx, vy, vw,
+			    vh); /* before DOF, bloom and the fog volume */
 	else
 		g_post.sh_serial = 0;
 	const VkFormat F16 = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -12684,8 +12642,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 				     V[14]);
 		}
 		if (!(want > 0.5f) ||
-		    !isfinite(
-			    want)) /* no player, or first person */
+		    !isfinite(want)) /* no player, or first person */
 			want = g_post.focus > 0.5f && isfinite(g_post.focus) ?
 				       g_post.focus :
 				       10.0f;
@@ -13141,10 +13098,8 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		 * (FFXI's world y points down)
 		 */
 		/* 0.5 s with no scene: a fade or load screen */
-		int gap =
-			g_fx.eased_serial &&
-			g_serial - g_fx.eased_serial >
-				30;
+		int gap = g_fx.eased_serial &&
+			  g_serial - g_fx.eased_serial > 30;
 		g_fx.eased = g_fx.eased_serial &&
 			     g_fx.eased_serial + 1 == g_serial;
 		g_fx.eased_serial = g_serial;
@@ -13229,8 +13184,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			 * past the game's own noise, short of its
 			 * quarter-degree step
 			 */
-			else if (dot <
-				 0.999995f)
+			else if (dot < 0.999995f)
 				memcpy(g_fx.sun0, g_fx.sunw, 12),
 					memcpy(g_fx.sunt, w, 12),
 					g_fx.sunp = 0.0f;
@@ -13461,12 +13415,9 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			g_fx.comp_pipe = fmt_pipe(ct->vf, FP_FX_COMP);
 			if (g_fx.comp_pipe) {
 				/* what the passes read */
-				GfxTex *scene =
-					whole ? ct :
-						g_fx.src;
+				GfxTex *scene = whole ? ct : g_fx.src;
 				/* scene draws done before they read it */
-				g_dirty =
-					1;
+				g_dirty = 1;
 				if (!whole) {
 					if (g_gt_on > 0)
 						gt_mark(GT_COPY);
@@ -13706,8 +13657,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			}
 		}
 	}
-	color->scene =
-		0; /* effects changed it: mips are behind */
+	color->scene = 0; /* effects changed it: mips are behind */
 	color->used = g_serial;
 	if (gfx_profiling) {
 		g_fx.st_frames++;
@@ -14069,8 +14019,7 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from,
  * gfx_metal.m's nextDrawable gives up after a second.
  */
 #define ACQUIRE_TIMEOUT_NS 100000000ull
-static uint32_t
-	g_timeouts; /* timeouts since 60 images in a row arrived */
+static uint32_t g_timeouts; /* timeouts since 60 images in a row arrived */
 static uint32_t g_steady; /* images in a row since one timed out */
 static VkResult g_acquire_failed =
 	VK_SUCCESS; /* last acquire error logged, until an image comes */
@@ -14126,8 +14075,7 @@ static int present_to_window(GfxTex *bb)
 		g_acquire_failed = VK_SUCCESS;
 	}
 	if (g_timeouts &&
-	    ++g_steady ==
-		    60) /* one that recovers now and then logs once */
+	    ++g_steady == 60) /* one that recovers now and then logs once */
 		fprintf(stderr,
 			"[recomp] gfx: images from the window again, after %u acquires timed out\n",
 			g_timeouts),
@@ -14226,8 +14174,7 @@ static void frame_end(void)
 	Frame *f = &g_frames[g_frame];
 	/* nothing of its own: done with what went before */
 	if (!f->value)
-		f->value =
-			g_submits;
+		f->value = g_submits;
 	g_frame_open = 0;
 	g_frame = (g_frame + 1) % FRAMES;
 	g_serial++;

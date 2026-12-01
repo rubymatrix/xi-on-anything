@@ -131,8 +131,7 @@ static const char WGSL_PRELUDE[] =
 	 (b)->glsl == 4) /* Vulkan's, OpenGL's or deko3d's */
 #define GL(b)              \
 	((b)->glsl == 3 || \
-	 (b)->glsl ==      \
-		 4) /* OpenGL's, and deko3d's except for DK below */
+	 (b)->glsl == 4) /* OpenGL's, and deko3d's except for DK below */
 #define DK(b) ((b)->glsl == 4)
 
 /*

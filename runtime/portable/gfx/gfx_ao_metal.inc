@@ -280,8 +280,7 @@ static int ao_init(void)
 								   error:&err] :
 			      nil;
 		[fn release];
-		if (!*pp[i] &&
-		    i != 2) /* rays only where ray queries exist */
+		if (!*pp[i] && i != 2) /* rays only where ray queries exist */
 		{
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
 			fprintf(stderr,

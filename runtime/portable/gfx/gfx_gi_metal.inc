@@ -707,8 +707,7 @@ void gfx_gi_frame(const GfxGiFrame *f)
 			[e memoryBarrierWithScope:MTLBarrierScopeBuffers |
 						  MTLBarrierScopeTextures];
 			/* irradiance first: its pass marks the probes traced */
-			[e setComputePipelineState:
-					g_gi.bdis];
+			[e setComputePipelineState:g_gi.bdis];
 			[e setTexture:g_gi.dis atIndex:0];
 			[e dispatchThreadgroups:MTLSizeMake(slots, 1, 1)
 				threadsPerThreadgroup:MTLSizeMake(GI_DIS + 2,

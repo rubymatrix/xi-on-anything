@@ -73,10 +73,8 @@
 #define FOURCC(a, b, c, d)                                          \
 	((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | \
 	 (uint32_t)(d) << 24)
-#define FB_NUM \
-	3 /* with two, swap interval 0 still waited for the display */
-#define FB_W \
-	1920 /* docked screen size, cropped to handheld at each present */
+#define FB_NUM 3 /* with two, swap interval 0 still waited for the display */
+#define FB_W 1920 /* docked screen size, cropped to handheld at each present */
 #define FB_H 1080
 #define CMD_SLOTS 2
 #define CMD_SLICE (1u << 20)
@@ -89,8 +87,7 @@
 #define N_SAMP_DESC 1024
 #define CODE_BLOCK (8u << 20)
 #define U_SIZE ((uint32_t)ALIGN(sizeof(GfxU), 256))
-#define UNIT0 \
-	8 /* stage textures are bindings 8-15; streams are 1-4 */
+#define UNIT0 8 /* stage textures are bindings 8-15; streams are 1-4 */
 
 enum {
 	F_A8R8G8B8 = 21,
@@ -213,8 +210,8 @@ static DkQueue g_q;
 static DkMemBlock g_fb_mem, g_cmd_mem, g_stage_mem, g_ring_mem, g_desc_mem;
 static uint8_t *g_stage_cpu, *g_ring_cpu;
 static DkGpuAddr g_stage_gpu, g_ring_gpu;
-static DkImageDescriptor *
-	g_img_desc; /* CPU-written; seen from the next command list */
+static DkImageDescriptor
+	*g_img_desc; /* CPU-written; seen from the next command list */
 static DkSamplerDescriptor *g_samp_desc;
 static DkGpuAddr g_img_desc_gpu, g_samp_desc_gpu;
 static DkImage g_fb[FB_NUM];
@@ -325,8 +322,7 @@ typedef struct {
 	int buffers; /* its blocks are read as buffer textures */
 	Chunk *c;
 	uint32_t n;
-	uint64_t used,
-		own; /* bytes from chunks; own blocks separate */
+	uint64_t used, own; /* bytes from chunks; own blocks separate */
 } Heap;
 
 /*
@@ -702,8 +698,7 @@ static void cmd_begin_memory(void)
 	dkCmdBufBindVtxAttribState(g_cb, NULL, 0);
 	dkCmdBufBindVtxBufferState(g_cb, NULL, 0);
 	/* last frame's drawing may still run; a transfer waits first */
-	g_work_kind =
-		WK_DRAW;
+	g_work_kind = WK_DRAW;
 }
 
 /*
@@ -725,8 +720,7 @@ static void cmd_open(void)
  * Sends what is recorded and waits for the GPU (staging or ring full, or a
  * read). Afterwards everything is free.
  */
-static uint32_t
-	g_syncs; /* count: work recorded before one is done after it */
+static uint32_t g_syncs; /* count: work recorded before one is done after it */
 
 static void cmd_sync(void)
 {
@@ -1003,10 +997,8 @@ void gfx_tex_upload_rect(GfxTex *t, uint32_t face, uint32_t level, uint32_t x,
 	if (y + h > lh)
 		h = lh - y;
 	uint32_t row, rows = rect_rows(t, w, h, &row);
-	uint32_t unit =
-		t->block ? 4 : 1; /* texel rows per source row */
-	uint32_t band =
-		STAGE_SLICE / row; /* max rows per staging copy */
+	uint32_t unit = t->block ? 4 : 1; /* texel rows per source row */
+	uint32_t band = STAGE_SLICE / row; /* max rows per staging copy */
 	if (!band)
 		return;
 	DkImageView v;
@@ -1197,8 +1189,7 @@ void gfx_buf_destroy(GfxBuf *b)
 {
 	if (!b)
 		return;
-	heap_free(
-		&b->mem); /* an own block frees its buffer texture too */
+	heap_free(&b->mem); /* an own block frees its buffer texture too */
 	--g_buf_live;
 	free(b);
 }
@@ -1213,8 +1204,7 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	if (!heap_alloc(&g_data_heap, b->size, 256, &fresh))
 		return;
 	memcpy(mem_cpu(&fresh), data, size);
-	if (size <
-	    b->size) /* keep the rest (a rare read of uncached memory) */
+	if (size < b->size) /* keep the rest (a rare read of uncached memory) */
 		memcpy(mem_cpu(&fresh) + size, mem_cpu(&b->mem) + size,
 		       b->size - size);
 	heap_free(&b->mem);
@@ -1488,8 +1478,7 @@ static struct {
 static pthread_mutex_t g_job_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_job_cond = PTHREAD_COND_INITIALIZER;
 static Prog *g_job_head, *g_job_tail;
-static int
-	g_sync_progs; /* draws wait for programs (FFXI_DK_SYNC) */
+static int g_sync_progs; /* draws wait for programs (FFXI_DK_SYNC) */
 static char g_cache_dir[256];
 
 static uint64_t hash64(const void *p, size_t n, uint64_t h)
@@ -1848,8 +1837,7 @@ static DkStencilOp stencil_op(uint32_t op)
 } /* (D3D's) */
 
 /* FFXI_DK_CULL_FLIP: cull the other faces (winding check) */
-static int
-	g_cull_flip;
+static int g_cull_flip;
 
 static void set_state(const GfxDraw *d, const GfxTex *depth)
 {
@@ -2595,8 +2583,8 @@ int gfx_init(void *sdl_window, int vsync)
 	set_interval();
 	g_up = 1;
 	fx_config();
-	const char *show_fps = getenv(
-		"FFXI_FPS"); /* 0 on the Switch unless run.args says */
+	const char *show_fps =
+		getenv("FFXI_FPS"); /* 0 on the Switch unless run.args says */
 	if (show_fps && show_fps[0] == '0')
 		g_fxs.fps = 0.0f;
 	make_dummies();
