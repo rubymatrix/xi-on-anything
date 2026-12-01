@@ -250,7 +250,7 @@ same rows in an overlay window instead (`host/addons/gui.cpp` `xi_gui_gamepad`, 
 
 | Setting | Where |
 |---|---|
-| Discord presence | `FFXI_DISCORD`, `FFXI_DISCORD_APP_ID`, `FFXI_DISCORD_NAME` |
+| Discord presence | `FFXI_DISCORD`, `FFXI_DISCORD_APP_ID`, `FFXI_DISCORD_NAME`, `FFXI_DISCORD_SERVER`, `FFXI_DISCORD_START` |
 | In-process control (MCP) | `FFXI_CONTROL=1` |
 
 ## 13. Install & paths

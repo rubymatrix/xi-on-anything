@@ -216,11 +216,9 @@ struct XiText {
 	int right = 0, bottom = 0; /* x is the right edge / y the bottom edge */
 	float w_fixed = 0, h_fixed = 0; /* > 0: the box is this size */
 	uint32_t parent = 0;
-	int anchor =
-		0; /* Ashita's FrameAnchor: 0 TL, 1 TR, 2 BL, 3 BR */
+	int anchor = 0; /* Ashita's FrameAnchor: 0 TL, 1 TR, 2 BL, 3 BR */
 	int locked = 0, can_focus = 1;
-	int em =
-		0; /* size is the em (Windows fonts), not ImGui's line */
+	int em = 0; /* size is the em (Windows fonts), not ImGui's line */
 	float ext_w = 0, ext_h = 0; /* as drawn last */
 	uint32_t order;
 };

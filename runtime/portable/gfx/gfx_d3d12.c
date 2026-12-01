@@ -985,8 +985,7 @@ static void convert_row(int conv, const uint8_t *src, uint8_t *dst, uint32_t w)
 /* --- static buffers --- */
 #define SLAB_SIZE (2u << 20)
 #define SLAB_MIN_SHIFT 8 /* 256-byte blocks, the smallest class */
-#define SLAB_CLASSES \
-	11 /* blocks up to 256 KB; larger buffers get their own */
+#define SLAB_CLASSES 11 /* blocks up to 256 KB; larger buffers get their own */
 static Slab *g_slabs[SLAB_CLASSES];
 
 static Slab *slab_new(uint64_t size, int cls)

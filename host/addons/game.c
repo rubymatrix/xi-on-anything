@@ -150,8 +150,7 @@ typedef struct pattern_def {
 	int32_t offset;
 	uint32_t count;
 	int kind;
-	const char *
-		alt; /* another build's form, tried if pattern misses */
+	const char *alt; /* another build's form, tried if pattern misses */
 	int32_t alt_offset;
 } pattern_def;
 

@@ -17,8 +17,7 @@ enum {
 		20, /* A B X Y LB RB LT RT L3 R3 Start Back, D-pad, sticks */
 	PADMAP_NBUTTON_CHOICES = 61,
 	PADMAP_NAXIS_CHOICES = 17,
-	PADMAP_BUTTONS =
-		100, /* padmap_listen: a gamepad button */
+	PADMAP_BUTTONS = 100, /* padmap_listen: a gamepad button */
 };
 
 /* The saved mappings, added to SDL's. */

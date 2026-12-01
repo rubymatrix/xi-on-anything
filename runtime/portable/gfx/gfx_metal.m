@@ -28,8 +28,7 @@
  * The upscaler. Not in every SDK (the iOS simulator's in Xcode 27); without it,
  * off.
  */
-#define XI_METALFX \
-	1
+#define XI_METALFX 1
 #else
 #define XI_METALFX 0
 #endif
@@ -100,11 +99,9 @@ struct GfxTex {
 	 * what is sampled: tex, or a swizzled view (level 0 only for a scene
 	 * filter's chain)
 	 */
-	id<MTLTexture>
-		view;
+	id<MTLTexture> view;
 	/* the full chain of a large target, once the scene filter fills it */
-	id<MTLTexture>
-		mipview;
+	id<MTLTexture> mipview;
 	int type, use, conv;
 	uint32_t fmt, w, h, levels;
 	uint32_t block; /* bytes per 4x4 block for compressed formats, else 0 */
@@ -120,8 +117,7 @@ struct GfxTex {
 	 * scene effects read it. A later pass on it with another depth does not
 	 * change it.
 	 */
-	id<MTLTexture>
-		depth_world;
+	id<MTLTexture> depth_world;
 	/*
 	 * levels of tex: t->levels, or a full chain for a large render target
 	 * (scene filter)
@@ -175,17 +171,15 @@ static id<MTLDevice> g_dev;
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
 static SDL_MetalView g_view;
-static int
-	g_bc; /* the GPU samples BC (DXT): every Mac, and M-series iPads */
+static int g_bc; /* the GPU samples BC (DXT): every Mac, and M-series iPads */
 static struct {
 	int x, y, w, h;
 } g_present_rect; /* gfx_set_present_rect: w 0 for the whole drawable */
-static GfxTouchShape g_touch
-	[GFX_TOUCH_MAX]; /* gfx_set_touch_shapes: drawn over the frame */
+static GfxTouchShape
+	g_touch[GFX_TOUCH_MAX]; /* gfx_set_touch_shapes: drawn over the frame */
 static int g_ntouch;
 /* set from the sign-in thread or the game's */
-static pthread_mutex_t g_touch_lock =
-	PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_touch_lock = PTHREAD_MUTEX_INITIALIZER;
 static id<MTLRenderPipelineState> g_touch_pipe;
 static struct {
 	/* gfx_set_wallpaper's, until the present's thread makes its texture */
@@ -242,8 +236,7 @@ static uint32_t g_cmd_draws; /* draws in the command buffer being recorded */
 /*
  * character draws into the cascades and the fitted map since the last log line
  */
-static uint32_t g_shd_drawn
-	[2];
+static uint32_t g_shd_drawn[2];
 static _Atomic uint64_t
 	g_gpu_ns; /* GPU time of the committed command buffers (profile) */
 /*
@@ -270,8 +263,7 @@ static GfxTex *g_ds;
  * the render targets and depth surfaces, linked by next_target (for the
  * upscaler)
  */
-static GfxTex *
-	g_targets;
+static GfxTex *g_targets;
 /*
  * The upscaler (upscale_*, MetalFX). The world's target and every target and
  * depth surface of its size are made at the back buffer's size times
@@ -294,8 +286,7 @@ static struct {
 	/* MetalFX: -1 not checked, 0 missing (macOS 12, the GPU), 1 present */
 	int ok;
 	/* the world's target as the front end has it (gfx_scene_done's) */
-	uint32_t world_w,
-		world_h;
+	uint32_t world_w, world_h;
 	uint32_t out_w,
 		out_h; /* the back buffer: what the world is made up to */
 	uint32_t in_w, in_h; /* what it is drawn at */
@@ -311,14 +302,12 @@ static struct {
 	uint32_t tkey[5],
 		skey[5]; /* what each was made for: in, out sizes, format */
 	/* the camera's motion per pixel, in pixels (RG16F, world size) */
-	id<MTLTexture>
-		motion;
+	id<MTLTexture> motion;
 	/*
 	 * the world's depth as Depth32Float, when it has stencil (MetalFX takes
 	 * none)
 	 */
-	id<MTLTexture>
-		zcopy;
+	id<MTLTexture> zcopy;
 	id<MTLRenderPipelineState> motion_pipe, copy_pipe, depth_pipe,
 		zcopy_pipe;
 	MTLPixelFormat copy_fmt, depth_fmt;
@@ -1284,9 +1273,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		uint32_t index = t->rb_count++;
 		if (index >= GFX_PROBES) {
 			/* more reads a frame than we keep apart */
-			gfx_tex_read(
-				t, face, level, dst,
-				pitch);
+			gfx_tex_read(t, face, level, dst, pitch);
 			return;
 		}
 		uint64_t done = atomic_load(&g_completed);
@@ -1300,9 +1287,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 				best = i;
 		/* nothing finished for this read yet: wait, once */
 		if (best < 0)
-			gfx_tex_read(
-				t, face, level, dst,
-				pitch);
+			gfx_tex_read(t, face, level, dst, pitch);
 		else
 			copy_out(t, (const uint8_t *)[t->rb[best] contents], w,
 				 h, row, dst, pitch);
@@ -1515,8 +1500,7 @@ static id<MTLTexture> depth_attachment(void)
 
 static void ts_mark(MTLRenderPassDescriptor *rp, int pass);
 /* the next render pass is timed as this GFX_PASS_* (the scene renderer's) */
-static int g_pass_next =
-	-1;
+static int g_pass_next = -1;
 
 static int begin_pass(void)
 {
@@ -1786,8 +1770,7 @@ build_pipeline(const PipeKey *k, const uint32_t *vs, const uint32_t *ps)
 		 * captured for ray tracing (rt_capture): corners written,
 		 * nothing drawn
 		 */
-		if (k->lib.vs.shadow ==
-		    2)
+		if (k->lib.vs.shadow == 2)
 			[ff release], ff = nil, pd.rasterizationEnabled = NO;
 		pd.vertexFunction = vf;
 		pd.fragmentFunction = ff;
@@ -1976,10 +1959,7 @@ static id<MTLRenderPipelineState> pipeline(const GfxDraw *d, int *water)
 	/* 1: the sun per pixel, the game's torches per vertex */
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat)
-		k.lib.vs.pixel =
-			g_fxs.light >= 2.0f ?
-				2 :
-				1;
+		k.lib.vs.pixel = g_fxs.light >= 2.0f ? 2 : 1;
 	k.color = (uint32_t)g_rt->tex.pixelFormat;
 	id<MTLTexture> depth = depth_attachment();
 	k.depth = depth ? (uint32_t)depth.pixelFormat : 0;
@@ -2110,8 +2090,7 @@ typedef struct Glow {
 	GfxTex *rt;
 	MTLPixelFormat fmt; /* the target's format its pipeline was built for */
 	/* the depth it was tested against; retained, like all below */
-	id<MTLTexture>
-		depth;
+	id<MTLTexture> depth;
 	id<MTLRenderPipelineState> pipe;
 	id<MTLDepthStencilState> ds;
 	id<MTLBuffer> vb[GFX_NSTREAMS], ub, ib;
@@ -2575,8 +2554,7 @@ static void draw_encode(const GfxDraw *d)
 		id<MTLRenderPipelineState> p = pipeline(d, &water);
 		if (!p) {
 			/* still building, or failed */
-			gfx_prof_skip(
-				GFX_SKIP_PIPELINE);
+			gfx_prof_skip(GFX_SKIP_PIPELINE);
 			return;
 		}
 		if (g_bound.pipe != p)
@@ -4174,12 +4152,10 @@ static struct {
 	 * previous one.
 	 */
 	/* gi1: the traced bounce light's smoothing (rt_giblur) */
-	id<MTLTexture> gimap, gicol, gi0, gi1,
-		gih[2];
+	id<MTLTexture> gimap, gicol, gi0, gi1, gih[2];
 	int gih_at;
 	/* the frames the bounce history and the camera (prev_view) were kept */
-	uint64_t gih_serial,
-		prev_serial;
+	uint64_t gih_serial, prev_serial;
 	MTLPixelFormat comp_fmt, aa_fmt;
 	/*
 	 * The occlusion's depth: view z at its size plus three smaller levels
@@ -4187,8 +4163,7 @@ static struct {
 	 */
 	id<MTLTexture> lz, lzv[4];
 	/* the scene as it was, for the anti-aliasing pass (scene_aa) */
-	id<MTLTexture>
-		aa_src;
+	id<MTLTexture> aa_src;
 	id<MTLTexture> src, ao0, ao1, b1a, b1b, b2a, b2b, ra, rb;
 	/*
 	 * What scene_fx leaves for after the temporal upscaler (scene_fx_post):
@@ -4202,8 +4177,7 @@ static struct {
 	 * occlusion and shadows after the temporal pass: this frame's and the
 	 * last
 	 */
-	id<MTLTexture> hist
-		[2];
+	id<MTLTexture> hist[2];
 	int hist_at; /* which of hist[] the frame before wrote */
 	uint64_t hist_serial; /* the frame it was written (0: none) */
 	float prev_view[16], prev_proj[16], prev_cam[3];
@@ -4212,8 +4186,7 @@ static struct {
 	 * The sun's shadow maps (far, near), their memoryless colors at the
 	 * same sizes, and a stand-in.
 	 */
-	id<MTLTexture> smap, smapn, scol, scol8,
-		sdummy;
+	id<MTLTexture> smap, smapn, scol, scol8, sdummy;
 	float focus[3]; /* the player's place in the world (gfx_set_focus) */
 	int has_focus;
 	id<MTLDepthStencilState> sdepth;
@@ -4237,8 +4210,7 @@ static struct {
 	 * the sun's glide from its last step (sun0) to the game's (sunt), sunp
 	 * of the way
 	 */
-	float sun0[3], sunt[3],
-		sunp;
+	float sun0[3], sunt[3], sunp;
 	/*
 	 * How much of the game's light is the sun's (its diffuse against the
 	 * ambient), eased. Weather and clouds dim it, and shadows fade with it.
@@ -4257,8 +4229,7 @@ static struct {
 	float tr_strength, tr_day, tr_dl, tr_al, tr_fog[3];
 	int fogc_set;
 	/* the camera at the last scene (a jump means a new place) */
-	float last_cam
-		[3];
+	float last_cam[3];
 	struct {
 		uint64_t serial;
 		uint32_t live, cached, skipped, own, depth;
@@ -4370,8 +4341,7 @@ static int fx_init(void)
 	sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
 	g_fx.samp = [g_dev newSamplerStateWithDescriptor:sd];
 	/* 1 where the point is no deeper than the map */
-	sd.compareFunction =
-		MTLCompareFunctionLessEqual;
+	sd.compareFunction = MTLCompareFunctionLessEqual;
 	g_fx.cmp = [g_dev newSamplerStateWithDescriptor:sd];
 	[sd release];
 	MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -4605,14 +4575,12 @@ static id<MTLTexture> fx_lz(NSUInteger w, NSUInteger h)
 
 enum { SUN_CACHE_FRAMES = 60 * 30, SUN_CACHE_MAX = 8192 };
 /* what was seen this close to the camera stays past SUN_CACHE_FRAMES */
-#define SUN_CACHE_NEAR \
-	40.0f
+#define SUN_CACHE_NEAR 40.0f
 /*
  * Kept within this many times the far map's reach (sun_distance, 100 at least),
  * plus 200.
  */
-#define SUN_CACHE_FAR \
-	4.0f
+#define SUN_CACHE_FAR 4.0f
 #define SUN_COPY_BYTES \
 	(48u * 1024 * 1024) /* the copies' vertices and indices, all told */
 enum {
@@ -4652,8 +4620,7 @@ typedef struct Cached {
 	Caster c;
 	float clip_world[16];
 	/* where it stood and where the camera was, when last seen */
-	float pos[3],
-		cam[3];
+	float pos[3], cam[3];
 	uint64_t seen, replayed;
 	int32_t next; /* the next entry with its key, -1 none */
 	/* a copy's vertices and indices (c.vb[] and c.ib are the copy) */
@@ -4668,8 +4635,7 @@ static uint32_t g_ncache, g_cache_cap, g_copy_bytes;
  * Where a trim left the cache past SUN_CACHE_MAX, else 0. The next trim waits
  * for a quarter more.
  */
-static uint32_t
-	g_ncache_over;
+static uint32_t g_ncache_over;
 static Map g_cache_map; /* CacheKey -> the first entry's index + 1 */
 static float g_cache_cam[3];
 /*
@@ -5300,9 +5266,7 @@ static uint32_t sun_draw(id<MTLTexture> target, id<MTLTexture> col,
 		int at = alpha_tested(&cs->lib.fs), tex = at || col;
 		/* its color as the sun sees it, with no camera fog */
 		if (col)
-			pk.lib.fs.fog = 0,
-			pk.pipe.write_mask =
-				15;
+			pk.lib.fs.fog = 0, pk.pipe.write_mask = 15;
 		else if (!at) {
 			/*
 			 * Position only, so one pipeline serves each vertex
@@ -5484,8 +5448,7 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
  * resource IDs).
  */
 /* cached casters farther than this from the camera are left out */
-#define RT_REACH \
-	150.0f
+#define RT_REACH 150.0f
 
 static struct {
 	int tried, ok;
@@ -5499,16 +5462,14 @@ static struct {
 	MTLPixelFormat clay_fmt;
 	id<MTLComputePipelineState> nclear, nsum, nresolve;
 	/* the corners, their smooth normals, the table that finds them */
-	id<MTLBuffer> tri, nrm, table,
-		scratch;
+	id<MTLBuffer> tri, nrm, table, scratch;
 	id<MTLAccelerationStructure> blas[2],
 		tlas; /* (blas[1]: the alpha-tested) */
 	id<MTLTexture> *
 		texs; /* the alpha tests' textures this frame (their table's) */
 	uint32_t ntexs, texs_cap;
 	/* this frame's alpha test table and texture IDs (in the ring) */
-	id<MTLBuffer> tab,
-		texbuf;
+	id<MTLBuffer> tab, texbuf;
 	NSUInteger tab_off, texbuf_off;
 	uint32_t rtp[4]; /* RT_MSL RtU */
 	uint32_t verts;
@@ -5822,16 +5783,13 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 			 * D3DTADDRESS: 1 wrap, 2 mirror, 3 clamp, 4 border, 5
 			 * mirror once
 			 */
-			uint8_t au =
-				c->samp[0]
-					.addr_u;
+			uint8_t au = c->samp[0].addr_u;
 			uint32_t am = au == 3 || au == 4 ? 1 :
 				      au == 2 || au == 5 ? 2 :
 							   0;
 			const GfxStage *st = &c->lib.fs.st[0];
 			/* a pixel shader's alpha is the texture's alone */
-			if (!c->lib.fs.prog &&
-			    c->lib.fs.nstages)
+			if (!c->lib.fs.prog && c->lib.fs.nstages)
 				am |= (uint32_t)(st->aop & 63) << 2 |
 				      (uint32_t)st->aa1 << 8 |
 				      (uint32_t)st->aa2 << 16;
@@ -5875,8 +5833,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		pd[k] = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
 		pd[k].geometryDescriptors = @[g];
 		/* Built for trace speed, it cost more than it saved. */
-		pd[k].usage =
-			MTLAccelerationStructureUsagePreferFastBuild;
+		pd[k].usage = MTLAccelerationStructureUsagePreferFastBuild;
 		sz[k] = [g_dev accelerationStructureSizesWithDescriptor:pd[k]];
 		if (!rt_structure(&g_ray.blas[k],
 				  sz[k].accelerationStructureSize))
@@ -5944,8 +5901,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 				   scratchBufferOffset:soff[k]];
 	[ae endEncoding];
 	/* after the two it is built on */
-	ae = [cmd()
-		accelerationStructureCommandEncoder];
+	ae = [cmd() accelerationStructureCommandEncoder];
 	[ae buildAccelerationStructure:g_ray.tlas
 			    descriptor:td
 			 scratchBuffer:g_ray.scratch
@@ -6597,11 +6553,9 @@ static struct {
 typedef struct ShU {
 	float m[GFX_SHADOW_CASCADES][16];
 	/* reach from the camera, texel, depth range (world units), valid */
-	float cas[GFX_SHADOW_CASCADES]
-		 [4];
+	float cas[GFX_SHADOW_CASCADES][4];
 	/* the characters in the map (x0, y0, x1, y1), with a margin */
-	float cbox[GFX_SHADOW_CASCADES]
-		  [4];
+	float cbox[GFX_SHADOW_CASCADES][4];
 	float dir[4], cam[4];
 	/* cascades, of them the characters', strength, 1 / size */
 	float info[4];
@@ -6609,8 +6563,7 @@ typedef struct ShU {
 	 * The characters' layers (last frame's): 0 fitted around those near the
 	 * camera, 1 on the first cascades'.
 	 */
-	float cm[GFX_SHADOW_CASCADES]
-		[16];
+	float cm[GFX_SHADOW_CASCADES][16];
 	/*
 	 * World units per texel in the fitted layer (0: none), 1 / its size,
 	 * the penumbra width (1 the sun's), how the lamps fill the shadow.
@@ -6849,8 +6802,7 @@ static struct {
 	uint32_t n;
 	uint64_t set, binned; /* the frames they were set, binned */
 	/* the lamps (LL), the tiles (32 ushort each: count, indices) */
-	id<MTLBuffer> lb,
-		tb;
+	id<MTLBuffer> lb, tb;
 	NSUInteger lo, to;
 	/* LU: viewport, tiles across, down; shadows; debug; the zone's cubes */
 	float lu[12];
@@ -6946,10 +6898,7 @@ static void lamps_bin(const float *view, const float *proj,
 			float vz = l->pos[0] * view[2] + l->pos[1] * view[6] +
 				   l->pos[2] * view[10] + view[14];
 			/* along the view, toward what is seen */
-			float depth =
-				proj[11] < 0.0f ?
-					-vz :
-					vz;
+			float depth = proj[11] < 0.0f ? -vz : vz;
 			if (depth < -r)
 				continue;
 		}
@@ -7215,8 +7164,7 @@ static int cam_cut(void)
  * The zone's light is fixed (scene.c, the weather record), so the modern fog is
  * a light dust.
  */
-static int
-	g_fixed_light;
+static int g_fixed_light;
 void gfx_set_fixed_light(int fixed)
 {
 	g_fixed_light = fixed != 0;
@@ -7224,8 +7172,7 @@ void gfx_set_fixed_light(int fixed)
 /*
  * the zone's weather (host64, from server packets): ground mist and its drift
  */
-static int g_weather =
-	-1;
+static int g_weather = -1;
 void gfx_set_weather(int weather)
 {
 	g_weather = weather;
@@ -7985,9 +7932,7 @@ static int shadow_init(uint32_t size)
 	if (g_shd.size != size || g_shd.fsize != fsz || !g_shd.zmap ||
 	    !g_shd.cmap || !g_shd.cmt) {
 		/* the zone's layers are kept; only a new size redraws them */
-		int zone =
-			g_shd.size != size ||
-			!g_shd.zmap;
+		int zone = g_shd.size != size || !g_shd.zmap;
 		if (zone)
 			[g_shd.zmap release], g_shd.zmap = nil;
 		[g_shd.cmap release], [g_shd.cmt release];
@@ -8128,9 +8073,7 @@ static void shadow_chars_pass(id<MTLCommandBuffer> cb, const GfxCharFrame *cf,
 	const float *M = mats[0];
 	/* the square plus two units, in the layer */
 	float lim =
-		1.0f +
-		2.0f * sqrtf(M[0] * M[0] + M[4] * M[4] +
-			     M[8] * M[8]);
+		1.0f + 2.0f * sqrtf(M[0] * M[0] + M[4] * M[4] + M[8] * M[8]);
 	float far2 = g_fxs.scene_shadow_char_far * g_fxs.scene_shadow_char_far;
 	for (uint32_t i = from; i < g_shd.nitems; ++i) {
 		const ShItem *it = &g_shd.items[i];
@@ -8192,9 +8135,7 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 		1.0f / sqrtf(M[0] * M[0] + M[4] * M[4] +
 			     M[8] * M[8]); /* cascade 0's half size, world */
 	/* 1.5 units of margin (positions are hips and feet), two at least */
-	float m = 1.5f / half0,
-	      minhs = 2.0f /
-		      half0;
+	float m = 1.5f / half0, minhs = 2.0f / half0;
 	float e = 0.5f * fmaxf(hi[0] - lo[0], hi[1] - lo[1]) + m;
 	float hs = *hs_kept > 0.0f ? *hs_kept : 1.0f;
 	if (e > hs || e < hs * (1.0f / 3.0f))
@@ -9160,14 +9101,12 @@ static struct {
 	id<MTLRenderPipelineState>
 		svol; /* the shafts as the fog volume: premultiplied over */
 	/* the sun shafts' march and their resolve over frames */
-	id<MTLRenderPipelineState> smarch,
-		sresolve;
+	id<MTLRenderPipelineState> smarch, sresolve;
 	/*
 	 * the shafts at half or quarter size: this frame's march, the resolved
 	 * two
 	 */
-	id<MTLTexture> sh,
-		shist[2];
+	id<MTLTexture> sh, shist[2];
 	/* what gets through, as marched (the fog volume's) */
 	id<MTLTexture> sht;
 	int shist_at; /* which of shist[] the last frame wrote */
@@ -9177,12 +9116,10 @@ static struct {
 	MTLPixelFormat comp_fmt;
 	id<MTLSamplerState> lin;
 	/* the bloom's levels, from half the scene's size */
-	id<MTLTexture>
-		lvl[POST_LEVELS];
+	id<MTLTexture> lvl[POST_LEVELS];
 	id<MTLTexture> glow; /* the glow's draws, as the scene's target */
 	/* depth of field at half size: color and circle; gathered */
-	id<MTLTexture> h0,
-		h1;
+	id<MTLTexture> h0, h1;
 	id<MTLTexture> black;
 	float focus; /* the focus distance (view z), eased */
 	uint64_t focus_ns;
@@ -9421,10 +9358,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 	if (!gfx_mat_inverse(u.ivp, VP))
 		return;
 	/* of the 2048 scene: about 0.47 M and 0.17 M texels */
-	int q = g_fxs.shafts_q >= 1.5f ? 2 : 1,
-	    div = q == 2 ?
-			  3 :
-			  5;
+	int q = g_fxs.shafts_q >= 1.5f ? 2 : 1, div = q == 2 ? 3 : 5;
 	NSUInteger lw = (NSUInteger)(vw / div), lh = (NSUInteger)(vh / div);
 	lw = lw ? lw : 1, lh = lh ? lh : 1;
 	if (!post_tex(&g_post.sh, lw, lh, MTLPixelFormatRGBA16Float) ||
@@ -9516,8 +9450,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 		 * noise offset carried across frames, so a speed change does
 		 * not jump it
 		 */
-		static double drift,
-			last_t;
+		static double drift, last_t;
 		double t = (double)gfx_now_ns() * 1e-9,
 		       dt = last_t > 0.0 ? fmin(t - last_t, 0.25) : 0.0;
 		last_t = t,
@@ -9654,10 +9587,7 @@ static float fog_sigma(const GfxScene *s)
 	 * GfxScene.indoors waits for the sun to be seen moving, too slow for
 	 * this
 	 */
-	return k *
-	       (g_fixed_light ?
-			0.15f :
-			1.0f);
+	return k * (g_fixed_light ? 0.15f : 1.0f);
 }
 
 static void scene_fog(GfxTex *color, const GfxScene *s)
@@ -9854,9 +9784,7 @@ static int post_glow(GfxTex *color)
 	/* not those from before a format change */
 	for (uint32_t i = 0; i < g_nglows; ++i)
 		n += g_glows[i].rt == color &&
-		     g_glows[i].fmt ==
-			     color->tex
-				     .pixelFormat;
+		     g_glows[i].fmt == color->tex.pixelFormat;
 	if (!n)
 		return 0;
 	id<MTLTexture> ct = color->tex, at = g_world_drawn ? g_world_drawn : ct;
@@ -9991,9 +9919,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 		if ((shafts || fog_volume_on()) && depth &&
 		    depth.width == ct.width && depth.height == ct.height &&
 		    s->proj[11] != 0.0f)
-			post_shafts(
-				color, s, depth, vx, vy, vw,
-				vh);
+			post_shafts(color, s, depth, vx, vy, vw, vh);
 		else
 			g_post.sh_serial = 0;
 		if (dof && depth && depth.width == ct.width &&
@@ -10014,9 +9940,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 			/*
 			 * no player, or the camera in its head (first person)
 			 */
-			if (!(want > 0.5f) ||
-			    !isfinite(
-				    want))
+			if (!(want > 0.5f) || !isfinite(want))
 				want = g_post.focus > 0.5f &&
 						       isfinite(g_post.focus) ?
 					       g_post.focus :
@@ -10039,9 +9963,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 			u.dof[1] = fmaxf(g_fxs.dof_range, 0.0f),
 			u.dof[2] = fmaxf(g_fxs.dof_ramp, 1e-3f);
 			/* at 1: about 8 pixels of a 2048 scene */
-			u.dof[3] =
-				g_fxs.post_dof * 4.0f * vw /
-				2048.0f;
+			u.dof[3] = g_fxs.post_dof * 4.0f * vw / 2048.0f;
 			u.dof2[0] = fminf(fmaxf(g_fxs.dof_near, 0.0f), 1.0f);
 			if (post_tex(&g_post.h0, hw, hh,
 				     MTLPixelFormatRGBA16Float) &&
@@ -11314,10 +11236,8 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 			/*
 			 * half a second with no scene: a fade, a loading screen
 			 */
-			int gap =
-				g_fx.eased_serial &&
-				g_serial - g_fx.eased_serial >
-					30;
+			int gap = g_fx.eased_serial &&
+				  g_serial - g_fx.eased_serial > 30;
 			g_fx.eased = g_fx.eased_serial &&
 				     g_fx.eased_serial + 1 == g_serial;
 			g_fx.eased_serial = g_serial;
@@ -11361,8 +11281,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 				 * no fog: the next one takes its color at once
 				 */
 				if (g_fxs.fog <= 0.0f)
-					g_fx.fogc_set =
-						0;
+					g_fx.fogc_set = 0;
 				else if (!g_fx.fogc_set)
 					memcpy(g_fx.fogc, s->fogcolor, 12),
 						g_fx.fogc_set = 1;
@@ -11424,8 +11343,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 				 * past the noise of the game's own value, short
 				 * of its quarter-degree step
 				 */
-				else if (dot <
-					 0.999995f)
+				else if (dot < 0.999995f)
 					memcpy(g_fx.sun0, g_fx.sunw, 12),
 						memcpy(g_fx.sunt, w, 12),
 						g_fx.sunp = 0.0f;
@@ -11675,8 +11593,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 				u.gi[0] = 0.0f;
 			/* the history's share; the gather's samples */
 			u.gip[1] = fminf(fmaxf(g_fxs.temporal, 0.0f), 0.95f),
-			u.gip[2] =
-				12.0f;
+			u.gip[2] = 12.0f;
 			/*
 			 * Traced: rays reach farther, two per texel, kept
 			 * longer over frames to average out their noise.
@@ -11968,8 +11885,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 			}
 		}
 		/* the effects changed it, so its mips are stale (scene_mips) */
-		color->scene =
-			0;
+		color->scene = 0;
 		color->used = g_serial;
 		if (gfx_profiling) {
 			static double last;
@@ -12102,10 +12018,7 @@ static void draw_overlay(id<MTLRenderCommandEncoder> e, double w, double h,
 	}
 #if TARGET_OS_IPHONE
 	/* a phone's screen is 3x: as large as on a Mac */
-	u.scale =
-		(float)(h >= 1100 ?
-				3 :
-				2);
+	u.scale = (float)(h >= 1100 ? 3 : 2);
 #else
 	u.scale = (float)(h >= 1400 ? 3 : 2);
 #endif
@@ -12318,9 +12231,7 @@ void gfx_present(GfxTex *bb)
 				p.colorAttachments[0].texture =
 					drawable.texture;
 				/* into a rectangle, black around it */
-				int boxed =
-					g_present_rect.w >
-					0;
+				int boxed = g_present_rect.w > 0;
 				p.colorAttachments[0].loadAction =
 					boxed ? MTLLoadActionClear :
 						MTLLoadActionDontCare;
@@ -12348,8 +12259,7 @@ void gfx_present(GfxTex *bb)
 					g_fxs.fx != 0.0f ? g_fxs.sharpen : 0.0f;
 				/* the spatial scaler sharpens */
 				if (g_up.mode == 2 && g_up.st_frames &&
-				    g_fxs.upscale_sharpen >
-					    sharpen)
+				    g_fxs.upscale_sharpen > sharpen)
 					sharpen = g_fxs.upscale_sharpen;
 				[e setRenderPipelineState:
 						sharpen > 0.0f &&
@@ -12386,8 +12296,7 @@ void gfx_present(GfxTex *bb)
 					/*
 					 * beside the Back button, not under it
 					 */
-					for (int i = 0; i < g_ntouch;
-					     ++i)
+					for (int i = 0; i < g_ntouch; ++i)
 						if (g_touch[i].kind ==
 							    GFX_TOUCH_BACK &&
 						    gx < g_touch[i].x +

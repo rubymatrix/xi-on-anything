@@ -569,8 +569,7 @@ static void quit(void)
 
 void xi_input_init(void)
 {
-	if (SDL_getenv(
-		    "FFXI_TEST_PAD")) /* pad present before the game looks */
+	if (SDL_getenv("FFXI_TEST_PAD")) /* pad present before the game looks */
 		test_pad_attach();
 	user32_event_hook = hook;
 	user32_quit_hook = quit;

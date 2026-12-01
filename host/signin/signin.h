@@ -49,8 +49,7 @@ typedef struct SigninSetup {
 	int default_space; /* own macOS Space when full screen: 1, 0, -1 none */
 	const char *
 		user_dir; /* the game's USER folder (host64 --user-dir); NULL: the install's */
-	const char *
-		textures; /* bundled texture packs; NULL for none */
+	const char *textures; /* bundled texture packs; NULL for none */
 } SigninSetup;
 
 typedef struct SigninResult {
@@ -60,8 +59,8 @@ typedef struct SigninResult {
 	uint8_t session
 		[16]; /* PlayOnline: the session value V, as --session gives it */
 	uint8_t auth[0x34]; /* PlayOnline: the authCode block, as --auth gives it */
-	char settings_reg
-		[1024]; /* settings host64 loads by default (--reg-final) */
+	/* settings host64 loads by default (--reg-final) */
+	char settings_reg[1024];
 	char data_dir[1024]; /* their folder: host64's default --data-dir */
 } SigninResult;
 

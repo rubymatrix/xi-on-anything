@@ -134,10 +134,8 @@ size_t xi_game_line_len(const char *line)
 	return unit_cut((const unsigned char *)line, strlen(line), 247);
 }
 
-static int
-	g_injecting; /* parse_input's line is one the host runs (queued) */
-static int
-	g_raw; /* ... and has passed the host and addons: to the game */
+static int g_injecting; /* parse_input's line is one the host runs (queued) */
+static int g_raw; /* ... and has passed the host and addons: to the game */
 
 #if defined(FFXI_WRAP_PARSE_INPUT)
 static void game_parse_input(Guest *g, uint32_t text, const char *line)
@@ -634,9 +632,8 @@ static size_t one_packet(int outgoing, const uint8_t *p, size_t size,
 		return 0;
 	memset(out, 0, padded);
 	memcpy(out, e.mod, n);
-	set_size(
-		out,
-		padded); /* an addon changed the size: update the header */
+	set_size(out,
+		 padded); /* an addon changed the size: update the header */
 	return padded;
 }
 

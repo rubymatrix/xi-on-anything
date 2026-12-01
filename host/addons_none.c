@@ -73,8 +73,9 @@ void xi_res_setup(const char *game_dir, const char *const *overlays, unsigned n)
 {
 	(void)game_dir, (void)overlays, (void)n;
 }
-void discord_init(void)
+void discord_init(const char *server)
 {
+	(void)server;
 }
 void discord_frame(void)
 {

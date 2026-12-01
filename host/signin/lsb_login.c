@@ -1074,8 +1074,7 @@ static void relay_conn(void *arg)
 				}
 				moved = 1;
 			}
-			if (k <
-			    0) /* server closed; the game has its data */
+			if (k < 0) /* server closed; the game has its data */
 				break;
 			if (!moved)
 				plat_sleep_ms(2);
@@ -1091,9 +1090,9 @@ static void relay_accept(void *arg)
 	(void)arg;
 	for (;;) {
 		sock_t c = accept(g_relay, NULL, NULL);
-		if (c ==
-		    SOCK_BAD) /* none yet, or gone: keep listening */
-		{
+
+		/* none yet, or gone: keep listening */
+		if (c == SOCK_BAD) {
 			plat_sleep_ms(20);
 			continue;
 		}

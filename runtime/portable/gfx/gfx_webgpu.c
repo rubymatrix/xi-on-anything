@@ -266,8 +266,7 @@ static void on_error(WGPUDevice const *dev, WGPUErrorType type,
  */
 static GfxqCall *g_init_call;
 /* 0 idle, 1/2 adapter/device asked, 3 canvas wait, 4 up, -1 failed */
-static int
-	g_init_state;
+static int g_init_state;
 static int g_vsync;
 
 static void init_done(int ok)
@@ -420,16 +419,15 @@ uint64_t gfx_window_flags(void)
 struct GfxTex {
 	WGPUTexture tex;
 	WGPUTextureView view; /* every level (and face), for sampling */
-	WGPUTextureView *
-		rtv; /* per face x level, as attachments (targets and depth) */
+	/* per face x level, as attachments (targets and depth) */
+	WGPUTextureView *rtv;
 	WGPUTextureFormat wf;
 	int type, use, conv;
 	uint32_t fmt, w, h, levels, layers, block, texel, id;
 	int has_stencil;
 	uint32_t used; /* the encoder serial that last read it */
 	/* targets: depth last drawn with; by the scene's casters */
-	GfxTex *depth_seen,
-		*depth_world;
+	GfxTex *depth_seen, *depth_world;
 };
 
 static uint32_t g_tex_ids;

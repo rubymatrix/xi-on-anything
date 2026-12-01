@@ -772,8 +772,7 @@ uint64_t gfx_window_flags(void)
 #else
 static SDL_Window
 	*g_win; /* window presented to; NULL when offscreen (gfx_test) */
-static SDL_Window
-	*g_own_win; /* hidden window for a context without one */
+static SDL_Window *g_own_win; /* hidden window for a context without one */
 static SDL_GLContext g_ctx;
 
 static void *gl_proc(const char *name)
@@ -2013,8 +2012,8 @@ static void set_blend(const GfxPipeKey *p, int x8)
 		gl.BlendFuncSeparate(s, d, as, ad), g_rp.fixed++;
 		S.bsrc = s, S.bdst = d, S.basrc = as, S.badst = ad;
 	}
-	GLenum op = blend_op(
-		p->op); /* MIN and MAX ignore the factors, as in D3D */
+	GLenum op =
+		blend_op(p->op); /* MIN and MAX ignore the factors, as in D3D */
 	if (S.bop != op)
 		gl.BlendEquation(op), S.bop = op, g_rp.fixed++;
 }
@@ -2536,8 +2535,7 @@ static void tf_read(GfxTex *t, uint32_t level, GLuint buf, uint32_t size,
 {
 	st_texture(0, t->target, t->name);
 	st_sampler(0, 0);
-	int x8 = t->fmt ==
-		 F_X8R8G8B8; /* alpha swizzled to one for sampling */
+	int x8 = t->fmt == F_X8R8G8B8; /* alpha swizzled to one for sampling */
 	if (x8)
 		gl.TexParameteri(t->target, GL_TEXTURE_SWIZZLE_A, GL_ALPHA);
 	st_program(g_tf_prog);
@@ -2614,9 +2612,8 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		map_on = gl.BufferStorage && !(e && e[0] == '0');
 	}
 	int tf = tf_readable(t, face);
-	uint32_t bytes =
-		tf ? size * 2 :
-		     size; /* a GPU read's texels, each with its tag */
+	uint32_t bytes = tf ? size * 2 :
+			      size; /* a GPU read's texels, each with its tag */
 	gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 	for (int i = 0; i < 3; ++i) {
 		AsyncSlot *s = &r->slot[i];
@@ -2675,8 +2672,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 				GLbitfield f = GL_MAP_READ_BIT |
 					       GL_MAP_PERSISTENT_BIT |
 					       GL_MAP_COHERENT_BIT;
-				void *zero =
-					calloc(1, bytes); /* no tag yet */
+				void *zero = calloc(1, bytes); /* no tag yet */
 				gl.BufferStorage(GL_PIXEL_PACK_BUFFER, bytes,
 						 zero, f);
 				free(zero);
