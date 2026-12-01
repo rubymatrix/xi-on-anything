@@ -1,0 +1,41 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Final Fantasy XI",
+  "wikidata": "Q678394",
+  "system": "PC (Windows)",
+  "type": "recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS",
+    "Steam Deck",
+    "iOS",
+    "Android",
+    "Browser",
+    "Xbox One",
+    "Xbox Series",
+    "PS4",
+    "Switch",
+    "Wii"
+  ],
+  "toolchain": "XI on Anything recompiler (recomp/recomp.py)",
+  "approach": "The player's own FFXiMain.dll and FFXi.dll are statically recompiled from 32-bit x86 to C on their machine, then run on a native platform layer (Direct3D 8 on Metal, Vulkan, Direct3D 12 or WebGPU, plus audio, input and sockets).",
+  "original": [
+    {"revision": "30261102_0"},
+    {"revision": "30261006_0"},
+    {"revision": "30260903_0"},
+    {"revision": "30260805_0"},
+    {"revision": "30251226_0"},
+    {"revision": "30251101_2"},
+    {"revision": "30090710_2"}
+  ],
+  "maintainers": [
+    {"name": "rubymatrix", "link": "https://github.com/rubymatrix"}
+  ],
+  "links": [
+    {"label": "Discord", "url": "https://discord.gg/4vUKPgyvEp"},
+    {"label": "Supported game builds", "url": "https://github.com/ff-on-anything/xi-on-anything/blob/main/docs/new-client-version.md#supported-builds"}
+  ],
+  "notes": "Mac, Steam Deck, Linux, Windows and iPhone/iPad are ready to play through the launcher or a local build. Browser, Xbox, Android, PS4, Switch and Wii are experimental. Players bring their own install and play on a LandSandBoat server."
+}
