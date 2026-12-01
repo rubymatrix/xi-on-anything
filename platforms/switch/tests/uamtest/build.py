@@ -7,7 +7,7 @@ library on the console against uam.exe on the PC. Two sets of shaders:
   (build/drawcost/glsl/) and the DKSH uam.exe made from it
   (build/drawcost/romfs/shaders/) go into this program's romfs.
 - The game's, recorded on the console with
-  FFXI_GL_KEYLOG=sdmc:/switch/uamtest/keys.bin: generated in the deko3d
+  FFXI_GL_PROGRAM_LOG=sdmc:/switch/uamtest/keys.bin: generated in the deko3d
   dialect (gfx_dk_generate), compiled on the console, and their GLSL and
   DKSH written to the card.
 

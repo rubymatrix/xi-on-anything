@@ -61,7 +61,7 @@
 #include <SDL3/SDL.h>
 
 #include "../gfx.h"
-#include "../plat.h" /* (FFXI_GL_KEYLOG: keylog_put) */
+#include "../plat.h" /* (FFXI_GL_PROGRAM_LOG: program_log_put) */
 #include "gfx_fx.h"
 #include "gfx_gl_api.h"
 #include "gfx_msl.h"
@@ -1800,19 +1800,19 @@ static GLuint program_from(const char *text)
 }
 
 /*
- * FFXI_GL_KEYLOG=<file> records every program made: "XKL1", sizeof(LibKey), the
- * key, then the vertex and pixel shaders' token counts and tokens (words). The
- * deko3d back end's compiler is tested with these
+ * FFXI_GL_PROGRAM_LOG=<file> records every program made: "XKL1",
+ * sizeof(LibKey), the key, then the vertex and pixel shaders' token counts
+ * and tokens (words). The deko3d back end's compiler is tested with these
  * (platforms/switch/tests/uamtest). Written on the render thread through the
  * platform's file calls, not stdio.
  */
-static void keylog_put(const LibKey *k, const uint32_t *vs, uint32_t nvs,
-		       const uint32_t *ps, uint32_t nps)
+static void program_log_put(const LibKey *k, const uint32_t *vs, uint32_t nvs,
+			    const uint32_t *ps, uint32_t nps)
 {
 	static int on = -1;
 	static PlatFile *f;
 	if (on < 0) {
-		const char *e = getenv("FFXI_GL_KEYLOG");
+		const char *e = getenv("FFXI_GL_PROGRAM_LOG");
 		on = e && *e &&
 		     (f = plat_file_open(e, PLAT_WRITE | PLAT_CREATE |
 						    PLAT_TRUNCATE)) != NULL;
@@ -1857,7 +1857,7 @@ static GLuint program_for(const LibKey *k, const uint32_t *vs, uint32_t nvs,
 		last_ok[last_next] = 1, last_next ^= 1;
 		return got;
 	}
-	keylog_put(k, vs, nvs, ps, nps);
+	program_log_put(k, vs, nvs, ps, nps);
 	char *src = gfx_gl_generate(&k->vs, &k->fs, vs, ps);
 	GLuint p = src ? program_from(src) : 0;
 	free(src);
