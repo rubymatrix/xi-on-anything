@@ -142,6 +142,17 @@ static volatile uint32_t g_lookup_gen =
 
 void rt_set_image(uint32_t runtime_base)
 {
+#ifdef FFXI_WII
+	/*
+	 * The Wii's translation has RD compiled as 0, so every address in it
+	 * assumes the image sits at its own base.
+	 */
+	if (runtime_base != rt_image_base) {
+		rt_log("[recomp] image at %08x, not its base %08x\n",
+		       runtime_base, rt_image_base);
+		exit(1);
+	}
+#endif
 	g_lookup_gen++;
 	rt_reloc_delta = runtime_base - rt_image_base;
 	rt_image_lo = runtime_base;

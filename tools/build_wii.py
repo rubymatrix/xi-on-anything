@@ -42,7 +42,8 @@ def flags():
     inc = ['runtime', 'runtime/portable', PLAT, 'generated', 'third_party/stb']
     return MACHDEP + [
         '-O2', '-g', '-ffunction-sections', '-fdata-sections',
-        '-fno-strict-aliasing', '-DFFXI_WII', '-DWL_HITCLOCK_NONE'
+        '-fno-strict-aliasing', '-DFFXI_WII', '-DXI_WII_TRANSLATION',
+        '-DWL_HITCLOCK_NONE'
     ] + ['-I' + str(ROOT / i) for i in inc] + [
         '-I' + str(tc.LIBOGC / 'include'),
         '-I' + str(tc.PORTLIBS / 'include'),
@@ -262,7 +263,9 @@ def link_dol(objs, name, libs, code_region=False, link=()):
         elf_to_dol(full, dol)
         shutil.copyfile(full, elf)
     else:
-        run([tc.dkp_tool('elf2dol'), elf, dol])
+        # Our converter pads each section to 32 bytes, which elf2dol does
+        # not; Dolphin will not boot the game's DOL without that.
+        elf_to_dol(elf, dol)
     print('built', dol, f'({dol.stat().st_size / 1e6:.2f} MB)')
     return dol
 
@@ -449,16 +452,46 @@ GAME_WII = [
 GAME_GFX = ['runtime/portable/gfx/gfx_gx.c', f'{PLAT}/gfx_stubs_wii.c']
 
 
+# The Wii's own translation, apart from the other ports': XI_TRANSLATE_WII
+# makes it small enough for MEM1 (recomp/wii_cuts.py).
+GEN_ALL, GEN_FFXI = 'generated/wii-all', 'generated/wii-ffxi'
+
+
+def translate():
+    """Translates the game for the Wii, on this machine (not in Docker).
+
+    The recompiler needs pefile and capstone, which devkitPro's image lacks.
+    """
+    try:
+        import build  # pylint: disable=import-outside-toplevel
+        import build_posix as bp  # pylint: disable=import-outside-toplevel
+    except ImportError as e:
+        raise SystemExit(f'translate: {e}; use the Python the desktop build '
+                         'uses') from e
+    if build.BUILD is None:
+        raise SystemExit('prepare the game first: python3 tools/prepare.py '
+                         '--game "<FINAL FANTASY XI folder>"')
+    os.environ['XI_TRANSLATE_WII'] = '1'
+    build.write_build_h()
+    build.recomp(GEN_ALL, ['--all'])
+    bp.run([
+        sys.executable, 'recomp/recomp.py', '--meta', build.FFXI_META,
+        '--image', bp.GEN_FFXI_IMAGE, '--retail', build.FFXI_RETAIL,
+        '--module', 'ffxi', '--out', GEN_FFXI, '--all'
+    ])
+
+
 def host(args):
-    """build/wii/xi-on-anything.dol, from the translation in generated/."""
+    """build/wii/xi-on-anything.dol, from the Wii's translation."""
     del args
     tc.require()
     OUT.mkdir(parents=True, exist_ok=True)
     bp, thirdparty = desktop_tools()
-    gen_all, gen_ffxi = bp.generated('all'), bp.generated('ffxi')
+    gen_all = bp.generated(GEN_ALL.split('/')[1])
+    gen_ffxi = bp.generated(GEN_FFXI.split('/')[1])
     if not gen_all or not gen_ffxi or not (ROOT / 'generated/build.h').exists():
-        raise SystemExit('no translation in generated/: run '
-                         'tools/build_posix.py host64 --game <folder> first')
+        raise SystemExit('no Wii translation in generated/: run '
+                         'tools/build_wii.py host without --no-translate')
     thirdparty.build('mbedtls')
     tls = thirdparty.flags('mbedtls') + MBEDTLS_CONFIG
     inc = ['-I' + str(ROOT / d) for d in (
@@ -479,10 +512,11 @@ def host(args):
     entry = [s for s in WII if not s.endswith('dvm_cache_fix.c')]
     objs += compile_many(entry + GAME_WII, 'entry',
                          inc + tls + wl + ['-DXI_WII_XIWL'])
-    for mod, part in (('all', gen_all), ('ffxi', gen_ffxi)):
-        objs += compile_many(part, 'gen-' + mod,
-                             ['-I' + str(ROOT / 'generated' / mod), '-w',
-                              '-Os'])
+    # RD is 0 in FFXiMain's translation only: FFXi.dll's has its own base.
+    for gen, part, rd in ((GEN_ALL, gen_all, ['-DXI_RD_ZERO']),
+                          (GEN_FFXI, gen_ffxi, [])):
+        objs += compile_many(part, gen.replace('generated/', 'gen-'),
+                             ['-I' + str(ROOT / gen), '-w', '-Os'] + rd)
     return link_dol(objs, 'xi-on-anything',
                     [thirdparty.archive('mbedtls')] + xiwl() + XIWL_LIBS +
                     LIBS,
@@ -513,10 +547,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     sub = ap.add_subparsers(dest='target', required=True)
     sub.add_parser('plat-test')
-    sub.add_parser('host')
+    h = sub.add_parser('host')
+    h.add_argument('--no-translate', action='store_true',
+                   help='keep generated/wii-all and wii-ffxi as they are')
     a = ap.parse_args()
+    if a.target == 'host' and not a.no_translate:
+        translate()
     if not tc.DKP and tc.docker():
-        sys.exit(in_docker(sys.argv[1:]))
+        argv = sys.argv[1:]
+        if a.target == 'host' and '--no-translate' not in argv:
+            argv.append('--no-translate')
+        sys.exit(in_docker(argv))
     {'plat-test': plat_test, 'host': host}[a.target](a)
 
 
