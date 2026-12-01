@@ -44,6 +44,7 @@ import pefile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from x86c import FunctionTranslator  # noqa: E402
+import wii_prepass  # noqa: E402  pylint: disable=wrong-import-position
 
 # The MSVC CRT's _setjmp3, up to where it stores the return address:
 # mov edx,[esp+4], then ebp, ebx, edi, esi, esp and [esp] into the jmp_buf.
@@ -80,6 +81,7 @@ class Program:
         self.inner |= self.add_branch_entries()
         self.setjmp = {e for e in self.entries if self.read(e, len(SETJMP3)) == SETJMP3}
         self.setjmp_sites = []  # the return address of every call to _setjmp3 translated
+        wii_prepass.setup(self, pe)  # XI_TRANSLATE_WII's cuts (wii_cuts.py)
 
     def add_data_entries(self, pe):
         """Adds entries for code that the image's data points at.
@@ -467,6 +469,9 @@ def main():
             if e not in prog.entries:
                 raise SystemExit('%#x is not a function entry in the metadata' % e)
 
+    if prog.wii:
+        wii_prepass.run(prog, patched, args.module)
+
     done = {}
     unimpl = collections.Counter()
     unimpl_funcs = set()
@@ -492,6 +497,7 @@ def main():
         if closure:
             queue.extend(r for r in prog.referenced if r not in done)
 
+    wii_prepass.report(prog, done)
     os.makedirs(args.out, exist_ok=True)
     entries = sorted(done)
     # A second module relocates apart from FFXiMain, so it reads its own
@@ -601,6 +607,7 @@ def main():
         for k in range(0, len(kinds), 32):
             f.write('    ' + ','.join(str(x) for x in kinds[k:k + 32]) + ',\n')
         f.write('};\n\n')
+        f.write(wii_prepass.rdata_table(prog))
         f.write('/* The pinned retail build this translation belongs to. */\n')
         for name, value in img.items():
             f.write('const uint32_t rt_image_%s = 0x%Xu;\n' % (name, value))

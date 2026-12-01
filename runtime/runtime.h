@@ -38,6 +38,14 @@ extern const unsigned rt_patch_count;
 
 /* The image is at runtime_base: sets the relocation delta and the image range. */
 void rt_set_image(uint32_t runtime_base);
+#if defined(XI_WII_TRANSLATION)
+/*
+ * table.c of a translation made with XI_TRANSLATE_WII=1: 1 when the image's
+ * read-only words it has as literals are the mapped image's, else 0, logged.
+ * The loader calls it once the image is in place.
+ */
+int rt_rdata_check(void);
+#endif
 
 /* A second translated module (recomp.py --module, e.g. FFXi.dll): its table and pinned build in
  * one descriptor, and the variable its translation reads as RD. */

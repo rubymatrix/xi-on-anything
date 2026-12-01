@@ -209,6 +209,10 @@ int pe_load(const char *retail_path)
 	if (!map_build(retail_path, &b, rt_image_base))
 		return 0;
 	rt_set_image(rt_image_base); /* at the preferred base: RD = 0 */
+#if defined(XI_WII_TRANSLATION)
+	if (!rt_rdata_check())
+		return 0;
+#endif
 	return 1;
 }
 

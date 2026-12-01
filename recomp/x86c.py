@@ -28,19 +28,25 @@ from capstone import x86_const as X
 import flags_across_calls
 import native_loops
 import regs_across_calls
+import wii_cuts
 import x87_slots
 
 # Faster translation forms, measured on the Switch. XI_TRANSLATE_FAST=1
 # turns them all on (tools/build_switch.py sets it for its own
-# translation). Each also has its own variable. Other ports keep the
-# default forms.
+# translation), and so does XI_TRANSLATE_WII=1 (wii_cuts.py). Each also has
+# its own variable. Other ports keep the default forms.
 def fast(name):
-    return os.environ.get(name, os.environ.get('XI_TRANSLATE_FAST', '0')) == '1'
+    on = os.environ.get('XI_TRANSLATE_FAST',
+                        os.environ.get('XI_TRANSLATE_WII', '0'))
+    return os.environ.get(name, on) == '1'
 
 
 # XI_X87_SLOTS=0 keeps x87_locals' rotating stack in every function, to
-# compare with recomp/x87_slots.py.
-X87_SLOTS = fast('XI_X87_SLOTS')
+# compare with recomp/x87_slots.py. With the Wii's x87 cache on
+# (wii_cuts.py), slots are off unless asked for: the cache alone gives a
+# smaller translation.
+X87_SLOTS = fast('XI_X87_SLOTS') and (
+    'XI_X87_SLOTS' in os.environ or not wii_cuts.X87)
 REGS_CALLS = fast('XI_REGS_CALLS')  # recomp/regs_across_calls.py
 # recomp/flags_across_calls.py: pass arithmetic flags across a call only
 # when they are read.
@@ -75,29 +81,46 @@ class Unsupported(Exception):
 X87_WHOLE = ('fenv_load(', 'fenv_store(', 'fsave(', 'frstor(', 'fxam(', 'g->top')
 
 
-def x87_locals(lines):
+def x87_locals(lines, placed=False, frcw=False):
     """Rewrites a function to keep its x87 stack in locals, not g->st.
 
-    See "x87 in locals" in guest.h.
+    See "x87 in locals" in guest.h. placed: the moves through g are in the
+    text already (wii_cuts.py x87_place), so only the names change. frcw:
+    each result as it is (guest.h fr_keep), not by the precision control.
     """
     out = []
     for line in lines:
         code = line.lstrip()
         if not code.startswith('/*') and any(k in code for k in X87_WHOLE):
-            out.append(line[:len(line) - len(code)] + 'X87_STORE; ' + code + ' X87_LOAD;')
+            if not placed:
+                line = (line[:len(line) - len(code)] + 'X87_STORE; ' + code +
+                        ' X87_LOAD;')
+            out.append(line)
             continue
-        s = line.replace('REGS_DECL;', 'REGS_DECL; X87_DECL;').replace('REGS_LOAD;', 'REGS_LOAD; X87_LOAD;')
-        s = s.replace('REGS_STORE;', 'REGS_STORE; X87_STORE;').replace('REGS_STORE_CALL;', 'REGS_STORE_CALL; X87_STORE;')
-        s = s.replace('REGS_LOAD_CALL;', 'REGS_LOAD_CALL; X87_LOAD;')
-        s = re.sub(r'(REGS_PUT\(0x[0-9A-F]+u\);)', r'\1 X87_STORE;', s)
-        s = re.sub(r'(REGS_GET\(0x[0-9A-F]+u\);)', r'\1 X87_LOAD;', s)
+        s = line.replace('REGS_DECL;', 'REGS_DECL; X87_DECL;')
+        if not placed:
+            s = x87_moves(s)
         s = re.sub(r'\bST\(([0-7])\)', r'x87_s\1', s)
-        s = s.replace('fpush(g, ', 'X87_PUSH(').replace('fpop(g)', 'X87_POP()').replace('fr(g, ', 'fr_cw(x87_cw, ')
+        s = s.replace('fpush(g, ', 'X87_PUSH(').replace('fpop(g)', 'X87_POP()')
+        s = s.replace('fr(g, ', 'fr_keep(' if frcw else 'fr_cw(x87_cw, ')
         for f in ('frnd', 'fist16', 'fist32', 'fist64'):
             s = s.replace(f + '(g, ', f + '_cw(x87_cw, ')
         s = s.replace('fstsw(g)', 'fstsw_top(g, x87_top)').replace('g->fcw', 'x87_cw')
         out.append(s)
     return out
+
+
+def x87_moves(s):
+    """s with the whole x87 stack moved through g at each sync point."""
+    for kind in ('STORE', 'LOAD'):
+        s = s.replace(f'REGS_{kind};', f'REGS_{kind}; X87_{kind};')
+        s = s.replace(f'REGS_{kind}_CALL;', f'REGS_{kind}_CALL; X87_{kind};')
+        # The Wii cuts' forms (wii_cuts.py place_sync).
+        s = s.replace(f'REGS_{kind}_NF;', f'REGS_{kind}_NF; X87_{kind};')
+        s = re.sub(rf'(REGS_{kind}_M\(0x[0-9A-F]+u\);(?: FLAGS_{kind};)?)',
+                   rf'\1 X87_{kind};', s)
+    s = re.sub(r'(REGS_PUT\(0x[0-9A-F]+u\);)', r'\1 X87_STORE;', s)
+    return re.sub(r'(REGS_GET\(0x[0-9A-F]+u\);)', r'\1 X87_LOAD;', s)
 
 
 # MSVC's _ftol: truncates ST0 to the int64 in edx:eax. It is found by its
@@ -172,7 +195,9 @@ def hexu(v, bits=32):
     return '0x%Xu' % (v & mask(bits))
 
 
-class FunctionTranslator:
+class FunctionTranslator(wii_cuts.WiiCuts):
+    """Translates one guest function (see the module's docstring)."""
+
     def __init__(self, ctx, entry, ranges):
         self.ctx = ctx            # Program: image bytes, function entries, switches
         self.entry = entry
@@ -359,6 +384,11 @@ class FunctionTranslator:
             self.ctx.setjmp_sites.append(ret_addr)
             return ['esp -= 4; wr32(esp, %s + RD);' % hexu(ret_addr),
                     'REGS_STORE; %s%08x(g); RT_SETJMP(%s + RD); REGS_LOAD;' % (self.ctx.prefix, target, hexu(ret_addr))]
+        if getattr(self.ctx, 'wii_sync', False):
+            # The Wii cuts place each move later (wii_cuts.py).
+            return [f'esp -= 4; wr32(esp, {hexu(ret_addr)} + RD);',
+                    f'REGS_STORE; {self.ctx.prefix}{target:08x}(g); '
+                    'REGS_LOAD;']
         # Arithmetic flags go in only to a function that reads them at entry.
         # They come back only where the code after the call may read them
         # (guest.h REGS_STORE_CALL, recomp/flags_across_calls.py). Returns
@@ -441,6 +471,8 @@ class FunctionTranslator:
         return self.ctx.flag_entry
 
     def load_after(self, ret_addr):
+        if getattr(self.ctx, 'wii_sync', False):
+            return 'REGS_LOAD;'
         clean = FLAGS_CALLS and flags_across_calls.scan(self.ctx, ret_addr) == flags_across_calls.CLEAN
         return 'REGS_LOAD_CALL;' if clean else 'REGS_LOAD;'
 
@@ -523,19 +555,27 @@ class FunctionTranslator:
                     lambda ins: [x for x in t.jump_targets(ins) if x in t.addrs], self.ctx.prefix)
         return cache[target]
 
+    def slots_plan(self, emitted):
+        """x87_slots.py's plan for the function, or None."""
+        if not self.uses_x87 or not X87_SLOTS or any(
+                i.address in self.ctx.hooks for i in self.insns):
+            return None
+        return x87_slots.plan(
+            self.entry, self.insns, {i.address: s for i, s, _ in emitted},
+            {i.address: f for i, _, f in emitted},
+            lambda ins: [t for t in self.jump_targets(ins) if t in self.addrs],
+            self.ctx.prefix, self.x87_effect)
+
     def translate(self):
         emitted = self.emit()
         emitted = self.native_loops(emitted)
         emitted = self.mat_entry(emitted)
+        if getattr(self.ctx, 'wii', False):
+            return self.wii_translate(emitted, self.slots_plan, x87_locals)
         # Keep the x87 stack in fixed locals by depth where the function
         # allows it (recomp/x87_slots.py). Otherwise use x87_locals' rotating
         # ones, below.
-        plan = None
-        if self.uses_x87 and X87_SLOTS and not any(i.address in self.ctx.hooks for i in self.insns):
-            plan = x87_slots.plan(self.entry, self.insns, {i.address: s for i, s, _ in emitted},
-                                  {i.address: f for i, _, f in emitted},
-                                  lambda ins: [t for t in self.jump_targets(ins) if t in self.addrs], self.ctx.prefix,
-                                  self.x87_effect)
+        plan = self.slots_plan(emitted)
         body = []
         prev_falls_to = None
         prev = None
@@ -599,7 +639,7 @@ class FunctionTranslator:
         opc = self.x87_opcode(ins)
         if opc is not None:
             self.uses_x87 = True
-            return self.x87(ins, opc), True
+            return self.x87(ins, opc) + self.fcw_guard(ins, opc), True
 
         if mn in ('nop', 'wait', 'fwait', 'pause'):
             return [], True
@@ -821,7 +861,8 @@ class FunctionTranslator:
         if mn == 'ret':
             n = ops[0].imm if ops else 0
             rw = self.regs()
-            if rw is not None and self.entry in rw[0]:
+            sync = getattr(self.ctx, 'wii_sync', False)
+            if rw is not None and self.entry in rw[0] and not sync:
                 # Store the registers this function may change, the ones it or
                 # a callee may leave changed in the guest (regs_across_calls
                 # .dirtied: put in for a call, then restored), and all flags.
@@ -1018,7 +1059,15 @@ class FunctionTranslator:
                 src = {0xD8: 'rdf32(A)', 0xDC: 'rdf64(A)', 0xDA: '(double)(int32_t)rd32(A)', 0xDE: '(double)(int16_t)rd16(A)'}[op]
                 if reg in (2, 3):
                     return A + ['fcom(g, ST(0), %s);' % src] + (['fpop(g);'] if reg == 3 else [])
+                kind = {0xD8: 'f32', 0xDC: 'f64', 0xDA: 'i32', 0xDE: 'i16'}
+                src = self.konst(memop, kind[op]) or src
                 return A + [ARITH[reg].format(d='ST(0)', s=src)]
+            if reg == 0 and op in (0xD9, 0xDD, 0xDB, 0xDF):
+                # fld m32/m64, fild m32/m16 of a read-only constant
+                kind = {0xD9: 'f32', 0xDD: 'f64', 0xDB: 'i32', 0xDF: 'i16'}
+                k = self.konst(memop, kind[op])
+                if k:
+                    return A + [f'fpush(g, {k});']
             if op == 0xD9:
                 return A + self.pick(ins, reg, {0: ['fpush(g, rdf32(A));'], 2: ['wrf32(A, (float)ST(0));'], 3: ['wrf32(A, (float)fpop(g));'],
                             4: ['fenv_load(g, A);'], 5: ['g->fcw = rd16(A);'],
