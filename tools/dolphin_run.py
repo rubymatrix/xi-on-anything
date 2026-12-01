@@ -241,7 +241,10 @@ def main():
     sd = None
     if a.sd:
         sd = work / 'sd'
-        shutil.copytree(a.sd, sd, copy_function=clone)
+        # One clone of the whole folder on macOS: a call a file is slow.
+        if sys.platform != 'darwin' or subprocess.run(
+                ['cp', '-cR', str(a.sd), str(sd)], check=False).returncode:
+            shutil.copytree(a.sd, sd, copy_function=clone)
     (user / 'Config/Dolphin.ini').write_text(dolphin_ini(work, sd, a.play))
     (user / 'Config/GFX.ini').write_text(GFX)
     (user / 'Config/Logger.ini').write_text(LOGGER)
