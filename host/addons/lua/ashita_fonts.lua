@@ -1,24 +1,37 @@
 --[[
-Ashita v4's IFontManager / IPrimitiveManager (and their IFontObject / IPrimitiveObject) over the
-host's overlay objects (xi.ui.text_* / prim_* / texture_*, gui.cpp).
+Ashita v4's IFontManager and IPrimitiveManager, with their IFontObject and
+IPrimitiveObject, over the host's overlay objects (xi.ui.text_*, prim_* and
+texture_*, gui.cpp).
 
     local fonts = require('xi.ashita_fonts')   -- { FontManager, PrimitiveManager }
 
-Ashita's libs/fonts.lua and libs/primitives.lua run on top unchanged: objects keep their methods
-as raw fields of their metatable (the libs call rawget(getmetatable(obj), name)).
+Ashita's libs/fonts.lua and libs/primitives.lua run on top unchanged. Objects
+keep their methods as raw fields of their metatable, because the libs call
+rawget(getmetatable(obj), name).
 
-Mapping:
-  font_family / font_height (points; 96 dpi pixels on screen), bold / italic (also from
-  create_flags), color, color_outline (an outline is drawn when its alpha is non-zero or the
-  Outlined draw flag is set), padding (pixels), position (drag with Shift like Ashita's),
-  anchor (which corner of the box the position is: TopRight / BottomLeft / BottomRight),
-  anchor_parent + parent (the corner of the parent's box the position is from), right_justified
-  (the position is the right edge), auto_resize off + window_width / window_height (a fixed box),
-  visible, locked, can_focus, text (Ashita's |cAARRGGBB| colour codes work).
-  The background primitive: visible and color draw behind the text; its texture, borders and
-  scale are kept but not drawn (the box is sized to the text).
-Primitives: position, width, height, scale, color, texture (file, memory), texture offsets,
-  visible, locked, can_focus. Borders are kept but not drawn.
+Font fields:
+  font_family, font_height   points, at 96 dpi on screen
+  bold, italic               also set by create_flags
+  color, color_outline       an outline is drawn when its alpha is non-zero
+                             or the Outlined draw flag is set
+  padding                    pixels
+  position                   drag with Shift, as in Ashita
+  anchor                     which corner of the box the position is:
+                             TopRight, BottomLeft or BottomRight
+  anchor_parent, parent      the corner of the parent's box the position is
+                             measured from
+  right_justified            the position is the right edge
+  auto_resize off, window_width, window_height
+                             a fixed box
+  visible, locked, can_focus
+  text                       Ashita's |cAARRGGBB| colour codes work
+The background primitive's visible and color draw behind the text. Its
+texture, borders and scale are kept but not drawn, and the box is sized to
+the text.
+
+Primitive fields: position, width, height, scale, color, texture (file or
+memory), texture offsets, visible, locked, can_focus. Borders are kept but not
+drawn.
 --]]
 
 local ffi = require('ffi')
@@ -30,15 +43,15 @@ local M = {}
 
 local function b(v) return v and true or false end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- RECT / SIZE (Ashita's userdata; plain tables here with the same fields)
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local RECT_mt = { __name = 'RECT' }
 RECT_mt.__index = RECT_mt
 local SIZE_mt = { __name = 'SIZE' }
 SIZE_mt.__index = function(t, k)
-    -- Ashita's SIZE is cx/cy; its annotations say x/y: both work
+    -- Ashita's SIZE uses cx/cy but its annotations say x/y. Both work.
     if k == 'x' then return rawget(t, 'cx') end
     if k == 'y' then return rawget(t, 'cy') end
     return nil
@@ -57,9 +70,9 @@ SIZE = {
     __type = { is = function(v) return type(v) == 'table' and getmetatable(v) == SIZE_mt end },
 }
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- fonts
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local fonts = {}       -- alias (lower) -> object
 local fonts_visible = true
@@ -324,9 +337,9 @@ end
 
 M.FontManager = util.object(util.class('IFontManager', FM))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- primitives
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local prims = {}
 local prims_visible = true
@@ -370,7 +383,7 @@ function PRIM:SetTextureFromResource(module_name, res_name)
     return util.unsupported('IPrimitiveObject.SetTextureFromResource', 2)
 end
 function PRIM:SetTextureFromResourceCache(name)
-    -- Ashita's resource cache: files under <install>/resources/
+    -- Ashita's resource cache is the files under <install>/resources/.
     local root = xi.info.root .. 'resources/'
     for _, ext in ipairs({ '', '.png', '.bmp', '.jpg', '.tga' }) do
         local p = root .. tostring(name) .. ext

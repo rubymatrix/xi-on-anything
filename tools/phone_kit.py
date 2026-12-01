@@ -1,18 +1,24 @@
-"""Translate the player's own FFXiMain.dll and FFXi.dll into the kit's sources, on the phone.
+"""Translates the player's FFXiMain.dll and FFXi.dll on the phone.
+
+The output is the kit's sources.
 
   python phone_kit.py --game "<FINAL FANTASY XI folder>" --kit <kit folder>
 
-What the Mac does with tools/prepare.py, tools/build.py's build.h and tools/android_translation.py,
-with the same unpack.py, recomp.py and recomp/meta/ (beside this folder, as in a checkout), for whichever
-build recomp/meta/builds.json knows the install to be. Nothing in the APK is Square Enix code: the code is
-translated here from the player's own install.
+Does what the Mac does with tools/prepare.py, tools/build.py's build.h and
+tools/android_translation.py. It uses the same unpack.py, recomp.py and
+recomp/meta/ (beside this folder, as in a checkout), for whichever build
+recomp/meta/builds.json says the install is. Nothing in the APK is Square
+Enix code. The code is translated here from the player's own install.
 
-Output: <kit>/src/android-all and <kit>/src/ffxi (the C and its funcs.h); <kit>/gen/build.h (the
-build's addresses, which the host's sources in <kit>/tree include: BuildActivity compiles both);
-<kit>/src.id, the build and the two DLLs' digests, which BuildActivity puts in libgame.id; and
-<kit>/src.game, the DLLs' paths, sizes and dates, which it compares to know when the install has
-changed (the game updated) without hashing them on every start. The unpacked images go to
-<kit>/work and are removed after.
+Output:
+  <kit>/src/android-all, <kit>/src/ffxi  the C and its funcs.h
+  <kit>/gen/build.h  the build's addresses, included by the host sources in
+                     <kit>/tree. BuildActivity compiles both.
+  <kit>/src.id       the build and the two DLLs' digests. BuildActivity
+                     puts them in libgame.id.
+  <kit>/src.game     the DLLs' paths, sizes and dates. Compared to detect a
+                     game update without hashing on every start.
+The unpacked images go to <kit>/work and are removed afterwards.
 """
 
 import argparse

@@ -1,6 +1,9 @@
-/* Exact independent-target scheduling checks using production gfx entrypoints.
- * Compile main as xi_pass_plan_test_main for the Android fixture dispatcher.
- * Run OFF and ON. These pixel checks do not assert game fidelity or FPS. */
+/*
+ * Checks, through the real gfx entry points, that passes on independent
+ * targets are scheduled with exact results. Compile main as
+ * xi_pass_plan_test_main for the Android fixture dispatcher. Run it OFF and
+ * ON. The pixel checks say nothing about game fidelity or FPS.
+ */
 #pragma push_macro("main")
 #undef main
 #define main pass_plan_unused_format_main

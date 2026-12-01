@@ -1,6 +1,8 @@
-/* Stubs for platforms/android/android_main.c in platforms/android/tests/android_entry_test.py: the host prints its arguments and
- * the setting XI_ENTRY_TEST_ENV names, and each entry point returns its own exit code. No game client
- * is linked. */
+/*
+ * Stubs for android_main.c in android_entry_test.py. The host prints its
+ * arguments and the setting XI_ENTRY_TEST_ENV names. Each entry point
+ * returns its own exit code. No game client is linked.
+ */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

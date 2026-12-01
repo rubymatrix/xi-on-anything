@@ -3,39 +3,40 @@
 These are the developer notes. To install and play, see [android.md](android.md).
 
 The Android build runs the recompiled client natively on ARM64, through SDL3 and a C++ Vulkan back
-end. It uses no Wine, GameNative, FEX or DXVK. It shares the geometry adapter with the desktop
-hosts; the desktop Metal, D3D12 and C Vulkan back ends keep their own build paths.
+end. No Wine, GameNative, FEX or DXVK. It shares the geometry adapter with the desktop hosts; the
+desktop Metal, D3D12 and C Vulkan back ends keep their own build paths.
 
-The APK is a debug client. It opens on the sign-in screen, as the desktop and iPhone builds do, or
-signs in to a LandSandBoat server with `--user` and `--pass` from `run.args`. `--session` and
-`--auth` are refused. Remember Password encrypts each password with an AES key that the Android
-Keystore makes and holds (`GameActivity.keychainSet`, `host/signin/keychain.c`). Only the ciphertext is
-stored, in the app's private preferences; no password is written in the clear.
-
-The APK contains no password, game files, captures or generated game code: bring your own client
-installation and server. The C++ back end does not implement the Modern FX extensions; the game's
-own D3D8 lighting, fog, textures and shadows work. Config > Advanced shows Display (Frame Rate,
-Interface Shape and the window and resolution settings), Interface and Gamepad. The addon host is
-off on Android, so Addons is shown only with `--android-addons 1`. You play with the touch controls
-below, a controller, or a keyboard.
+- **Sign-in:** the debug APK opens on the sign-in screen, or signs in to a LandSandBoat server with
+  `--user` and `--pass` from `run.args`. `--session` and `--auth` are refused.
+- **Saved passwords:** Remember Password encrypts each one with an AES key that the Android Keystore
+  makes and holds (`GameActivity.keychainSet`, `host/signin/keychain.c`). Only the ciphertext is
+  stored, in the app's private preferences.
+- **Contents:** no password, game files, captures or generated game code. Bring your own client and
+  server.
+- **Graphics:** no Modern FX extensions. The game's own D3D8 lighting, fog, textures and shadows
+  work.
+- **Config > Advanced:** Display (Frame Rate, Interface Shape, window and resolution), Interface and
+  Gamepad. The addon host is off, so Addons shows only with `--android-addons 1`.
+- **Input:** the touch controls below, a controller, or a keyboard.
 
 ## From the launcher
 
 The launcher's phone page (Phone > Android) does everything below for a player, on macOS, Linux or
-Windows. It fetches the Android tools: the NDK, SDK platform, build tools, platform tools and CMake
-from Google's repository, pinned by checksum, and Java 17 if there is none. It lists the devices
-`adb` sees, and says what to do about USB or wireless debugging. Then it runs
+Windows. It fetches the NDK, SDK platform, build tools, platform tools and CMake from Google's
+repository, pinned by checksum, and Java 17 if there is none. It lists the devices `adb` sees and
+says what to do about USB or wireless debugging. Then it runs
 
 ```sh
 python3 tools/build_android.py install --device SERIAL --keystore KEY.p12 --key-alias xi
 ```
 
 with the key's password in `XI_ANDROID_KEYSTORE_PASS`. `install` builds the dependencies once
-(`android_deps.py`), the API 29 host and the APK, then installs it with `adb install -r -d`, which
-keeps the app's files. The launcher makes one signing key per player and asks them to back it up:
-Android installs an update only when it is signed with the same key as the installed app. Without
-`--keystore`, `build_android_apk.py` signs with a test key in the dependency cache, for development
-only.
+(`android_deps.py`), the API 29 host and the APK, then runs `adb install -r -d`, which keeps the
+app's files.
+
+The launcher makes one signing key per player and asks them to back it up: Android installs an
+update only when it has the same key as the installed app. Without `--keystore`,
+`build_android_apk.py` signs with a test key in the dependency cache, for development only.
 
 The APK's `versionName` is `runtime.json`'s version and its `versionCode` the game build's digits
 (20261102). The launcher reads them back (`dumpsys package`) to tell whether the phone's app is
@@ -54,12 +55,13 @@ The game reads it with plain paths. For a folder outside its own, the app asks f
 game starts.
 
 The launcher copies the game there with `adb push`. Updates copy only the files changed since the
-phone's `patch.ver`, with `patch.cfg` and then `patch.ver` last. An account sent from the launcher
-goes into the app's private files through `adb shell run-as` and its stdin (this needs the
-debuggable APK), never into shared storage. `host/signin/signin.c` reads that `import.json` once at start,
-puts its passwords in the Keystore, removes it and fills in the sign-in screen. Phones never sign in
-by themselves: the player taps Sign in. An account that needs a one-time password gets its code
-field focused.
+phone's `patch.ver`, with `patch.cfg` and then `patch.ver` last.
+
+An account sent from the launcher goes into the app's private files through `adb shell run-as` and
+its stdin (this needs the debuggable APK), never into shared storage. `host/signin/signin.c` reads
+that `import.json` once at start, puts its passwords in the Keystore, removes it and fills in the
+sign-in screen. The player still taps Sign in. An account that needs a one-time password gets its
+code field focused.
 
 ## Build from source
 
@@ -88,20 +90,27 @@ another compiler). On Windows, MSVC's `cl` does not take LuaJIT's GCC-style flag
 `XI_HOST_CC=C:/llvm-mingw-20250114-ucrt-x86_64/bin/clang.exe`.
 
 `android_deps.py` downloads hash-pinned SDL3 3.4.16, glslang 16.5.0 and its SPIRV-Tools and
-SPIRV-Headers dependencies, and builds them for ARM64. `--ndk` names another NDK and `--jobs` sets
-the parallel jobs (default 6); `--api` takes only 28. Downloads and build products stay in
-`build/android-deps` (ignored by git); `XI_ANDROID_DEPS` changes that directory.
-`build_android.py deps` builds only the host's own libraries (mbedTLS, LuaJIT, ImGui, LuaSocket,
-LuaFileSystem, SQLite); `host` and `install` build them too. `XI_ANDROID_BUILD_DIR` changes the
-native output directory; pass the same directory to `build_android_apk.py --build-dir`.
+SPIRV-Headers dependencies, and builds them for ARM64.
 
-The Android translation of FFXiMain.dll goes to `generated/android-all`; the desktop `generated/all`
-is left as it is. Builds with `android_wraps` in `recomp/meta/builds.json` (only 2025-11-12) also get the
-occlusion-probe wraps. FFXi.dll is translated from the same prepared files. All generated game code
-stays ignored. `--native-tls` targets API 29 (Android 10) and its ELF TLS; without it the build
-targets API 28 (Android 9) with emulated TLS. The object cache keys include the compiler command.
-Packaging checks the library's hash against its build metadata and sets the matching minimum API.
-Neither the build nor packaging installs an APK or changes device settings.
+- `--ndk` names another NDK, `--jobs` sets the parallel jobs (default 6), and `--api` takes only 28.
+- Downloads and build products stay in `build/android-deps` (ignored by git); `XI_ANDROID_DEPS`
+  changes that directory.
+- `build_android.py deps` builds only the host's own libraries (mbedTLS, LuaJIT, ImGui, LuaSocket,
+  LuaFileSystem, SQLite); `host` and `install` build them too.
+- `XI_ANDROID_BUILD_DIR` changes the native output directory; pass the same directory to
+  `build_android_apk.py --build-dir`.
+
+The translation:
+
+- FFXiMain.dll goes to `generated/android-all`; the desktop `generated/all` is left alone. FFXi.dll
+  is translated from the same prepared files. All generated game code stays ignored.
+- Builds with `android_wraps` in `recomp/meta/builds.json` (only 2025-11-12) also get the
+  occlusion-probe wraps.
+- `--native-tls` targets API 29 (Android 10) and its ELF TLS; without it the build targets API 28
+  (Android 9) with emulated TLS.
+- The object cache keys include the compiler command. Packaging checks the library's hash against
+  its build metadata and sets the matching minimum API.
+- Neither the build nor packaging installs an APK or changes device settings.
 
 For PlayOnline sign-in, set `XI_POL` and add the `aarch64-linux-android` Rust target: see
 [PlayOnline sign-in](../building.md#playonline-sign-in-on-iphone-ipad-and-android).
@@ -131,24 +140,28 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
   on a tablet or a Fold's inner screen; `FFXI_MAX_PIXELS` overrides it), and the interface at about a
   dp a pixel. It follows window changes, such as a Fold opened or closed. The frame is presented into
   the safe area and the pointer is mapped to match.
-- **Touch controls:** `host/touch.c`, from the sign-in screen on: SDL's virtual gamepad, so the game
-  sees an Xbox pad. A floating left stick, a drag elsewhere for the camera, PlayStation-shaped face
-  buttons, the D-pad, L1/R1, L2/R2, SELECT/START and Target (F8); a quick tap off the controls is a
-  click. The gamepad toggle hides them. The lock beside it (or a long press on the toggle) unlocks
-  the layout, so you can drag each group where you like; it is kept per window shape in
-  `touch-layout.txt` beside `run.args`. Pad, past the lock, opens Config > Gamepad (the button and
-  stick mapping) over whatever is up, once the game's menus are in, and hides with the rest. Using a real controller hides the controls; a touch brings them
-  back. On a tall screen they gather at the bottom.
+- **Touch controls:** `host/touch.c`, from the sign-in screen on. It is SDL's virtual gamepad, so
+  the game sees an Xbox pad.
+  - A floating left stick, a drag elsewhere for the camera, PlayStation-shaped face buttons, the
+    D-pad, L1/R1, L2/R2, SELECT/START and Target (F8). A quick tap off the controls is a click.
+  - The gamepad toggle hides them. The lock beside it (or a long press on the toggle) unlocks the
+    layout, so you can drag each group. Layouts are kept per window shape in `touch-layout.txt`
+    beside `run.args`.
+  - Pad, past the lock, opens Config > Gamepad over whatever is up, once the game's menus are in. It
+    hides with the rest.
+  - A real controller hides the controls; a touch brings them back. On a tall screen they gather at
+    the bottom.
 - **Controller sticks:** Config > Gamepad's Sticks rows say which of the controller's own axes each
   stick axis is (`host/padmap.c`), for a controller SDL reads wrong (a handheld's built-in sticks).
-  Select a row and push that stick right or down, or pick the axis with left and right; Back
-  cancels. The button rows record the same way, from the next button pressed. The game ignores the
-  controller while a row records. The result is an SDL gamepad mapping for that controller, applied
-  at once and kept in `gamepads.txt` in the data folder. The page scrolls when it is taller than the
-  interface.
+  - Select a row and push that stick right or down, or pick the axis with left and right. Back
+    cancels. Button rows record the next button pressed.
+  - The game ignores the controller while a row records.
+  - The result is an SDL gamepad mapping, applied at once and kept in `gamepads.txt` in the data
+    folder.
+  - The page scrolls when it is taller than the interface.
 - **Drawing:** the controls are drawn by a view over the game's surface (`GameActivity.Overlay`,
-  fed by `platforms/android/android_overlay.c`), not by the Vulkan back end. They keep the display's rate when
-  the game runs slower, and their labels use the system font. Touches pass through to SDL.
+  fed by `platforms/android/android_overlay.c`), not by the Vulkan back end. They keep the display's
+  rate when the game runs slower, and their labels use the system font. Touches pass through to SDL.
 - **Back:** Android's Back, gesture or button, is Escape. It never closes the app, and Escape on the
   sign-in screen does not quit.
 - **Keyboard:** the on-screen keyboard shows on the sign-in screen's fields, and in game only while
@@ -160,9 +173,9 @@ These are the iPhone build's ([ios.md](ios-dev.md)), shared through `FFXI_MOBILE
 
 ## Controls and defaults
 
-The options below are off by default and take `0` or `1` unless stated otherwise. When comparing,
-change one setting per trial and keep the scene, resolution and effects the same. The Android entry
-consumes these arguments before the portable host starts.
+These options are off by default and take `0` or `1` unless stated otherwise. The Android entry
+consumes them before the portable host starts. When comparing, change one setting per trial and
+keep the scene, resolution and effects the same.
 
 | Argument | Behavior and limits |
 | --- | --- |
@@ -188,17 +201,21 @@ traces and query diagnostics add overhead; leave them out of performance compari
 geometry diagnostics in the generated code (scalar, capture) are not included, and the Android
 entry rejects their options.
 
-The game's occlusion check has no menu setting. It is Off, as on desktop: it answers that
-everything is visible, without waiting for the GPU. Delayed (1) uses each probe's answer that the
-GPU finished in an earlier frame, up to 16 frames old, and reads exactly where the probe's lifetime
-is unknown. Lifetimes are known only with the occlusion-probe wraps, so on builds without
-`android_wraps` (all but 2025-11-12) Delayed reads every probe exactly. Exact (2) waits for the GPU
-on every probe. On the Pixel Fold, in a camera sweep through Markets and the crowd and spell scenes
-(alternating runs), Off was 3.5-5.4% faster than Delayed in every scene, with a shorter tail
-(player-crowd's 99th-percentile frame 38 ms against 63-68 ms); Exact runs at a fifth to a third of
-their speed. Delayed and Exact were Config's Occlusion Check, now removed. Desktop never had
-Delayed: there the late answer is the render target's newest copy, not each probe's, and makes
-characters flicker.
+The game's occlusion check has no menu setting. It has three modes:
+
+- **Off** (the default, as on desktop): everything is visible, without waiting for the GPU.
+- **Delayed (1):** uses each probe's answer that the GPU finished in an earlier frame, up to 16
+  frames old. Where a probe's lifetime is unknown it reads exactly. Lifetimes are known only with
+  the occlusion-probe wraps, so on builds without `android_wraps` (all but 2025-11-12) Delayed reads
+  every probe exactly.
+- **Exact (2):** waits for the GPU on every probe.
+
+On the Pixel Fold, in a camera sweep through Markets and the crowd and spell scenes (alternating
+runs), Off was 3.5-5.4% faster than Delayed in every scene, with a shorter tail (player-crowd's
+99th-percentile frame 38 ms against 63-68 ms). Exact runs at a fifth to a third of their speed.
+
+Desktop has no Delayed mode: there the late answer is the render target's newest copy, not each
+probe's, and makes characters flicker.
 
 ## Correctness checks
 
@@ -220,19 +237,23 @@ pins). Without `--write` the tool only checks them:
 python3 tools/visibility_storage_spv.py --glslang /path/to/glslang --write
 ```
 
-The policy test covers pass dependencies, fixed controls, resource versions, worker snapshots and
-queues, completion, failure and shutdown, and the frame collector. The build test covers
-object-cache invalidation, agreement between the API level, TLS mode and library metadata, a fresh
-Java staging directory, and cleanup after a packaging failure. The entry test covers the sign-in
-paths (the screen, an account, a refused session), the touch controls' start, option mapping,
-build-feature checks and offscreen-test dispatch, using stub host and SDL functions. None of them
-measures FPS.
+What they cover (none measures FPS):
 
-CI runs these only when a release is published. `.github/workflows/android.yml`'s `policy` job runs
-the policy, build and entry tests on macOS (Clang) and Linux (GCC and Clang). Its `android-build`
-job installs the NDK, runs `android_deps.py`, and builds the `gfx_async` fixture and `tls-test`. The
-geometry tests run separately, in `geometry-simd.yml`, on macOS, Linux (GCC and Clang) and Windows
-(MSVC).
+- **Policy:** pass dependencies, fixed controls, resource versions, worker snapshots and queues,
+  completion, failure and shutdown, and the frame collector.
+- **Build:** object-cache invalidation, agreement between the API level, TLS mode and library
+  metadata, a fresh Java staging directory, and cleanup after a packaging failure.
+- **Entry:** the sign-in paths (the screen, an account, a refused session), the touch controls'
+  start, option mapping, build-feature checks and offscreen-test dispatch, with stub host and SDL
+  functions.
+
+CI runs these only when a release is published:
+
+- `.github/workflows/android.yml`'s `policy` job runs the policy, build and entry tests on macOS
+  (Clang) and Linux (GCC and Clang).
+- Its `android-build` job installs the NDK, runs `android_deps.py`, and builds the `gfx_async`
+  fixture and `tls-test`.
+- The geometry tests run in `geometry-simd.yml`, on macOS, Linux (GCC and Clang) and Windows (MSVC).
 
 To build the offscreen fixtures for a device, without installing the app:
 
@@ -248,11 +269,14 @@ python3 tools/build_android.py tls-test --native-tls
 ```
 
 Copy the executables and `libSDL3.so` to a temporary directory of your own on the device, run them
-with `LD_LIBRARY_PATH` set to that directory, then remove the files. Set `FFXI_ANDROID_PASS_PLAN=1`
-for the planner fixture. The storage fixture needs both `FFXI_ANDROID_VISIBILITY_STORAGE=1` and
-`FFXI_ASYNC_READBACK=1`; without the second, storage stays off and the fixture's checks fail, by
-design. The worker-mailbox checks use `FFXI_RENDER_WORKER=1`, `FFXI_RENDER_WORKER_MAILBOX=1` and
-`FFXI_ASYNC_READBACK=1`. `tls-test` takes the full path of its `libtls-test.so`.
+with `LD_LIBRARY_PATH` set to that directory, then remove the files.
+
+- The planner fixture needs `FFXI_ANDROID_PASS_PLAN=1`.
+- The storage fixture needs both `FFXI_ANDROID_VISIBILITY_STORAGE=1` and `FFXI_ASYNC_READBACK=1`.
+  Without the second, storage stays off and its checks fail, by design.
+- The worker-mailbox checks use `FFXI_RENDER_WORKER=1`, `FFXI_RENDER_WORKER_MAILBOX=1` and
+  `FFXI_ASYNC_READBACK=1`.
+- `tls-test` takes the full path of its `libtls-test.so`.
 
 On a Pixel Fold, with the installed app stopped, the fixtures pass: format and state, keyed history
 and lifetime checks, bounded area, planner, encode cache, and preserved-mask storage (44,093,573
@@ -274,8 +298,11 @@ the upstream C renderer (as built for Android) with the C++, NEON and keyed-read
 | Mob spells | 7.52 | 14.26 |
 
 These are per-scene medians, with the same resolution and textures, Normal shadows and no active
-cooling; the sampled clocks and temperatures differed between runs. Seven lighting and weather
-scenes were slower, including dawn (125.48 to 90.60 FPS) and sunshine (81.66 to 61.52 FPS). The
-build changes several things at once, so these figures are neither gains from the geometry adapter
-alone nor predictions for the desktop. Heavy crowds still run below 30 FPS. The checks above are
-correctness and integration results, not new speed results; desktop FPS benchmarks are on hold.
+cooling. The sampled clocks and temperatures differed between runs.
+
+- Seven lighting and weather scenes were slower, including dawn (125.48 to 90.60 FPS) and sunshine
+  (81.66 to 61.52 FPS).
+- The build changes several things at once, so these figures are neither gains from the geometry
+  adapter alone nor predictions for the desktop.
+- Heavy crowds still run below 30 FPS.
+- The checks above are correctness results, not speed results. Desktop FPS benchmarks are on hold.

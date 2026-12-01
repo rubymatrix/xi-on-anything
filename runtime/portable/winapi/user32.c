@@ -1,13 +1,17 @@
-/* USER32 and WINMM for 64-bit hosts (R3.1), on SDL3 (decided 2026-09-24: SDL3 for window, input
- * and audio). What FFXiMain uses, from the R3.0 boundary trace: one window class and one window
- * (a WS_POPUP "FFXiClass" window sized to the game's resolution), a PeekMessage/Dispatch loop with
- * MsgWaitForMultipleObjects, posted and thread messages, the keyboard state, cursors, a
- * low-level keyboard hook, and its own resources through LoadStringA.
+/*
+ * USER32 and WINMM for 64-bit hosts (R3.1), on SDL3 (chosen 2026-09-24 for
+ * window, input and audio). What FFXiMain uses, from the R3.0 boundary trace:
+ * one window class and one window (a WS_POPUP "FFXiClass" window sized to the
+ * game's resolution), a PeekMessage/Dispatch loop with
+ * MsgWaitForMultipleObjects, posted and thread messages, keyboard state,
+ * cursors, a low-level keyboard hook, and its own resources through
+ * LoadStringA.
  *
- * The window is an SDL window; SDL's events become the Win32 messages the game's window procedure
- * expects. SDL's video and event calls stay on the thread that created the window (macOS requires
- * the main thread, which is where GameStart runs FFXiMain's window code). Messages posted from
- * other guest threads go through a per-thread queue. */
+ * SDL events become the Win32 messages the game's window procedure expects.
+ * SDL's video and event calls stay on the thread that created the window. macOS
+ * requires the main thread, which is where GameStart runs FFXiMain's window
+ * code. Messages posted from other guest threads go through a per-thread queue.
+ */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,18 +120,25 @@ static float ui_squeeze_y(const Wnd *w)
 	return s < 1.0f ? s : 1.0f;
 }
 
-/* The game takes one mouse position for its interface and its 3D world alike. Over the interface
- * (where d3d8.c drew it last frame: user32_ui_hit) the cursor's client x goes to the game as the x
- * the game drew there before its draws were squeezed toward the middle, so its hit tests line up;
- * over the world it goes as it is, so picking and the target arrow do. A press keeps its mode until
- * the buttons are up (dragging a window out over the world); so does a press the addon overlay took,
- * raw, as the overlay is drawn. The game's own cursor is drawn to match (user32_mouse_given). */
+/*
+ * The game uses one mouse position for both its interface and its 3D world.
+ * Over the interface (where d3d8.c drew it last frame: user32_ui_hit), the
+ * cursor's client x goes to the game as the x the game drew there before its
+ * draws were squeezed toward the middle, so its hit tests line up. Over the
+ * world it goes raw, so picking and the target arrow line up. A press keeps its
+ * mode until the buttons are up (dragging a window out over the world). So does
+ * a press the addon overlay took, raw, as the overlay is drawn. The game's own
+ * cursor is drawn to match (user32_mouse_given).
+ */
 int (*user32_ui_hit)(float fx, float fy);
 static int g_mouse_raw = 1, g_mouse_held;
 
-/* where the game was told the cursor is, 0..1 of the client, and whether raw: newest at g_given_at.
- * Several, as the game may draw its cursor at a point given before the latest (a frame behind, the
- * mode flipping as the mouse leaves the interface). */
+/*
+ * Where the game was told the cursor is, 0..1 of the client, and whether raw.
+ * Newest at g_given_at. We keep several because the game may draw its cursor at
+ * an older point (a frame behind, or the mode flipping as the mouse leaves the
+ * interface).
+ */
 static struct {
 	float fx, fy;
 	int raw;
@@ -213,9 +224,11 @@ static void ui_unsqueeze(const Wnd *w, int *x, int *y)
 	mouse_give(w, *x, *y);
 }
 
-/* The reverse, for the game putting the cursor somewhere (SetCursorPos: its menus put it on the item
- * they select, the log window on itself): its point is one of the interface the game drew there,
- * which is now squeezed toward the middle. */
+/*
+ * The reverse, for SetCursorPos. Menus put the cursor on the item they select,
+ * and the log window on itself. The point is in the interface the game drew
+ * there, which is squeezed toward the middle.
+ */
 static void ui_squeeze_point(const Wnd *w, int *x, int *y)
 {
 	float s = ui_squeeze(w), t = ui_squeeze_y(w);
@@ -327,19 +340,29 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 	return 1;
 }
 
-/* A window the compositor would not size as asked. Under Wayland a window it calls maximized or tiled
- * is sized by the compositor alone, and SDL does not ask (Hyprland calls every window both, floating
- * ones too, to keep apps from drawing their own frames). Its size limits still reach the compositor,
- * which fits a floating window to them a frame later: they are made the size asked, and hold it there
- * until the next size, full screen, or a resize by the compositor lets it go. A window the compositor
- * calls maximized is made resizable as soon as it says so (compositor_window): SDL keeps a fixed
- * window at the size it last gave it itself, the one refused, and puts it back at every configure (a
- * focus change, a move, a resize by the player), where a resizable one takes the compositor's. One
- * it does not (sway's floating windows) stays fixed, as compositors float those. No protocol says the limits were
- * declined: not given after ASK_MS, the window is let go and the game follows the size the
- * compositor keeps (follow_size), as it does any size the compositor gives it since. Desktop Linux
- * only, where compositors size windows themselves; macOS's and Windows' windows take the size asked,
- * and UWP's and Android's are the screen. */
+/*
+ * A window the compositor will not size as asked. Desktop Linux only, where
+ * compositors size windows themselves. On macOS and Windows a window takes the
+ * size asked, and on UWP and Android it is the screen.
+ *
+ * Under Wayland, a window the compositor calls maximized or tiled is sized by
+ * the compositor alone, and SDL does not ask. Hyprland calls every window both,
+ * even floating ones, to stop apps drawing their own frames. Size limits still
+ * reach the compositor, which fits a floating window to them a frame later. So
+ * we set the limits to the size asked and hold them until the next size, full
+ * screen, or a compositor resize.
+ *
+ * A window the compositor calls maximized is made resizable as soon as it says
+ * so (compositor_window). SDL keeps a fixed window at the last size it set
+ * itself, the refused one, and restores it at every configure (focus change,
+ * move, player resize). A resizable window takes the compositor's size instead.
+ * Windows the compositor does not call maximized (sway's floating windows) stay
+ * fixed.
+ *
+ * No protocol says the limits were declined. If the size is not given after
+ * ASK_MS, we release the window and the game follows the compositor's size
+ * (follow_size) from then on.
+ */
 #define ASK_MS 1000
 
 void (*user32_resize_hook)(uint32_t hwnd, int width, int height); /* user32.h */
@@ -383,7 +406,10 @@ static void let_go(Wnd *w)
 	SDL_SetWindowMaximumSize(w->sdl, 0, 0);
 }
 
-/* after SDL_SetWindowSize and a sync: the size asked through the limits when it was not given */
+/*
+ * after SDL_SetWindowSize and a sync: the size asked through the limits, when
+ * not given
+ */
 static void check_size(Wnd *w)
 {
 	int aw = 0, ah = 0;
@@ -881,8 +907,11 @@ static void pump(void)
 				SDL_GetWindowSize(sw, &ww, &wh);
 			user32_event_hook(&e, ww, wh);
 		}
-		/* a press the game gets: an earlier press of that button the overlay took is over (its release
-         * may never have come, focus gone while it was held), and this one's release is the game's */
+		/*
+		 * A press the game gets. An earlier press of this button that
+		 * the overlay took is over (its release may never come if focus
+		 * left while held). This press's release goes to the game.
+		 */
 		if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
 			g_overlay_buttons &= ~SDL_BUTTON_MASK(e.button.button);
 		/* the release of a press the overlay took: the game never saw the press (FFXI acts on the
@@ -1068,8 +1097,11 @@ static void pump(void)
 		}
 	}
 #if COMPOSITOR_SIZES
-	/* a size asked through the limits (ask_size) and not had in time - after the events, which may
-     * say it was had: the compositor keeps its own */
+	/*
+	 * A size asked through the limits (ask_size) and not given in time.
+	 * Checked after the events, which may say it was given. The compositor
+	 * keeps its own.
+	 */
 	uint64_t now = now_ms();
 	for (int i = 0; i < MAX_WINDOWS; ++i) {
 		Wnd *w = &g_wnds[i];
@@ -1332,7 +1364,10 @@ static void sh_ShowWindow(Guest *g)
 	RET((uint32_t)show_window(w, ARG(1) != 0), 2); /* SW_HIDE = 0 */
 }
 
-/* shows and activates (or hides) a window, with the messages Windows sends; returns whether it was visible */
+/*
+ * Shows and activates (or hides) a window, with the messages Windows sends.
+ * Returns whether it was visible.
+ */
 static int show_window(Wnd *w, int show)
 {
 	int was = w->visible;
@@ -2160,10 +2195,12 @@ static void sh_MoveWindow(Guest *g)
 	RET(1, 6);
 }
 
-/* --- GDI: the device contexts, DIB sections and fonts the game draws text with -------------------------------
- * The objects are real (a DIB's bits are guest memory the game reads back); DrawText measures but
- * does not rasterise yet - text through GDI is for the IME's windows, which a US client never
- * opens. */
+/*
+ * --- GDI: device contexts, DIB sections and fonts the game draws text with ---
+ * The objects are real (a DIB's bits are guest memory the game reads back).
+ * DrawText measures but does not rasterise. Text through GDI is only for the
+ * IME's windows, which a US client never opens.
+ */
 enum {
 	GDI_FREE,
 	GDI_DC,
@@ -2336,8 +2373,11 @@ static void sh_SetTextColor(Guest *g)
 	RET(old, 2);
 }
 
-/* DrawTextA/W(hdc, lpchText, cchText, lprc, format): measured with a fixed cell (half the font's
- * height wide), DT_CALCRECT (0x400) honoured; nothing is rasterised yet */
+/*
+ * DrawTextA/W(hdc, lpchText, cchText, lprc, format): measured with a fixed cell
+ * (half the font's height wide), DT_CALCRECT (0x400) honoured. Nothing is
+ * rasterised.
+ */
 static void draw_text(Guest *g, int wide)
 {
 	GdiObj *d = gdi(ARG(0), GDI_DC);

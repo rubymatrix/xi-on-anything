@@ -1,29 +1,35 @@
-/* Direct3D 8 for 64-bit hosts (R3.1): the interface FFXiMain draws through, implemented by us.
+/*
+ * Direct3D 8 for 64-bit hosts (R3.1). FFXiMain draws through this interface.
  *
- * The translated game still speaks D3D8 - Direct3DCreate8, then COM calls on IDirect3DDevice8 and
- * its resources - so this file is the D3D8 front end the Metal renderer (R3.2) sits under.
- * It owns what the game can observe:
+ * The game still calls D3D8: Direct3DCreate8, then COM calls on
+ * IDirect3DDevice8 and its resources. This file is that front end. The graphics
+ * back end (gfx.h, R3.2) sits under it. It owns what the game can see:
  *
- *   - the COM objects (guest memory: a vtable pointer and our object index; every method is a
- *     thunk named "d3d8.dll!IDirect3DDevice8::SetRenderState" and so on, so a method the game
- *     reaches that is not written yet traps with its name),
- *   - resource memory the game locks (textures, surfaces, vertex and index buffers live in the
- *     guest window, allocated on first lock),
- *   - device state with D3D8 semantics - defaults, readback (the game calls GetTransform and
- *     GetViewport millions of times), state-block recording, capture and apply, the references
- *     bound resources hold, the stream/index reset after the ...UP draws.
+ * - The COM objects. Each is a vtable pointer and our object index in guest
+ *   memory. Every method is a thunk named like
+ *   "d3d8.dll!IDirect3DDevice8::SetRenderState", so a missing method traps with
+ *   its name.
+ * - Resource memory the game locks. Textures, surfaces, vertex and index
+ *   buffers live in the guest window, allocated on first lock.
+ * - Device state with D3D8 semantics: defaults, readback (the game calls
+ *   GetTransform and GetViewport millions of times), state blocks, the
+ *   references bound resources hold, and the stream and index reset after the
+ *   ...UP draws.
  *
- * What is drawn goes to the graphics back end (gfx.h: Metal on macOS, R3.2): every texture and
- * render target has a GfxTex beside its guest memory, and Clear, the Draw* calls and Present turn
- * the device state into the back end's clears and draw packets (see "drawing" below).
+ * Every texture and render target has a GfxTex beside its guest memory. Clear,
+ * the Draw* calls and Present turn device state into back end clears and draw
+ * packets (see "drawing" below).
  *
- * Which copy of a resource is current: for textures the game fills (the managed and system pools)
- * the guest memory is, and a level is uploaded when it is next drawn with after a lock; for render
- * targets and depth the GPU is, and a lock reads the level back (and an unlock writes it again).
- * Vertex and index buffers stay in guest memory; each draw copies the range it uses.
+ * Which copy is current: for textures the game fills (managed and system
+ * pools), guest memory is. A level uploads the next time it is drawn after a
+ * lock. For render targets and depth, the GPU is. A lock reads the level back
+ * and an unlock writes it again. Vertex and index buffers stay in guest memory,
+ * and each draw copies the range it uses.
  *
- * The method set is the one the game was measured to use (runtime/specs/FFXiMain.2026-08-22.d3d8-surface.txt); vtable order is the D3D8 ABI, as the R1 proxy
- * (d3d8proxy.cpp) lists it. */
+ * The method set is what the game was measured to use
+ * (runtime/specs/FFXiMain.2026-08-22.d3d8-surface.txt). Vtable order is the
+ * D3D8 ABI, as the R1 proxy (d3d8proxy.cpp) lists it.
+ */
 #include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -691,7 +697,10 @@ static uint32_t obj_release(uint32_t p)
 	}
 	if (r <= 1 && !o->implicit && o->kind != O_DEVICE && o->kind != O_D3D) {
 		if (d3dw_on_worker()) {
-			/* (its last holder was the device: the game's thread destroys it once the worker is idle) */
+			/*
+			 * The device held the last reference. The game's thread
+			 * destroys it once the worker is idle.
+			 */
 			if (g_ndead < sizeof g_dead / sizeof g_dead[0])
 				g_dead[g_ndead++] = p;
 			return 0;
@@ -799,16 +808,22 @@ void d3d8_water_loading(int on)
 	g_water_loading = on;
 }
 
-/* --- texture packs -------------------------------------------------------------------------------------
- * d3d8_texture_pack(folder): high-resolution replacements for the game's own textures (the font, say),
- * made by tools/make_texpack.py. Each is <folder>/<hash>_<w>x<h>.dds: the FNV-1a hash of the first
- * level of a w x h texture as the game uploads it, and the replacement, DXT1/3/5 with its mipmaps.
- * The replacement keeps the original's layout at a larger size, so the game's texture coordinates
- * (fractions of the texture) still land on the same art; it is drawn with instead of the original,
- * filtered with its mipmaps, and dropped again if the game writes something else into the texture.
- * Only textures of a size some entry has are hashed. FFXI_TEXLOG=1 hashes and logs every texture
- * instead, to find the one to replace; with FFXI_TEXDUMP=<folder> as well, each level hashed is
- * written there as <hash>.bin, in D3D's layout. */
+/*
+ * --- texture packs ---
+ * d3d8_texture_pack(folder) loads high-resolution replacements for the game's
+ * textures (the font, for one), made by tools/make_texpack.py. Each file is
+ * <folder>/<hash>_<w>x<h>.dds. The hash is FNV-1a of the first level of a w x h
+ * texture as the game uploads it. The file is DXT1/3/5 with mipmaps.
+ *
+ * A replacement keeps the original's layout at a larger size, so the game's
+ * texture coordinates still land on the same art. It is drawn in place of the
+ * original and dropped if the game writes something else into the texture. Only
+ * textures of a size some entry has are hashed.
+ *
+ * FFXI_TEXLOG=1 hashes and logs every texture, to find the one to replace.
+ * FFXI_TEXDUMP=<folder> also writes each hashed level there as <hash>.bin, in
+ * D3D's layout.
+ */
 typedef struct PackEntry {
 	uint64_t hash;
 	uint32_t w, h, pad,
@@ -991,7 +1006,10 @@ static GfxTex *source_texture(uint8_t *px, uint32_t n)
 	return t;
 }
 
-/* The replacement for a texture whose first level was just uploaded, or NULL; *pad its entry's. */
+/*
+ * The replacement for a texture whose first level was just uploaded, or NULL.
+ * *pad gets its entry's pad.
+ */
 static GfxTex *texture_replacement(const Obj *t, const Obj *level0,
 				   uint32_t *pad, uint32_t *pad_min,
 				   const PackEntry **entry, uint8_t *mips)
@@ -1162,10 +1180,14 @@ typedef struct Mask {
 typedef struct Block {
 	State s;
 	Mask m;
-	/* the game's thread, at ApplyStateBlock (block_front_list): what its mask holds that the front follows, made at
-     * its first apply (its mask is fixed once it has a token) - render states, texture stage states and textures
-     * (kind << 12 | index: 0 rs, 1 tss stage*32+state, 2 tex, 3 transform); `forget` a block with too many of the
-     * first three to set one by one: the front then forgets them all */
+	/*
+	 * Game thread, set at the block's first ApplyStateBlock
+	 * (block_front_list). The states in its mask that the front follows:
+	 * render states, texture stage states, textures and transforms, as kind
+	 * << 12 | index (0 rs, 1 tss stage*32+state, 2 tex, 3 transform). The
+	 * mask is fixed once the block has a token. A block with too many of
+	 * the first three sets `forget`, and the front forgets them all.
+	 */
 	uint16_t *fl;
 	uint32_t nfl;
 	uint8_t fl_ok, forget;
@@ -2103,7 +2125,7 @@ int d3d8_get_render_state(uint32_t rs, uint32_t *v)
 	if (!g_dev.guest || rs >= 256)
 		return 0;
 	*v = g_dev.cur.rs[rs];
-	if (front_side()) /* (the worker idle: known from now on, d3d8_world_sampler_front's) */
+	if (front_side()) /* worker is idle: the value is known from here on */
 		g_fm.rs[rs] = *v, g_fm.rs_ok[rs] = 1;
 	return 1;
 }
@@ -2122,8 +2144,11 @@ int d3d8_world_sampler_front(GfxSampler *out)
 	if (!known) {
 		d3dw_sync_at("d3d8_world_sampler_front");
 		memcpy(t, g_dev.cur.tss[0], sizeof t);
-		/* (the worker idle: the device's state is all the game has set - known here from now on, as a set would make
-         * it; states never set since the device was made were never known, and waited every time) */
+		/*
+		 * The worker is idle, so the device holds all the game has set.
+		 * Mark it known here, as a set would. States never set since
+		 * device creation were never known and waited every time.
+		 */
 		if (front_side())
 			for (size_t k = 0; k < sizeof used; ++k)
 				g_fm.tss[0][used[k]] = t[used[k]],
@@ -2245,13 +2270,18 @@ static uint32_t chain_levels(uint32_t w, uint32_t h, uint32_t levels)
 	return !levels || levels > full ? full : levels;
 }
 
-/* FFXI draws its interface into a render-target texture of the menu resolution (the registry's
- * 0037 x 0038: half the window, say) and stretches that over the back buffer, so its text is drawn at
- * half the screen's resolution and doubled. A render-target texture smaller than the back buffer and
- * of its shape is instead given a GPU texture of the back buffer's size: the game still sees its own
- * size (locks, descriptions, XYZRHW coordinates), and its draws land on the larger texture through a
- * viewport scaled to match (scale_to_target), so the interface is drawn at the screen's resolution
- * and the final stretch is one to one. FFXI_UI_NATIVE=0 draws it at the menu resolution again. */
+/*
+ * FFXI draws its interface into a render-target texture at the menu resolution
+ * (registry 0037 x 0038, often half the window) and stretches it over the back
+ * buffer. Its text ends up at half resolution, doubled.
+ *
+ * A render-target texture smaller than the back buffer but the same shape gets
+ * a GPU texture the back buffer's size instead. The game still sees its own
+ * size (locks, descriptions, XYZRHW coordinates). Its draws land on the larger
+ * texture through a scaled viewport (scale_to_target), so the interface is
+ * drawn at screen resolution and the final stretch is 1:1. FFXI_UI_NATIVE=0
+ * turns this off.
+ */
 /* w x h is smaller than the screen and of the --ui-aspect box's shape (1280x720 for 16:9, 1px either
  * way): narrower than the screen in a wider window, shorter in a taller one */
 static int ui_box_shape(uint32_t w, uint32_t h)
@@ -3012,26 +3042,34 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		 uint32_t indices, uint32_t index_size, uint32_t up_data,
 		 uint32_t up_stride);
 
-/* --- the PC port's own drawing mistakes, drawn as the PS2 draws them ----------------------------------------------
- * After portfix (github.com/voetre/portfix, MIT License, Copyright (c) 2026 voetre), which found and measured both.
- * fix_ps2 (Config > Graphics > PS2 Accuracy) turns them all on or off; each also has its own setting, on unless set
- * to 0: fix_water_layers, fix_button_rims, fix_summon_halos, fix_shine, fix_disintegrate. They are read once a frame
- * (fixes_frame), not at every draw.
+/*
+ * --- PC port drawing bugs, drawn as the PS2 draws them ---
+ * Based on portfix (github.com/voetre/portfix, MIT License, Copyright (c) 2026
+ * voetre), which found and measured both.
  *
- * Water layers. Port Bastok's sea is three flat layers drawn in order: an opaque black one, the scrolling ripples added
- * on top (SRCALPHA, ONE) with depth written, then a dark tint on the black layer's geometry, 0.023 under the ripples
- * and tested LESSEQUAL. On the PS2 the tint shows; on the PC its depth fails against the ripples' wherever the
- * difference is a step of the depth buffer or more, so near the camera only the black and faint ripples are left.
- * The ripple draw is held back (the whole device state with it) and drawn after the next DrawPrimitive, the tint,
- * with no depth write: black, tint, ripples on top. Anything else drawn first, a clear, a change of target or
- * Present lets it go as it was meant to be drawn. (portfix also lifts every water layer: water_lift does that here.)
+ * fix_ps2 (Config > Graphics > PS2 Accuracy) turns all of them on or off. Each
+ * also has its own setting, on unless set to 0: fix_water_layers,
+ * fix_button_rims, fix_summon_halos, fix_shine, fix_disintegrate. They are read
+ * once a frame (fixes_frame).
  *
- * Button rims. The title screen's and the config window's buttons are each two quads of one texture: a black copy a
- * few pixels down and right, alpha blended, as a drop shadow, then the body added (SRCALPHA, ONE). Over the shadow the
- * sum is the body's colour; along the body's top and left edges, past the shadow, it adds to what is behind and shows
- * as a light, see-through rim. The PS2's buttons have none, nor does a disabled button (alpha blended). A body drawn
- * added over its own shadow (same texture, size and uv, the shadow just down and right of it) is drawn alpha blended:
- * where the shadow lies under it the result is the same. */
+ * Water layers. Port Bastok's sea is three flat layers drawn in order: opaque
+ * black, scrolling ripples added on top (SRCALPHA, ONE) with depth written,
+ * then a dark tint on the black layer's geometry, 0.023 under the ripples and
+ * tested LESSEQUAL. On the PS2 the tint shows. On the PC its depth test fails
+ * against the ripples wherever the gap is one depth step or more, so near the
+ * camera only black and faint ripples remain. We hold the ripple draw (with the
+ * whole device state) and draw it after the next DrawPrimitive, the tint, with
+ * no depth write. A clear, a target change or Present releases it as drawn.
+ * portfix also lifts every water layer; water_lift does that here.
+ *
+ * Button rims. The title screen's and config window's buttons are two quads of
+ * one texture: a black copy a few pixels down and right, alpha blended, as a
+ * shadow, then the body added (SRCALPHA, ONE). Along the body's top and left
+ * edges, past the shadow, the add shows as a light rim. The PS2's buttons have
+ * none. A body added over its own shadow (same texture, size and uv, shadow
+ * just down and right) is drawn alpha blended instead. Where the shadow lies
+ * under it, the result is the same.
+ */
 static int g_fix_water = 1, g_fix_buttons = 1, g_fix_halos = 1, g_fix_shine = 1,
 	   g_fix_disint = 1;
 static float g_halo_max; /* fix_halo_max: yalms, 0 no cap */
@@ -3088,7 +3126,10 @@ static void water_hold(uint32_t prim, uint32_t start, uint32_t count)
 	g_water.s = g_dev.cur;
 }
 
-/* the held ripple draw, drawn now in its own state with no depth write; the device's state is then put back */
+/*
+ * Draw the held ripples in their own state with no depth write, then restore
+ * the device state.
+ */
 static void water_flush(void)
 {
 	if (!g_water.held)
@@ -3108,20 +3149,26 @@ static void water_flush(void)
 	g_dev.cur = keep;
 }
 
-/* Summon halos (Carbuncle's blue aura, other summons'): the model is drawn into a silhouette texture the scene's size
- * (4096 at a 4096 background; 2048 here), copied down to a 256x256 target with one quad, and the copy drawn back over
- * the scene as full-screen quads: three tinted ghosts alpha blended, nudged ~3 pixels in a pattern that turns each
- * frame, one opaque alpha-tested copy, then the silhouette itself on top. One texel of the copy is 8-16 of the scene's
- * pixels, so the opaque copy sticks out past the model in steps, and the nudges, in the PS2's 640-wide frame's pixels,
- * don't part the ghosts from the model: a thin stepped rim instead of the PS2's soft halo. The quads that read the copy
- * are drawn from the full-size silhouette instead, their nudge scaled by the target's width / 640. Colours, blending,
- * the ghosts and their pattern are the game's. (portfix's optional cap on the halo's reach, /portfix halomax, isn't
- * here.)
+/*
+ * Summon halos (Carbuncle's blue aura and others). The model is drawn into a
+ * silhouette texture the scene's size (4096 at a 4096 background, 2048 here)
+ * and copied down to a 256x256 target with one quad. The copy is drawn back
+ * over the scene as full-screen quads: three tinted ghosts alpha blended,
+ * nudged ~3 pixels in a pattern that turns each frame, one opaque alpha-tested
+ * copy, then the silhouette on top. One copy texel covers 8-16 scene pixels, so
+ * the opaque copy sticks out in steps. The nudges are in the PS2's 640-wide
+ * pixels, so they don't separate the ghosts from the model. The result is a
+ * thin stepped rim, not the PS2's soft halo. We draw the quads that read the
+ * copy from the full-size silhouette instead, with the nudge scaled by target
+ * width / 640. Colours, blending and the ghost pattern are the game's.
  *
- * The cap (fix_halo_max, off unless set, as on the PS2; portfix's /portfix halomax): the nudges are a fixed part of
- * the picture, so against the model they grow with distance - at depth z, x0 / 320 x z / P00 and y0 / 320 x z / P11
- * yalms. Over the cap they shrink to it, their directions kept. The model's depth is taken at the copy-down from the
- * first bone of the part skinned last (host/ps2fix.c), through the view. */
+ * The cap (fix_halo_max, off unless set, as on the PS2; portfix's /portfix
+ * halomax). The nudges are a fixed part of the picture, so they grow with
+ * distance against the model: at depth z, x0 / 320 x z / P00 and y0 / 320 x z /
+ * P11 yalms. Over the cap they shrink to it, keeping direction. The model's
+ * depth is taken at the copy-down from the first bone of the part skinned last
+ * (host/ps2fix.c), through the view.
+ */
 
 /* 0, or a copy of a halo quad's vertices nudged for the full-size silhouette, which is bound in its place (tex[0]) */
 static uint32_t halo_quad(uint32_t prim, uint32_t count, uint32_t data,
@@ -3184,20 +3231,30 @@ static uint32_t halo_quad(uint32_t prim, uint32_t count, uint32_t data,
 	return buf;
 }
 
-/* Shine (fix_shine). Two kinds, one draw each on the PC, both added by stage 1 as MODULATEALPHA_ADDCOLOR (CURRENT,
- * TEXTURE): current + current alpha x texture, where stage 0's alpha is the texture's alpha x strength / 2 (TFACTOR's
- * alpha) x 2, the PS2's alpha read on the 0xFF = 1.0 scale instead of its 0x80 = 1.0: half the PS2's shine.
- * - Sphere map (gold plates and the like: texture coordinates CAMERASPACENORMAL | 1): the identity texture matrix
- *   reads (nx, ny), a quarter of the map, its dark corner on a face turned to the camera. Drawn with the PS2's
- *   mapping, u = 0.5 + 0.5 nx, v = 0.5 - 0.5 ny, and twice the strength: stage 1 = texture x 2 x current's alpha into
- *   TEMP, stage 2 = current + TEMP.
- * - The light's highlight on weapons and armour (CAMERASPACEREFLECTIONVECTOR | 1, a cube): the texture matrix turns the
- *   reflection over (diag(1, -1, -1)), so the spot is found looking away from the light; the PS2's sphere-mapped spot
- *   texture pasted on the cube's -Z face has half its spread; and it is white, at half strength. Drawn with the flip
- *   taken out, a cube rebuilt from the game's -Z face with the PS2's spread (radius 0.6 x sin(angle / 2), 0.5 the
- *   texture's edge), and stage 1 = cube x TFACTOR x 4 into TEMP with TFACTOR's colour half light 0's diffuse, stage 2
- *   = current + current alpha x TEMP. TFACTOR's alpha (the strength) and the stages' alpha results are the game's.
- * The shiny batches some weapon files lost (drawn with the plain material) are restored by host/ps2fix.c. */
+/*
+ * Shine (fix_shine). Two kinds, one draw each on the PC. Both are added by
+ * stage 1 as MODULATEALPHA_ADDCOLOR (CURRENT, TEXTURE): current + current alpha
+ * x texture. Stage 0's alpha is texture alpha x strength / 2 (TFACTOR alpha) x
+ * 2. That reads the PS2's alpha on a 0xFF = 1.0 scale instead of 0x80 = 1.0, so
+ * the PC shows half the PS2's shine.
+ *
+ * - Sphere map (gold plates and similar; texcoords CAMERASPACENORMAL | 1). The
+ *   identity texture matrix reads (nx, ny), a quarter of the map, with its dark
+ *   corner facing the camera. We draw it with the PS2's mapping, u = 0.5 + 0.5
+ *   nx, v = 0.5 - 0.5 ny, at twice the strength: stage 1 = texture x 2 x
+ *   current alpha into TEMP, stage 2 = current + TEMP.
+ * - Light highlight on weapons and armour (CAMERASPACEREFLECTIONVECTOR | 1, a
+ *   cube). The texture matrix flips the reflection (diag(1, -1, -1)), so the
+ *   spot appears looking away from the light. The PS2's spot texture on the
+ *   cube's -Z face has half its spread, and it is white at half strength. We
+ *   remove the flip, rebuild the cube from the game's -Z face with the PS2's
+ *   spread (radius 0.6 x sin(angle / 2), 0.5 the texture's edge), and set stage
+ *   1 = cube x TFACTOR x 4 into TEMP, with TFACTOR's colour half light 0's
+ *   diffuse, and stage 2 = current + current alpha x TEMP. TFACTOR's alpha (the
+ *   strength) and the stages' alpha results are the game's.
+ *
+ * host/ps2fix.c restores the shiny batches some weapon files lost.
+ */
 static uint32_t g_spot_cube,
 	g_spot_from; /* the highlight cube built from the game's (g_spot_from) */
 
@@ -3314,7 +3371,7 @@ static uint32_t spot_cube(uint32_t game)
 	return cube;
 }
 
-/* 1 when a shine draw was drawn here, as the PS2 draws it */
+/* 1 when the shine draw was drawn here the PS2 way. */
 static int shine_draw(uint32_t prim, uint32_t count, uint32_t indices,
 		      uint32_t isize)
 {
@@ -3378,28 +3435,47 @@ static int shine_draw(uint32_t prim, uint32_t count, uint32_t indices,
 	return 1;
 }
 
-/* Disintegrate (fix_disintegrate). Some effects break a model up: most notably the Shadow Lord's change of form in the
- * Throne Room (effect file 16/98), and Eald'Narche's, Kam'lanaut's and Selh'teus's. The effect sweeps a particle over
- * the body; every frame its op 0x65 marks a sphere around it, and on the PS2 each body triangle with a vertex inside a
- * sphere leaves the body and flies off as a textured piece, with purple smoke and a heat haze where it broke. The PC
- * runs the same particles, but its interpreter sends op 0x65 to the do-nothing case: the body stays whole.
- * host/ps2fix.c records the spheres (d3d8_disint_sphere, the actor named by its bone palette) and, as each part of a
- * character is skinned on the CPU into world space, which palette and vertex buffers it was (d3d8_disint_part). A
- * capturing actor's part draws (DrawIndexedPrimitive from those buffers) are drawn here: the triangles newly inside a
- * sphere are taken as pieces (their positions, uv, texture, and colours lit with the draw's own lights, as the PS2
- * copies the body's lit colours) and the part is drawn from an index list without them. They are drawn one depth bias
- * step nearer from the actor's first sphere on: the second form is the same mesh in the same pose drawn after the
- * first, opaque, and would win every depth tie and cover it at once; on the PS2 the first stays on top and only its
- * holes show the second. The pieces go in before the first interface draw on the target the body was drawn on, with
- * the PS2's values (mt00's 'disg'): 40 ticks, rising 0.012 a tick (plus up to +-0.003), shrinking from (0.8, 0.8, 1)
- * to 0.02, tumbling up to (0.0314, 0.0332, 0.0332) radians a tick, one tumble and rise per 30 Hz frame shared by that
- * frame's pieces; depth tested, no depth write, no blending, MODULATE2X (texture, diffuse). On frames that took
- * triangles, once a 30 Hz frame at one of them, host/ps2fix.c emits the smoke through the game and a haze element
- * is made here (g000's 'dist'): a fan of the scene copied, shifted 0.07 in its own frame, turning 0.0698 radians and
- * rising 0.002 a tick for 30 ticks, its centre's alpha up to 0x78 of 0x80, blended over the scene. An actor with no
- * spheres for 3 seconds gets its body back. Differences from the PS2 (as portfix's): triangles are taken one at a
- * time, not a GS packet (about 4) at a time; the PC's meshes cut the body into other triangles; the colours are the
- * PC's lighting; the haze copies the scene once a frame. */
+/*
+ * Disintegrate (fix_disintegrate). Some effects break a model apart: the Shadow
+ * Lord's change of form in the Throne Room (effect file 16/98), and
+ * Eald'Narche's, Kam'lanaut's and Selh'teus's. The effect sweeps a particle
+ * over the body, and each frame its op 0x65 marks a sphere around it. On the
+ * PS2, each body triangle with a vertex inside a sphere flies off as a textured
+ * piece, with purple smoke and a heat haze. The PC's interpreter sends op 0x65
+ * to the do-nothing case, so the body stays whole.
+ *
+ * host/ps2fix.c records the spheres (d3d8_disint_sphere, actor named by its
+ * bone palette). As each part of a character is skinned on the CPU into world
+ * space, it records the palette and vertex buffers (d3d8_disint_part). Here, a
+ * capturing actor's part draws (DrawIndexedPrimitive from those buffers) take
+ * the triangles newly inside a sphere as pieces: positions, uv, texture, and
+ * colours lit with the draw's own lights, as the PS2 copies lit colours. The
+ * part is then drawn from an index list without them.
+ *
+ * From the actor's first sphere on, the part is drawn one depth-bias step
+ * nearer. The second form is the same mesh in the same pose drawn after the
+ * first, so it would win every depth tie. On the PS2 the first stays on top and
+ * only its holes show the second.
+ *
+ * The pieces go in before the first interface draw on the body's target, with
+ * the PS2's values (mt00's 'disg'): 40 ticks, rising 0.012 a tick (plus up to
+ * +-0.003), shrinking from (0.8, 0.8, 1) to 0.02, tumbling up to (0.0314,
+ * 0.0332, 0.0332) radians a tick. One tumble and rise per 30 Hz frame is shared
+ * by that frame's pieces. Depth tested, no depth write, no blending, MODULATE2X
+ * (texture, diffuse).
+ *
+ * On frames that took triangles, once per 30 Hz frame, host/ps2fix.c emits the
+ * smoke through the game and a haze element is made here (g000's 'dist'): a fan
+ * of the scene copied, shifted 0.07 in its own frame, turning 0.0698 radians
+ * and rising 0.002 a tick for 30 ticks, centre alpha up to 0x78 of 0x80,
+ * blended over the scene. An actor with no spheres for 3 seconds gets its body
+ * back.
+ *
+ * Differences from the PS2 (same as portfix): triangles go one at a time, not a
+ * GS packet (about 4) at a time. The PC's meshes split the body into different
+ * triangles. Colours use the PC's lighting. The haze copies the scene once a
+ * frame.
+ */
 #define DIS_TICK 0.06f /* effect ticks a millisecond */
 #define DIS_PSFRAME 0.03f /* PS2 frames a millisecond */
 #define DIS_PIECE_LIFE 40.0f /* ticks */
@@ -3607,7 +3683,10 @@ static void dis_present(void)
 			++i;
 }
 
-/* a body's lit colour at a vertex, as the fixed-function pipeline lights it (D3DLIGHT8, D3DMATERIAL8 as dwords) */
+/*
+ * A body's lit colour at a vertex, lit like the fixed-function pipeline
+ * (D3DLIGHT8 and D3DMATERIAL8 as dwords).
+ */
 static uint32_t dis_lit(const State *s, const float *p, const float *nin)
 {
 	float n[3] = { nin[0], nin[1], nin[2] },
@@ -4029,7 +4108,10 @@ static void dis_draw_haze(const float *V, const float *P, uint64_t now)
 	draw(4, n / 3, 0, 0, 0, buf, 24);
 }
 
-/* the pieces (and haze), drawn before the first interface draw on a target a capturing body was drawn on */
+/*
+ * Draw the pieces (and haze) before the first interface draw on a target a
+ * capturing body was drawn on.
+ */
 static void dis_before_draw(void)
 {
 	if (!g_fix_disint || g_dis.drawn || (!g_dis.npieces && !g_dis.nhaze) ||
@@ -4244,11 +4326,14 @@ static void IDirect3DDevice8_DrawIndexedPrimitive(Guest *g)
 
 /* DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride).
  * The ...UP draws leave stream 0 (and the indices) unset, as D3D8 does. */
-/* A glyph quad from a texture whose pack entry has a glyph table: FFXI draws each glyph of its name
- * and small menu fonts as a fixed-width cell from where the glyph starts in the sheet, so the cell also
- * takes in the edge of the glyph beside it there (shown between letters) and cuts the glyph's own lean
- * and outline. The quad is drawn over the ink box of the glyph that starts in the cell instead: the
- * same texels where they overlap, so it lands where the game put it. */
+/*
+ * A glyph quad from a texture whose pack entry has a glyph table. FFXI draws
+ * each glyph of its name and small menu fonts as a fixed-width cell from where
+ * the glyph starts in the sheet. The cell takes in the edge of the next glyph
+ * (shown between letters) and cuts the glyph's own lean and outline. We draw
+ * the quad over the ink box of the glyph instead. The texels match where they
+ * overlap, so it lands where the game put it.
+ */
 static uint32_t g_quad_buf
 	[3]; /* fit_quad's, widen_quad's and inset_quad's quads (d3d8_setup) */
 
@@ -4324,14 +4409,19 @@ static uint32_t widen_quad(uint32_t data, const Obj *t)
 	return buf;
 }
 
-/* An axis-aligned sprite quad drawn into a render target native_size enlarged: at the menu
- * resolution a quad's edges fall between pixels, but enlarged (2.5x) an edge can fall on a pixel's
- * centre, which then samples the quad's texture exactly at its edge - and a hair past it, wrapping to
- * the far side of the sheet. FFXI draws its wider menu buttons as two strips side by side, the right
- * one starting at u 0 of a sheet whose last column is transparent there: the alpha test dropped that
- * pixel, a black line down the button (the selected one, a pixel off the others, lands on a centre);
- * Config > Modern's pills stretch a body from u 0 of the same sheet. The UVs are pulled in by a sliver of a texel, which point sampling does not otherwise show. A copy:
- * the game's vertices stay. */
+/*
+ * An axis-aligned sprite quad drawn into an enlarged render target
+ * (native_size). At the menu resolution a quad's edges fall between pixels.
+ * Enlarged (2.5x), an edge can land on a pixel centre, which samples exactly at
+ * the edge, and a hair past it wraps to the far side of the sheet.
+ *
+ * FFXI draws its wider menu buttons as two strips. The right one starts at u 0
+ * of a sheet whose last column is transparent there, so the alpha test dropped
+ * that pixel and left a black line down the button. Config > Modern's pills
+ * stretch a body from u 0 of the same sheet. The UVs are pulled in by a sliver
+ * of a texel, which point sampling does not show. This is a copy; the game's
+ * vertices stay as they are.
+ */
 static int
 	g_cap_inset; /* the drawlog: what inset_quad did with the draw it notes (-1 not a sprite, 1 inset) */
 
@@ -4880,11 +4970,14 @@ static int merge_streams(GfxDraw *d, uint32_t first, uint32_t count)
 }
 
 /* The keys and uniforms for the current state; 0 when the state cannot be drawn. */
-/* The game's water models lifted water_lift units up their own vertical (y up the model is down the world), in front of
- * the zone surfaces laid at the water's level. Bastok Markets' harbour has untextured zone tiles at y 8.00 and the sea's
- * model at 8.10, ten centimetres under them; the game draws the water with its near plane 0.3% out (D3DTS_PROJECTION
- * [14] -0.1003 for -0.1), which puts it in front only from some 33 units away: nearer, the tiles hid it and the sea
- * was a flat grey wherever the camera came close to it. */
+/*
+ * Lift the game's water models water_lift units up their own vertical (model y
+ * up is world down), in front of zone surfaces at the water's level. Bastok
+ * Markets' harbour has untextured zone tiles at y 8.00 and the sea model at
+ * 8.10, 10 cm under them. The game draws water with its near plane 0.3% out
+ * (D3DTS_PROJECTION [14] -0.1003 for -0.1), which puts it in front only from
+ * about 33 units away. Nearer, the tiles hide it and the sea shows flat grey.
+ */
 static void water_lift(GfxDraw *d, const State *s)
 {
 	float lift = gfx_fx_get("water_lift");
@@ -5272,16 +5365,20 @@ static void index_range(uint32_t indices, uint32_t size, uint32_t n,
 	*lo = a, *hi = b;
 }
 
-/* --ui-aspect (user32_set_ui_aspect): FFXI lays its interface out in a fixed space and stretches
- * it to the back buffer, so a window wider than that space stretches the interface. Its menus,
- * text and cursor are pre-transformed (XYZRHW) draws to the back buffer; each is squeezed toward
- * the middle by mapping the viewport's width onto a centered box of the aspect asked for (the
- * XYZRHW mapping reads d->u.vp). Draws that span the whole width - the 3D scene put on the screen,
- * fades, letterboxing - are left full. With a menu resolution other than the window's, FFXI draws
- * the interface into a render-target texture of that size (the menu target) and puts it on the
- * screen as one full-width quad: the draws into it are squeezed the same way, so its full-width ones
- * (the dimming behind a menu, the lobby's copy of the 3D scene) still cover the screen. The mouse is
- * mapped back in user32.c. */
+/*
+ * --ui-aspect (user32_set_ui_aspect). FFXI lays out its interface in a fixed
+ * space and stretches it to the back buffer, so a wider window stretches the
+ * interface. Its menus, text and cursor are pre-transformed (XYZRHW) draws to
+ * the back buffer. Each is squeezed toward the middle by mapping the viewport's
+ * width onto a centered box of the requested aspect (the XYZRHW mapping reads
+ * d->u.vp). Full-width draws (the 3D scene, fades, letterboxing) stay full.
+ *
+ * When the menu resolution differs from the window's, FFXI draws the interface
+ * into a render-target texture (the menu target) and puts it on screen as one
+ * full-width quad. Draws into it are squeezed the same way, so its full-width
+ * draws (menu dimming, the lobby's copy of the 3D scene) still cover the
+ * screen. user32.c maps the mouse back.
+ */
 /* Bars across the whole width (the lobby's help bar): a full-width draw no taller than this share of
  * the height is a bar's body, and the frame drawn over it after (edge lines inset by a corner's
  * width, corner pieces at the ends) goes out to the screen's edges with it. Reset at Present. */
@@ -5293,10 +5390,12 @@ static struct {
 } g_ui_bars[UI_MAX_BARS];
 static int g_ui_nbars;
 
-/* Where the interface was drawn, on a coarse grid over the screen: this frame's, and the last
- * finished one's, which user32 asks (user32_ui_hit) to tell the interface from the world under the
- * mouse. g_ui_composited: the menu target is on the screen this frame, so what goes over it after
- * is the game's cursor. */
+/*
+ * Where the interface was drawn, on a coarse screen grid: this frame's and the
+ * last finished one's. user32_ui_hit asks it to tell the interface from the
+ * world under the mouse. g_ui_composited means the menu target is on screen
+ * this frame, so what goes over it after is the game's cursor.
+ */
 #define UI_GW 128
 #define UI_GH 64
 static uint8_t g_ui_grid[2][UI_GH][UI_GW];
@@ -5636,12 +5735,16 @@ static void cap_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
 		lo[1], hi[1], lo[2], hi[2]);
 }
 
-/* --- the scene's end, for the back end's scene effects (gfx_scene_done) ------------------------------
- * The frame's 3D scene is the target that takes depth-tested draws of untransformed vertices and is
- * at least half the back buffer (not the 16x16 probes or smaller effect targets). It is finished
- * when a draw samples it (FFXI draws its background target onto the back buffer as a quad), when
- * transformed vertices go over it on the back buffer (the interface), or at Present. The camera
- * comes from its fixed-function draws: the zone's own shader draws carry theirs in constants. */
+/*
+ * --- end of scene, for the back end's scene effects (gfx_scene_done) ---
+ * The frame's 3D scene is the target that takes depth-tested draws of
+ * untransformed vertices and is at least half the back buffer (not the 16x16
+ * probes or small effect targets). It ends when a draw samples it (FFXI draws
+ * its background target onto the back buffer as a quad), when transformed
+ * vertices go over it on the back buffer (the interface), or at Present. The
+ * camera comes from its fixed-function draws. The zone's shader draws carry
+ * theirs in constants.
+ */
 static struct {
 	GfxTex *rt; /* the scene's target */
 	/* the world's view: the target that took the most 3D draws the frame before. FFXI draws the world
@@ -5655,8 +5758,11 @@ static struct {
 	} tally[4]; /* this frame's 3D draws per target */
 	uint32_t draws; /* 3D draws to it since the effects last ran */
 	int done; /* the effects ran this frame */
-	/* where this frame's camera and sun came from: the draw's number, and for the camera 2 when that
-     * draw was fogged (the world), 1 when not; 0 before one is found */
+	/*
+	 * Which draw this frame's camera and sun came from: the draw number.
+	 * For the camera, 2 when that draw was fogged (the world), 1 when not.
+	 * 0 until found.
+	 */
 	uint32_t cam_draw, sun_draw, cam_rank;
 	GfxScene s;
 	/* the profile (FFXI_PROFILE): scenes by how they ended and where the camera came from, 3D draws
@@ -5692,16 +5798,21 @@ static struct {
 	uint32_t idle; /* frames since a world scene was last drawn (a gap is a new place too) */
 } g_sunv = { .cur = -1, .chal = -1 };
 
-/* The sky's sun, or a zone's fixed light. Outdoors the game's sun never stands still: it turns with
- * the clock a little every scene (d2 3.5e-10 and up between scenes, eased faster at each Vana'diel
- * minute), always the same way, in the world's x-y plane (z = 0). A zone with no sky (Ru'Hmet,
- * Garlaige Citadel, Ordelle's Caves, the Necropolis) lights everything from one light that never
- * moves - straight down, or slanted, often with z != 0; its direction changes by rounding alone (d2
- * 1e-13 or less, turning the camera) - and the sun's shadows from it are those of a ceiling over
- * everything: the zone goes black. After a zone change the light counts as fixed until the sun has
- * moved like the sky's for half a second: every scene, by more than rounding and less than about 3
- * degrees (more is another light winning the vote), the same way as the scene before. Then the sun's
- * shadows ease in over a third of a second, not all at once over the scene the zone came in with. */
+/*
+ * The sky's sun, or a zone's fixed light. Outdoors the sun turns a little with
+ * the clock every scene (d2 3.5e-10 and up between scenes, faster at each
+ * Vana'diel minute), always the same way, in the world's x-y plane (z = 0). A
+ * zone with no sky (Ru'Hmet, Garlaige Citadel, Ordelle's Caves, the Necropolis)
+ * lights everything from one fixed light, straight down or slanted, often with
+ * z != 0. Its direction changes only by rounding (d2 1e-13 or less, when the
+ * camera turns). Sun shadows from it act like a ceiling over everything and the
+ * zone goes black.
+ *
+ * After a zone change the light counts as fixed until the sun has moved like
+ * the sky's for half a second: every scene, by more than rounding and less than
+ * about 3 degrees (more is another light winning the vote), the same way as the
+ * scene before. Then sun shadows ease in over a third of a second.
+ */
 static struct {
 	float dir[3],
 		step[2]; /* the sun's world direction at the last scene, and its last move */
@@ -5924,13 +6035,17 @@ static void scene_note(GfxDraw *d)
 		else if (d->vs.rhw && c == g_scene.rt &&
 			 (g_dev.rt == g_dev.backbuffer || d->pipe.blend))
 			scene_finish("interface");
-		/* the effects over the world - flames, glows, spells: blended, writing no depth, and unfogged
-         * (the zone's own blended decals among its draws are fogged). The effects go under them: fog
-         * read from the depth behind a flame took it for the wall there, and fogged it more or less as
-         * it flickered. Not the sky's layers drawn after the world - its clouds, the sun, the moon -
-         * which are blended and unfogged too, but drawn round the camera (a view with no translation):
-         * ended at them, the effects ran before the sun was drawn and the god rays had none to start
-         * from. */
+		/*
+		 * Effects over the world (flames, glows, spells): blended, no
+		 * depth write, unfogged. The zone's own blended decals are
+		 * fogged. The scene effects run before these draws, because fog
+		 * read from the depth behind a flame took it for the wall and
+		 * flickered with it. The sky's later layers (clouds, sun, moon)
+		 * are blended and unfogged too, but drawn around the camera (a
+		 * view with no translation). Ending the scene at them ran the
+		 * effects before the sun was drawn, and the god rays had no sun
+		 * to start from.
+		 */
 		else if (!d->vs.rhw && c == g_scene.rt && d->depth.zenable &&
 			 !d->depth.zwrite && d->pipe.blend && !d->fs.fog &&
 			 !d->vs.fog_vertex &&
@@ -5981,9 +6096,12 @@ static void scene_note(GfxDraw *d)
 		    !g_scene.world_done;
 	const State *s = &g_dev.cur;
 	GfxScene *sc = &g_scene.s;
-	/* the camera and fog from the frame's first depth-writing fixed-function draw, a fogged one
-     * (the world) over any other: the sun, its flare and the sky come later with their own views
-     * and no fog, and taking theirs made the effects' fog come and go with the camera's angle */
+	/*
+	 * Camera and fog come from the frame's first depth-writing
+	 * fixed-function draw, preferring a fogged one (the world). The sun,
+	 * its flare and the sky come later with their own views and no fog.
+	 * Taking theirs made the effects' fog change with the camera angle.
+	 */
 	uint32_t rank = d->fs.fog ? 2u : 1u;
 	/* a view with no translation (a sky drawn around the eye, as first person at night draws first) is no
      * camera: taking it put the effects' camera at the zone's origin, its sun read back upside down (#106) */
@@ -6134,12 +6252,15 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		gfx_prof_front(gfx_now_ns() - t0);
 }
 
-/* The game's cursor: a small screen-space draw (its sprite, 18 pixels in a 1280-wide menu) from the
- * cursor's 64x64 sheet whose box holds a point the game was lately given the mouse at (the latest
- * first: it may draw a frame behind). The sheet matters: with the mouse outside the interface box
- * that point is raw, and a menu glyph whose unsqueezed place lies under it would otherwise be taken
- * for the cursor and drawn there. Returns 0 for no cursor, 1 for one given raw (drawn where it is),
- * 2 for one given unsqueezed (squeezed like the interface). */
+/*
+ * The game's cursor: a small screen-space draw (18 pixels in a 1280-wide menu)
+ * from the cursor's 64x64 sheet, whose box holds a point where the game was
+ * recently given the mouse (latest first; it may draw a frame behind). The
+ * sheet check matters. With the mouse outside the interface box, that point is
+ * raw, and a menu glyph under it would otherwise be taken for the cursor.
+ * Returns 0 for no cursor, 1 for one given raw (drawn where it is), 2 for one
+ * given unsqueezed (squeezed like the interface).
+ */
 static int ui_is_cursor(GfxDraw *d, uint32_t first, uint32_t n,
 			uint32_t up_data, uint32_t up_stride)
 {
@@ -6265,9 +6386,13 @@ static uint64_t draw_site(void)
 	return (uint64_t)up << 32 | ra;
 }
 
-/* The pixels a 3D draw of fixed-function vertices first .. first + n can touch in its target, as x0, y0, x1, y1,
- * a pixel round its projected vertices; 0 when that isn't known (a vertex shader, transformed or merged vertices, a
- * vertex at or behind the camera). The vertices are the bound stream's, or a DrawPrimitiveUP's own (up_data). */
+/*
+ * The pixels a 3D draw of fixed-function vertices first .. first + n can touch
+ * in its target, as x0, y0, x1, y1, one pixel around its projected vertices.
+ * Returns 0 when unknown: a vertex shader, transformed or merged vertices, or a
+ * vertex at or behind the camera. The vertices are the bound stream's, or a
+ * DrawPrimitiveUP's own (up_data).
+ */
 static int draw_rect(const GfxDraw *d, uint32_t first, uint32_t n,
 		     uint32_t up_data, uint32_t up_stride, int32_t r[4])
 {
@@ -6314,11 +6439,15 @@ static int draw_rect(const GfxDraw *d, uint32_t first, uint32_t n,
 	return 1;
 }
 
-/* A screen-space quad that composites a render-target texture T over the whole target, pixel for pixel (point
- * filtered, its UVs 0..1 on a target T's size) and keeps only what has alpha above 0 from T's alpha: FFXI draws a
- * fading character into a cleared scratch target, then lays the scratch over the scene this way. Where nothing
- * was drawn into T since it was cleared to alpha 0, the test discards every pixel: the quad is scissored to what
- * was (T's wr), or skipped. Returns 0 to skip the draw. */
+/*
+ * A screen-space quad that composites a render-target texture T over the whole
+ * target pixel for pixel (point filtered, UVs 0..1 on a target T's size) and
+ * keeps only pixels with T alpha above 0. FFXI draws a fading character into a
+ * cleared scratch target, then lays it over the scene this way. Where nothing
+ * was drawn into T since it was cleared to alpha 0, the test discards every
+ * pixel, so the quad is scissored to what was (T's wr), or skipped. Returns 0
+ * to skip the draw.
+ */
 static int fade_scissor(GfxDraw *d, uint32_t prim, uint32_t count,
 			uint32_t up_data, uint32_t up_stride)
 {
@@ -6484,8 +6613,11 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		cap_draw(d, prim, count, first, nverts, up_data, up_stride);
 	if (d->vs.rhw &&
 	    (g_dev.rt == g_dev.backbuffer || menu_target(obj(g_dev.rt)))) {
-		/* the game's cursor is drawn where the mouse was given to it: squeezed when that was
-         * unsqueezed (over the interface), as it is when it was given as it is (over the world) */
+		/*
+		 * The cursor is drawn where the mouse was given to the game:
+		 * squeezed when that position was unsqueezed (over the
+		 * interface), as is when it was raw (over the world).
+		 */
 		int cursor = ui_is_cursor(d, first, nverts, up_data, up_stride);
 		if (!cursor &&
 		    ui_is_world_pointer(first, nverts, up_data, up_stride))
@@ -6821,20 +6953,31 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 		uint32_t face, level;
 		GfxTex *g = surface_gpu(s, &face, &level);
 		if (!s->gpu_locked && !(s->usage & USAGE_DEPTHSTENCIL)) {
-			/* The game's 16x16 occlusion probe (FFXiMain 0x1006c8c0: CopyRects of a 16x16 target, a
-             * read-only lock, bit 7 of the blue byte counted over 8x8 samples: 0 hidden .. 256 fully
-             * visible) decides what is drawn from these pixels. The occlusion setting (d3d8_set_occlusion)
-             * says how it is answered:
-             * - 0, fully visible, with no wait for the GPU. That draws what the probe would have hidden,
-             *   which the depth test hides anyway. Not so the sky probe: the sun's lens flare draws with
-             *   no depth test, so it is the probe that hides it behind walls. It reads a frame late, for
-             *   free; the flare writes no depth, so the late answer does not feed back into the next.
-             * - 1, the newest copy the GPU has finished, a few frames late: per probe where its lifetime
-             *   is known (Android's probe wraps; other probes read exactly there), else the target's newest,
-             *   which makes characters flicker, so only Android's menu offers it.
-             * - 2, exactly: the CPU waits for the scene so far (7-8 ms a frame at a 4096x4096 background).
-             * FFXI_PROBE=gpu reads exactly; FFXI_ASYNC_READBACK=1 makes that late (Android: always late),
-             * and on desktop also reads other small read-only locks late. */
+			/*
+			 * The game's 16x16 occlusion probe (FFXiMain
+			 * 0x1006c8c0: CopyRects of a 16x16 target, a read-only
+			 * lock, bit 7 of the blue byte counted over 8x8
+			 * samples: 0 hidden .. 256 fully visible) decides what
+			 * is drawn. The occlusion setting (d3d8_set_occlusion)
+			 * picks the answer:
+			 * - 0: fully visible, with no GPU wait. The depth test
+			 *   hides what the probe would have. The sky probe is
+			 *   the exception: the sun's lens flare has no depth
+			 *   test, so the probe hides it behind walls. It reads
+			 *   a frame late, for free. The flare writes no depth,
+			 *   so the late answer does not feed back.
+			 * - 1: the newest copy the GPU has finished, a few
+			 *   frames late. Per probe where its lifetime is known
+			 *   (Android's probe wraps; others read exactly there),
+			 *   else the target's newest, which makes characters
+			 *   flicker. Only Android's menu offers it.
+			 * - 2: exact. The CPU waits for the scene so far (7-8
+			 *   ms a frame at a 4096x4096 background).
+			 *   FFXI_PROBE=gpu reads exactly. FFXI_ASYNC_READBACK=1
+			 *   makes that late (Android is always late), and on
+			 *   desktop also reads other small read-only locks
+			 *   late.
+			 */
 			int async = async_readback(), forced = probe_forced();
 			int probe = (flags & LOCK_READONLY) && s->width == 16 &&
 				    s->height == 16,
@@ -7045,7 +7188,7 @@ static void d3dw_check_buffers(void)
 		memcpy(m + lo, f + lo, hi - lo);
 		b->gbuf_dirty = 1, b->serial = ++g_buf_serial;
 		b->loose = 1,
-		found = 1; /* (from now on its draws send what they use: front_snapshot) */
+		found = 1; /* draws send what they use (front_snapshot) */
 	}
 	g_bufchk.ns += rt_monotonic_ns() - t0, g_bufchk.runs++;
 	/* while it finds some, it looks again at the next frame (a zone's load writes a few at a time) */
@@ -7644,16 +7787,20 @@ static void F_Present(Guest *g)
 		g_present_hook();
 	g_w.presents_sent++;
 	defer(g, present_back, 5, NULL, NULL, 0);
-	d3dw_flush(); /* (the frame goes over now, not when the next one's records fill a batch) */
+	d3dw_flush(); /* send the frame now, not at the next full batch */
 	if (g_after_present)
 		g_after_present();
 }
 
-/* LockRect of the game's occlusion probe (lock_rect: a 16x16 render target, read only) at occlusion setting 0: its
- * answer is "fully visible", or for the sky's probe a late read - neither needs the worker's results now, so it doesn't
- * wait for it (8 a frame in a town, each a wait for everything recorded). The game is given the surface's memory at
- * once; the worker runs the lock in order with the draws (the sky's flag is theirs) and writes the answer there. A
- * probe's memory, new, says fully visible until then. Any other lock waits as every call does. */
+/*
+ * LockRect of the game's occlusion probe (lock_rect: a 16x16 render target,
+ * read only) at occlusion setting 0. The answer is "fully visible", or a late
+ * read for the sky probe. Neither needs the worker's results yet, so this does
+ * not wait for it (8 waits a frame in a town otherwise). The game gets the
+ * surface's memory at once. The worker runs the lock in order with the draws
+ * and writes the answer there. A new probe's memory reads fully visible until
+ * then. Any other lock waits as usual.
+ */
 static int probe_lock_now(Obj *s, uint32_t locked, uint32_t rect,
 			  uint32_t flags)
 {
@@ -7672,10 +7819,14 @@ static int probe_lock_now(Obj *s, uint32_t locked, uint32_t rect,
 	    (s->usage & USAGE_DEPTHSTENCIL) || g_occlusion != 0 ||
 	    probe_forced() || !locked)
 		return 0;
-	/* What the game reads now. The others' answer is fully visible: written here, at once. The sky probe's is a late
-     * read, which the worker writes when it runs the lock - into memory of the sky's own (sky_mem): in mem, the other
-     * probes' answers, written in between, were what the sun's flare read (it showed through walls), and the sky's
-     * late answer what the others read (characters went missing where the sun was hidden). */
+	/*
+	 * What the game reads. Other probes answer fully visible, written here
+	 * at once. The sky probe's answer is a late read, written by the worker
+	 * into the sky's own memory (sky_mem). Sharing mem broke both: the
+	 * sun's flare read other probes' answers and showed through walls, and
+	 * other probes read the sky's answer and characters vanished where the
+	 * sun was hidden.
+	 */
 	uint32_t pitch = fmt_pitch(s->format, s->width),
 		 size = pitch * s->height, bits;
 	if (sky) {
@@ -7756,9 +7907,13 @@ static void F_TextureUnlockRect(Guest *g)
 	defer(g, Texture_UnlockRect, 2, NULL, NULL, 0);
 }
 
-/* A dynamic buffer's part a draw uses, as the game's copy has it now, to the worker's before the draw. The game writes
- * some of its dynamic buffers outside a lock (through the pointer a lock gave it, after the unlock - its effects'),
- * which an unlock's send misses; D3D draws what a buffer holds at the draw. */
+/*
+ * Copy the part of a dynamic buffer a draw uses, as the game's copy has it, to
+ * the worker before the draw. The game writes some dynamic buffers outside a
+ * lock (through a pointer from an earlier lock, after the unlock: its
+ * effects'), which an unlock's send misses. D3D draws what a buffer holds at
+ * the draw.
+ */
 static void front_snapshot(uint32_t p, uint32_t off, uint32_t bytes)
 {
 	Obj *b = obj(p);
@@ -8309,7 +8464,10 @@ GfxTex *d3d8_world_texture_any(uint32_t iface)
 	return texture_for_draw(iface, &kind);
 }
 
-/* stage 0's sampler as a draw now would have it with this texture (build_draw's) */
+/*
+ * Stage 0's sampler as a draw would have it with this texture (as build_draw
+ * sets it).
+ */
 int d3d8_world_sampler(uint32_t iface, GfxSampler *out)
 {
 	d3dw_sync_at(
@@ -8413,9 +8571,13 @@ void d3d8_world_scene(const float view[16], const float proj[16],
 		g_scene.cam_rank = 0, g_scene.sun_draw = 0,
 		g_scene.wcam_rt = NULL;
 	}
-	/* the scene ended before the world was drawn - an interface draw into the target came first, with no camera from
-     * the game's draws yet - so the effects didn't run this frame: the scene goes on with the world, and they run
-     * where it ends next (a frame without them, now and then, while the camera turns) */
+	/*
+	 * The scene ended before the world was drawn: an interface draw into
+	 * the target came first, with no camera from the game's draws yet. The
+	 * effects did not run this frame. The scene continues with the world,
+	 * and they run where it next ends. This skips a frame of effects now
+	 * and then while the camera turns.
+	 */
 	if (g_scene.done && !g_scene.world_done)
 		g_scene.done = 0;
 	if (g_scene.done)

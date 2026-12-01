@@ -1,22 +1,31 @@
-/* The back ends' small hash maps (pipelines, samplers, the shadow cache) look up a key of raw bytes on every
- * draw: hash and compare it 8 bytes at a time, not byte by byte. Both read exactly n bytes (through memcpy, so
- * any alignment) and treat every byte alike, so equal keys hash alike and the compare alone decides identity,
- * as with the byte-wise FNV-1a and memcmp these replace. */
+/*
+ * Hash and compare for the back ends' small hash maps (pipelines, samplers,
+ * shadow cache), which look up a raw byte key on every draw. They work 8 bytes
+ * at a time instead of byte by byte. Both read exactly n bytes through memcpy,
+ * so any alignment works. Equal keys hash equal and the compare alone decides
+ * identity, as with the FNV-1a and memcmp these replace.
+ */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-/* one word into a lane: a multiply carries bits only upward, so without the rotate a difference in a word's top
- * bit (a float's sign) would stay in the lane's top bit, and two of them in one lane would cancel */
+/*
+ * A multiply only carries bits upward. Without the rotate, a difference in a
+ * word's top bit (a float's sign) would stay in the lane's top bit, and two
+ * such differences in one lane would cancel.
+ */
 static inline uint64_t gfx_key_mix(uint64_t lane, uint64_t word, uint64_t k)
 {
 	lane = (lane ^ word) * k;
 	return lane << 31 | lane >> 33;
 }
 
-/* four lanes of xor-multiply-rotate, so the multiplies overlap, then fmix64: the maps index buckets by the low
- * bits, so the finaliser folds the high half of every lane into them. Never 0: 0 marks an empty slot. */
+/*
+ * Four lanes of xor-multiply-rotate so the multiplies overlap, then fmix64. The
+ * maps index buckets by the low bits, so the finalizer folds every lane's high
+ * half into them. Never returns 0, which marks an empty slot.
+ */
 static inline uint64_t gfx_key_hash(const void *p, size_t n)
 {
 	const uint8_t *b = (const uint8_t *)p;
@@ -52,7 +61,10 @@ static inline uint64_t gfx_key_hash(const void *p, size_t n)
 	return h ? h : 1;
 }
 
-/* !memcmp(x, y, n), inline: on Linux the kit's compiler_rt memcmp is a byte loop */
+/*
+ * Inline !memcmp(x, y, n). On Linux the kit's compiler_rt memcmp is a byte
+ * loop.
+ */
 static inline int gfx_key_eq(const void *x, const void *y, size_t n)
 {
 	const uint8_t *a = (const uint8_t *)x;

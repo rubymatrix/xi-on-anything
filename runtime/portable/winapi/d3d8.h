@@ -72,18 +72,25 @@ enum {
 unsigned d3d8_fixes(void);
 /* the first bone of the part being skinned (host/ps2fix.c), in the world: where a summon's halo is, for its cap */
 void d3d8_skinned_at(const float at[3]);
-/* Disintegrate (host/ps2fix.c, d3d8.c): a sphere an effect's op 0x65 marked this frame for the actor whose bone palette
- * is `bones`; the part just skinned (its palette, and its vertex buffers: positions, the mirrored half's positions,
- * normals, the mirrored half's normals, 0 for none); and the smoke due now: how many (0-4) and where, each also a
- * haze element. */
+/*
+ * Disintegrate (host/ps2fix.c, d3d8.c). d3d8_disint_sphere: a sphere an
+ * effect's op 0x65 marked this frame for the actor whose bone palette is
+ * `bones`. d3d8_disint_part: the part just skinned (its palette and vertex
+ * buffers: positions, mirrored positions, normals, mirrored normals, 0 for
+ * none). d3d8_disint_smoke: the smoke due this frame, how many (0-4) and where.
+ * Each smoke is also a haze element.
+ */
 void d3d8_disint_sphere(uint32_t bones, const float c[3], float r);
 void d3d8_disint_part(uint32_t palette, const uint32_t vb[4]);
 int d3d8_disint_smoke(float at[4][3]);
 /* 1 while the actor with this bone palette is breaking up: the scene renderer leaves its meshes to the game's draws */
 int d3d8_disint_capturing(uint32_t palette);
-/* How the game's occlusion probe is answered (no menu sets it now; FFXI_PROBE=gpu reads exactly): 0 fully visible,
- * 1 the newest copy the GPU has finished (Android only; elsewhere it reads as 0), 2 exactly, waiting
- * for the GPU. 0 until set. */
+/*
+ * How the game's occlusion probe is answered (no menu sets it; FFXI_PROBE=gpu
+ * reads exactly): 0 fully visible, 1 the newest copy the GPU has finished
+ * (Android only; elsewhere it reads as 0), 2 exactly, waiting for the GPU. 0
+ * until set.
+ */
 void d3d8_set_occlusion(int mode);
 /* the game's occlusion test of a character's rectangle (character != 0) or the sun's, run as orig: with occlusion 0
  * a character's draws nothing reads are dropped (host64.c's wrap, d3d8.c's note); d3d8_probe_wrapped: installed */
@@ -93,12 +100,16 @@ void d3d8_probe_test(struct Guest *g, void (*orig)(struct Guest *),
 void d3d8_probe_wrapped(void);
 int d3d8_occlusion(void);
 
-/* The scene renderer (host/scene.c, gfx_world_draw): fn runs before the next piece of work that would come
- * after its batch (a draw, a clear, a change of target, a copy or lock of one, Present); a game texture
- * (IDirect3DTexture8*) and static vertex buffer as the back end holds them, uploaded if they were written
- * since (NULL for others); stage 0's sampler as the game has it set, for that texture; and the game's
- * current target bound for drawing, with its viewport in the target's pixels and in the game's (0 when there
- * is none). */
+/*
+ * The scene renderer (host/scene.c, gfx_world_draw).
+ * - fn runs before the next work that would follow its batch: a draw, a clear,
+ *   a target change, a copy or lock of one, or Present.
+ * - A game texture (IDirect3DTexture8*) and static vertex buffer as the back
+ *   end holds them, uploaded if written since (NULL for others).
+ * - Stage 0's sampler as the game has set it, for that texture.
+ * - The game's current target bound for drawing, with its viewport in the
+ *   target's pixels and in the game's (0 when there is none).
+ */
 typedef struct GfxBuf GfxBuf;
 void d3d8_set_world_flush(void (*fn)(void));
 /* The game's zone and character draws (DrawPrimitive and DrawIndexedPrimitive returning into these code ranges): they
@@ -115,14 +126,22 @@ GfxBuf *d3d8_world_ibuf(uint32_t iface, uint32_t *size, uint32_t *index_size);
 /* a vertex or index buffer's guest memory (what the game wrote into it), 0 before its first lock */
 uint32_t d3d8_world_vmem(uint32_t iface, uint32_t *size);
 int d3d8_world_begin(uint32_t vp[6], uint32_t game_vp[6]);
-/* With the worker on (FFXI_D3D_WORKER=1) the work after a batch is the worker's, so the batch is sent from the game's
- * thread instead: fn runs there before the call that would come after it (the same calls; a character draw - returning
- * into the ranges above - doesn't), once d3d8_world_front_mark said one is pending. d3d8_world_front: whether that is how
- * it goes (the worker runs, and fn was given); otherwise the world flush above. fn sends the batch with d3d8_host_call,
- * and there (the worker) resolves what only the worker may: the index buffers and textures (d3d8_world_ibuf, _texture)
- * and the texture's part of the sampler (d3d8_world_sampler_fix). On the game's thread: an index buffer's size
- * (d3d8_world_ibuf_info) and stage 0's sampler state (d3d8_world_sampler_front, as the game's thread knows it; it waits
- * for the worker when it doesn't). d3d8_get_transform and _render_state answer from what the game's thread knows too. */
+/*
+ * With the worker on (FFXI_D3D_WORKER=1), the work after a batch belongs to the
+ * worker, so the game's thread sends the batch instead. fn runs there before
+ * the call that would follow it (the same calls, except a character draw
+ * returning into the ranges above), once d3d8_world_front_mark says one is
+ * pending. d3d8_world_front says whether this path is in use (the worker runs
+ * and fn was given); otherwise the world flush above applies.
+ *
+ * fn sends the batch with d3d8_host_call. On the worker it resolves what only
+ * the worker may: index buffers and textures (d3d8_world_ibuf, _texture) and
+ * the texture's part of the sampler (d3d8_world_sampler_fix). On the game's
+ * thread: an index buffer's size (d3d8_world_ibuf_info) and stage 0's sampler
+ * state (d3d8_world_sampler_front, as the game's thread knows it; it waits for
+ * the worker when unknown). d3d8_get_transform and _render_state also answer
+ * from what the game's thread knows.
+ */
 void d3d8_set_world_front_flush(void (*fn)(void));
 int d3d8_world_front(void);
 void d3d8_world_front_mark(void);

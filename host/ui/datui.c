@@ -46,7 +46,10 @@ static uint32_t rd32(const uint8_t *p)
 	       (uint32_t)p[3] << 24;
 }
 
-/* The next chunk at *off: its type, payload and payload size. 0 at the end or at a bad header. */
+/*
+ * Reads the chunk at *off: its type, payload and payload size. 0 at the
+ * end or on a bad header.
+ */
 static int next_chunk(const DatFile *f, size_t *off, unsigned *type,
 		      const uint8_t **payload, size_t *size)
 {
@@ -63,7 +66,7 @@ static int next_chunk(const DatFile *f, size_t *off, unsigned *type,
 	return 1;
 }
 
-/* A padded 8-character DAT name to lowercase C, without the padding. */
+/* A padded 8-character DAT name as a lowercase, unpadded C string. */
 static void dat_name(const uint8_t *src, char out[9])
 {
 	int n = 0;
@@ -101,7 +104,10 @@ static void rgb565(uint16_t c, uint8_t out[4])
 	out[3] = 255;
 }
 
-/* A 4x4 block's colours: DXT1 has a transparent 3-colour mode (c0 <= c1); DXT3/5 always 4 */
+/*
+ * A 4x4 block's colours. DXT1 has a transparent 3-colour mode
+ * (c0 <= c1). DXT3/5 always use 4.
+ */
 static void dxt_colors(const uint8_t *b, int dxt1, uint8_t pal[4][4])
 {
 	uint16_t c0 = rd16(b), c1 = rd16(b + 2);
@@ -263,7 +269,10 @@ enum {
 	PART_NAME = 16,
 };
 
-/* Walks a sheet's sprites; with parts NULL only counts them. 0 if it runs past the chunk. */
+/*
+ * Walks a sheet's sprites. With parts NULL it only counts them. 0 if it
+ * runs past the chunk.
+ */
 static int walk_sheet(const uint8_t *p, size_t n, uint32_t *nsprites,
 		      uint32_t *nparts, DatSprite *sprites, DatPart *parts)
 {
@@ -355,8 +364,10 @@ static void set_color(UiQuad *q, const uint8_t rgba[4][4])
 	}
 }
 
-/* A part placed at x, y with its own extent (in its x/y coordinates) mapped to w by h pixels and
- * its texels repeated tu, tv times across (1 = as the sheet has them). */
+/*
+ * Places a part at x, y, mapping its own extent (in its x/y coordinates)
+ * to w by h pixels. Texels repeat tu, tv times (1 = as in the sheet).
+ */
 static void place(UiQuad *q, const DatPart *p, float x, float y, float w,
 		  float h, float tu, float tv)
 {
@@ -397,13 +408,16 @@ unsigned ui_window(const DatSheet *win00, float x, float y, float w, float h,
 		span_w = 0;
 	if (span_h < 0)
 		span_h = 0;
-	/* the background tiles at one texel a pixel-per-scale, with the theme's shading */
+	/* Background tiles one texel per scale pixels, with theme shading. */
 	place(&out[0], bg, x, y, w, h, w / (bg->uw * scale),
 	      h / (bg->uh * scale));
 	set_color(&out[0], bg->color);
-	/* The corners cut 24-square cells from one framed square (TL at texel 1,1, BR at 7,7). An edge
-     * sits across its cell as far in as its texels are from the corner's, so their lines meet: the
-     * sheet's own positions put the bottom edge a pixel low (y 20 for texel 26 against 7). */
+	/*
+	 * Corners cut 24-square cells from one framed square (TL at texel
+	 * 1,1, BR at 7,7). Each edge sits as far into its cell as its texels
+	 * are from the corner's, so the lines meet. The sheet's own positions
+	 * put the bottom edge a pixel low (y 20 for texel 26 against 7).
+	 */
 	place(&out[1], tl, x, y, c, c, 1, 1);
 	place(&out[2], tr, x + w - c, y, c, c, 1, 1);
 	place(&out[3], bl, x, y + h - c, c, c, 1, 1);
@@ -487,7 +501,7 @@ int ui_font(const DatImage *moji, UiFont *f)
 					       3] > 24 &&
 				    (int)x > right)
 					right = (int)x;
-		/* the space has no pixels: a third of the cell, as the game spaces words */
+		/* space has no pixels: a third of the cell, as the game uses */
 		f->advance[c] =
 			(uint8_t)(right < 0 ? FONT_CELL / 3 : right + 1);
 	}

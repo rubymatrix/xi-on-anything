@@ -1,12 +1,14 @@
-"""Produce generated/FFXiMain.unpacked.dll from the player's retail install.
+"""Produces generated/FFXiMain.unpacked.dll from the player's retail install.
 
   python tools/prepare.py [--game "<FINAL FANTASY XI folder>"]
 
-Finds FFXiMain.dll in --game (default: the install folder in the game's registry key), identifies its build by
-SHA-256 in recomp/meta/builds.json, and unpacks it statically with tools/unpack.py - FFXiMain.dll,
-and FFXi.dll from the same folder, which must be the same build. The choice is recorded in
-generated/build.json for build.py and install.py. Output lands in generated/, which is gitignored:
-it is Square Enix code and never committed.
+Finds FFXiMain.dll in --game (default: the install folder in the game's
+registry key) and identifies its build by SHA-256 in
+recomp/meta/builds.json. Unpacks it statically with tools/unpack.py, along
+with FFXi.dll from the same folder, which must be the same build. The choice
+is recorded in generated/build.json for build.py and install.py. Output goes
+to generated/, which is gitignored: it is Square Enix code and never
+committed.
 """
 import argparse
 import os

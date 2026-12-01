@@ -1,4 +1,4 @@
-/* Status icon art (host/ui/vicons.c): ART(status id, SVG contents on a 64-unit square). */
+/* Icon art for host/ui/vicons.c: ART(status id, SVG on a 64-unit square). */
 
 /* 420: yonin - a crimson orb with a blazing golden core */
 ART(420,

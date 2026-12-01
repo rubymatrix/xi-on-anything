@@ -1,14 +1,21 @@
-/* --- the bounce light (the scene_gi setting; gfx_gi_zone, gfx_gi_frame, gfx_gi_metal.inc) ---------------------------
- * Included by scene.c after the shadows, whose zone key and instance layout it shares.
+/*
+ * Bounce light (the scene_gi setting; gfx_gi_zone, gfx_gi_frame,
+ * gfx_gi_metal.inc). scene.c includes this after the shadows, whose zone key
+ * and instance layout it shares.
  *
- * The zone goes to the back end once it has stood still for a second (its instance arrays unchanged: the zone is
- * loaded): every instance the shadows take (not hidden ones, the moving sub-map, nor deferred translucent ones; doors
- * and lifts as they stood then), each at its coarsest model, its opaque submeshes of kinds 0 and 1. A new zone drops
- * the old one at once.
+ * The zone goes to the back end once it has been still for a second (its
+ * instance arrays unchanged, so it is loaded). It sends every instance the
+ * shadows take, at its coarsest model, with the opaque submeshes of kinds 0 and
+ * 1. Hidden instances, the moving sub-map and deferred translucent ones are
+ * left out. Doors and lifts go as they stood then. A new zone drops the old one
+ * at once.
  *
- * Each frame the lamps lit now come from the light pool (all of them, not only those the drawn instances name: the
- * ones behind the camera light what it sees too), with the windowed brightness factor as the game sets them; the sun,
- * moon and ambient are the batch's first instance's environment, as the zone is lit. */
+ * Each frame the lit lamps come from the light pool, with the windowed
+ * brightness factor as the game sets it. That is all of them, not only those
+ * the drawn instances name, because lamps behind the camera light what it sees
+ * too. The sun, moon and ambient come from the batch's first instance's
+ * environment.
+ */
 #define GI_POOL_LIGHTS 256
 #define GI_LAMPS 64
 
@@ -27,7 +34,10 @@ static struct {
 	uint32_t zones;
 } g_gi;
 
-/* every static instance's coarsest model, into g_gi.world (world and inverse, 32 floats an instance) and g_gi.items */
+/*
+ * Puts every static instance's coarsest model into g_gi.world (world and
+ * inverse, 32 floats an instance) and g_gi.items.
+ */
 static void gi_gather(uint32_t mgr)
 {
 	g_gi.nworld = 0, g_gi.items.n = 0;
@@ -115,7 +125,10 @@ static void gi_gather(uint32_t mgr)
 	}
 }
 
-/* the lamps lit now: the light pool's point lights with a colour, as the game's SetLight wrapper sets them */
+/*
+ * Reads the lit lamps: the light pool's point lights with a colour, as the
+ * game's SetLight wrapper sets them.
+ */
 static void gi_lamps(void)
 {
 	g_gi.nlamps = 0;
@@ -147,11 +160,14 @@ static void gi_lamps(void)
 #endif
 }
 
-/* this batch's bounce light: the zone given once loaded, the lamps once a frame; env: the batch's first instance */
+/*
+ * This batch's bounce light. The zone is sent once loaded, the lamps once a
+ * frame. env is the batch's first instance.
+ */
 static void gi_frame(uint32_t mgr, const GfxWorldInst *env)
 {
 	float want = gfx_fx_get("scene_gi");
-	/* the occlusion's rays (scene_ao_q 3, 4) trace the same structure */
+	/* The occlusion's rays (scene_ao_q 3, 4) trace the same structure. */
 	int rays = gfx_fx_get("scene_ao") > 0.0f &&
 		   gfx_fx_get("scene_ao_q") >= 2.5f;
 	uint32_t key = shadow_zone_key(mgr);
@@ -169,7 +185,10 @@ static void gi_frame(uint32_t mgr, const GfxWorldInst *env)
 		gi_gather(mgr);
 		GfxGiZone z;
 		memset(&z, 0, sizeof z);
-		/* world and inverse interleaved: the back end takes two arrays */
+		/*
+		 * World and inverse are interleaved here. The back end takes
+		 * two arrays.
+		 */
 		static float *wl;
 		static float *il;
 		static uint32_t cap;

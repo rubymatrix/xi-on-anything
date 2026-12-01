@@ -1,5 +1,8 @@
-/* gfx_hlsl.c's HLSL for the Android Vulkan back end (gfx_vulkan.cpp): rebound to fixed bindings in one
- * descriptor set and compiled to SPIR-V with glslang. */
+/*
+ * Turns gfx_hlsl.c's HLSL into SPIR-V for the Android Vulkan back end
+ * (gfx_vulkan.cpp). Rebinds resources to fixed bindings in one descriptor set
+ * and compiles with glslang.
+ */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,11 +18,13 @@ enum {
 	GFX_SPIRV_SAMPLER = 10, /* eight samplers */
 	GFX_SPIRV_TEXTURE_COUNT = 8,
 };
-/* Adapt this project's generated SM5.1 HLSL. malloc-owned result, or NULL. */
+/* Adapts the generated SM 5.1 HLSL. Returns a malloc'd result, or NULL. */
 char *gfx_spirv_source(const char *source);
-/* Compile one entry point. vertex != 0 for VS, else FS. malloc-owned words;
-     * caller frees. Returns 1 on success, 0 with stderr diagnostic on failure.
-     * No Y inversion: use a negative-height viewport. Thread-safe compilation. */
+/*
+ * Compiles one entry point; vertex != 0 means VS, else FS. *words is malloc'd;
+ * the caller frees it. Returns 1 on success, or 0 after printing a diagnostic
+ * to stderr. Does no Y flip, so use a negative-height viewport. Thread safe.
+ */
 int gfx_spirv_compile(const char *source, const char *entry, int vertex,
 		      uint32_t **words, size_t *word_count);
 #ifdef __cplusplus

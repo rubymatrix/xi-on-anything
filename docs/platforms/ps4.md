@@ -4,8 +4,8 @@ The game for a jailbroken PS4 that installs fake PKGs, built with the OpenOrbis 
 CPU is x86-64, so it uses the desktop translation on a different platform layer.
 
 Branch: `port/ps4` (`git checkout port/ps4`). Developer notes are in `docs/ps4.md` and
-`docs/ps4-gnm-research.md` on that branch. Its last commit is from 2026-10-24, a month behind main, so it
-has none of main's later work.
+`docs/ps4-gnm-research.md` on that branch. Its last commit is from 2026-10-24, so it lacks main's
+later work.
 
 > [!IMPORTANT]
 > **Status**: experimental. A console run was reported but not written up, so the console steps (4a) are
@@ -102,8 +102,8 @@ address (shadPS4 has no DNS). `args.txt` holds your password, so never commit it
 4. Start **XI on Anything** from the home screen. It shows its output until the game takes the screen.
    The log is `/data/xi-on-anything/host64.log`.
 
-Please report what happens: the kernel's alignment rules, direct memory limits and TLS have only been
-checked against stand-ins.
+Report what happens: the kernel's alignment rules, direct memory limits and TLS are checked only
+against stand-ins.
 
 ## 4b. Run in shadPS4
 
@@ -134,6 +134,9 @@ python3 tests/plat_wait_test.py
 
 ## Not done
 
-DXT textures are stored decoded (four to eight times the memory). Cube maps are untested. Points have
-no size. The scene renderer and its effects are off (they need ray queries). No addons, no Discord. No
-audio until `sceAudioOut` is wired up.
+- DXT textures are stored decoded (four to eight times the memory).
+- Cube maps are untested.
+- Points have no size.
+- The scene renderer and its effects are off (they need ray queries).
+- No addons, no Discord.
+- No audio until `sceAudioOut` is wired up.

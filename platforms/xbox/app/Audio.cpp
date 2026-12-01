@@ -8,9 +8,10 @@
 
 namespace
 {
-// Blocks in flight: each is one 10 ms callback. XAudio2 reads a buffer where it lies until it has
-// played it, so they rotate through a fixed ring; at MAX_QUEUED (60 ms) a block is dropped rather
-// than let the delay grow, since the producer runs on its own clock.
+// Blocks in flight, each one 10 ms callback. XAudio2 reads a buffer in place
+// until it has played it, so they rotate through a fixed ring. At MAX_QUEUED
+// (60 ms) a block is dropped instead of letting the delay grow, since the
+// producer runs on its own clock.
 constexpr int RING = 16, MAX_QUEUED = 6, BLOCK_FRAMES = 480;
 
 winrt::com_ptr<IXAudio2> g_xaudio;

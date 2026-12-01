@@ -1,11 +1,16 @@
-/* Guest paths (R3): the guest always sees Windows paths ("C:\Program Files (x86)\<vendor>\...",
- * relative paths, "FINAL FANTASY XI//FTABLE.DAT" with a doubled separator, "/" or "\"). vfs
- * keeps the guest's current directory itself - the host's is never consulted - normalises every
- * path to an absolute Windows form, and maps it to a host path through a mount table:
+/*
+ * Guest paths (R3). The guest always sees Windows paths:
+ * "C:\Program Files (x86)\<vendor>\...", relative paths,
+ * "FINAL FANTASY XI//FTABLE.DAT" with a doubled separator, "/" or "\".
+ * vfs keeps the guest's current directory itself and never consults the
+ * host's. It normalises every path to an absolute Windows form and maps it to
+ * a host path through a mount table:
  *   Windows x64: no mounts needed; the normalised path is the host path.
- *   macOS: the player's copied install mounted where the retail installer put it, e.g.
- *          "C:\Program Files (x86)\<vendor>" -> "/Users/x/Library/Application Support/FFXI/<vendor>".
- * Guest strings are code page 1252 (k32.c); host paths are UTF-8. */
+ *   macOS: the player's copied install mounted where the retail installer
+ *          put it, e.g. "C:\Program Files (x86)\<vendor>" ->
+ *          "/Users/x/Library/Application Support/FFXI/<vendor>".
+ * Guest strings are code page 1252 (k32.c); host paths are UTF-8.
+ */
 #pragma once
 
 #include <stddef.h>

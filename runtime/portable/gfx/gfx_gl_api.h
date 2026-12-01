@@ -1,7 +1,10 @@
-/* The OpenGL 4.3 core API gfx_gl.c uses: its types, the constants, and the functions as pointers
- * loaded by name (gl_load) from whatever gives them - SDL_GL_GetProcAddress on the desktop,
- * eglGetProcAddress on the Switch. No system GL header is needed: Windows ships GL 1.1's, and the
- * Switch's Mesa only EGL's and GLES's. */
+/*
+ * The OpenGL 4.3 core API that gfx_gl.c uses: types, constants, and function
+ * pointers loaded by name (gl_load). SDL_GL_GetProcAddress supplies them on the
+ * desktop, eglGetProcAddress on the Switch. No system GL header is needed,
+ * since Windows ships only GL 1.1's and the Switch's Mesa only EGL's and
+ * GLES's.
+ */
 #pragma once
 
 #include <stddef.h>
@@ -256,8 +259,10 @@ enum {
 	GL_DEBUG_SEVERITY_NOTIFICATION = 0x826B,
 };
 
-/* name, return type, parameters, and whether the back end can do without it (optional ones are NULL
- * when the driver lacks them) */
+/*
+ * name, return type, parameters, optional flag (optional functions are NULL
+ * when the driver lacks them)
+ */
 #define GL_FUNCS(X)                                                            \
 	X(GetError, GLenum, (void), 0)                                         \
 	X(GetString, const GLubyte *, (GLenum), 0)                             \

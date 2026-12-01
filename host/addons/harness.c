@@ -1,34 +1,47 @@
-/* host64 --addon-harness <script>: the addon host without the game running.
+/*
+ * host64 --addon-harness <script>: the addon host without the game running.
  *
- * The game's image is mapped and its DLLs initialised (patterns, the guest heap and guest calls
- * work), but GameStart never runs: no window, no GPU, no server, and the game's structures are
- * empty. Chat lines go to stdout as "[chat <mode>] text"; lines the game would run as
- * "[game] line". For testing the Lua layers against real addons (tools/addons/addon_survey.py).
+ * The game's image is mapped and its DLLs initialised, so patterns, the guest
+ * heap and guest calls work. GameStart never runs: there is no window, GPU or
+ * server, and the game's structures are empty. Chat lines go to stdout as
+ * "[chat <mode>] text". Lines the game would run go as "[game] line". Used to
+ * test the Lua layers against real addons (tools/addons/addon_survey.py).
  *
  * Script lines ('#' starts a comment):
- *   load <name> [xi|ashita|windower]    unload <name>
- *   command <line>                      a line as if typed (the host's commands, the addons')
- *   frames <n>                          n frames (tasks, frame and drawing events)
- *   run <seconds>                       frames at 60 a second for that long (tasks that sleep)
- *   packet_in <hex> / packet_out <hex>  one packet (header included) through the pipeline
- *   text_in <mode> <text>               a line the chat log is given
- *   key <dik> <0|1>                     a key event
- *   mouse <message> <x> <y> [delta]     a mouse event
- *   sdl <event> ...                     an SDL event through the window's input hook, as the pump
- *                                       gives it (prints whether the overlay took it from the game):
- *                                       key <scancode> <0|1>, button <1-3> <0|1> <x> <y>,
- *                                       motion <x> <y>, focus <0|1>, leave
- *   xpad <buttons hex>                  pad 0 read by the game with these XInput buttons (prints what
- *                                       the game gets)
- *   lua <addon> <code>                  runs code in an addon's state (prints what it returns)
- *   echo <text>                         prints the text
+ *
+ *   load <name> [xi|ashita|windower]
+ *   unload <name>
+ *   command <line>          a line as if typed (host or addon commands)
+ *   frames <n>              n frames (tasks, frame and drawing events)
+ *   run <seconds>           frames at 60 a second (for tasks that sleep)
+ *   packet_in <hex>         one packet (header included) through the
+ *   packet_out <hex>        pipeline
+ *   text_in <mode> <text>   a line given to the chat log
+ *   key <dik> <0|1>         a key event
+ *   mouse <msg> <x> <y> [delta]
+ *                           a mouse event
+ *   sdl <event> ...         an SDL event through the window's input hook,
+ *                           as the pump gives it. Prints whether the
+ *                           overlay kept it from the game. Events:
+ *                           key <scancode> <0|1>,
+ *                           button <1-3> <0|1> <x> <y>,
+ *                           motion <x> <y>, focus <0|1>, leave
+ *   xpad <buttons hex>      pad 0 as the game reads it, with these XInput
+ *                           buttons. Prints what the game gets.
+ *   lua <addon> <code>      runs code in an addon's state, prints the result
+ *   echo <text>             prints the text
  *   d3dx_load <format> <w> <h> <sw> <sh> <seed>
- *                                       the game's D3DXLoadSurfaceFromMemory (host/texcache.c's wrap) into a w x h
- *                                       surface of that format (dxt1, dxt3, argb, rgb565), the game's own as D3DX
- *                                       sees it, from an sw x sh A8R8G8B8 image the seed makes, filter D3DX_DEFAULT;
- *                                       prints the result and an FNV-1a hash of the surface's bytes
- *   texcache_id <version>               the pack identity (host/texcache.c) for texload's encoder <version>, as octal
- *                                       escapes of the header's bytes 8-15 */
+ *                           calls the game's D3DXLoadSurfaceFromMemory
+ *                           (host/texcache.c's wrap) into a w x h surface
+ *                           that D3DX sees as the game's own. Formats:
+ *                           dxt1, dxt3, argb, rgb565. The source
+ *                           is an sw x sh A8R8G8B8 image made from the
+ *                           seed, filter D3DX_DEFAULT. Prints the result
+ *                           and an FNV-1a hash of the surface bytes.
+ *   texcache_id <version>   the pack identity (host/texcache.c) for
+ *                           texload's encoder <version>, as octal escapes
+ *                           of header bytes 8-15
+ */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,11 +87,14 @@ static void packet(int outgoing, const char *hex)
 		printf("[harness] packet: too short\n");
 		return;
 	}
-	/* the packet's size field follows its length */
+	/* The packet's size field comes after its length. */
 	size_t padded = ((size_t)n + 3) & ~(size_t)3;
 	memset(buf, 0, sizeof buf);
 	memcpy(buf + 0x1C, p, (size_t)n);
-	/* the buffer's sequence number is the one its packet carries, as in the game's buffers */
+	/*
+	 * The buffer's sequence number matches its packet's, as in the game's
+	 * buffers.
+	 */
 	buf[0] = p[2], buf[1] = p[3];
 	uint16_t h = (uint16_t)((buf[0x1C] | buf[0x1D] << 8) & 0x1FF) |
 		     (uint16_t)((padded / 4) << 9);
@@ -163,8 +179,11 @@ static void sdl_event(const char *rest)
 }
 
 #if defined(FFXI_WRAP_D3DX_LOAD_SURFACE)
-/* d3dx_load's surface: an IDirect3DSurface8 in guest memory whose GetDesc, LockRect and UnlockRect are these
- * shims (the rest fail), over bytes of its own, managed pool */
+/*
+ * The surface for d3dx_load: an IDirect3DSurface8 in guest memory with its own
+ * bytes, managed pool. GetDesc, LockRect and UnlockRect are these shims. The
+ * other methods fail.
+ */
 static struct {
 	uint32_t fmt, w, h, mem, pitch, block, unit;
 } g_surf;
@@ -312,7 +331,10 @@ static void d3dx_load(const char *args)
 	gheap_free(rect), gheap_free(src), gheap_free(g_surf.mem);
 }
 
-/* the pack identity texload's encoder <version> has, as the octal escapes of the header's bytes 8-15 */
+/*
+ * The pack identity for texload's encoder <version>, as octal escapes of header
+ * bytes 8-15.
+ */
 static void texcache_id_print(const char *args)
 {
 	int version = atoi(args);
@@ -446,7 +468,7 @@ int addons_harness(const char *script)
 	}
 	fclose(f);
 	addons_shutdown();
-	/* the chat lines unload queued */
+	/* Print the chat lines that unload queued. */
 	xi_hooks_frame();
 	gt_unlock();
 	fflush(stdout);

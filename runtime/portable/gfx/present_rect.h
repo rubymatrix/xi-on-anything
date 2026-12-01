@@ -1,5 +1,8 @@
-/* The letterbox the Android back end presents into: the largest rectangle with the content's aspect,
- * centered on the surface. In the surface's pixels, not SDL window units. */
+/*
+ * The letterbox the Android back end presents into: the largest rectangle with
+ * the content's aspect, centered on the surface. In surface pixels, not SDL
+ * window units.
+ */
 #pragma once
 #include <stdint.h>
 typedef struct GfxPresentRect {

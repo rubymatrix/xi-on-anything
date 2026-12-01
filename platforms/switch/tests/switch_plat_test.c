@@ -1,12 +1,20 @@
-/* The platform layer on the Nintendo Switch (plat_posix.c's __SWITCH__ parts, gwin.c's 2 GB window),
- * on the console or in an emulator: tools/build_switch.py plat-test builds it as an .nro.
+/*
+ * Tests the platform layer on the Nintendo Switch (plat_posix.c's __SWITCH__
+ * parts, gwin.c's 2 GB window), on the console or in an emulator.
+ * tools/build_switch.py plat-test builds it as an .nro.
  *
- * It checks what the game needs from the OS before any of the game is built: the guest window can be
- * reserved; commit gives zeroed, writable pages and keeps the contents of pages already committed;
- * decommit + commit gives zeroed pages back; how much the guest can commit at most; waiting on an
- * address and waking it from another thread; files and directories on the SD card; time and memory
- * figures. The results go to the screen and to sdmc:/switch/xi-on-anything/plat-test.log, one PASS or
- * FAIL line per check and a summary. + exits. */
+ * It checks what the game needs from the OS before any game code is built:
+ * - the guest window can be reserved
+ * - commit gives zeroed, writable pages and keeps already committed pages
+ * - decommit + commit gives zeroed pages back
+ * - how much the guest can commit at most
+ * - waiting on an address and waking it from another thread
+ * - files and directories on the SD card
+ * - time and memory figures
+ *
+ * Results go to the screen and to sdmc:/switch/xi-on-anything/plat-test.log:
+ * one PASS or FAIL line per check and a summary. + exits.
+ */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -264,8 +272,11 @@ static void test_files(void)
 }
 
 /* --- network ---------------------------------------------------------------------------------------- */
-/* sdmc:/switch/xi-on-anything/net-test.host: "name port" (a LandSandBoat server's sign-in, 54231). The
- * name is resolved and a TCP connection opened and closed: nothing is sent. Without the file, skipped. */
+/*
+ * sdmc:/switch/xi-on-anything/net-test.host holds "name port" (a
+ * LandSandBoat server's sign-in, 54231). The name is resolved and a TCP
+ * connection opened and closed. Nothing is sent. Skipped without the file.
+ */
 static void test_net(void)
 {
 	FILE *f = fopen(DIR_ROOT "/net-test.host", "r");

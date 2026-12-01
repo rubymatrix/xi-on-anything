@@ -1,18 +1,26 @@
-/* Native helpers for the Ashita layer (host/addons/lua/ashita*.lua): xi.ashita_native.
+/*
+ * xi.ashita_native: native helpers for the Ashita layer
+ * (host/addons/lua/ashita*.lua). Nothing else in the host calls these.
  *
- *   regex_find(subject, pattern[, init[, icase]]) -> start, stop, { group strings } | nil
- *       One match at or after byte `init` (1-based), with ECMAScript-style patterns (Ashita uses
- *       std::regex) translated to POSIX extended: \d \w \s and their negations, escapes inside
- *       brackets, (?: ) groups (dropped from the captures), lazy quantifiers taken as greedy.
- *       Returns 1-based inclusive positions; groups[1] is the whole match. Errors on a bad pattern.
- *   clipboard_get() -> string | nil          clipboard_set(text) -> boolean
- *   play_sound(path) -> boolean               a WAV file through SDL's default playback device
- *   xpad(index) -> buttons, lt, rt, lx, ly, rx, ry | nil   an XInput pad as the game reads it
+ * regex_find(subject, pattern[, init[, icase]])
+ *         -> start, stop, { group strings } | nil
+ *     One match at or after byte `init` (from 1). Ashita uses std::regex,
+ *     so patterns are ECMAScript. They are translated to POSIX extended:
+ *     \d \w \s and their negations, escapes inside brackets, and (?: )
+ *     groups, which are dropped from the captures. Lazy quantifiers are
+ *     taken as greedy. Returns inclusive positions from 1. groups[1] is
+ *     the whole match. Errors on a bad pattern.
+ * clipboard_get() -> string | nil
+ * clipboard_set(text) -> boolean
+ * play_sound(path) -> boolean
+ *     Plays a WAV file through SDL's default playback device.
+ * xpad(index) -> buttons, lt, rt, lx, ly, rx, ry | nil
+ *     An XInput pad as the game reads it.
  *
- * On Windows (no POSIX <regex.h>) regex_find is windower_regex.cpp's xi_regex_find: std::regex,
- * ECMAScript as Ashita's own, so the translation below is not needed there.
- *
- * Self-contained: nothing else in the host calls these. */
+ * Windows has no POSIX <regex.h>. There regex_find is xi_regex_find in
+ * windower_regex.cpp, which uses std::regex with ECMAScript as Ashita
+ * does, so it needs no translation.
+ */
 #include <ctype.h>
 #ifndef _WIN32
 #include <regex.h>
@@ -30,7 +38,7 @@
 #include "lua.h"
 
 #ifndef _WIN32
-/* --- regex ------------------------------------------------------------------------------------ */
+/* --- regex ---------------------------------------------------------------- */
 
 typedef struct Buf {
 	char *p;
@@ -52,7 +60,10 @@ static void puts_(Buf *b, const char *s)
 	put(b, s, strlen(s));
 }
 
-/* ECMAScript -> POSIX ERE. keep[i] = 1 when POSIX group i+1 is a capture in the original. */
+/*
+ * ECMAScript to POSIX ERE. keep[i] is 1 when POSIX group i+1 is a capture
+ * in the original.
+ */
 static int translate(const char *re, Buf *out, unsigned char *keep,
 		     int max_groups, int *ngroups)
 {
@@ -98,10 +109,18 @@ static int translate(const char *re, Buf *out, unsigned char *keep,
 				continue;
 			}
 			if (in_class) {
-				/* brackets: a backslash is literal in POSIX; ECMAScript escapes mean the character */
+				/*
+				 * In brackets, POSIX takes a backslash
+				 * literally. An ECMAScript escape there means
+				 * the character.
+				 */
 				if (e == ']' || e == '\\' || e == '^' ||
 				    e == '-') {
-					/* move these to safe places is hard in general: use a class of their own */
+					/*
+					 * Moving these to a safe spot is hard
+					 * in general, so give each a class of
+					 * its own.
+					 */
 					if (e == ']')
 						puts_(out, "[.].]");
 					else if (e == '\\')
@@ -122,7 +141,10 @@ static int translate(const char *re, Buf *out, unsigned char *keep,
 				continue;
 			}
 			if (isalnum((unsigned char)e)) {
-				/* \1 back references and anything else alphanumeric: as it is */
+				/*
+				 * \1 back references and anything else
+				 * alphanumeric pass through.
+				 */
 				char two[2] = { '\\', e };
 				put(out, two, 2);
 				continue;
@@ -152,7 +174,7 @@ static int translate(const char *re, Buf *out, unsigned char *keep,
 				if (p[2] == ':')
 					p += 2, capture = 0;
 				else
-					return 0; /* lookarounds: no POSIX equivalent */
+					return 0; /* no POSIX lookarounds */
 			}
 			if (groups < max_groups)
 				keep[groups] = (unsigned char)capture;
@@ -161,7 +183,10 @@ static int translate(const char *re, Buf *out, unsigned char *keep,
 			continue;
 		}
 		if (c == '{') {
-			/* POSIX caps bounds at RE_DUP_MAX (255): a larger one becomes open-ended */
+			/*
+			 * POSIX caps bounds at RE_DUP_MAX (255). A larger one
+			 * becomes open-ended.
+			 */
 			unsigned lo = 0, hi = 0;
 			int used = 0, comma = 0;
 			if (sscanf(p, "{%u,%u}%n", &lo, &hi, &used) == 2 &&
@@ -278,7 +303,7 @@ int xi_regex_find(lua_State *L); /* windower_regex.cpp */
 #define n_regex_find xi_regex_find
 #endif
 
-/* --- clipboard, sound ------------------------------------------------------------------------- */
+/* --- clipboard, sound ----------------------------------------------------- */
 
 static int n_clipboard_get(lua_State *L)
 {
@@ -307,7 +332,7 @@ static int n_play_sound(lua_State *L)
 	xi_host_path(luaL_checkstring(L, 1), host, sizeof host);
 	if (xi_headless)
 		return lua_pushboolean(L, 0), 1;
-	/* streams that finished playing */
+	/* Free streams that finished playing. */
 	for (unsigned i = 0; i < sizeof g_sounds / sizeof *g_sounds; ++i)
 		if (g_sounds[i] && SDL_GetAudioStreamQueued(g_sounds[i]) <= 0)
 			SDL_DestroyAudioStream(g_sounds[i]), g_sounds[i] = NULL;

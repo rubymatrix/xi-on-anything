@@ -1,6 +1,8 @@
-// The deko3d back end's CRT pass at the present (gfx_deko3d.c): gfx_gl.c's CRT_GLSL in uam's rules - each stage
-// compiled on its own (GFX_VS or GFX_FS ahead of this), its two settings in a uniform block (uam has no plain
-// uniforms), the varying at location 0. A triangle over the screen; row 0 of the picture (D3D's top) at the top.
+// CRT pass at present for the deko3d back end (gfx_deko3d.c). It is CRT_GLSL
+// from gfx_gl.c, adapted to uam. Each stage compiles alone (GFX_VS or GFX_FS is
+// defined first). The two settings live in a uniform block, since uam has no
+// plain uniforms. The varying is at location 0. One triangle covers the screen,
+// with row 0 of the picture (D3D's top) at the top.
 layout(std140, binding = 0) uniform CRT {
     vec4 u_src;  // the picture: w, h, 1/w, 1/h
     vec4 u_mode; // x: 1 scanlines, 2 with the grille; y: the curve; z: the lines' depth

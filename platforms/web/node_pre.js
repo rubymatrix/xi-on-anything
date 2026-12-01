@@ -2,9 +2,11 @@
 // runner (platforms/web/node_run.js) hands its hooks over in globalThis.xiModule instead.
 if (globalThis.xiModule) Object.assign(Module, globalThis.xiModule);
 
-// XI_CPU_PROF=<folder>: V8's sampling profiler on the game's thread (web_frame starts it at the first frame and
-// stops it XI_CPU_PROF_AT seconds later), written there as prof-game.cpuprofile for Chrome's or VS Code's
-// profile viewers. --cpu-prof, or a profiler in every worker from its start, stalls the start-up.
+// XI_CPU_PROF=<folder> runs V8's sampling profiler on the game's thread.
+// web_frame starts it at the first frame and stops it XI_CPU_PROF_AT seconds
+// later. It writes prof-game.cpuprofile there for Chrome's or VS Code's
+// profile viewers. --cpu-prof, or a profiler in every worker from its start,
+// stalls start-up.
 if (ENVIRONMENT_IS_NODE && ENVIRONMENT_IS_PTHREAD && process.env.XI_CPU_PROF) {
   let session = null;
   globalThis.xiProfStart = () => {

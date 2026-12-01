@@ -12,12 +12,15 @@ build/host64 --game <FINAL FANTASY XI folder> [options]
 ## The sign-in screen
 
 Without a way in on its command line (`--session`, `--pol-status stdio`, or `--user` with a
-password or token), `host64` shows its own sign-in screen first. It uses the game's UI art from the
-install (window themes, font, title art; `host/ui/datui.c`), in the window the game then takes over.
-It signs in to a **LandSandBoat server** (username, password, one-time code). Its **Settings** hold
-the server, the window theme, and whether to remember the password (in the macOS Keychain, the
-Windows Credential Manager, or the Secret Service on Linux). It keeps its files in its data folder
-(or `--data-dir`):
+password or token), `host64` shows its own sign-in screen first.
+
+- It uses the game's UI art from the install (window themes, font, title art; `host/ui/datui.c`),
+  in the window the game then takes over.
+- It signs in to a **LandSandBoat server** (username, password, one-time code).
+- Its **Settings** hold the server, the window theme, and whether to remember the password (in the
+  macOS Keychain, the Windows Credential Manager, or the Secret Service on Linux).
+
+It keeps its files in its data folder (or `--data-dir`):
 
 | system | data folder |
 | --- | --- |
@@ -25,11 +28,19 @@ Windows Credential Manager, or the Secret Service on Linux). It keeps its files 
 | Windows | `%APPDATA%\FFXIRecompile\FFXI\` |
 | Linux | `~/.local/share/FFXIRecompile/FFXI/` |
 
-There: `signin.cfg`, `settings.reg` (the display settings, written once with defaults), `saved.reg`
-(the game's own saves), `modern.cfg`, `addons.cfg` and the addon folders (`xi`, `ashita`,
-`windower`), an optional `textures/`, `patch.<version>.ver` for an install without a `patch.ver`,
-`entryz.dic` (an empty name dictionary, which character creation needs) for one without the viewer's,
-`host64.log` when started from Finder, and an optional `background.png`/`.jpg` behind the screen.
+The data folder holds:
+
+- `signin.cfg`
+- `settings.reg`: the display settings, written once with defaults
+- `saved.reg`: the game's own saves
+- `modern.cfg`, `addons.cfg` and the addon folders (`xi`, `ashita`, `windower`)
+- `textures/` (optional)
+- `patch.<version>.ver`, for an install without a `patch.ver`
+- `entryz.dic`, an empty name dictionary that character creation needs, for an install without
+  the viewer's
+- `host64.log`, when started from Finder
+- `background.png`/`.jpg` behind the screen (optional)
+
 Closing the window or Ctrl+C quits at any point (on macOS also Cmd+Q and the Dock's Quit).
 
 The button art is the screen's own (`tools/make_ui_art.py`, `assets/ui/`);
@@ -78,10 +89,10 @@ build/host64 --game ~/SquareEnix/"FINAL FANTASY XI" \
 | `--cexi off\|items\|full` | A CatsEyeXI-style server's custom item and gear ids (`items`), and its spells and abilities too (`full`). Off by default. |
 | `--addon-harness <script>` | Developers: run addons with this script, without the game (`host/addons/harness.c`). |
 
-The game writes its `USER` folder in the install unless `--user-dir` moves it; nothing else there
-is written. The registry's install paths are set to where the game actually is. An install with no
-`patch.ver` (common for private servers) gets one for its build's version, `patch.<version>.ver`,
-in the data folder, else next to `host64`.
+The game writes its `USER` folder in the install unless `--user-dir` moves it. Nothing else there
+is written. The registry's install paths are set to where the game is. An install with no
+`patch.ver` (common for private servers) gets `patch.<version>.ver` for its build's version, in the
+data folder, else next to `host64`.
 
 ## DAT overlays (`--dats`)
 

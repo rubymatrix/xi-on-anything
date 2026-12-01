@@ -1,35 +1,47 @@
-/* Game resources from the retail DATs. See res.h.
+/*
+ * Game resources from the retail DATs. See res.h.
  *
- * Formats (checked against the September 2026 retail install):
+ * Formats, checked against the September 2026 retail install:
  *
- * Items: records of 0x1400 bytes (0xC00 in older clients), every byte rotated right by 5. A 0x10-byte
- * header (id u32, flags u16, pad, stack, type, resource id, targets), kind-specific fields, then a
- * string block: u32 count, count x {u32 offset, u32 kind} relative to the block; kind 0 is text at
- * offset + 0x1C, kind 1 a u32 at offset. English records hold name, article, log name singular,
- * log name plural, description; Japanese ones name and description. The icon follows at +0x280
- * (u32 size, u8 type, 16-byte name, DIB).
+ * Items: records of 0x1400 bytes (0xC00 in older clients), every byte
+ * rotated right by 5. A 0x10-byte header (id u32, flags u16, pad, stack,
+ * type, resource id, targets), kind-specific fields, then a string block.
+ * The string block is a u32 count, then count x {u32 offset, u32 kind},
+ * offsets relative to the block. Kind 0 is text at offset + 0x1C, kind 1
+ * a u32 at offset. English records hold name, article, log name singular,
+ * log name plural and description. Japanese ones hold name and
+ * description. The icon follows at +0x280 (u32 size, u8 type, 16-byte
+ * name, DIB).
  *
- * Spells/abilities: file 81 is a chunked DAT (4-byte name, u32 type | size/16 << 7, 8 bytes pad);
- * "mgc_" holds 0x64-byte spell records and "comm" 0x30-byte ability records, each scrambled: with
- * n = |popcount(r[2]) - popcount(r[11]) + popcount(r[12])| % 5, every byte except 2, 11 and 12
- * (stored plain, they are the key) is rotated right by {7,1,6,2,5}[n].
+ * Spells and abilities: file 81 is a chunked DAT. Each chunk header is a
+ * 4-byte name, u32 type | size/16 << 7, and 8 bytes pad. "mgc_" holds
+ * 0x64-byte spell records and "comm" 0x30-byte ability records. Each
+ * record is scrambled: with
+ * n = |popcount(r[2]) - popcount(r[11]) + popcount(r[12])| % 5, every
+ * byte except 2, 11 and 12 is rotated right by {7,1,6,2,5}[n]. Bytes 2,
+ * 11 and 12 are stored plain because they are the key.
  *
- * Status icons: 0x1800-byte records, the first 0x280 bytes scrambled like spells; id u16,
- * can-cancel u8, hide-timer u8, a string block (the description) at +4, the icon at +0x280
- * (not scrambled).
+ * Status icons: 0x1800-byte records. The first 0x280 bytes are scrambled
+ * like spells. id u16, can-cancel u8, hide-timer u8, a string block (the
+ * description) at +4, and the icon at +0x280 (not scrambled).
  *
- * d_msg string tables: "d_msg" header of 0x40 bytes; u16 at +0x0A = 1 means every byte after the
- * header is XOR 0xFF; +0x1C index size, +0x20 fixed entry size, +0x24 data size, +0x28 count.
- * Entries are either at a fixed stride or found through an index of {u32 offset, u32 size} pairs
- * (offsets from the data start). An entry is a string block like the items'.
+ * d_msg string tables: a 0x40-byte "d_msg" header. If the u16 at +0x0A
+ * is 1, every byte after the header is XOR 0xFF. +0x1C is the index size,
+ * +0x20 the fixed entry size, +0x24 the data size, +0x28 the count.
+ * Entries sit at a fixed stride, or are found through an index of
+ * {u32 offset, u32 size} pairs (offsets from the data start). An entry is
+ * a string block like the items'.
  *
- * Dialog files: u32 size | 0x10000000, then everything XOR 0x80: u32 offsets (the first / 4 is the
- * count) to NUL-terminated strings.
+ * Dialog files: u32 size | 0x10000000, then everything XOR 0x80. Then u32
+ * offsets to NUL-terminated strings. The first offset / 4 is the count.
  *
- * Auto-translate (55665 English, 55545 Japanese): categories of {4-byte key, 32-byte name, 32-byte
- * name, u32 count, u32 byte size} followed by entries {4-byte key, u8 length, text} (Japanese
- * entries carry a second length + reading). Keys are {2, lang, category, index}. Texts "@J6",
- * "@A68", "@C2B", "@Y223" reference jobs / zones / spells / abilities by hex id. */
+ * Auto-translate (55665 English, 55545 Japanese): categories of {4-byte
+ * key, 32-byte name, 32-byte name, u32 count, u32 byte size}, each
+ * followed by entries {4-byte key, u8 length, text}. Japanese entries
+ * carry a second length and a reading. Keys are {2, lang, category,
+ * index}. Texts like "@J6", "@A68", "@C2B" and "@Y223" reference jobs,
+ * zones, spells and abilities by hex id.
+ */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,7 +51,7 @@
 #include "res_sjis.h"
 #include "vfs.h"
 
-/* ---- state ----------------------------------------------------------------------------------- */
+/* ---- state ---- */
 
 #define MAX_OVERLAYS 16
 
@@ -83,7 +95,7 @@ static int popc(uint8_t b)
 	return n;
 }
 
-/* ---- arena for strings and copies that live as long as the caches ---------------------------- */
+/* ---- arena for strings and copies that live as long as the caches ---- */
 
 typedef struct Chunk {
 	struct Chunk *next;
@@ -131,7 +143,7 @@ static void arena_free(void)
 	}
 }
 
-/* ---- files ----------------------------------------------------------------------------------- */
+/* ---- files ---- */
 
 static char *dupstr(const char *s)
 {
@@ -154,7 +166,10 @@ static int file_exists(const char *path)
 	return 1;
 }
 
-/* A relative path through the overlays, then the install, in whatever case they have it */
+/*
+ * A relative path through the overlays, then the install, in whatever
+ * case they have it.
+ */
 static int resolve(const char *rel, char *out, size_t n)
 {
 	for (int i = 0; i < g_overlays; ++i) {
@@ -196,7 +211,7 @@ static uint8_t *read_rel(const char *rel, size_t *size)
 	return resolve(rel, path, sizeof path) ? read_path(path, size) : NULL;
 }
 
-/* VTABLE / FTABLE per ROM folder (1 = ROM, n = ROMn) */
+/* VTABLE and FTABLE per ROM folder (1 = ROM, n = ROMn). */
 static struct {
 	uint8_t *v;
 	size_t vn;
@@ -255,7 +270,7 @@ uint8_t *res_file_read(uint32_t id, size_t *size)
 						      NULL;
 }
 
-/* ---- string blocks (items, d_msg entries, status icons) -------------------------------------- */
+/* ---- string blocks (items, d_msg entries, status icons) ---- */
 
 typedef struct Sub {
 	uint32_t kind; /* 0 text, 1 number */
@@ -312,7 +327,7 @@ static int block_subs(const uint8_t *blk, size_t n, Sub *out, int max)
 	return k;
 }
 
-/* ---- d_msg and dialog files ------------------------------------------------------------------ */
+/* ---- d_msg and dialog files ---- */
 
 typedef struct MsgFile {
 	uint32_t fid;
@@ -380,8 +395,10 @@ static MsgFile *msg_file(uint32_t fid)
 			m->count = i + 1;
 		}
 	} else if (n >= 8 && (rd32(d) & 0xF0000000u) == 0x10000000u) {
-		/* entries are delimited by the offsets only (codes carry NUL argument bytes): copy each
-         * into a new buffer followed by a NUL */
+		/*
+		 * Only the offsets delimit entries, because codes carry NUL
+		 * argument bytes. Copy each into a new buffer with a NUL after.
+		 */
 		m->dialog = 1;
 		for (size_t i = 4; i < n; ++i)
 			d[i] ^= 0x80;
@@ -421,8 +438,10 @@ static MsgFile *msg_file(uint32_t fid)
 	return m;
 }
 
-/* Sub-string `sub` of entry `i`: text (NULL if none) with its length in *len, and, for number
- * subs, *num. */
+/*
+ * Sub-string `sub` of entry `i`: the text (NULL if none) with its length
+ * in *len, and *num for number subs.
+ */
 static const char *msg_sub_n(MsgFile *m, uint32_t i, int sub, uint32_t *num,
 			     int *is_num, size_t *len)
 {
@@ -461,7 +480,7 @@ static const char *msg_sub(MsgFile *m, uint32_t i, int sub, uint32_t *num,
 	return msg_sub_n(m, i, sub, num, is_num, NULL);
 }
 
-/* ---- named string tables (Ashita's datmap names and file ids) -------------------------------- */
+/* ---- named string tables (Ashita's datmap names and file ids) ---- */
 
 typedef struct StrTable {
 	const char *name;
@@ -520,7 +539,7 @@ const char *const *res_string_tables(void)
 	return g_table_names;
 }
 
-/* keyed tables: key -> entry, per file */
+/* Keyed tables: key -> entry, per file. */
 typedef struct KeyMap {
 	uint32_t fid;
 	uint32_t n; /* 1 + highest key */
@@ -669,7 +688,7 @@ static const char *tbl(const char *name, uint32_t index, int l)
 	return s ? s : "";
 }
 
-/* ---- auto-translate -------------------------------------------------------------------------- */
+/* ---- auto-translate ---- */
 
 typedef struct AtEntry {
 	uint16_t key; /* category << 8 | index (index 0 = the category's own name) */
@@ -684,7 +703,10 @@ static int at_cmp(const void *a, const void *b)
 	return (int)((const AtEntry *)a)->key - (int)((const AtEntry *)b)->key;
 }
 
-/* "@J6" and friends to the name they reference (raw text); anything else as it is. */
+/*
+ * Turns "@J6" and the like into the name they reference (raw text).
+ * Anything else comes back as it is.
+ */
 static const char *at_resolve(const char *s, size_t n, int l)
 {
 	if (n >= 3 && s[0] == '@') {
@@ -736,7 +758,7 @@ static void at_load(int l)
 		size_t p = o + 0x4C, end = p + sz;
 		if (end > n)
 			end = n;
-		/* the category itself: its second name */
+		/* The category itself: use its second name. */
 		const uint8_t *ks = d + o;
 		for (int pass = 0;; pass = 1) {
 			if (cnt == cap) {
@@ -784,8 +806,11 @@ const char *res_auto_translate(uint8_t kind, uint8_t lang, uint8_t b2,
 			       uint8_t b3)
 {
 	int l = li(lang);
-	/* items (base 07) and key items (base 13) by id, high byte b2; a zero byte would end the string,
-     * so it is sent as FF with the kind saying which: base+2 the high byte, base+3 the low one */
+	/*
+	 * Items (base 07) and key items (base 13) by id, high byte b2. A zero
+	 * byte would end the string, so it is sent as FF and the kind says
+	 * which: base+2 for the high byte, base+3 for the low one.
+	 */
 	uint8_t base = kind >= 0x13 ? 0x13 : 0x07, off = (uint8_t)(kind - base);
 	if (off == 0 || off == 2 || off == 3) {
 		uint32_t id = (uint32_t)(off == 2 ? 0 : b2) << 8 |
@@ -810,7 +835,7 @@ const char *res_auto_translate(uint8_t kind, uint8_t lang, uint8_t b2,
 	return e ? e->text : NULL;
 }
 
-/* ---- text to UTF-8 --------------------------------------------------------------------------- */
+/* ---- text to UTF-8 ---- */
 
 uint32_t res_sjis_char(uint8_t lead, uint8_t trail)
 {
@@ -826,7 +851,7 @@ uint32_t res_sjis_char(uint8_t lead, uint8_t trail)
 	return res_sjis_table[row][trail - 0x40];
 }
 
-/* cp1252's 0x80-0x9F */
+/* cp1252's 0x80-0x9F. */
 static const uint16_t g_cp1252[32] = {
 	0x20AC, 0,	0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
 	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,	0x017D, 0,
@@ -893,7 +918,7 @@ static void convert(Out *o, const uint8_t *s, size_t n, int flags, int depth)
 			put(o, "\n", 1);
 			++i;
 		} else if (b == 0x7F && i + 2 < n) {
-			/* dialog code with one argument byte */
+			/* A dialog code with one argument byte. */
 			if (keep)
 				put(o, (const char *)s + i, 3);
 			i += 3;
@@ -921,7 +946,10 @@ static void convert(Out *o, const uint8_t *s, size_t n, int flags, int depth)
 				put(o, t == 0x27 ? "{" : "}", 1);
 			i += 2;
 		} else if (b == 0xFD && i + 5 < n && s[i + 5] == 0xFD) {
-			/* the token's language byte is the sender's: show it in the reader's (the default) */
+			/*
+			 * The token's language byte is the sender's. Show it in
+			 * the reader's language (the default).
+			 */
 			const char *t =
 				depth < 2 ?
 					res_auto_translate(s[i + 1],
@@ -981,7 +1009,7 @@ char *res_utf8_dup(const char *in, int flags)
 	return p;
 }
 
-/* ---- icons ----------------------------------------------------------------------------------- */
+/* ---- icons ---- */
 
 void res_icon_free(ResIcon *icon)
 {
@@ -991,7 +1019,10 @@ void res_icon_free(ResIcon *icon)
 	memset(icon, 0, sizeof *icon);
 }
 
-/* The icon at `at` in record `rec` of file `fid` (record size rs); rot = byte rotation of the icon. */
+/*
+ * The icon at `at` in record `rec` of file `fid`. rs is the record size
+ * and rot the icon's byte rotation.
+ */
 static int read_icon(uint32_t fid, uint32_t rec, uint32_t rs, uint32_t at,
 		     int rot, ResIcon *out)
 {
@@ -1086,7 +1117,7 @@ uint8_t *res_icon_rgba(const ResIcon *icon)
 	return out;
 }
 
-/* ---- items ----------------------------------------------------------------------------------- */
+/* ---- items ---- */
 
 static const struct {
 	uint8_t kind;
@@ -1115,7 +1146,10 @@ static uint32_t g_nitems, g_items_cap;
 static int32_t *g_item_idx; /* id (0..65535) -> g_items index */
 static int g_items_loaded;
 
-/* Record size of an item file: 0x1400 or 0xC00, by what divides it and the 0xFF terminator. */
+/*
+ * Record size of an item file, 0x1400 or 0xC00, by what divides it and
+ * the 0xFF terminator.
+ */
 static uint32_t item_record_size(FILE *f, long size)
 {
 	static const uint32_t sizes[2] = { 0x1400, 0xC00 };
@@ -1142,7 +1176,10 @@ static size_t find_block(const uint8_t *r, size_t n, size_t want)
 	return 0;
 }
 
-/* A weapon's and armour's fields from the superior level on (q): the same in both record sizes */
+/*
+ * A weapon's or armour's fields from the superior level on (q). They are
+ * the same in both record sizes.
+ */
 static void parse_gear_fields(ResItem *it, const uint8_t *q, int kind)
 {
 	it->superior_level = rd16(q);
@@ -1170,10 +1207,14 @@ static void parse_gear_fields(ResItem *it, const uint8_t *q, int kind)
 	it->area_cursor = p[15];
 }
 
-/* The older 0xC00-byte records (an era install's item files, HorizonXI's): the header is two bytes
- * shorter, so a usable item's cast time and a weapon's and armour's level, slots and races sit two
- * bytes before parse_item_fields reads them; the jobs word and everything after it sit four bytes
- * before (a weapon's damage and delay at 0x1C, as LandSandBoat's item tables have them) */
+/*
+ * The older 0xC00-byte records, as in era installs and HorizonXI. The
+ * header is two bytes shorter. A usable item's cast time and a weapon's
+ * or armour's level, slots and races sit two bytes before where
+ * parse_item_fields reads them. The jobs word and everything after it
+ * sit four bytes before, so a weapon's damage and delay are at 0x1C, as
+ * in LandSandBoat's item tables.
+ */
 static void parse_legacy_fields(ResItem *it, const uint8_t *r, int kind)
 {
 	if (kind == RES_ITEM_USABLE) {
@@ -1433,7 +1474,7 @@ const char *res_item_kind_name(int kind)
 	return kind >= 0 && kind < (int)(sizeof n / sizeof n[0]) ? n[kind] : "";
 }
 
-/* ---- spells and abilities -------------------------------------------------------------------- */
+/* ---- spells and abilities ---- */
 
 static ResSpell *g_spells;
 static ResAbility *g_abilities;
@@ -1681,7 +1722,7 @@ const char *res_spell_type_name(int type)
 	return type >= 0 && type < (int)(sizeof n / sizeof n[0]) ? n[type] : "";
 }
 
-/* ---- status icons / buffs -------------------------------------------------------------------- */
+/* ---- status icons and buffs ---- */
 
 #define STATUS_RS 0x1800
 #define STATUS_HEAD 0x280
@@ -1815,7 +1856,7 @@ int res_status_icon(uint32_t id, ResIcon *out)
 	return read_icon(87, s->index, STATUS_RS, STATUS_HEAD, 0, out);
 }
 
-/* ---- key items, zones, jobs ------------------------------------------------------------------ */
+/* ---- key items, zones, jobs ---- */
 
 static ResKeyItem *g_ki;
 static uint32_t g_nki;
@@ -1905,7 +1946,7 @@ const ResJob *res_job(uint32_t id)
 	return id < g_njobs ? &g_jobs[id] : NULL;
 }
 
-/* ---- init ------------------------------------------------------------------------------------ */
+/* ---- init ---- */
 
 void res_shutdown(void)
 {

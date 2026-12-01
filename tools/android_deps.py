@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Download and build the Android dependencies: SDL3 3.4.16, and glslang 16.5.0 with SPIRV-Tools
-and SPIRV-Headers (the HLSL front end and the SPIR-V optimizer), for ARM64.
+"""Downloads and builds the Android dependencies for ARM64.
+
+SDL3 3.4.16, and glslang 16.5.0 with SPIRV-Tools and SPIRV-Headers (the HLSL
+front end and the SPIR-V optimizer).
 
   python3 tools/android_deps.py [--ndk <dir>] [--jobs N]
 
@@ -56,9 +58,13 @@ def sha(path):
 
 
 def extract(archive, into):
-    """A tarball into `into`, every member inside it: tarfile's 'data' filter where Python has it
-    (3.12, and later 3.8-3.11 releases), else the same refusal of absolute paths, '..', devices and
-    links that leave the tree (Xcode's Python 3.9, which the launcher's builds run)."""
+    """Extracts a tarball into `into`, keeping every member inside it.
+
+    Uses tarfile's 'data' filter where Python has it (3.12, and later
+    3.8-3.11 releases). Otherwise it refuses absolute paths, '..', devices
+    and links that leave the tree itself, for Xcode's Python 3.9, which the
+    launcher's builds run.
+    """
     with tarfile.open(archive) as data:
         if hasattr(tarfile, 'data_filter'):
             data.extractall(into, filter='data')

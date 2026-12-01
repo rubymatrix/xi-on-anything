@@ -1,15 +1,21 @@
-/* Windower's regular expressions (windower.regex.*): ECMAScript std::regex, as Windower's are.
- * Registered by windower_native.c into xi.windower_native:
+/*
+ * Windower's regular expressions (windower.regex.*). They use ECMAScript
+ * std::regex, as Windower does. windower_native.c registers them into
+ * xi.windower_native:
  *
- *   regex_find_all(str, pattern) -> { {start, end, capture1, ...}, ... }   (1-based, inclusive;
- *       a capture that didn't take part is false)
+ *   regex_find_all(str, pattern) -> { {start, end, capture1, ...}, ... }
+ *       Positions are 1-based and inclusive. A capture that did not take
+ *       part is false.
  *
- * and, on Windows (no POSIX <regex.h>), the Ashita layer's one-match finder for ashita_native.c:
+ * On Windows, which has no POSIX <regex.h>, it also gives ashita_native.c
+ * the Ashita layer's one-match finder:
  *
- *   regex_find(subject, pattern[, init[, icase]]) -> start, stop, { whole, capture1, ... } | nil
+ *   regex_find(subject, pattern[, init[, icase]])
+ *       -> start, stop, { whole, capture1, ... } | nil
  *
- * Patterns are compiled once and cached. A bad pattern raises a Lua error with std::regex's text;
- * no C++ object is alive when it does. */
+ * Patterns are compiled once and cached. A bad pattern raises a Lua error
+ * with std::regex's text. No C++ object is alive when it does.
+ */
 #include <cstdio>
 #include <map>
 #include <regex>
@@ -22,7 +28,7 @@ extern "C" {
 
 static char g_err[300];
 
-/* NULL (g_err set) when the pattern doesn't compile. */
+/* NULL, with g_err set, when the pattern does not compile. */
 static const std::regex *compile(const char *pattern, bool icase = false)
 {
 	static std::map<std::string, std::regex> cache;
@@ -45,7 +51,7 @@ static const std::regex *compile(const char *pattern, bool icase = false)
 	}
 }
 
-/* Pushes the matches table; 0 on failure (g_err set). */
+/* Pushes the matches table. Returns 0 on failure, with g_err set. */
 static int find_all(lua_State *L, const char *s, size_t len,
 		    const std::regex *re)
 {
@@ -88,8 +94,11 @@ extern "C" int xi_windower_regex_find_all(lua_State *L)
 	return 1;
 }
 
-/* Ashita's regex_find: the first match at or after byte `init` (1-based). Returns 1-based inclusive
- * positions and the whole match then each capture ("" for one that didn't take part), or nil. */
+/*
+ * Ashita's regex_find: the first match at or after byte `init` (1-based).
+ * Returns 1-based inclusive positions, then the whole match and each
+ * capture ("" for one that did not take part), or nil.
+ */
 extern "C" int xi_regex_find(lua_State *L)
 {
 	size_t len;
@@ -107,7 +116,10 @@ extern "C" int xi_regex_find(lua_State *L)
 	std::cmatch m;
 	bool found;
 	try {
-		// past the start, ^ and \b see the byte before, as they would in the whole subject
+		/*
+		 * Past the start, ^ and \b see the byte before, as they
+		 * would in the whole subject.
+		 */
 		auto flags = init > 1 ? std::regex_constants::match_prev_avail :
 					std::regex_constants::match_default;
 		found = std::regex_search(s + init - 1, s + len, m, *re, flags);

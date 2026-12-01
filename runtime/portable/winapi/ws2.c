@@ -1,14 +1,20 @@
-/* Winsock for 64-bit hosts (R3.1): WS2_32 on the host's BSD sockets (Winsock itself on Windows).
+/*
+ * Winsock for 64-bit hosts (R3.1): WS2_32 on the host's BSD sockets (Winsock
+ * itself on Windows).
  *
- * FFXiMain talks to the lobby over TCP and to the zone servers over UDP, through the Berkeley calls
- * plus WSAEventSelect/WSAWaitForMultipleEvents. Guest SOCKETs index our own table; the host socket
- * behind each is a real one. Everything crossing the boundary is converted by field - sockaddr_in
- * (macOS has sin_len), fd_set (a count and an array in Winsock, a bitmap on BSD), socket options
- * (SOL_SOCKET and option numbers differ), errors (Winsock's WSAE* from errno).
+ * FFXiMain talks to the lobby over TCP and to the zone servers over UDP,
+ * through the Berkeley calls plus WSAEventSelect/WSAWaitForMultipleEvents.
+ * Guest SOCKETs index our own table, each backed by a real host socket.
+ * Everything crossing the boundary is converted field by field: sockaddr_in
+ * (macOS has sin_len), fd_set (a count and an array in Winsock, a bitmap on
+ * BSD), socket options (SOL_SOCKET and option numbers differ), and errors
+ * (Winsock's WSAE* from errno).
  *
- * WSAEventSelect is a watcher thread polling every socket that has an event: it records the
- * network events Winsock would (FD_READ, FD_WRITE, FD_ACCEPT, FD_CONNECT, FD_CLOSE), with
- * Winsock's re-enabling rules, and sets the event. Blocking calls release the guest lock. */
+ * WSAEventSelect is a watcher thread that polls every socket with an event. It
+ * records the network events Winsock would (FD_READ, FD_WRITE, FD_ACCEPT,
+ * FD_CONNECT, FD_CLOSE), with Winsock's re-enabling rules, and sets the event.
+ * Blocking calls release the guest lock.
+ */
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -288,10 +294,13 @@ static uint32_t sock_id(const Sock *s)
 	return SOCK_BASE + 4u * (uint32_t)(s - g_socks);
 }
 
-/* A non-blocking connect still under way though select said the socket was ready: an emulator's
- * sockets (Ryubing's) mark a connecting socket ready at once, and a read then fails with ENOTCONN (the
- * lobby took it for a dead link). Connected is a peer and no error. The Switch's only: elsewhere ready
- * means done. */
+/*
+ * A non-blocking connect still in progress though select said the socket was
+ * ready. Some emulators' sockets (Ryubing's) mark a connecting socket ready at
+ * once, and a read then fails with ENOTCONN, which the lobby took for a dead
+ * link. Connected means a peer and no error. Switch only; elsewhere ready means
+ * done.
+ */
 static int still_connecting(const Sock *s)
 {
 #if defined(__SWITCH__)
@@ -730,10 +739,14 @@ static void sh_recv(Guest *g)
 }
 
 #if defined(__SWITCH__)
-/* A non-blocking datagram socket with nothing to read: each of the game's polls is a trip to the system's network
- * service on its own thread (0.35 ms a frame at 1020 MHz), nearly all for "nothing yet". After such an answer a helper
- * thread waits on the socket, and the polls are answered here until it has something. One socket (the game's); a real
- * read at least every 100 ms all the same. FFXI_NET_WATCH=0 turns it off. */
+/*
+ * A non-blocking datagram socket with nothing to read. Each of the game's polls
+ * is a trip to the system's network service on its own thread (0.35 ms a frame
+ * at 1020 MHz), nearly all answering "nothing yet". After such an answer a
+ * helper thread waits on the socket, and polls are answered here until it has
+ * something. Only one socket (the game's), and still a real read at least every
+ * 100 ms. FFXI_NET_WATCH=0 turns it off.
+ */
 enum {
 	NW_READ, /* ask the system */
 	NW_DRY /* nothing when last asked: the helper is waiting on it */

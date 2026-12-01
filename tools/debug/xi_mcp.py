@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """An MCP server (stdio) that drives a running game through its control port.
 
-The game listens when started with FFXI_CONTROL set (host/addons/lua/control.lua): FFXI_CONTROL=1
-for 127.0.0.1:54300, or FFXI_CONTROL=<port>. Everything happens inside the game process: keys go
-to the game without its window having focus, and screenshots are read from its frame.
+The game listens when started with FFXI_CONTROL set
+(host/addons/lua/control.lua): FFXI_CONTROL=1 for 127.0.0.1:54300, or
+FFXI_CONTROL=<port>. Everything happens inside the game process. Keys reach
+the game without its window having focus, and screenshots come from its
+frame.
 
   claude mcp add xi -- python3 /path/to/FFXIRecompile/tools/xi_mcp.py
 

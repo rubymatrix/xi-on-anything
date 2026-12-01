@@ -1,5 +1,8 @@
-"""The browser build (docs/web.md): the same translation and runtime, compiled to wasm32
-with Emscripten, for the local web server (platforms/web/webserve.py) to serve to the player's own browser.
+"""The browser build (docs/web.md).
+
+Compiles the same translation and runtime to wasm32 with Emscripten. The
+local web server (platforms/web/webserve.py) serves it to the player's own
+browser.
 
   python3 tools/build_web.py --game <FINAL FANTASY XI> [--node]
 
@@ -7,11 +10,13 @@ Guest addresses are wasm linear-memory addresses (no RT_GUEST_WINDOW): see guest
 SDL3 is not linked; platforms/web/sdl_web.c stands in for it, fed by the page (platforms/web/).
 The addon host (LuaJIT) is not built: host/addons_none.c stands in for it.
 
---node builds for Node.js instead of a page, for running the game headless while the web pieces are
-built (the game files read straight from disk through NODERAWFS): build/web-node/host64.js.
+--node builds for Node.js instead of a page, to run the game headless while
+the web pieces are built. Game files are read straight from disk through
+NODERAWFS. Output: build/web-node/host64.js.
 
-Output goes to build/web/ (or build/web-node/), never anywhere served publicly: the wasm is translated
-from the player's own FFXiMain.dll (Square Enix code).
+Output goes to build/web/ (or build/web-node/), never anywhere served
+publicly. The wasm is translated from the player's own FFXiMain.dll (Square
+Enix code).
 
 Needs Emscripten (emcc on PATH, or EMSDK set: source <emsdk>/emsdk_env.sh).
 """

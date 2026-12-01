@@ -40,7 +40,7 @@ Method
 Ghidra 11.3.2 headless, scratch project, as for 2026-08-22: import + auto-analysis, then
 Discover -> Discover2 (each to a fixpoint) -> Switches -> SwitchAudit -> Conflicts ->
 BogusCheck APPLY -> the same again -> Classify / Diagnose / RecompStats -> Export.
-The manual verdicts now live in r1builds.py, per module and build (by PE timestamp).
+This run moved the manual verdicts to r1builds.py, per module and build (by PE timestamp).
 
 Three false starts are new in this build (Conflicts reported 3 after the carried-over verdicts):
   0x100657d0  aligned start inside `mov eax,0x10353b90` at 0x100657ce: its 0x90 read as padding
@@ -62,7 +62,7 @@ tail_jumps                        -               2,165             2,447
 
 Coverage is the same as 2026-08-22; the function partition is not. 113 old entries map to
 addresses that are inside another function's body here (5 inside nothing), e.g. 0x1001cff0 ->
-0x1001cfe0, now part of 0x10071a30's body. They are shared tail code reached only by jumps (no
+0x1001cfe0, part of 0x10071a30's body here. They are shared tail code reached only by jumps (no
 pointer references), which this run's analysis order folded into a jumping function instead of
 promoting. The translator is indifferent: x86c.py follows jumps to non-entry code and inlines it
 into each jumping function, so the translation's behaviour is the same, only its layout differs.

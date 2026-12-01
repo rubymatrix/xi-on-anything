@@ -1,16 +1,24 @@
-/* Win32 for addons' ffi on POSIX hosts: the functions Ashita addons call as ffi.C.<name>, with
- * the Win32 signatures as LuaJIT lays them out (LONG, DWORD, BOOL, and here DWORD_PTR and SIZE_T
- * too, are 32 bits: `long` is 32-bit in our ffi; pointers and HANDLEs are 64).
+/*
+ * Win32 for addons' ffi on POSIX hosts: the functions Ashita addons call
+ * as ffi.C.<name>. Signatures follow LuaJIT's layout. LONG, DWORD, BOOL,
+ * and here DWORD_PTR and SIZE_T too, are 32 bits, since `long` is 32-bit
+ * in our ffi. Pointers and HANDLEs are 64 bits.
  *
- * Window handles: the game's window is the guest HWND user32.c gave it (d3d8_window()); addons get
- * it from AshitaCore (a number) and ffi.cast it to HWND, which may add the guest base, so a handle
- * is compared by its low 32 bits. Returned handles are the guest HWND as a pointer.
- * Coordinates: a client point is a back buffer pixel (what the overlay draws in); a screen point
- * is the window's position (SDL points) plus that.
- * Keys: SDL's keyboard state by virtual key code; mouse buttons from SDL.
+ * Window handles: the game's window is the guest HWND that user32.c gave
+ * it (d3d8_window()). Addons get it from AshitaCore as a number and
+ * ffi.cast it to HWND, which may add the guest base. So handles are
+ * compared by their low 32 bits. Returned handles are the guest HWND as a
+ * pointer.
  *
- * On Windows the real functions serve (LuaJIT's ffi.C looks in kernel32 and user32 after the
- * exe): this file is empty there. */
+ * Coordinates: a client point is a back buffer pixel, where the overlay
+ * draws. A screen point is the window's position (SDL points) plus that.
+ *
+ * Keys come from SDL's keyboard state by virtual key code. Mouse buttons
+ * come from SDL.
+ *
+ * On Windows the real functions serve, since LuaJIT's ffi.C looks in
+ * kernel32 and user32 after the exe. This file is empty there.
+ */
 #if !defined(_WIN32)
 
 #include <pthread.h>
@@ -37,7 +45,7 @@ typedef struct {
 	int32_t left, top, right, bottom;
 } WRECT;
 
-/* --- windows -------------------------------------------------------------------------------- */
+/* --- windows -------------------------------------------------------------- */
 
 static uint32_t game_hwnd(void)
 {
@@ -170,7 +178,10 @@ XI_FFI int32_t GetClientRect(void *hwnd, WRECT *r)
 	return 1;
 }
 
-/* The client area on the screen, plus a title bar and borders when the window has them. */
+/*
+ * The client area on the screen, plus a title bar and borders when the
+ * window has them.
+ */
 XI_FFI int32_t GetWindowRect(void *hwnd, WRECT *r)
 {
 	SDL_Window *w = window_of(hwnd);
@@ -217,8 +228,11 @@ enum {
 	SWP_HIDEWINDOW = 0x80,
 };
 
-/* Moves (x, y: the frame's top left on the screen) and sizes (cx, cy: the frame's size) the
- * game's window; HWND_TOPMOST (-1) / HWND_NOTOPMOST (-2) set always-on-top. */
+/*
+ * Moves and sizes the game's window. (x, y) is the frame's top left on the
+ * screen and (cx, cy) the frame's size. HWND_TOPMOST (-1) and
+ * HWND_NOTOPMOST (-2) set always-on-top.
+ */
 XI_FFI int32_t SetWindowPos(void *hwnd, void *after, int32_t x, int32_t y,
 			    int32_t cx, int32_t cy, uint32_t flags)
 {
@@ -388,7 +402,7 @@ XI_FFI int32_t GetSystemMetrics(int32_t i)
 	}
 }
 
-/* --- keys and the mouse --------------------------------------------------------------------- */
+/* --- keys and the mouse --------------------------------------------------- */
 
 static int vk_scancode(int vk)
 {
@@ -529,7 +543,7 @@ static int vk_down(int vk)
 	return ks && sc >= 0 && sc < n && ks[sc];
 }
 
-/* High bit: down; low bit: toggled (Caps Lock, Num Lock, Scroll Lock). */
+/* High bit: down. Low bit: toggled (Caps Lock, Num Lock, Scroll Lock). */
 XI_FFI int16_t GetKeyState(int32_t vk)
 {
 	int16_t r = vk_down(vk & 0xFF) ? (int16_t)0x8000 : 0;
@@ -557,7 +571,10 @@ XI_FFI int32_t GetKeyboardState(uint8_t *out)
 	return 1;
 }
 
-/* The cursor on the "screen": the window's position plus the cursor's back buffer pixel. */
+/*
+ * The cursor on the "screen": the window's position plus the cursor's
+ * back buffer pixel.
+ */
 XI_FFI int32_t GetCursorPos(WPOINT *p)
 {
 	if (!p)
@@ -585,7 +602,7 @@ XI_FFI int32_t GetPhysicalCursorPos(WPOINT *p)
 	return GetCursorPos(p);
 }
 
-/* --- process, threads, time ----------------------------------------------------------------- */
+/* --- process, threads, time ----------------------------------------------- */
 
 XI_FFI void *GetCurrentProcess(void)
 {
@@ -684,7 +701,7 @@ XI_FFI int32_t QueryPerformanceFrequency(int64_t *f)
 	return 1;
 }
 
-/* On the game's thread: capped, so an addon can't hang the game. */
+/* Capped on the game's thread, so an addon can't hang the game. */
 XI_FFI void Sleep(uint32_t ms)
 {
 	if (ms > 100) {
@@ -702,7 +719,10 @@ XI_FFI void OutputDebugStringA(const char *s)
 		xi_log("OutputDebugString: %s", s);
 }
 
-/* No modal box on the game's thread: the text goes to the log and the chat log; IDOK. */
+/*
+ * No modal box on the game's thread. The text goes to the log and the chat
+ * log, and the result is IDOK.
+ */
 XI_FFI int32_t MessageBoxA(void *hwnd, const char *text, const char *caption,
 			   uint32_t type)
 {
@@ -729,7 +749,10 @@ XI_FFI void *ShellExecuteA(void *hwnd, const char *op, const char *file,
 	return (void *)(uintptr_t)5; /* SE_ERR_ACCESSDENIED */
 }
 
-/* NULL or the game's module: FFXiMain's base as the address Lua reads it at (host address). */
+/*
+ * For NULL or the game's module: FFXiMain's base as a host address, where
+ * Lua reads it.
+ */
 XI_FFI void *GetModuleHandleA(const char *name)
 {
 	uint32_t base = 0, size = 0, text = 0, tsize = 0;
@@ -740,11 +763,13 @@ XI_FFI void *GetModuleHandleA(const char *name)
 	return NULL;
 }
 
-/* --- kernel32: code pages ---------------------------------------------------------------------- */
+/* --- kernel32: code pages ------------------------------------------------- */
 
-/* MultiByteToWideChar / WideCharToMultiByte for UTF-8 (65001), Shift-JIS (932, through the resource
- * reader's CP932 table) and the ANSI code page (0, 1252: taken as Latin-1). wchar_t is the ffi's
- * (UTF-32 here). */
+/*
+ * MultiByteToWideChar and WideCharToMultiByte for UTF-8 (65001), Shift-JIS
+ * (932, through the resource reader's CP932 table) and the ANSI code page
+ * (0 or 1252, taken as Latin-1). wchar_t is the ffi's, UTF-32 here.
+ */
 typedef struct {
 	uint32_t cp;
 	uint16_t sjis;
@@ -780,7 +805,7 @@ static void sjis_rev_build(void)
 	qsort(g_sjis_rev, g_sjis_nrev, sizeof *g_sjis_rev, sjis_rev_cmp);
 }
 
-/* one character from a code page's bytes: its code point, and how many bytes it took */
+/* One character from a code page's bytes: its code point and byte count. */
 static uint32_t mb_next(uint32_t page, const uint8_t *s, size_t n, size_t *used)
 {
 	uint32_t c = s[0];
@@ -926,10 +951,13 @@ XI_FFI int32_t WideCharToMultiByte(uint32_t page, uint32_t flags,
 	return out;
 }
 
-/* --- winmm: sounds ---------------------------------------------------------------------------- */
+/* --- winmm: sounds -------------------------------------------------------- */
 
-/* PlaySound: WAV files (or a WAV in memory) on the default output through SDL, one at a time as
- * Windows plays them; always asynchronous (never blocks the game's thread). */
+/*
+ * PlaySound: WAV files, or a WAV in memory, on the default output through
+ * SDL. One plays at a time, as on Windows. Always asynchronous, so it
+ * never blocks the game's thread.
+ */
 static SDL_AudioStream *g_snd;
 static SDL_AudioSpec g_snd_spec;
 
@@ -1034,12 +1062,15 @@ XI_FFI int32_t PlaySoundW(const wchar_t *sound, void *module, uint32_t flags)
 
 XI_FFI int32_t sndPlaySoundA(const char *sound, uint32_t flags)
 {
-	/* SND_MEMORY is the same bit; a name is a file */
+	/* SND_MEMORY is the same bit. A name is a file. */
 	return PlaySoundA(sound, NULL,
 			  (flags & SND_MEMORY) ? flags : flags | SND_FILENAME);
 }
 
-/* MCI command strings: not supported; the error Windows gives for a device it doesn't have. */
+/*
+ * MCI command strings are not supported. Returns the error Windows gives
+ * for a device it doesn't have.
+ */
 XI_FFI uint32_t mciSendStringA(const char *cmd, char *ret, uint32_t n, void *cb)
 {
 	(void)cb;

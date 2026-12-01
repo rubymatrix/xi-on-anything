@@ -28,8 +28,11 @@ void input_keyboard(uint8_t state[256]);
 void input_mouse(int32_t *dx, int32_t *dy, int32_t *dz, uint8_t buttons[8],
 		 int reset);
 
-/* Buffered events of a kind, from *cursor on (0 = only what arrives after now); returns how many
- * were copied and moves the cursor past them. *lost is set if the ring overran the cursor. */
+/*
+ * Buffered events of a kind, from *cursor on (0 = only what arrives after this
+ * call). Returns how many were copied and moves the cursor past them. *lost is
+ * set if the ring overran the cursor.
+ */
 uint32_t input_cursor_now(int kind);
 unsigned input_events(int kind, uint32_t *cursor, InputEvent *out, unsigned max,
 		      int *lost);

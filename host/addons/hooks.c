@@ -1,25 +1,35 @@
-/* The game hooks the addon host stands on (recomp.py --wraps, recomp/meta/builds.json "wraps"):
+/*
+ * The game hooks the addon host relies on (recomp.py --wraps,
+ * recomp/meta/builds.json "wraps").
  *
- *   parse_input    int __cdecl (const char* line, int mode): every typed line, macro line and menu
- *                  command. The host's commands and addons' command events run first; handled
- *                  lines never reach the game.
- *   write_line     void __cdecl (int mode, const char* text): a wrapper of the chat log's add-line
- *                  that the game itself hardly uses. The host writes its own lines through it
- *                  (queued until the chat log exists).
- *   chat_add       the chat log's add-line method, which write_line calls (+0x26): bool
- *                  __thiscall (const char* text, uint8_t* mode_block, int, int, int), ret 0x14;
- *                  mode_block[0] is the mode (a byte: a mode an addon sets is cut to it). Every
- *                  line goes through it: addons see each one (text_in) and may change or block it.
- *                  It needs write_line's wrap too; a build without both raises text_in in
- *                  write_line, for the host's lines alone.
- *   packet_decrypt int __cdecl (out, capacity, key, table, in, size): after it, the plain buffer
- *                  (a 0x1C-byte header, then packets) goes through the addons (packet_in).
- *   packet_encrypt int __cdecl (out, capacity, key, in, size, table): before it, the same for the
- *                  buffer the game sends (packet_out).
+ *   parse_input     int __cdecl (const char *line, int mode)
+ * Every typed line, macro line and menu command. Host commands and addon
+ * command events run first. Handled lines never reach the game.
  *
- * A packet starts with a u16: the id in bits 0-8, the size in 4-byte units in bits 9-15; then a
- * u16 sequence number. Addons may block packets, change them, and add their own (injected), which
- * go through the addons too with injected set. */
+ *   write_line      void __cdecl (int mode, const char *text)
+ * A wrapper of the chat log's add-line method that the game rarely uses. The
+ * host writes its own lines through it, queued until the chat log exists.
+ *
+ *   chat_add        bool __thiscall (const char *text, uint8_t *mode_block,
+ *                                    int, int, int), ret 0x14
+ * The chat log's add-line method, which write_line calls at +0x26. Byte
+ * mode_block[0] is the mode, so a mode an addon sets is cut to a byte. Every
+ * line goes through it, so addons see each one (text_in) and may change or
+ * block it. It also needs the write_line wrap. A build without both raises
+ * text_in in write_line, for the host's own lines only.
+ *
+ *   packet_decrypt  int __cdecl (out, capacity, key, table, in, size)
+ * After it runs, the plain buffer (a 0x1C-byte header, then packets) goes
+ * through the addons (packet_in).
+ *
+ *   packet_encrypt  int __cdecl (out, capacity, key, in, size, table)
+ * Before it runs, the same for the buffer the game sends (packet_out).
+ *
+ * A packet starts with a u16: the id in bits 0-8 and the size in 4-byte units
+ * in bits 9-15. A u16 sequence number follows. Addons may block packets, change
+ * them, and inject their own. Injected packets also go through the addons, with
+ * injected set.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +62,7 @@ extern GuestFn rt_wrap_packet_encrypt;
 extern const GuestFn rt_orig_packet_encrypt;
 #endif
 
-/* a guest string, at most n bytes, into out (terminated) */
+/* Copy a guest string of at most n bytes into out, terminated. */
 static size_t guest_str(uint32_t a, char *out, size_t n)
 {
 	size_t i = 0;
@@ -70,7 +80,7 @@ static size_t guest_str(uint32_t a, char *out, size_t n)
 	return i;
 }
 
-/* A scratch buffer in guest memory the host hands the game (packet buffers). */
+/* A scratch buffer in guest memory that the host hands the game for packets. */
 static uint32_t guest_scratch(int which, uint32_t size)
 {
 	static uint32_t buf[4], cap[4];
@@ -83,10 +93,13 @@ static uint32_t guest_scratch(int which, uint32_t size)
 	return buf[which];
 }
 
-/* --- the command line ------------------------------------------------------------------------ */
+/* --- the command line ----------------------------------------------------- */
 
-/* The longest prefix of p (n bytes) within max bytes that splits no unit: a colour code (0x1E/0x1F xx), a
- * Shift-JIS pair, an auto-translate phrase (0xFD .. 0xFD, 6 bytes). */
+/*
+ * The longest prefix of p (n bytes) that fits in max bytes without splitting a
+ * unit. Units are a colour code (0x1E/0x1F xx), a Shift-JIS pair, and an
+ * auto-translate phrase (0xFD .. 0xFD, 6 bytes).
+ */
 static size_t unit_cut(const unsigned char *p, size_t n, size_t max)
 {
 	size_t i = 0;
@@ -107,20 +120,24 @@ static size_t unit_cut(const unsigned char *p, size_t n, size_t max)
 	return i;
 }
 
-/* The game's command parser copies a line into a 248-byte stack buffer with no bound (FFXiMain 11-02
- * 0x101aea80 calls 0x101ae090), so a longer line overwrites its caller's frame: a 300-byte line from the
- * control port crashed the game. Its input line holds 120 bytes and its chat log shows about 145 of a line,
- * so only lines the host runs get this long; the game gets them cut, after the host and the addons saw them
- * whole. */
+/*
+ * The game's command parser copies a line into a 248-byte stack buffer with no
+ * bound (FFXiMain 11-02: 0x101aea80 calls 0x101ae090). A longer line overwrites
+ * the caller's frame. A 300-byte line from the control port crashed the game.
+ *
+ * The game's input line holds 120 bytes and its chat log shows about 145, so
+ * only lines the host runs get this long. The game gets them cut, after the
+ * host and the addons saw them whole.
+ */
 size_t xi_game_line_len(const char *line)
 {
 	return unit_cut((const unsigned char *)line, strlen(line), 247);
 }
 
 static int
-	g_injecting; /* the line parse_input sees is one the host runs (queued commands) */
+	g_injecting; /* parse_input's line is one the host runs (queued) */
 static int
-	g_raw; /* ... and one that already went through the host and addons: straight to the game */
+	g_raw; /* ... and has passed the host and addons: to the game */
 
 #if defined(FFXI_WRAP_PARSE_INPUT)
 static void game_parse_input(Guest *g, uint32_t text, const char *line)
@@ -144,9 +161,13 @@ static void wrap_parse_input(Guest *g)
 		game_parse_input(g, text, line);
 		return;
 	}
-	/* /shutdown doesn't unload the addons here: a player's shutdown counts down 30 seconds in game (and moving or
-     * healing cancels it), and the addons draw on through it. They unload when the game has ended (host64.c, after
-     * GameStart returns), as Ashita's do when the client exits. */
+	/*
+	 * /shutdown does not unload the addons here. A player's shutdown counts
+	 * down 30 seconds in game, which moving or healing cancels, and the
+	 * addons keep drawing during it. They unload when the game has ended
+	 * (host64.c, after GameStart returns), as Ashita's do when the client
+	 * exits.
+	 */
 	if (xi_command(line, mode, injected)) {
 		rt_return(g, 0, 0);
 		return;
@@ -155,11 +176,11 @@ static void wrap_parse_input(Guest *g)
 }
 #endif
 
-/* --- the chat log ---------------------------------------------------------------------------- */
+/* --- the chat log --------------------------------------------------------- */
 
 typedef struct Queued {
 	int mode;
-	int command; /* a line to run (1; 2: for the game alone, routed already), not one to write */
+	int command; /* 0 write it, 1 run it, 2 run in the game only (routed) */
 	char *text;
 	struct Queued *next;
 } Queued;
@@ -178,7 +199,7 @@ static void enqueue(int mode, const char *text, int command)
 
 void xi_chat_write(int mode, const char *text)
 {
-	/* long lines are cut at a unit boundary */
+	/* Cut long lines at a unit boundary. */
 	const unsigned char *p = (const unsigned char *)text;
 	size_t n = strlen(text);
 	while (n > 240) {
@@ -207,7 +228,10 @@ static int chat_log_ready(void)
 {
 #if defined(FFXI_WRAP_WRITE_LINE)
 	if (!g_chatlog_global) {
-		/* mov ecx, [global] at +0x17 of the function: the chat log object's global */
+		/*
+		 * The function has mov ecx, [global] at +0x17. That global is
+		 * the chat log object.
+		 */
 		if (xi_mapped(FFXI_WRAP_WRITE_LINE + 0x17, 6) &&
 		    rd8(FFXI_WRAP_WRITE_LINE + 0x17) == 0x8B &&
 		    rd8(FFXI_WRAP_WRITE_LINE + 0x18) == 0x0D)
@@ -232,7 +256,10 @@ static int g_writing; /* the host's own line: text_in sees it injected */
 static void game_write(int mode, const char *text)
 {
 	if (xi_headless) {
-		/* the harness: what the chat log would show, after text_in */
+		/*
+		 * In the harness, print what the chat log would show, after
+		 * text_in.
+		 */
 		XiEvent e;
 		memset(&e, 0, sizeof e);
 		static uint8_t mod[2048];
@@ -288,8 +315,10 @@ static void game_run(int mode, const char *line, int raw)
 #endif
 }
 
-/* Whether text_in is raised for every line (chat_add, the method write_line calls at +0x26), not
- * only for the host's own in write_line. */
+/*
+ * Whether text_in is raised for every line (in chat_add, the method write_line
+ * calls at +0x26), not only for the host's own lines in write_line.
+ */
 static int chat_add_hooked(void)
 {
 #if defined(FFXI_WRAP_CHAT_ADD) && defined(FFXI_WRAP_WRITE_LINE)
@@ -319,8 +348,11 @@ int xi_chat_game_lines(void)
 #if defined(FFXI_WRAP_WRITE_LINE) || defined(FFXI_WRAP_CHAT_ADD)
 enum { LINE_AS_IS, LINE_BLOCKED, LINE_CHANGED };
 
-/* text_in for a line on its way to the chat log. LINE_CHANGED: the new line in *out, guest memory
- * the caller frees after the game has it, and its mode in *mode_out. */
+/*
+ * text_in for a line on its way to the chat log. On LINE_CHANGED, *out is the
+ * new line in guest memory, which the caller frees after the game has it, and
+ * *mode_out is its mode.
+ */
 static int text_in(int mode, uint32_t text, int *mode_out, uint32_t *out)
 {
 	static char line[2][2048];
@@ -376,8 +408,11 @@ static void wrap_write_line(Guest *g)
 	wr32(g->esp + 4, (uint32_t)mode_mod);
 	wr32(g->esp + 8, buf);
 	rt_orig_write_line(
-		g); /* cdecl: the caller's stack slots are the caller's; put them back */
-	/* esp is past the return address now: the arguments sit at esp and esp + 4 */
+		g); /* cdecl: the slots are the caller's, so restore them */
+	/*
+	 * esp is past the return address here, so the arguments are at esp and
+	 * esp + 4.
+	 */
 	wr32(g->esp, (uint32_t)mode);
 	wr32(g->esp + 4, text);
 	gheap_free(buf);
@@ -404,7 +439,10 @@ static void wrap_chat_add(Guest *g)
 		rt_orig_chat_add(g);
 		return;
 	}
-	/* the mode block is the caller's (often a local it passes again): its mode is put back */
+	/*
+	 * The mode block belongs to the caller, which often passes the same
+	 * local again, so put its mode back.
+	 */
 	wr32(g->esp + 4, buf);
 	wr8(block, (uint8_t)mode_mod);
 	rt_orig_chat_add(g); /* thiscall: it pops its arguments */
@@ -413,11 +451,14 @@ static void wrap_chat_add(Guest *g)
 }
 #endif
 
-/* --- the chat input line --------------------------------------------------------------------- */
+/* --- the chat input line -------------------------------------------------- */
 
-/* The chat manager: `mov ecx,[input]; push ..; push ebx; push ebx; mov edx,[ecx]; ...` (+2). In it
- * (2025-12-26), the input line's object at +0x7E30: its text at +0x6C4, length at +0x888; the
- * line's state at +0xF108 (1 while closed). */
+/*
+ * The chat manager, found by `mov ecx,[input]; push ..; push ebx; push ebx; mov
+ * edx,[ecx]; ...` (+2). In the 2025-12-26 build the input line's object is at
+ * +0x7E30 in it. The object holds the text at +0x6C4 and the length at +0x888.
+ * The line's state is at +0xF108 (1 while closed).
+ */
 static uint32_t chat_manager(void)
 {
 	static uint32_t global;
@@ -477,7 +518,7 @@ void xi_chat_set_input(const char *text)
 	wr32(m + 0x7E30 + 0x888, (uint32_t)n);
 }
 
-/* --- packets --------------------------------------------------------------------------------- */
+/* --- packets -------------------------------------------------------------- */
 
 typedef struct Last {
 	uint16_t size;
@@ -488,22 +529,32 @@ static Last g_last[2][0x200];
 
 typedef struct Inject {
 	size_t size;
-	int handled; /* already through the addons' handlers (xi_packet_inject_handled) */
+	int handled; /* handlers already ran (xi_packet_inject_handled) */
 	struct Inject *next;
 	uint8_t data[];
 } Inject;
 static Inject *g_inject[2];
-/* How deep injected packets are being handled (or the queue drained). A packet injected from a
- * handler is handled at once, as Ashita does, one level deep: LuAshitacast blocks an
- * injected action and re-injects it under a flag it clears when AddOutgoingPacket returns, so its
- * re-injection must reach the handlers before then. Deeper, a packet waits for the next buffer, so an
- * addon that injects for every packet it sees costs packets rather than a hang: each such chain
- * carries on a buffer at a time, and they add up to INJECT_MAX, past which more are dropped. */
+/*
+ * How deep injected packet handling (or queue draining) is.
+ *
+ * A packet injected from a handler is handled at once, one level deep, as
+ * Ashita does. LuAshitacast blocks an injected action and re-injects it under a
+ * flag it clears when AddOutgoingPacket returns, so the re-injected packet must
+ * reach the handlers before then.
+ *
+ * Deeper packets wait for the next buffer. So an addon that injects a packet
+ * for every packet it sees costs packets, not a hang. Each such chain moves one
+ * buffer at a time. All chains together are capped at INJECT_MAX, and packets
+ * past that are dropped.
+ */
 static int g_handling;
 enum { INJECT_MAX = 256 }; /* queued per direction; more are dropped */
 enum { INJECT_DEPTH = 2 };
 
-/* the header's size is the padded length, in 4-byte units (the id stays the one written) */
+/*
+ * Set the header's size to the padded length in 4-byte units. The id stays as
+ * written.
+ */
 static void set_size(uint8_t *p, size_t padded)
 {
 	uint16_t h = (uint16_t)((p[0] | p[1] << 8) & 0x1FF);
@@ -553,7 +604,10 @@ size_t xi_packet_last(int outgoing, uint16_t id, uint8_t *out, size_t cap,
 	return l->size ? n : 0;
 }
 
-/* One packet through the addons: 0 if blocked; else its (possibly changed) bytes in out. */
+/*
+ * Run one packet through the addons. Returns 0 if blocked, else the padded
+ * size, with its bytes (maybe changed) in out.
+ */
 static size_t one_packet(int outgoing, const uint8_t *p, size_t size,
 			 const uint8_t *chunk, size_t chunk_size, int injected,
 			 uint8_t *out, size_t cap)
@@ -566,7 +620,7 @@ static size_t one_packet(int outgoing, const uint8_t *p, size_t size,
 	e.injected = injected;
 	e.data = p, e.size = size;
 	e.chunk = chunk, e.chunk_size = chunk_size;
-	uint8_t mod[0x200]; /* its own: an addon's handler may inject, which handles that packet here too */
+	uint8_t mod[0x200]; /* own copy: an injected packet reenters here */
 	memcpy(mod, p, size);
 	e.mod = mod, e.mod_size = size, e.mod_cap = 0x1FC;
 	xi_raise(&e);
@@ -582,7 +636,7 @@ static size_t one_packet(int outgoing, const uint8_t *p, size_t size,
 	memcpy(out, e.mod, n);
 	set_size(
 		out,
-		padded); /* an addon that changed the size: the header follows */
+		padded); /* an addon changed the size: update the header */
 	return padded;
 }
 
@@ -606,7 +660,10 @@ void xi_packet_inject_handled(int outgoing, const uint8_t *p, size_t n)
 		queue_packet(outgoing, out, w, 1);
 }
 
-/* The buffer (header + packets) through the addons into out; its new size. */
+/*
+ * Run a buffer (header + packets) through the addons into out. Returns the new
+ * size.
+ */
 static size_t process(int outgoing, const uint8_t *buf, size_t size,
 		      uint8_t *out, size_t cap)
 {
@@ -616,8 +673,11 @@ static size_t process(int outgoing, const uint8_t *buf, size_t size,
 	}
 	memcpy(out, buf, 0x1C);
 	size_t o = 0x1C, off = 0x1C;
-	/* the buffer's sequence number, which each packet in it carries: the server drops a packet numbered as an
-     * earlier buffer's as one it has seen, and a buffer may hold no packet of the game's to take it from */
+	/*
+	 * Every packet in a buffer carries the buffer's sequence number. The
+	 * server drops a packet numbered like an earlier buffer as already
+	 * seen. A buffer may hold no game packet to copy the number from.
+	 */
 	const uint16_t seq = (uint16_t)(buf[0] | buf[1] << 8);
 	uint64_t now = rt_monotonic_ns() / 1000000ull;
 	while (off + 4 <= size) {
@@ -636,12 +696,15 @@ static size_t process(int outgoing, const uint8_t *buf, size_t size,
 		o += w;
 		off += n;
 	}
-	/* what doesn't parse is kept as it came */
+	/* Keep anything that does not parse as it came. */
 	if (off < size && o + (size - off) <= cap) {
 		memcpy(out + o, buf + off, size - off);
 		o += size - off;
 	}
-	/* the addons' own packets; those injected meanwhile wait for the next buffer */
+	/*
+	 * Append the addons' own packets. Packets injected while this runs wait
+	 * for the next buffer.
+	 */
 	Inject *list = g_inject[outgoing];
 	g_inject[outgoing] = NULL;
 	++g_handling;
@@ -683,8 +746,11 @@ static int packets_wanted(int outgoing)
 	return xi_addon_count() || g_inject[outgoing];
 }
 
-/* With no addon to see them, packets still leave their last copy per id: an addon loaded later
- * (after login) starts from them (xi.packets.last; Windower's last_incoming). */
+/*
+ * Even with no addon loaded, keep the last copy of each packet id. An addon
+ * loaded later (after login) starts from them (xi.packets.last, Windower's
+ * last_incoming).
+ */
 static void record_last(int outgoing, const uint8_t *buf, size_t size)
 {
 	uint64_t now = rt_monotonic_ns() / 1000000ull;
@@ -759,7 +825,10 @@ static void wrap_packet_encrypt(Guest *g)
 		rt_orig_packet_encrypt(g);
 		return;
 	}
-	/* the game's outgoing buffer is built in place with little room: the host's own, 0x2000 */
+	/*
+	 * The game builds its outgoing buffer in place with little room. Use
+	 * the host's own buffer of 0x2000 bytes.
+	 */
 	uint32_t buf = guest_scratch(1, 0x2000);
 	if (!buf) {
 		rt_orig_packet_encrypt(g);
@@ -790,7 +859,7 @@ void addons_packet_send(const uint8_t *p, size_t n)
 	xi_packet_inject(1, p, n);
 }
 
-/* --- setup and frame ------------------------------------------------------------------------- */
+/* --- setup and frame ------------------------------------------------------ */
 
 void xi_hooks_init(void)
 {
@@ -820,8 +889,10 @@ void xi_hooks_init(void)
 
 void xi_hooks_frame(void)
 {
-	/* what is queued now, in order; what that queues runs next frame. Lines to write wait for the
-     * chat log (they stay first, in order). */
+	/*
+	 * Run what is queued now, in order. Anything that queues more runs next
+	 * frame. Lines to write wait for the chat log and stay first, in order.
+	 */
 	Queued *list = g_q_head;
 	g_q_head = g_q_tail = NULL;
 	Queued *keep = NULL, *keep_tail = NULL;

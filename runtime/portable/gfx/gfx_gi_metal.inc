@@ -1,42 +1,59 @@
-/* --- the scene renderer's bounce light (gfx_gi_zone, gfx_gi_frame, gfx.h) ------------------------------------------
- * Included by gfx_metal.m after the scene renderer's shadows (whose zone layer it reads), ahead of the zone's draws;
- * GI_MSL, the shading's side, is gfx_gi_msl.h.
+/*
+ * --- Scene renderer bounce light (gfx_gi_zone, gfx_gi_frame, gfx.h) ---
  *
- * A grid of light probes round the camera (DDGI, cut down): each probe holds the light arriving at its point from
- * every direction, as two small octahedral maps in two atlases - the irradiance (cosine-weighted, 6x6 texels) with the
- * share of its rays that reached the sky in alpha, and the distance to what its rays hit and its square (14x14), which
- * the shading uses to keep a probe behind a wall from lighting the room (Chebyshev, as variance shadow maps).
+ * gfx_metal.m includes this after the scene renderer's shadows (it reads their
+ * zone layer) and before the zone draws. The shading side, GI_MSL, is in
+ * gfx_gi_msl.h.
  *
- * The probes are traced against the zone: at load every static instance's coarsest model is flattened into one
- * world-space triangle list (gi_flatten: each triangle with its albedo - its texture at its centre, coarse, times its
- * vertex colour, times 2 as MODULATE2X - and its normal, turned to face the way its vertex normals do) and built into
- * one acceleration structure. Each frame a share of the probes (1 in stride) casts rays: a hit is lit by the sun and
- * the moon (a shadow ray each), the lamps of the light pool (no shadow) and, for later bounces, by the probes
- * themselves; a ray that reaches the sky brings no light (the game's ambient stands for the sky) but counts toward the
- * probe's sky share. The rays are blended into the maps with hysteresis; a probe whose rays mostly hit backfaces is
- * inside something and is not used.
+ * A grid of light probes around the camera (a cut-down DDGI). Each probe stores
+ * incoming light from all directions as two small octahedral maps in two
+ * atlases:
+ * - irradiance (cosine-weighted, 6x6 texels), with the share of rays that
+ *   reached the sky in alpha;
+ * - hit distance and its square (14x14). Shading uses it to stop a probe
+ *   behind a wall from lighting the room (Chebyshev test, as in variance
+ *   shadow maps).
  *
- * The grid moves with the camera in whole cells, each probe's storage slot fixed by its world cell (mod the grid's
- * size), so a probe that stays in the grid is never moved or traced afresh; the cells that come in are cleared
- * (gi_scroll) and unused until first traced.
+ * Probes trace against the zone. At load, every static instance's coarsest
+ * model is flattened into one world-space triangle list and built into one
+ * acceleration structure (gi_flatten). Each triangle gets an albedo (its
+ * texture at its center, coarse, times vertex color, times 2 for MODULATE2X)
+ * and a normal facing the way its vertex normals do.
  *
- * The zone and characters add the probes' irradiance where they add the ambient (times the vertex colour), and with
- * scene_gi_sky darken the ambient by the probes' sky share. Looked up per vertex (the bounce light is smooth: per pixel
- * cost the zone's pass about 1 ms at 1080p), or per pixel in scene 2 at quality 3. */
+ * Each frame a share of the probes (1 in stride) casts rays. A hit is lit by
+ * the sun and moon (one shadow ray each), the light pool's lamps (no shadow)
+ * and, for later bounces, the probes themselves. A ray that reaches the sky
+ * brings no light, since the game's ambient stands in for the sky, but counts
+ * toward the sky share. Results blend into the maps with hysteresis. A probe
+ * whose rays mostly hit backfaces is inside geometry and is not used.
+ *
+ * The grid follows the camera in whole cells. Each probe's storage slot is
+ * fixed by its world cell (mod grid size), so a probe that stays in the grid is
+ * never moved or retraced. Incoming cells are cleared (gi_scroll) and unused
+ * until first traced.
+ *
+ * The zone and characters add probe irradiance where they add ambient (times
+ * vertex color). With scene_gi_sky they also darken the ambient by the sky
+ * share. Lookup is per vertex, since bounce light is smooth and per pixel costs
+ * about 1 ms at 1080p in the zone pass. Scene 2 at quality 3 looks up per
+ * pixel.
+ */
 
-#define GI_IRR 6 /* texels across a probe's irradiance map, inside its border */
-#define GI_DIS 14 /* its distance map's */
+#define GI_IRR 6 /* irradiance map texels across, inside the border */
+#define GI_DIS 14 /* distance map texels across */
 
 static const char GI_KERNELS_MSL[] =
 	"#include <metal_stdlib>\n"
 	"using namespace metal;\n"
 	"using namespace metal::raytracing;\n" GI_MSL
 	"struct GL { float4 pos, diffuse, ambient, att; };\n" /* GfxWorldLight */
-	/* the shadows' uniforms (ShU, SHADOW_MSL's SH) */
+	/* shadow uniforms (ShU, SH in SHADOW_MSL) */
 	"struct SH { float4x4 m[4]; float4 cas[4]; float4 cbox[4]; float4 dir; float4 cam; float4 info; float4x4 cm[4];\n"
 	"            float4 ctx; };\n"
-	/* the sun's or moon's shadow at X (normal n) from the zone's cascades, one texel read: 1 lit, 0 not, -1 outside
-     * them (a ray then) */
+	/*
+	 * Sun or moon shadow at X (normal n) from the zone's cascades, one
+	 * texel read. 1 lit, 0 shadowed, -1 outside the cascades (use a ray).
+	 */
 	"static float gi_cascade(constant SH& S, depth2d_array<float> zm, float3 X, float3 n) {\n"
 	"  float d = length(X - S.cam.xyz);\n"
 	"  for (uint c = 0; c < uint(S.info.x); ++c) {\n"
@@ -51,15 +68,19 @@ static const char GI_KERNELS_MSL[] =
 	"  return -1.0;\n"
 	"}\n"
 	"struct FI { float4x4 world, inv; uint first, count, prim, tri; uint flags, level, pad0, pad1; };\n"
-	/* the zone flattened: triangle t of an item into world space, with its albedo and its normal (faced as its vertex
-     * normals face, its corners turned to match); flags 1 textured, 2 two-sided */
+	/*
+	 * Flattened zone: triangle t of an item in world space, with albedo and
+	 * normal. The normal faces the way the vertex normals do, with the
+	 * corners reordered to match. flags: 1 textured, 2 two-sided.
+	 */
 	"kernel void gi_flatten(device const uchar* vb [[buffer(0)]], constant FI& I [[buffer(1)]],\n"
 	"                       device packed_float3* pos [[buffer(2)]], device uint2* attr [[buffer(3)]],\n"
 	"                       texture2d<float> tx [[texture(0)]], uint t [[thread_position_in_grid]]) {\n"
 	"  if (t >= I.count) return;\n"
 	"  constexpr sampler rs(coord::normalized, filter::linear, mip_filter::linear, address::repeat);\n"
 	"  uint v0 = I.first + (I.prim == 5u ? t : 3u * t), vi[3] = { v0, v0 + 1u, v0 + 2u };\n"
-	"  if (I.prim == 5u && (t & 1u)) { vi[0] = v0 + 1u; vi[1] = v0; }\n" /* a strip's odd triangles wind the other way */
+	/* odd triangles of a strip wind the other way */
+	"  if (I.prim == 5u && (t & 1u)) { vi[0] = v0 + 1u; vi[1] = v0; }\n"
 	"  float3 p[3], n = float3(0.0);\n"
 	"  float4 vc = float4(0.0), tc = float4(0.0);\n"
 	"  float2 uvc = float2(0.0);\n"
@@ -81,7 +102,8 @@ static const char GI_KERNELS_MSL[] =
 	"  float3 fn = cross(p[1] - p[0], p[2] - p[0]);\n"
 	"  if (dot(fn, n) < 0.0) { float3 x = p[1]; p[1] = p[2]; p[2] = x; fn = -fn; }\n"
 	"  float fl = length(fn);\n"
-	"  if (!(fl > 1e-12)) p[1] = p[2] = p[0];\n" /* nothing: a degenerate triangle no ray hits */
+	/* degenerate triangle that no ray hits */
+	"  if (!(fl > 1e-12)) p[1] = p[2] = p[0];\n"
 	"  fn = fl > 1e-12 ? fn / fl : float3(0.0, -1.0, 0.0);\n"
 	"  uint o = I.tri + t;\n"
 	"  pos[3u * o] = packed_float3(p[0]);\n"
@@ -96,21 +118,26 @@ static const char GI_KERNELS_MSL[] =
 	"  int3 s = int3(int(l) % G.dims.x, (int(l) / G.dims.x) % G.dims.y, int(l) / (G.dims.x * G.dims.y));\n"
 	"  return G.base.xyz + gi_slot(G, s - G.base.xyz);\n"
 	"}\n"
-	/* ray r of n: a spherical Fibonacci direction, turned by this update's rotation */
+	/*
+	 * Ray r of n: a spherical Fibonacci direction, turned by this update's
+	 * rotation.
+	 */
 	"static float3 gi_ray(constant GU& G, uint r) {\n"
 	"  float n = float(G.n.x), z = 1.0 - (2.0 * float(r) + 1.0) / n, s = sqrt(saturate(1.0 - z * z));\n"
 	"  float ph = 6.2831853 * fract(float(r) * 0.6180340);\n"
 	"  return normalize((G.rot * float4(cos(ph) * s, sin(ph) * s, z, 0.0)).xyz);\n"
 	"}\n"
-	/* the cells new to the grid: cleared, not used till traced */
+	/* cells new to the grid: cleared, unused until traced */
 	"kernel void gi_scroll(constant GU& G [[buffer(0)]], device uint* PS [[buffer(1)]], device int4* PC [[buffer(2)]],\n"
 	"                      uint l [[thread_position_in_grid]]) {\n"
 	"  if (l >= uint(G.dims.w)) return;\n"
 	"  int3 c = gi_cell(G, l);\n"
 	"  if (any(PC[l].xyz != c) || PC[l].w == 0) { PC[l] = int4(c, 1); PS[l] = 0u; }\n"
 	"}\n"
-	/* ray id.x of this update's probe id.y: what it brings back (rgb) and how far it went (a; < 0 a backface, 1e4 the
-     * sky) */
+	/*
+	 * Ray id.x of this update's probe id.y. Returns light (rgb) and
+	 * distance (a; < 0 for a backface, 1e4 for sky).
+	 */
 	"kernel void gi_trace(constant GU& G [[buffer(0)]], const device uint* PS [[buffer(1)]],\n"
 	"                     device const uint2* attr [[buffer(2)]], constant GL* LT [[buffer(3)]], device float4* RB [[buffer(4)]],\n"
 	"                     primitive_acceleration_structure as [[buffer(5)]], constant SH& S [[buffer(6)]],\n"
@@ -131,7 +158,8 @@ static const char GI_KERNELS_MSL[] =
 	"    float3 n = gi_unoct(unpack_unorm2x16_to_float(at.y) * 2.0 - 1.0);\n"
 	"    float t = h.distance;\n"
 	"    res = float4(0.0, 0.0, 0.0, -t);\n"
-	"    if (dot(n, d) > 0.0 && alb.a > 0.0) n = -n;\n" /* two-sided: lit from the side the ray came */
+	/* two-sided: lit from the side the ray came from */
+	"    if (dot(n, d) > 0.0 && alb.a > 0.0) n = -n;\n"
 	"    if (dot(n, d) <= 0.0) {\n"
 	"      float3 X = o + d * t + n * 0.05;\n"
 	"      float3 E = G.amb.rgb * G.tr.w;\n"
@@ -162,10 +190,15 @@ static const char GI_KERNELS_MSL[] =
 	"  }\n"
 	"  RB[u * G.n.x + r] = res;\n"
 	"}\n"
-	/* a probe's map (TS texels a side, a border of one round N inside) from its rays: texel tid of update slot gid;
-     * the border copied from the inside as the octahedron folds (bilinear lookups wrap across its edges). dis: the
-     * distance map (mean and square, sharp weights), else the irradiance (cosine-weighted, and the sky's share). The
-     * irradiance's pass also marks the probe traced, and inside something when a quarter of its rays hit backfaces. */
+	/*
+	 * Builds a probe's map (TS texels a side, plus a one-texel border) from
+	 * its rays: texel tid of update slot gid. The border copies the inside
+	 * as the octahedron folds, so bilinear lookups wrap across edges. dis
+	 * selects the distance map (mean and square, sharp weights), else
+	 * irradiance (cosine-weighted, plus sky share). The irradiance pass
+	 * also marks the probe traced, and marks it inside geometry when a
+	 * quarter of its rays hit backfaces.
+	 */
 	"template <int TS, bool dis>\n"
 	"static void gi_blend(constant GU& G, device uint* PS, device const float4* RB,\n"
 	"                     texture2d<float, access::read_write> m, uint2 tid, uint2 gid, threadgroup float4* tg) {\n"
@@ -224,16 +257,19 @@ static const char GI_KERNELS_MSL[] =
 
 /* GU of GI_MSL */
 typedef struct GiU {
-	float org[4]; /* x 1: looked up per pixel (scene 2), y 1: the shadows' zone layer is there, w: world units between
-                       * probes */
-	int32_t base[4]; /* the grid's lowest cell (world cells); w 1 when the grid is there */
+	/*
+	 * org: x 1 for per-pixel lookup (scene 2), y 1 when the shadows' zone
+	 * layer exists, w world units between probes.
+	 */
+	float org[4];
+	int32_t base[4]; /* lowest cell (world cells); w 1 if grid exists */
 	int32_t dims[4]; /* cells each way; w all of them */
-	float k[4]; /* strength, the sky's share's hold on the ambient, debug, the shading's normal offset */
-	float inv[4]; /* 1 / the atlases' sizes: irradiance w, h, distance w, h */
-	float tr[4]; /* the rays' reach, hysteresis, the earlier bounces' weight, the ambient's weight at a hit */
-	uint32_t n[4]; /* rays a probe, 1 probe in this many traced an update, this update's phase, lamps */
+	float k[4]; /* strength, sky share on ambient, debug, normal offset */
+	float inv[4]; /* 1 / atlas sizes: irradiance w, h, distance w, h */
+	float tr[4]; /* reach, hysteresis, bounce weight, hit ambient weight */
+	uint32_t n[4]; /* rays per probe, trace 1 in n, update phase, lamps */
 	float sun_dir[4], sun_col[4], sun2_dir[4], sun2_col[4], amb[4];
-	float rot[16]; /* this update's rays' rotation (columns) */
+	float rot[16]; /* this update's ray rotation (columns) */
 } GiU;
 
 static struct {
@@ -248,10 +284,10 @@ static struct {
 	id<MTLTexture> irr, dis;
 	id<MTLBuffer> ps, pc, rb;
 	uint32_t quality;
-	uint64_t updated; /* the frame they were last traced */
+	uint64_t updated; /* frame each was last traced */
 	uint32_t phase;
 	uint32_t seed;
-	int on; /* this batch's zone and characters take the bounce light */
+	int on; /* this batch's zone and characters use bounce light */
 	GiU u;
 } g_gi;
 
@@ -296,7 +332,7 @@ static int gi_init(void)
 	return 1;
 }
 
-/* a compute pass times itself as pass (ts_mark's, for compute) */
+/* a compute pass times itself (ts_mark for compute) */
 static void gi_ts_mark(MTLComputePassDescriptor *cp, int pass)
 {
 	frame_begin();
@@ -321,7 +357,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 		[g_gi.as release], [g_gi.pos release], [g_gi.attr release];
 		g_gi.as = nil, g_gi.pos = g_gi.attr = nil, g_gi.ntri = 0;
 		g_gi.updated = 0;
-		if (g_gi.ps) /* every probe afresh */
+		if (g_gi.ps) /* retrace every probe */
 			memset([g_gi.ps contents], 0, [g_gi.ps length]),
 				memset([g_gi.pc contents], 0, [g_gi.pc length]);
 		if (!z || !z->nitem || !gi_init())
@@ -365,7 +401,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 			const GfxTex *t = it->tex;
 			if (t && t->view) {
 				fi.flags |= 1u;
-				/* a level some 8 texels across, when the chain is all there */
+				/*
+				 * a mip about 8 texels across, when the chain
+				 * is complete
+				 */
 				uint32_t lv = 0, w = t->w < t->h ? t->w : t->h;
 				while (w > 8 && lv + 1 < t->levels)
 					w >>= 1, ++lv;
@@ -427,10 +466,13 @@ void gfx_gi_zone(const GfxGiZone *z)
 						     offset:0];
 		[ae endEncoding];
 		[cb commit];
-		[cb waitUntilCompleted]; /* once a zone, while it loads */
+		[cb waitUntilCompleted]; /* once per zone, while it loads */
 		[scratch release];
 		double gpu = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
-		/* compacted (the build's own size is a bound), and the triangles' corners let go: the structure holds its own */
+		/*
+		 * Compacted, since the build size is only a bound. The triangle
+		 * corners are freed; the structure keeps its own copy.
+		 */
 		uint32_t csize = *(const uint32_t *)[csz contents];
 		[csz release];
 		id<MTLAccelerationStructure> small =
@@ -463,8 +505,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 	}
 }
 
-/* the grid for quality q: cells each way, world units between them, rays a probe, 1 in how many traced a frame,
- * hysteresis */
+/*
+ * Grid for quality q: cells each way, world units between probes, rays per
+ * probe, 1 in how many traced per frame, hysteresis.
+ */
 static void gi_preset(uint32_t q, int32_t d[3], float *sp, uint32_t *rays,
 		      uint32_t *stride, float *hyst)
 {
@@ -534,7 +578,7 @@ static uint32_t gi_rand(void)
 	return g_gi.seed;
 }
 
-/* a random rotation (a random unit quaternion) into u->rot, as columns */
+/* random rotation (random unit quaternion) into u->rot, as columns */
 static void gi_rotation(float *m)
 {
 	float r[3];
@@ -588,7 +632,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		{
 			u->tr[0] = 16.0f * sp, u->tr[1] = hyst,
 			u->tr[2] = f->bounce, u->tr[3] = f->ambient_bounce;
-			/* the sun's visibility at a hit from the shadows' zone layer when it is there (one read), else a ray */
+			/*
+			 * Sun visibility at a hit comes from the shadows' zone
+			 * layer when present (one read), else from a ray.
+			 */
 			u->org[1] = g_shd.on && g_shd.zmap ? 1.0f : 0.0f;
 			uint32_t nl = f->nlight < 64 ? f->nlight : 64;
 			u->n[0] = rays, u->n[1] = stride, u->n[2] = g_gi.phase,
@@ -626,7 +673,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 				    &lb, &lo),
 			       nl ? f->light : &none,
 			       (nl ? nl : 1) * sizeof(GfxWorldLight));
-			/* a command buffer of its own, committed now, ahead of the frame's draws (as the shadows' zone layer) */
+			/*
+			 * Own command buffer, committed now, ahead of the
+			 * frame's draws (like the shadows' zone layer).
+			 */
 			id<MTLCommandBuffer> cb = [g_queue commandBuffer];
 			MTLComputePassDescriptor *cp =
 				[MTLComputePassDescriptor computePassDescriptor];
@@ -656,8 +706,9 @@ void gfx_gi_frame(const GfxGiFrame *f)
 								  1, 1)];
 			[e memoryBarrierWithScope:MTLBarrierScopeBuffers |
 						  MTLBarrierScopeTextures];
+			/* irradiance first: its pass marks the probes traced */
 			[e setComputePipelineState:
-					g_gi.bdis]; /* first: the irradiance's pass marks the probes traced */
+					g_gi.bdis];
 			[e setTexture:g_gi.dis atIndex:0];
 			[e dispatchThreadgroups:MTLSizeMake(slots, 1, 1)
 				threadsPerThreadgroup:MTLSizeMake(GI_DIS + 2,
@@ -688,7 +739,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 	}
 }
 
-/* the bounce light for a batch's draws: the probes at buffers 8 (GU) and 9, textures 4 and 5, both stages; 0 off */
+/*
+ * Binds bounce light for a batch's draws: GU at buffer 8, probes at 9, textures
+ * 4 and 5, both stages. 0 when off.
+ */
 static int gi_bind(id<MTLRenderCommandEncoder> e)
 {
 	if (!g_gi.on)

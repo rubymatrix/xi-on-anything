@@ -1,17 +1,26 @@
-/* XI on Anything's settings for the Nintendo Switch (docs/platforms/switch.md, Settings): a homebrew app of
- * its own, xi-on-anything-settings.nro, that changes what the game reads when it starts, without a PC:
- *   - the display, in data/settings.reg (the file Config > Display writes, read last): the game's
- *     resolution (0001 x 0002), the interface's size (0037 x 0038, the menus' resolution) and the
- *     background's (0003 x 0004: the world's size before it is fitted to the window). The game on the
- *     Switch draws at the screen's size and its world at the screen's too unless run.args says otherwise
- *     (host64.c: FFXI_SWITCH_FIT=0, FFXI_SWITCH_BG=<size>), so a size chosen here writes that line too;
- *     "The screen's" (the first choice of each) takes it out
- *   - the rest, in run.args (one item a line; every line it doesn't set is kept as it is): the frame rate
- *     (--fps-divisor), the face buttons (--switch-layout), the CPU's clock (FFXI_SWITCH_LOADBOOST,
- *     FFXI_SWITCH_CPU) and what a lost connection does (FFXI_SWITCH_RELOGIN)
- * Then it can start the game (hbloader's next load: from the homebrew menu started over a game, the game
- * has its full memory). It holds no game code. Drawn on libnx's text console; the D-pad moves and changes,
- * A changes, + saves and starts the game, B leaves. */
+/*
+ * XI on Anything settings for the Nintendo Switch
+ * (docs/platforms/switch.md, Settings). A separate homebrew app,
+ * xi-on-anything-settings.nro, that changes what the game reads at start,
+ * without a PC. It holds no game code.
+ *
+ * - Display, in data/settings.reg (the file Config > Display writes, read
+ *   last): game resolution (0001 x 0002), interface size (0037 x 0038, the
+ *   menu resolution) and background size (0003 x 0004, the world's size
+ *   before it is fitted to the window). On the Switch the game and its world
+ *   draw at the screen size unless run.args says otherwise (host64.c:
+ *   FFXI_SWITCH_FIT=0, FFXI_SWITCH_BG=<size>). So a size chosen here writes
+ *   that line too. "The screen's" (the first choice of each) removes it.
+ * - The rest, in run.args (one item per line; lines it does not set are
+ *   kept): frame rate (--fps-divisor), face buttons (--switch-layout), CPU
+ *   clock (FFXI_SWITCH_LOADBOOST, FFXI_SWITCH_CPU) and what a lost
+ *   connection does (FFXI_SWITCH_RELOGIN).
+ *
+ * Then it can start the game through hbloader's next load. Started from the
+ * homebrew menu over a game, the game gets its full memory. It draws on
+ * libnx's text console. The D-pad moves and changes, A changes, + saves and
+ * starts the game, B leaves.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -255,8 +264,10 @@ static long reg_read(const char *path, const char *name)
 	return v;
 }
 
-/* the value the game will start with: the player's settings (data/, then the game's own save), else the
- * Switch's defaults */
+/*
+ * The value the game will start with: the player's settings (data/, then the
+ * game's own save), else the Switch's defaults.
+ */
 static long reg_value(const char *name, long fallback)
 {
 	static const char *const FILES[] = { DATA_REG, APP_DIR "/settings.reg",
@@ -269,8 +280,10 @@ static long reg_value(const char *name, long fallback)
 	return fallback;
 }
 
-/* the values into data/settings.reg: its lines for them rewritten, the rest kept, any missing added (as
- * host/modern.c's save_display) */
+/*
+ * Writes the values into data/settings.reg: their lines are rewritten, the
+ * rest kept, and missing ones added (as host/modern.c's save_display does).
+ */
 static int reg_write(const long v[6])
 {
 	char tmp[256], line[LINE_LEN];

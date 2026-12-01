@@ -1,4 +1,4 @@
-"""Build driver for POSIX hosts (clang): arm64 macOS for R3, Linux as a by-product.
+"""Build driver for POSIX hosts (clang): arm64 macOS, and Linux too.
 
   python3 tools/build_posix.py prepare --game <FINAL FANTASY XI folder>
         identify the player's build (recomp/meta/builds.json) and unpack FFXiMain.dll and FFXi.dll into
@@ -33,12 +33,15 @@
         include build.h, then links against the kit. What the launcher runs on a Steam Deck, where
         zig is the only compiler (XI_CC="zig cc -target ...", XI_CXX="zig c++ -target ...").
 
-The compilers are clang and clang++, or XI_CC and XI_CXX (each a command line).
+The compilers are clang and clang++, or XI_CC and XI_CXX (each a command
+line).
 
-The same sources as tools/build.py's boot64/host64 targets, with plat_posix.c for plat_win.c.
-Needs: clang (Xcode command line tools) and python3 with capstone and pefile. SDL3 and mbedtls are
-vendored in third_party/ and built with clang (tools/thirdparty.py). The game folder is the retail "FINAL FANTASY XI"
-folder copied from a Windows install, with the viewer folder from the same install next to it.
+Builds the same sources as tools/build.py's boot64/host64 targets, with
+plat_posix.c in place of plat_win.c. Needs clang (Xcode command line tools)
+and python3 with capstone and pefile. SDL3 and mbedtls are vendored in
+third_party/ and built with clang (tools/thirdparty.py). The game folder is
+the retail "FINAL FANTASY XI" folder copied from a Windows install, with the
+viewer folder from the same install next to it.
 """
 import argparse
 import concurrent.futures
@@ -96,14 +99,18 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
 ADDON_SOURCES = sorted('host/addons/' + f for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'host', 'addons'))
                        if f.endswith('.c') or f.endswith('.cpp')) + ['generated/addons_lua.c']
 ADDON_LIBS = ('luajit', 'imgui', 'luasocket', 'lfs', 'sqlite')
-# The PlayOnline sign-in, which is not in this repository: XI_POL names a folder whose
-# xi-build.json lists the C sources to compile (one of them implements host/signin/signin_pol.h) and the
-# Rust crate to link, and the sign-in screen gets PlayOnline as a method.
+# The PlayOnline sign-in is not in this repository. XI_POL names a folder
+# whose xi-build.json lists the C sources to compile (one implements
+# host/signin/signin_pol.h) and the Rust crate to link. The sign-in screen
+# then offers PlayOnline as a method.
 def pol(rust_target=None, out=None, env=None):
-    """The PlayOnline sign-in's sources, the flags for them and for ours, and the archives to link
-    (its crate built for rust_target into out), or ([], [], []) without XI_POL. XI_POL's xi-build.json
-    names the C sources and the crate, or, for a prebuilt client, "prebuilt": {rust_target: [the
-    static libraries]}, and then there are no sources."""
+    """Returns the PlayOnline sign-in's sources, flags and archives to link.
+
+    The flags are for its sources and ours. Its crate is built for
+    rust_target into out. Returns ([], [], []) without XI_POL. XI_POL's
+    xi-build.json names the C sources and the crate. For a prebuilt client
+    it has "prebuilt": {rust_target: [static libraries]} and no sources.
+    """
     folder = os.environ.get('XI_POL')
     if not folder:
         return [], [], []
@@ -142,10 +149,12 @@ def pol(rust_target=None, out=None, env=None):
     return sources, ['-DFFXI_POL', '-I', folder, '-I', os.path.join(root, 'host')], [archive]
 
 
-# The PlayOnline client stays out of what a build exports: hosts export their own symbols for the
-# addons' FFI (-export_dynamic), so its sources compile with hidden visibility, its crate links
-# hidden (load_hidden / exclude-libs), and the app that ships is stripped of local symbols and debug
-# information, which name its functions. The unstripped build stays beside it for debugging.
+# Keep the PlayOnline client out of what a build exports. Hosts export their
+# own symbols for the addons' FFI (-export_dynamic). So its sources compile
+# with hidden visibility, its crate links hidden (load_hidden /
+# exclude-libs), and the shipped app is stripped of local symbols and debug
+# information, which name its functions. The unstripped build stays beside
+# it for debugging.
 POL_CFLAGS = ['-fvisibility=hidden', '-g0']
 
 
@@ -184,12 +193,18 @@ def tls():
 
 
 def compile_stale(sources, objdir, extra):
-    """Compiles every source whose object is out of date (build.gcc_out_of_date: missing, or older than its source or
-    any header the compiler read for it, which its -MMD depfile <object>.d lists), in parallel; returns the objects.
-    Every one, when objdir's were compiled with other flags (its .flags): their dates alone would keep
-    position-dependent objects in a position-independent host64. They are deleted and the new flags recorded first,
-    so a rebuild cut short goes on where it stopped. A folder from before .flags is taken as compiled with these, but
-    where they are position-independent (Linux, thirdparty.PIE)."""
+    """Compiles every out-of-date source in parallel and returns the objects.
+
+    An object is out of date (build.gcc_out_of_date) when it is missing or
+    older than its source or any header in its -MMD depfile <object>.d.
+
+    All sources are recompiled when objdir's objects used other flags (its
+    .flags file). Dates alone would leave position-dependent objects in a
+    position-independent host64. The old objects are deleted and the new
+    flags recorded first, so an interrupted rebuild resumes where it stopped.
+    A folder without .flags is assumed to match these flags, except where
+    they are position-independent (Linux, thirdparty.PIE).
+    """
     os.makedirs(os.path.join(ROOT, objdir), exist_ok=True)
     flags_file = os.path.join(ROOT, objdir, '.flags')
     want = json.dumps(CC + CXX + CFLAGS + extra)
@@ -286,10 +301,14 @@ def names_build(s):
 
 
 def kit(out):
-    """The kit (Linux): host64 less the game, as static archives, for a machine with no compiler but
-    zig and no headers but glibc's (the Steam Deck). Everything that is not Square Enix's code and does
-    not name a build's addresses is built here; the rest (the translation, and the sources that include
-    build.h, listed in kit.json) is compiled where the game files are (host64 --kit)."""
+    """Builds the Linux kit: host64 without the game, as static archives.
+
+    For a machine whose only compiler is zig and only headers glibc's (the
+    Steam Deck). Everything that is not Square Enix's code and does not name
+    a build's addresses is built here. The rest (the translation, and the
+    sources that include build.h, listed in kit.json) is compiled where the
+    game files are (host64 --kit).
+    """
     if sys.platform == 'darwin':
         raise SystemExit('the kit is for Linux')
     out = os.path.abspath(out)
@@ -428,10 +447,14 @@ def desktop_quote(arg):
 
 
 def desktop(game, server):
-    """(Linux) build/host64 in the applications menu, as xi-on-anything.desktop with the game's
-    icon: the name of host64's app id, so docks and window switchers show the icon for its windows.
-    Icon= is the file's path, not a theme name: shells that index icon themes once at login
-    (Omarchy's switcher) would show nothing for a theme icon installed since."""
+    """(Linux) Adds build/host64 to the applications menu.
+
+    Writes xi-on-anything.desktop with the game's icon, named for host64's
+    app id, so docks and window switchers show the icon for its windows.
+    Icon= is the file's path, not a theme name. Shells that index icon
+    themes once at login (Omarchy's switcher) would show nothing for a theme
+    icon installed later.
+    """
     if sys.platform == 'darwin':
         raise SystemExit('the desktop entry is for Linux (macOS: the app target)')
     exe = os.path.join(ROOT, 'build', 'host64')
@@ -500,9 +523,10 @@ def bundle_dylibs(exe, frameworks):
     return sorted(seen)
 
 
-# A self-signed code-signing certificate in the login keychain, made once per machine (docs/building.md):
-# signed with it, every build of the app is the same app to macOS, so the keychain's "Always Allow"
-# for its saved passwords survives rebuilds. Ad hoc otherwise.
+# A self-signed code-signing certificate in the login keychain, made once
+# per machine (docs/building.md). Signed with it, every build of the app is
+# the same app to macOS, so the keychain's "Always Allow" for its saved
+# passwords survives rebuilds. Ad hoc otherwise.
 LOCAL_IDENTITY = 'FFXI Local Code Signing'
 
 

@@ -93,7 +93,7 @@ What the runtime meets in this client
   - The camera's aspect float is at +0x2e8, not +0x2f0: the setter at 0x10013450 ends
     `fdivr [esp+8]; fstp [eax+0x2e8]` (2026-09-03: +0x2f0 at 0x100153a0). host64 wrote +0x2f0 every
     frame and wrecked the title screen's scene (smeared ground, a flat blue polygon, the horizon
-    torn). host/host64.c now reads the field from the setter's fstp. Checked in game: the title
+    torn). host/host64.c reads the field from the setter's fstp. Checked in game: the title
     and character select draw cleanly.
   - No frame divisor (the Ashita fps pattern does not match). The frame loop at 0x1000fc70 compares
     the elapsed time with the float 2.0 at 0x102bf664 at 0x10010c64, 0x10010c8a, 0x10010cd3 and

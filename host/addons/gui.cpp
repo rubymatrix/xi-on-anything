@@ -1,15 +1,26 @@
-/* The addon host's overlay: Dear ImGui (the exact build Ashita v4 wraps: 1.92.3 WIP docking,
- * a28cb615), text objects (Ashita's font objects, Windower's texts), primitives (Ashita's
- * primitives, Windower's images) and textures, drawn over the game's frame through the graphics
- * back end (gfx.h) - so Metal and D3D12 both get it with no back-end code.
+/*
+ * The addon host's overlay. It draws, over the game's frame:
  *
- * One ImGui context for every addon. Coordinates are the back buffer's pixels (the game's).
- * Frame: addons_frame (Present hook) runs xi_gui_begin, the addons' drawing events, xi_gui_end;
- * then d3d8's overlay hook (just before the frame goes out) draws text objects and primitives in
- * creation order, then ImGui's draw data.
+ *   - Dear ImGui, the exact build Ashita v4 wraps (1.92.3 WIP docking,
+ *     a28cb615)
+ *   - text objects (Ashita's font objects, Windower's texts)
+ *   - primitives (Ashita's primitives, Windower's images) and textures
  *
- * Texture ids: ImTextureID and the ids Lua sees are small 32-bit numbers (Ashita addons pass a
- * texture as `tonumber(ffi.cast('uint32_t', tex))`, so an id must survive being cut to 32 bits). */
+ * Drawing goes through the graphics back end (gfx.h), so Metal and D3D12 both
+ * get it with no back-end code.
+ *
+ * There is one ImGui context for every addon. Coordinates are the back buffer's
+ * (the game's) pixels.
+ *
+ * Each frame, addons_frame (the Present hook) runs xi_gui_begin, the addons'
+ * drawing events, then xi_gui_end. Then d3d8's overlay hook, just before the
+ * frame goes out, draws text objects and primitives in creation order, then
+ * ImGui's draw data.
+ *
+ * Texture ids, both ImTextureID and the ids Lua sees, are small 32-bit numbers.
+ * Ashita addons pass a texture as `tonumber(ffi.cast('uint32_t', tex))`, so an
+ * id must survive being cut to 32 bits.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +36,8 @@
 
 extern "C" {
 #include "../../runtime/portable/winapi/d3d8.h"
-#include "../../runtime/portable/gfx/gfx_queue.h" /* gfx.h, through the render queue where the build has one (the OpenGL host's) */
+/* gfx.h, through the render queue on builds that have one (OpenGL). */
+#include "../../runtime/portable/gfx/gfx_queue.h"
 #include "host.h"
 #include "d3d_ffi.h"
 #include "../modern.h"
@@ -38,7 +50,7 @@ extern "C" {
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-/* --- assertions ------------------------------------------------------------------------------- */
+/* --- assertions ----------------------------------------------------------- */
 
 extern "C" void xi_imgui_assert(const char *expr, const char *file, int line)
 {
@@ -49,7 +61,7 @@ extern "C" void xi_imgui_assert(const char *expr, const char *file, int line)
 		    a ? " in " : "", a ? a->name : "", expr, file, line);
 }
 
-/* --- textures --------------------------------------------------------------------------------- */
+/* --- textures ------------------------------------------------------------- */
 
 struct XiTex {
 	uint32_t id;
@@ -90,7 +102,7 @@ static XiTex *tex_of(uint64_t id)
 	return it == g_tex.end() ? NULL : it->second;
 }
 
-/* RGBA bytes -> the back end's A8R8G8B8 (B, G, R, A in memory) */
+/* RGBA bytes to the back end's A8R8G8B8 (B, G, R, A in memory). */
 static void upload_rgba(XiTex *t, const uint8_t *rgba, int x, int y, int w,
 			int h, int pitch)
 {
@@ -111,7 +123,10 @@ static void upload_rgba(XiTex *t, const uint8_t *rgba, int x, int y, int w,
 				    (uint32_t)w * 4);
 }
 
-/* An image file (PNG, BMP, TGA, JPEG...) as a texture: its id, or 0. */
+/*
+ * Load an image file (PNG, BMP, TGA, JPEG...) as a texture. Returns its id, or
+ * 0.
+ */
 extern "C" uint32_t xi_gui_texture_file(const char *path, int *w, int *h)
 {
 	char host[1200];
@@ -130,7 +145,10 @@ extern "C" uint32_t xi_gui_texture_file(const char *path, int *w, int *h)
 	return t->id;
 }
 
-/* An image in memory (a file's bytes), or raw pixels when w and h are given: RGBA (or BGRA when bgra). */
+/*
+ * Load an image in memory (a file's bytes). When w and h are given, the bytes
+ * are raw RGBA pixels (BGRA when bgra is set).
+ */
 extern "C" uint32_t xi_gui_texture_memory(const uint8_t *data, size_t n, int w,
 					  int h, int bgra, int *ow, int *oh)
 {
@@ -179,7 +197,7 @@ extern "C" int xi_gui_texture_size(uint32_t id, int *w, int *h)
 	return 1;
 }
 
-/* --- text objects and primitives ------------------------------------------------------------ */
+/* --- text objects and primitives ------------------------------------------ */
 
 struct XiText {
 	uint32_t id;
@@ -199,10 +217,10 @@ struct XiText {
 	float w_fixed = 0, h_fixed = 0; /* > 0: the box is this size */
 	uint32_t parent = 0;
 	int anchor =
-		0; /* Ashita's FrameAnchor: 0 top left, 1 top right, 2 bottom left, 3 bottom right */
+		0; /* Ashita's FrameAnchor: 0 TL, 1 TR, 2 BL, 3 BR */
 	int locked = 0, can_focus = 1;
 	int em =
-		0; /* size is the em, as Windows' fonts (Windower's, Ashita's), not ImGui's line */
+		0; /* size is the em (Windows fonts), not ImGui's line */
 	float ext_w = 0, ext_h = 0; /* as drawn last */
 	uint32_t order;
 };
@@ -280,7 +298,10 @@ extern "C" void xi_prim_delete(uint32_t id)
 		}
 }
 
-/* Fields by name, as numbers or strings: the Lua layers read and write objects through these. */
+/*
+ * Fields by name, as numbers or strings. The Lua layers read and write objects
+ * through these.
+ */
 extern "C" int xi_text_set(uint32_t id, const char *f, double n, const char *s)
 {
 	XiText *t = text_of(id);
@@ -419,15 +440,20 @@ extern "C" int xi_prim_get(uint32_t id, const char *f, double *n)
 	return 1;
 }
 
-/* --- fonts ------------------------------------------------------------------------------------ */
+/* --- fonts ---------------------------------------------------------------- */
 
-/* A family (and style) to a font file: <data dir>/fonts/, the system's font folders, then on Linux
- * fontconfig (fontconfig_file). */
+/*
+ * Find the font file for a family and style. Looks in <data dir>/fonts/, then
+ * the system's font folders, then fontconfig on Linux (fontconfig_file).
+ */
 static std::unordered_map<std::string, ImFont *> g_fonts;
 static ImFont *g_default_font;
-/* ImGui's size for a font is its ascent to descent (hhea); Windows' CreateFont with a negative
- * height, what Windower's and Ashita's point sizes become, sizes the em. This is the first over
- * the second (Arial 1.12): a text with em set is drawn at its size times this. */
+/*
+ * ImGui sizes a font from ascent to descent (hhea). Windows' CreateFont with a
+ * negative height sizes the em, and that is what Windower's and Ashita's point
+ * sizes become. This is the ratio of the first to the second (1.12 for Arial).
+ * A text with em set is drawn at its size times this.
+ */
 static std::unordered_map<ImFont *, float> g_font_em;
 
 static float em_factor(const std::string &path)
@@ -473,7 +499,7 @@ static float em_factor(const std::string &path)
 	return (float)(asc - desc) / (float)em;
 }
 
-/* the ImGui size a text is drawn at */
+/* The ImGui size a text is drawn at. */
 static float text_px(ImFont *f, float size, int em)
 {
 	if (!em)
@@ -488,8 +514,11 @@ static int file_exists(const char *p)
 	return plat_stat(p, &st);
 }
 
-/* Windows' own font files and the families they hold: what addons open from C:\Windows\Fonts\ and the
- * families they ask for by name, expecting them to exist (xi_gui_windows_font, fontconfig_file) */
+/*
+ * Windows' own font files and the families they hold. Addons open these from
+ * C:\Windows\Fonts\ and ask for these families by name, expecting them to exist
+ * (xi_gui_windows_font, fontconfig_file).
+ */
 static const struct WindowsFont {
 	const char *file;
 	const char *family;
@@ -531,10 +560,15 @@ static const struct WindowsFont {
 #include <dlfcn.h>
 #include <strings.h>
 
-/* Linux: fontconfig, the system's own resolver (every font folder, and stand-ins: Arial is Liberation
- * Sans), dlopen'd so a system without it (Android) runs as before. Its nearest face counts only for a
- * Windows family (WINDOWS_FONTS, or Helvetica, gdifont's last resort); any other family must match,
- * so GetFontAvailable stays honest. */
+/*
+ * Linux: fontconfig, the system's own resolver. It covers every font folder and
+ * has stand-ins (Arial is Liberation Sans). It is dlopen'd, so a system without
+ * it (Android) still runs.
+ *
+ * Its nearest face counts only for a Windows family (WINDOWS_FONTS, or
+ * Helvetica, gdifont's last resort). Any other family must match exactly, so
+ * GetFontAvailable stays honest.
+ */
 static std::string fontconfig_file(const std::string &family, int bold,
 				   int italic)
 {
@@ -557,7 +591,7 @@ static std::string fontconfig_file(const std::string &family, int bold,
 		(void (*)(FcPattern *))dlsym(lib, "FcPatternDestroy");
 	if (!parse || !substitute || !defaults || !match || !get || !destroy)
 		return std::string();
-	/* the name in fontconfig's syntax: its - : , \ escaped, then the style */
+	/* The name in fontconfig's syntax: - : , \ escaped, then the style. */
 	std::string name;
 	for (char c : family) {
 		if (strchr("-:,\\", c))
@@ -607,7 +641,9 @@ static std::string font_file(const std::string &family, int bold, int italic)
 		"/usr/share/fonts/",
 #endif
 	};
-	/* Windows families the addons ask for, and what stands in for them elsewhere */
+	/*
+	 * Windows families the addons ask for, and their stand-ins elsewhere.
+	 */
 	static const struct {
 		const char *family;
 		const char *alt;
@@ -645,22 +681,28 @@ static std::string font_file(const std::string &family, int bold, int italic)
 		}
 	}
 #if !defined(__APPLE__) && !defined(_WIN32)
-	/* fonts in folders of their own, by family rather than file name (the folders above hold few) */
+	/*
+	 * Fonts in folders of their own, found by family rather than file name.
+	 * The folders above hold few of them.
+	 */
 	if (!family.empty())
 		return fontconfig_file(family, bold, italic);
 #endif
 	return std::string();
 }
 
-/* A Windows font file by name (consola.ttf, tahomabd.ttf: what addons open from C:\Windows\Fonts\):
- * the real file if the player put it in <data dir>/fonts/, else the family's own file on this
- * system, else a stand-in (font_file's: Consolas -> Menlo, Segoe UI -> Helvetica, ...). */
+/*
+ * Find a Windows font file by name, such as consola.ttf or tahomabd.ttf, which
+ * addons open from C:\Windows\Fonts\. Uses the real file if the player put it
+ * in <data dir>/fonts/. Else the family's own file on this system. Else a
+ * stand-in from font_file (Consolas -> Menlo, Segoe UI -> Helvetica, ...).
+ */
 extern "C" int xi_gui_windows_font(const char *file, char *out, size_t n)
 {
 	std::string low = file;
 	for (char &c : low)
 		c = (char)tolower((unsigned char)c);
-	/* the real one, if the player has it */
+	/* The real file, if the player has it. */
 	std::string mine = std::string(xi_data_dir()) + "fonts/" + low;
 	if (file_exists(mine.c_str()))
 		return snprintf(out, n, "%s", mine.c_str()), 1;
@@ -689,8 +731,11 @@ static ImFont *font_for(const std::string &family, int bold, int italic)
 		return it->second;
 	ImFont *f = NULL;
 	std::string path = font_file(family, bold, italic);
-	/* Windows' font mapper gives a family it doesn't have (xivbar's "sans-serif", for one) Arial,
-     * with Arial's metrics: the default font standing in is smaller and sits higher. */
+	/*
+	 * Windows' font mapper gives Arial for a family it does not have (such
+	 * as xivbar's "sans-serif"). Use Arial's metrics: the default font
+	 * standing in is smaller and sits higher.
+	 */
 	if (path.empty() && !family.empty())
 		path = font_file("Arial", bold, italic);
 	if (!path.empty()) {
@@ -713,9 +758,12 @@ static ImFont *font_for(const std::string &family, int bold, int italic)
 	return f;
 }
 
-/* --- colour codes in text --------------------------------------------------------------------- */
+/* --- colour codes in text ------------------------------------------------- */
 
-/* Windower's \cs(r,g,b) ... \cr and Ashita's |cAARRGGBB| ... |r: runs of one colour. */
+/*
+ * Split text into runs of one colour: Windower's \cs(r,g,b) ... \cr and
+ * Ashita's |cAARRGGBB| ... |r.
+ */
 struct Run {
 	const char *s, *e;
 	uint32_t color; /* ARGB */
@@ -782,7 +830,7 @@ static ImU32 im_color(uint32_t argb)
 			argb >> 24);
 }
 
-/* The text's size without its box, line by line (colour codes take no room). */
+/* The text's size without its box, line by line. Colour codes take no room. */
 static ImVec2 measure(ImFont *f, float size, const std::string &text)
 {
 	std::vector<Run> runs;
@@ -898,7 +946,7 @@ static void draw_prim(ImDrawList *dl, XiPrim *p)
 	dl->AddImage(ImTextureRef((ImTextureID)t->id), a, b, uv0, uv1, c);
 }
 
-/* --- ImGui's textures (1.92: the renderer creates and updates them) ---------------------------- */
+/* --- ImGui's textures (1.92: the renderer creates and updates them) ------- */
 
 static void update_texture(ImTextureData *td)
 {
@@ -967,7 +1015,7 @@ static void update_texture(ImTextureData *td)
 	}
 }
 
-/* --- drawing through gfx.h -------------------------------------------------------------------- */
+/* --- drawing through gfx.h ------------------------------------------------ */
 
 struct Vtx {
 	float x, y, z, rhw;
@@ -1058,8 +1106,11 @@ static void render_draw_data(ImDrawData *dd, uint32_t w, uint32_t h)
 			d->scissor[1] = (int32_t)floorf(y0 < 0 ? 0 : y0);
 			d->scissor[2] = (int32_t)ceilf(x1) - d->scissor[0],
 			d->scissor[3] = (int32_t)ceilf(y1) - d->scissor[1];
-			/* the vertices this command's indices reach, not the rest of the list: the back end copies
-             * what it is given, once a command */
+			/*
+			 * Pass only the vertices this command's indices reach,
+			 * not the whole list. The back end copies what it is
+			 * given, once per command.
+			 */
 			uint32_t first = cmd.VtxOffset, top = 0;
 			const ImDrawIdx *idx =
 				cl->IdxBuffer.Data + cmd.IdxOffset;
@@ -1080,7 +1131,7 @@ static void render_draw_data(ImDrawData *dd, uint32_t w, uint32_t h)
 	(void)w, (void)h;
 }
 
-/* --- the frame -------------------------------------------------------------------------------- */
+/* --- the frame ------------------------------------------------------------ */
 
 static int g_in_frame, g_up;
 static ImGuiErrorRecoveryState g_recover;
@@ -1091,11 +1142,14 @@ extern "C" int xi_gui_in_frame(void)
 	return g_in_frame;
 }
 
-/* the addons' Direct3D draws (sprites, DrawPrimitiveUP, ID3DXFont) this frame: see the end */
+/*
+ * The addons' Direct3D draws this frame (sprites, DrawPrimitiveUP, ID3DXFont).
+ * Drawn at the end.
+ */
 static ImDrawList *g_d3d;
 static uint32_t g_d3d_frame;
 
-/* One draw list on its own (a copy of ImDrawData's framing). */
+/* One draw list on its own, framed as ImDrawData frames it. */
 static void render_list(ImDrawList *dl, uint32_t w, uint32_t h)
 {
 	ImDrawData dd;
@@ -1118,7 +1172,7 @@ static void overlay(GfxTex *bb, uint32_t w, uint32_t h)
 		return;
 	gfx_set_targets(bb, 0, 0, NULL);
 	draw_setup(w, h);
-	/* text objects and primitives, in creation order */
+	/* Text objects and primitives, in creation order. */
 	ImDrawData objects;
 	ImDrawList *lists[1] = { g_objects };
 	if (g_objects && g_objects->CmdBuffer.Size) {
@@ -1134,7 +1188,7 @@ static void overlay(GfxTex *bb, uint32_t w, uint32_t h)
 		objects.CmdLists.Data = NULL; /* not ImGui's to free */
 		objects.CmdLists.Size = objects.CmdLists.Capacity = 0;
 	}
-	/* then the addons' Direct3D draws (d3d_ffi.c), in call order */
+	/* Then the addons' Direct3D draws (d3d_ffi.c), in call order. */
 	if (g_d3d && g_d3d->CmdBuffer.Size) {
 		render_list(g_d3d, w, h);
 		draw_setup(w, h); /* their blend states undone */
@@ -1142,8 +1196,11 @@ static void overlay(GfxTex *bb, uint32_t w, uint32_t h)
 	render_draw_data(ImGui::GetDrawData(), w, h);
 }
 
-/* Ashita's fonts: Agave at 18 (the default), 24 and 32 pixels, each with Font Awesome 6's regular,
- * brands and solid icons merged in (addons' ICON_FA_* strings), from the fonts built in. */
+/*
+ * Ashita's fonts: built-in Agave at 18 (the default), 24 and 32 pixels. Each
+ * has Font Awesome 6's regular, brands and solid icons merged in, for the
+ * addons' ICON_FA_* strings.
+ */
 static ImFont *add_ashita_fonts(ImFontAtlas *atlas)
 {
 	size_t n;
@@ -1185,7 +1242,10 @@ static ImFont *add_ashita_fonts(ImFontAtlas *atlas)
 	return first;
 }
 
-/* ImGui's recoverable errors (an addon's misuse it repaired): logged once each, against the addon */
+/*
+ * ImGui's recoverable errors, where it repaired an addon's misuse. Each is
+ * logged once, against the addon.
+ */
 static void imgui_error(ImGuiContext *, void *, const char *msg)
 {
 	Addon *a = xi_current();
@@ -1205,9 +1265,12 @@ extern "C" void xi_gui_init(void)
 	io.BackendPlatformName = "ffxirecompile-sdl3";
 	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures |
 			   ImGuiBackendFlags_RendererHasVtxOffset;
-	/* no keyboard navigation: with it, any window that has focus (a click on it, or just appearing)
-     * wants the whole keyboard, and the arrows, Enter and Space the game also gets would work its
-     * widgets. The keyboard is ImGui's while a widget is active (a text field) or a modal is open. */
+	/*
+	 * No keyboard navigation. With it, any focused window (one clicked, or
+	 * just shown) wants the whole keyboard, and the arrows, Enter and Space
+	 * the game also gets would work its widgets. ImGui has the keyboard
+	 * only while a widget is active (a text field) or a modal is open.
+	 */
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	static std::string ini;
 	ini = std::string(xi_data_dir()) + "imgui.ini";
@@ -1246,8 +1309,11 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 		return;
 	ensure_up();
 	ImGuiIO &io = ImGui::GetIO();
-	/* w x h are the addons' pixels; the back buffer's are xi_ui_scale() each, so ImGui's text is
-     * made at that density (crisp, not stretched) and everything drawn is scaled up by it */
+	/*
+	 * w x h are the addons' pixels. Each is xi_ui_scale() back buffer
+	 * pixels, so ImGui's text is made at that density (crisp, not
+	 * stretched) and everything drawn is scaled up by it.
+	 */
 	float s = xi_ui_scale();
 	io.DisplaySize = ImVec2((float)w, (float)h);
 	io.DisplayFramebufferScale = ImVec2(s, s);
@@ -1258,21 +1324,24 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 		io.DeltaTime = 1.0f / 60.0f;
 	last = now;
 	io.ConfigFlags &=
-		~ImGuiConfigFlags_NavEnableKeyboard; /* off for good, an addon's ConfigFlags too (xi_gui_init) */
+		~ImGuiConfigFlags_NavEnableKeyboard; /* even an addon's */
 	ImGui::NewFrame();
 	if (g_close_popups) /* Escape (xi_gui_key) */
 		ImGui::ClosePopupsExceptModals(), g_close_popups = 0;
 	ImGui::ErrorRecoveryStoreState(&g_recover);
 	g_in_frame = 1;
-	/* the addons' Direct3D draws start over each frame */
+	/* The addons' Direct3D draws start over each frame. */
 	g_d3d->_ResetForNewFrame();
 	g_d3d->PushClipRect(ImVec2(0, 0), io.DisplaySize);
 	g_d3d->PushTexture(io.Fonts->TexRef);
 	++g_d3d_frame;
 }
 
-/* Around each addon's drawing event: what it leaves open (a Begin without its End, a style pushed and
- * never popped) is closed before the next addon draws, and logged once against it. */
+/*
+ * Wraps each addon's drawing event. Anything it leaves open (a Begin without
+ * its End, a style pushed and never popped) is closed before the next addon
+ * draws, and logged once against it.
+ */
 static ImGuiErrorRecoveryState g_addon_state;
 
 extern "C" void xi_gui_addon_begin(void)
@@ -1305,8 +1374,11 @@ extern "C" void xi_gui_addon_end(Addon *a)
 	}
 }
 
-/* This frame's text objects and primitives, in creation order (built before ImGui renders: a new
- * glyph size they ask for is baked into the atlas this frame). */
+/*
+ * This frame's text objects and primitives, in creation order. Built before
+ * ImGui renders, so a new glyph size they ask for is baked into the atlas this
+ * frame.
+ */
 static void build_objects(void)
 {
 	g_objects->_ResetForNewFrame();
@@ -1334,9 +1406,12 @@ static void build_objects(void)
 			draw_prim(g_objects, it.p);
 }
 
-/* The Gamepad window (F12 on a client without Config > Advanced: host/modern.c): a row a game
- * function and a stick axis, each with its button (or axis) to pick from a list, or Record: the next
- * button pressed on the controller. Every change written and applied at once. */
+/*
+ * The Gamepad window (F12 on a client without Config > Advanced,
+ * host/modern.c). Each row is a game function or a stick axis. Its button or
+ * axis is picked from a list, or by Record, which takes the next button pressed
+ * on the controller. Every change is saved and applied at once.
+ */
 extern "C" void xi_gui_gamepad(void)
 {
 	if (!g_in_frame || !modern_pad_window())
@@ -1435,8 +1510,10 @@ extern "C" void xi_gui_end(void)
 {
 	if (!g_in_frame)
 		return;
-	/* whatever an addon left open (a Begin without its End, a push never popped): closed, and the
-     * error logged, so the frame ends well */
+	/*
+	 * Close whatever an addon left open (a Begin without its End, a push
+	 * never popped) and log the error, so the frame ends cleanly.
+	 */
 	ImGui::ErrorRecoveryTryToRecoverState(&g_recover);
 	build_objects();
 	ImGui::Render();
@@ -1448,7 +1525,7 @@ extern "C" void xi_gui_end(void)
 				update_texture(td);
 }
 
-/* --- input ------------------------------------------------------------------------------------ */
+/* --- input ---------------------------------------------------------------- */
 
 static ImGuiKey imgui_key(SDL_Scancode sc)
 {
@@ -1538,8 +1615,10 @@ static ImGuiKey imgui_key(SDL_Scancode sc)
 	}
 }
 
-/* Shift + left drag moves a text object or primitive that can take focus and isn't locked (as
- * Ashita's font objects move). */
+/*
+ * Shift + left drag moves a text object or primitive that can take focus and is
+ * not locked, as Ashita's font objects move.
+ */
 static XiText *g_drag_text;
 static XiPrim *g_drag_prim;
 static float g_drag_dx, g_drag_dy;
@@ -1595,8 +1674,11 @@ extern "C" int xi_gui_mouse(int msg, int x, int y, int delta)
 		return 0;
 	ImGuiIO &io = ImGui::GetIO();
 	io.AddMousePosEvent((float)x, (float)y);
-	/* WantCaptureMouse is from the last frame's mouse position: a press or a wheel turn right after
-     * moving onto a window would go to the game, so the point is also tested against the windows */
+	/*
+	 * WantCaptureMouse comes from the last frame's mouse position. A press
+	 * or wheel turn right after moving onto a window would go to the game,
+	 * so also test the point against the windows.
+	 */
 	ImGuiWindow *over = NULL, *under_moving = NULL;
 	if (msg != 0x200)
 		ImGui::FindHoveredWindowEx(ImVec2((float)x, (float)y), true,
@@ -1644,19 +1726,28 @@ extern "C" int xi_gui_key(uint32_t scancode, int down, uint32_t dik)
 	io.AddKeyEvent(ImGuiMod_Super, (m & SDL_KMOD_GUI) != 0);
 	int want = io.WantCaptureKeyboard || io.WantTextInput;
 	ImGuiKey k = imgui_key((SDL_Scancode)scancode);
-	/* Tab is the game's (its targeting) unless ImGui has the keyboard: given to ImGui as well, it
-     * would move into the focused window's first text field and take the keyboard from there */
+	/*
+	 * Tab belongs to the game (targeting) unless ImGui has the keyboard. If
+	 * ImGui also got it, Tab would move into the focused window's first
+	 * text field and take the keyboard from there.
+	 */
 	if (k != ImGuiKey_None && (want || k != ImGuiKey_Tab || !down))
 		io.AddKeyEvent(k, down != 0);
-	/* Escape closes an open popup (a combo's list, a context menu), as keyboard navigation did */
+	/*
+	 * Escape closes an open popup (a combo's list, a context menu), as
+	 * keyboard navigation would.
+	 */
 	if (!want && down && k == ImGuiKey_Escape &&
 	    GImGui->OpenPopupStack.Size > 0)
 		return g_close_popups = 1;
 	return want;
 }
 
-/* The game's window gaining or losing focus: on losing it, ImGui lets go of the keys and buttons it
- * holds (the releases may never come), and a Shift drag ends */
+/*
+ * The game's window gained or lost focus. On losing it, ImGui releases the keys
+ * and buttons it holds, since the releases may never come, and a Shift drag
+ * ends.
+ */
 extern "C" void xi_gui_focus(int on)
 {
 	if (!ImGui::GetCurrentContext())
@@ -1666,9 +1757,12 @@ extern "C" void xi_gui_focus(int on)
 		g_drag_text = NULL, g_drag_prim = NULL;
 }
 
-/* The mouse leaving the game's window: no window of ours is under it, so the press that brings
- * focus back is the game's (WantCaptureMouse would otherwise keep the last position's answer). Not
- * while a button is held: a drag goes on outside (a slider would jump to its end). */
+/*
+ * The mouse left the game's window. No window of ours is under it, so the press
+ * that brings focus back belongs to the game. Otherwise WantCaptureMouse would
+ * keep the answer for the last position. Skipped while a button is held, so a
+ * drag continues outside (a slider would jump to its end).
+ */
 extern "C" void xi_gui_mouse_leave(void)
 {
 	if (ImGui::GetCurrentContext() && !ImGui::IsAnyMouseDown())
@@ -1724,13 +1818,19 @@ extern "C" void xi_gui_free_owned(Addon *a)
 		g_drag_text = NULL;
 }
 
-/* --- Direct3D from addons (d3d_ffi.c) ---------------------------------------------------------
+/* --- Direct3D from addons (d3d_ffi.c) ------------------------------------- */
+
+/*
+ * Addons' IDirect3DTexture8 objects are gui textures. The id is the low 32
+ * bits of the object's address, which is what
+ * `tonumber(ffi.cast('uint32_t', tex))` hands ImGui. d3d_ffi.c picks
+ * addresses that cannot be a small id.
  *
- * Addons' IDirect3DTexture8 objects are gui textures whose id is the low 32 bits of the object's
- * address (what `tonumber(ffi.cast('uint32_t', tex))` hands ImGui); d3d_ffi.c picks addresses that
- * can't be a small id. Their draws (ID3DXSprite, DrawPrimitiveUP, ID3DXFont, a font object or
- * primitive an addon renders by hand) go into one list, in call order, drawn after the text
- * objects and primitives and before ImGui. */
+ * Their draws go into one list, in call order: ID3DXSprite,
+ * DrawPrimitiveUP, ID3DXFont, and font objects or primitives an addon
+ * renders by hand. The list is drawn after the text objects and primitives
+ * and before ImGui.
+ */
 
 extern "C" int xi_gui_d3d_texture_new(uint32_t id, int w, int h)
 {
@@ -1762,7 +1862,7 @@ extern "C" void xi_gui_d3d_texture_upload(uint32_t id, const uint8_t *bgra,
 				    (uint32_t)pitch);
 }
 
-/* Whoever made it (ids d3d_ffi.c hands out are never ImGui's own). */
+/* Free a texture d3d_ffi.c made. Its ids are never ImGui's own. */
 extern "C" void xi_gui_d3d_texture_free(uint32_t id)
 {
 	XiTex *t = tex_of(id);
@@ -1780,7 +1880,10 @@ extern "C" uint32_t xi_gui_d3d_frame(void)
 	return g_d3d_frame;
 }
 
-/* the blend state a run of draws asks for: (enable << 16) | (src << 8) | dst, D3DBLEND values */
+/*
+ * The blend state a run of draws asks for: (enable << 16) | (src << 8) | dst,
+ * as D3DBLEND values.
+ */
 #define D3D_BLEND_DEFAULT ((1u << 16) | (5u << 8) | 6u)
 static uintptr_t g_d3d_blend = D3D_BLEND_DEFAULT;
 
@@ -1800,7 +1903,10 @@ static int d3d_ready(void)
 
 static void d3d_blend(uintptr_t b)
 {
-	/* the list starts each frame with the default (render_list runs after draw_setup) */
+	/*
+	 * Each frame's list starts with the default state (render_list runs
+	 * after draw_setup).
+	 */
 	if (g_d3d->CmdBuffer.Size <= 1 && g_d3d->CmdBuffer[0].ElemCount == 0)
 		g_d3d_blend = D3D_BLEND_DEFAULT;
 	if (b != g_d3d_blend) {
@@ -1817,7 +1923,7 @@ extern "C" void xi_gui_d3d_triangles(uint32_t tex, const XiD3DVert *v,
 	d3d_blend(((uintptr_t)(blend ? 1 : 0) << 16) |
 		  ((uintptr_t)(src & 0xFF) << 8) | (uintptr_t)(dst & 0xFF));
 	XiTex *t = tex ? tex_of(tex) : NULL;
-	/* untextured: the atlas's white pixel */
+	/* Untextured: use the atlas's white pixel. */
 	ImTextureRef ref = t ? ImTextureRef((ImTextureID)t->id) :
 			       ImGui::GetIO().Fonts->TexRef;
 	ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
@@ -1883,14 +1989,17 @@ extern "C" void xi_gui_d3d_prim_object(uint32_t id)
 	}
 }
 
-/* This frame's draw list, for tests: commands and vertices recorded. */
+/* This frame's draw list, for tests: the number of commands and vertices. */
 extern "C" void xi_gui_d3d_stats(uint32_t *cmds, uint32_t *verts)
 {
 	*cmds = g_d3d ? (uint32_t)g_d3d->CmdBuffer.Size : 0;
 	*verts = g_d3d ? (uint32_t)g_d3d->VtxBuffer.Size : 0;
 }
 
-/* A font family's file as the text objects find it (gdifont_ffi.c): 1 and the path, or 0. */
+/*
+ * A font family's file, found as the text objects find it (gdifont_ffi.c).
+ * Returns 1 and the path, or 0.
+ */
 extern "C" int xi_gui_font_file(const char *family, int bold, int italic,
 				char *out, size_t n)
 {

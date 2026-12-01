@@ -1,13 +1,21 @@
-/* The addons Config > Addons lists (modern.c, through ModernAddons): every addon installed in the
- * kinds' folders (<root>/addons/<name>/<name>.lua; xi, then Ashita, then Windower when a name is in
- * more than one, as //addon load picks), which are on, and which are new.
+/*
+ * The addon list on Config > Addons (modern.c, through ModernAddons). It shows
+ * every installed addon, which ones are on, and which are new.
  *
- * <data dir>/addons.cfg remembers them, a line each: "name = on" or "name = off". The ones on load
- * on the first frame, after the kinds' own scripts (default.txt, init.txt, boot.txt), in the file's
- * line order (the page lists them by name; an addon new to the file goes last); one installed
- * since the list was last shown is new until the page closes, and off. A switch on the page loads or unloads on the next frame,
- * outside the menu's code, and is written to the file then; one that fails to load is written off,
- * so a broken addon is not tried again each start. */
+ * An addon lives at <root>/addons/<name>/<name>.lua. When a name exists for
+ * more than one kind, xi wins, then Ashita, then Windower, as /addon load
+ * picks.
+ *
+ * <data dir>/addons.cfg holds one line per addon: "name = on" or "name = off".
+ * On the first frame, the ones that are on load after the kinds' own scripts
+ * (default.txt, init.txt, boot.txt), in file order. The page sorts by name. An
+ * addon new to the file goes last.
+ *
+ * An addon installed since the page was last shown is new and off until the
+ * page closes. A switch on the page takes effect on the next frame, outside the
+ * menu code, and is saved then. An addon that fails to load is saved as off, so
+ * a broken addon is not retried on every start.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +39,7 @@ typedef struct Listed {
 	char name[64];
 	int kind;
 	int fresh; /* not in the file when listed */
-	int want; /* -1 nothing asked, else what the page asked for (until the next frame) */
+	int want; /* -1 none, else the page's request until the next frame */
 } Listed;
 
 static Known g_known[MAX_KNOWN];
@@ -139,7 +147,9 @@ static int listed(const char *name)
 	return find_listed(name) >= 0;
 }
 
-/* the folders as they are now; what the page asked for and the new marks carry over */
+/*
+ * Rescan the folders. Requests from the page and the new marks carry over.
+ */
 static int scan(void)
 {
 	load_file();
@@ -159,8 +169,11 @@ static int scan(void)
 			if (e[0] == '.' || !strcasecmp(e, "libs") ||
 			    strlen(e) >= sizeof g_list[0].name || listed(e))
 				continue;
-			/* the main file found as /addon load finds it (addon_file), without regard to case: tTimers'
-             * is ttimers.lua, balloon's Balloon.lua */
+			/*
+			 * Find the main file as /addon load does (addon_file),
+			 * ignoring case. tTimers' is ttimers.lua, balloon's is
+			 * Balloon.lua.
+			 */
 			snprintf(raw, sizeof raw, "%s/%s/%s.lua", dir, e, e);
 			xi_host_path(raw, file, sizeof file);
 			if (!plat_stat(file, &st))
@@ -213,7 +226,7 @@ static void set(int i, int on)
 	g_pending = 1;
 }
 
-/* the page closed: what it listed is no longer new */
+/* The page closed, so nothing it listed is new any more. */
 static void seen(void)
 {
 	int changed = 0;
@@ -236,8 +249,10 @@ const ModernAddons *addons_menu(void)
 	return &OPS;
 }
 
-/* Each frame (addons_frame): the first loads the ones on and tells of new ones; later, what the
- * page asked for. */
+/*
+ * Called each frame from addons_frame. The first frame loads the addons that
+ * are on and reports new ones. Later frames apply what the page asked for.
+ */
 void xi_manage_frame(void)
 {
 	static int started;
@@ -246,8 +261,11 @@ void xi_manage_frame(void)
 	if (!started) {
 		started = 1;
 		scan();
-		/* in the file's order, so its lines say which addon's handlers run first (an addon that
-         * counts actions after LuAshitacast, which holds and re-injects them) */
+		/*
+		 * Load in file order, so the file decides whose handlers run
+		 * first. An addon that counts actions must come after
+		 * LuAshitacast, which holds and re-injects them.
+		 */
 		for (int j = 0; j < g_nknown; ++j) {
 			Known *k = &g_known[j];
 			int i = find_listed(k->name);

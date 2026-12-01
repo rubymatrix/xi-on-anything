@@ -1,6 +1,8 @@
-// drawcost's "game" vertex shader (no #version line: build.py and gl_main.c add it; PROG 0-7 defined ahead).
-// Like gfx_gl.c's generated ones: the vertices are 32-bit words in a texture buffer read by texelFetch, at a word
-// offset from the uniform block (GfxU's offset[]), and the block is one for both stages.
+// drawcost's "game" vertex shader. No #version line: build.py and gl_main.c
+// add it, with PROG 0-7 defined ahead. Like gfx_gl.c's generated shaders,
+// vertices are 32-bit words in a texture buffer read by texelFetch, at a word
+// offset from the uniform block (GfxU's offset[]). Both stages share one
+// block.
 layout(std140, binding = 0) uniform U
 {
     vec4 xform; // offset xy, scale zw

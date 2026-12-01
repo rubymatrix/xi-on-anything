@@ -1,7 +1,10 @@
-/* The scene effects' settings, shared by the back ends that have the effects (gfx_metal.m,
- * gfx_vulkan.c): FFXI_FX_* in the environment, then the settings file (FFXI_FX_FILE, default fx.txt
- * in the cache folder) while the game runs. fx = 0 is the game as it was. The keys and defaults are
- * in gfx_fx.c; gfx_fx_set and gfx_fx_get (gfx.h) read and write them by key. */
+/*
+ * Scene effect settings, shared by the back ends with effects (gfx_metal.m,
+ * gfx_vulkan.c). Values come from FFXI_FX_* in the environment, then from the
+ * settings file (FFXI_FX_FILE, default fx.txt in the cache folder) while the
+ * game runs. fx = 0 means the game's original look. gfx_fx.c holds the keys and
+ * defaults. gfx_fx_set and gfx_fx_get (gfx.h) read and write them by key.
+ */
 #pragma once
 
 typedef struct GfxFxSettings {
@@ -42,47 +45,54 @@ typedef struct GfxFxSettings {
 
 extern GfxFxSettings g_fxs;
 
-/* Every setting from its default and the environment, and where the settings file is (gfx_init). */
+/*
+ * Loads defaults and the environment, and finds the settings file (gfx_init).
+ */
 void fx_config(void);
-/* The settings file again when it changed since the last look (from Present, twice a second). */
+/* Rereads the settings file if it changed (from Present, twice a second). */
 void fx_reload(void);
 
-/* GPU time per pass (gfx_pass_timing, gfx.h): the back end marks each pass with one of these and adds
- * what its timestamps say once the frame is done, from any thread. */
+/*
+ * GPU time per pass (gfx_pass_timing, gfx.h). The back end tags each pass with
+ * one of these, then adds its timestamp results when the frame is done. Safe
+ * from any thread.
+ */
 enum {
-	GFX_PASS_SUN, /* the sun's maps: its shadow cascades and the bounce light's (the cache's copies not counted) */
-	GFX_PASS_LINZ, /* the occlusion's linear depth and its three mips (fx_linz, fx_zmip) */
-	GFX_PASS_AO, /* fx_ao: the occlusion, contact shadows and the sun maps' lookup */
-	GFX_PASS_AO_RT, /* rt_ao: the occlusion from rays (rt = 1) */
+	GFX_PASS_SUN, /* sun cascades and GI maps, not cached copies */
+	GFX_PASS_LINZ, /* AO linear depth, three mips (fx_linz, fx_zmip) */
+	GFX_PASS_AO, /* fx_ao: AO, contact shadows, sun map lookup */
+	GFX_PASS_AO_RT, /* rt_ao: AO from rays (rt = 1) */
 	GFX_PASS_BLUR, /* fx_blur, both directions */
-	GFX_PASS_TEMPORAL, /* fx_temporal: the occlusion over frames */
-	GFX_PASS_GI, /* the bounce light: gathered or traced, its blurs and its temporal pass */
-	GFX_PASS_BLOOM, /* fx_bright, the two levels' downsample and Gaussian passes */
-	GFX_PASS_RAYS, /* the sun shafts: fx_raymask, fx_rays and their blur */
-	GFX_PASS_COMP, /* fx_comp: everything onto the scene, fog and grading (and rt_clay's debug view) */
+	GFX_PASS_TEMPORAL, /* fx_temporal: AO over frames */
+	GFX_PASS_GI, /* bounce light: gather or trace, blurs, temporal */
+	GFX_PASS_BLOOM, /* fx_bright, two-level downsample and Gaussian */
+	GFX_PASS_RAYS, /* sun shafts: fx_raymask, fx_rays, blur */
+	GFX_PASS_COMP, /* fx_comp: composite, fog, grading, rt_clay view */
 	GFX_PASS_FXAA, /* scene_aa */
-	GFX_PASS_PRESENT, /* the back buffer to the window, sharpened (sharpen > 0), with the frame-rate overlay */
-	GFX_PASS_WORLD, /* the scene renderer's zone geometry (gfx_world_draw), in a pass of its own while timed */
-	GFX_PASS_CHARS, /* the scene renderer's characters */
-	GFX_PASS_SHADOW_ZONE, /* the scene renderer's shadows: the zone's layer, a cascade drawn again (gfx_shadow_begin) */
-	GFX_PASS_SHADOW_CHARS, /* the characters' layer, every frame */
-	GFX_PASS_POST_BLOOM, /* post_bloom: the glow's draws again, the mip chain down and up, onto the scene */
-	GFX_PASS_POST_DOF, /* post_dof: circles of confusion at half size, the gather, onto the scene */
-	GFX_PASS_SCENE_AO, /* scene_ao: the scene renderer's occlusion, its depth at half size and its blend (gfx_ao_metal.inc) */
-	GFX_PASS_SCENE_AO_TRACE, /* its GTAO or rays */
-	GFX_PASS_POST_SHAFTS, /* post_shafts: the march, its resolve over frames, onto the scene */
-	GFX_PASS_HDR, /* scene_hdr: the target made float (once), the tonemap */
-	GFX_PASS_LAMPS, /* scene_lamp_glow: the lamps' glows */
-	GFX_PASS_UPSCALE, /* the upscaler: its motion and depth passes and MetalFX, a command buffer of its own while timed */
+	GFX_PASS_PRESENT, /* to the window: sharpen, frame-rate overlay */
+	GFX_PASS_WORLD, /* zone geometry; own pass while timed */
+	GFX_PASS_CHARS, /* scene renderer's characters */
+	GFX_PASS_SHADOW_ZONE, /* zone shadow layer, per cascade redraw */
+	GFX_PASS_SHADOW_CHARS, /* character shadow layer, every frame */
+	GFX_PASS_POST_BLOOM, /* post_bloom: glow draws, mip chain, composite */
+	GFX_PASS_POST_DOF, /* post_dof: half-size CoC, gather, composite */
+	GFX_PASS_SCENE_AO, /* scene_ao: half-size depth, blend */
+	GFX_PASS_SCENE_AO_TRACE, /* scene AO's GTAO or rays */
+	GFX_PASS_POST_SHAFTS, /* post_shafts: march, resolve, composite */
+	GFX_PASS_HDR, /* scene_hdr: float target (made once), tonemap */
+	GFX_PASS_LAMPS, /* scene_lamp_glow: lamp glows */
+	GFX_PASS_UPSCALE, /* motion, depth, MetalFX; own cmd buffer if timed */
 	GFX_NPASSES
 };
 /* timing is on: FFXI_PROFILE=1, or /fx prof */
 int gfx_pass_timing_on(void);
-/* one pass's GPU time, and the frame's GPU time (the command buffers', start to end, summed) */
+/* one pass's GPU time; frame GPU time is the command buffers' spans summed */
 void gfx_pass_add(int pass, uint64_t ns);
 void gfx_pass_gpu(uint64_t ns);
-/* a frame's timestamps were all added */
+/* all of a frame's timestamps were added */
 void gfx_pass_frame(void);
-/* from Present: every two seconds the averages move to what gfx_pass_report shows, and to the log when
- * profiling */
+/*
+ * From Present. Every two seconds, moves the averages to gfx_pass_report, and
+ * to the log when profiling.
+ */
 void gfx_pass_tick(void);

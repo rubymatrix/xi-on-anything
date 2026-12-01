@@ -1,42 +1,57 @@
-/* The graphics back end on Vulkan 1.3 (Linux): what gfx.h asks for, on one VkDevice. The same model
- * as the Metal one (gfx_metal.m), mapped onto Vulkan:
+/*
+ * The graphics back end on Vulkan 1.3 (Linux). It implements gfx.h on one
+ * VkDevice, with the same model as gfx_metal.m.
  *
- *   - Frames: one command buffer at a time, submitted at Present (or when the CPU needs a result);
- *     up to three frames in flight, each with its own upload ring - vertex,
- *     index and uniform bytes are copied into the ring per draw, so the game may rewrite a buffer the
- *     moment a draw returns, as D3D lets it. One timeline semaphore counts the submissions; a frame is
- *     done when it reaches the value of the frame's last one.
- *   - Rendering is dynamic (no render pass objects): a pass opens on the first draw or clear after the
- *     targets change, and closes when they change again, at Present, or for a transfer. A clear of the
- *     whole target becomes the next pass's load op; a partial one is vkCmdClearAttachments.
- *   - Every image stays in VK_IMAGE_LAYOUT_GENERAL, and one full memory barrier separates whatever
- *     wrote (a pass, a copy) from what comes next: D3D8's few passes a frame need nothing finer.
- *   - Pipelines come from the generated GLSL (gfx_msl.c, gfx_glsl_generate) compiled to SPIR-V with
- *     glslang, built on worker threads and cached by key. Depth, stencil, culling, depth bias and the
- *     topology are dynamic state, so a key is the functions, blending, and the target formats.
- *   - Bindings are pushed per draw (VK_KHR_push_descriptor), as Metal sets them: the uniforms, the
- *     four vertex streams as storage buffers (the functions fetch their own vertices), the textures.
- *   - Textures: device-local images filled through the ring with a copy - into a command buffer
- *     submitted ahead of the frame's when the frame has not drawn with the texture yet, so an upload
- *     does not break the pass. Formats Vulkan samples differently are views with a swizzle (X8, L8,
- *     A8, A8L8); the 16-bit color ones are widened to BGRA8 on upload, as on Metal.
+ * - Frames: one command buffer at a time, submitted at Present or when the CPU
+ *   needs a result. Up to three frames are in flight, each with its own upload
+ *   ring. Vertex, index and uniform bytes are copied into the ring per draw, so
+ *   the game may rewrite a buffer as soon as a draw returns, as D3D allows. One
+ *   timeline semaphore counts submissions. A frame is done when it reaches the
+ *   value of its last one.
+ * - Rendering is dynamic, with no render pass objects. A pass opens on the
+ *   first draw or clear after the targets change. It closes when they change
+ *   again, at Present, or for a transfer. A clear of the whole target becomes
+ *   the next pass's load op. A partial clear is vkCmdClearAttachments.
+ * - Every image stays in VK_IMAGE_LAYOUT_GENERAL. One full memory barrier
+ *   separates each writer (a pass, a copy) from what follows. D3D8's few passes
+ *   a frame need nothing finer.
+ * - Pipelines come from the generated GLSL (gfx_msl.c, gfx_glsl_generate),
+ *   compiled to SPIR-V with glslang on worker threads and cached by key. Depth,
+ *   stencil, culling, depth bias and topology are dynamic state, so a key is
+ *   the functions, blending and target formats.
+ * - Bindings are pushed per draw (VK_KHR_push_descriptor), as Metal sets them:
+ *   the uniforms, the four vertex streams as storage buffers (the functions
+ *   fetch their own vertices), and the textures.
+ * - Textures are device-local images, filled from the ring with a copy. If the
+ *   frame has not drawn with the texture yet, the copy goes in a command buffer
+ *   submitted ahead of the frame's, so an upload does not break the pass.
+ *   Formats Vulkan samples differently (X8, L8, A8, A8L8) are views with a
+ *   swizzle. 16-bit color formats are widened to BGRA8 on upload, as on Metal.
  *
- * The scene effects (gfx_scene_done), the sun's shadow maps and the water are gfx_metal.m's, ported:
- * the same passes in GLSL (FX_GLSL), the same CPU side (gfx_scene.c). The GPU's time per pass
- * (gfx_pass_timing) is timestamp queries around each pass, read when the frame's slot comes round.
- * The scene renderer's zone and characters (gfx_world_draw, gfx_chars_draw; host/scene.c) are
- * gfx_metal.m's WORLD_MSL and CHARS_MSL as GLSL (WORLD_GLSL, CHARS_GLSL), drawn into the game's
- * targets in its pass, and its sun and moon shadows (gfx_shadow_begin) Metal's too: the casters'
- * passes between the game's and at the frame's end (CAST_GLSL), the receivers' SHADOW_GLSL. Its
- * occlusion (SAO_GLSL, made when the scene is done; AO_GLSL), highlights (SPEC_GLSL) and lamps
- * (LAMP_GLSL: the tiles, the cubes at the frame's end beside the characters' shadow layers, the
- * glows) are Metal's as well, and so are the modern fog (FOG_GLSL, or with the sun's cascades a volume in the shafts'
- * march) and the post effects on the finished scene - bloom (the scene's additive draws recorded and drawn again:
- * glow_new), depth of field and sun shafts (POST_GLSL, SHAFT_GLSL) - and the HDR scene
- * (scene_hdr: the world target made float in place, one tonemap). Its bounce light (gfx_gi_zone, gfx_gi_frame) is
- * Metal's probes as compute passes with ray queries (GI_KERNELS_GLSL), read by the zone and characters (GI_GLSL); the
- * occlusion's rays trace the same structure. */
-#include "volk.h" /* Vulkan's functions, loaded at run time: nothing links against the system's loader */
+ * The rest is ported from gfx_metal.m, with the same CPU side (gfx_scene.c):
+ * - Scene effects (gfx_scene_done), sun shadow maps and water: FX_GLSL.
+ * - Pass timing (gfx_pass_timing): timestamp queries around each pass, read
+ *   when the frame's slot comes round again.
+ * - The scene renderer's zone and characters (gfx_world_draw, gfx_chars_draw;
+ *   host/scene.c): WORLD_GLSL and CHARS_GLSL, drawn into the game's targets in
+ *   its pass.
+ * - Sun and moon shadows (gfx_shadow_begin): caster passes between the game's
+ *   and at frame end (CAST_GLSL), receivers in SHADOW_GLSL.
+ * - Occlusion (SAO_GLSL when the scene is done, AO_GLSL), highlights
+ *   (SPEC_GLSL) and lamps (LAMP_GLSL: tiles, cubes at frame end beside the
+ *   character shadow layers, glows).
+ * - Modern fog (FOG_GLSL, or a volume in the shafts' march with the sun's
+ *   cascades).
+ * - Post effects on the finished scene: bloom (the scene's additive draws
+ *   recorded and drawn again, glow_new), depth of field and sun shafts
+ *   (POST_GLSL, SHAFT_GLSL).
+ * - The HDR scene (scene_hdr): the world target made float in place, with one
+ *   tonemap.
+ * - Bounce light (gfx_gi_zone, gfx_gi_frame): Metal's probes as compute passes
+ *   with ray queries (GI_KERNELS_GLSL), read by the zone and characters
+ *   (GI_GLSL). Occlusion rays trace the same structure.
+ */
+#include "volk.h" /* Vulkan loaded at run time, not linked to the loader */
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -99,16 +114,16 @@ enum {
 	CONV_X555,
 	CONV_1555,
 	CONV_4444,
-	CONV_F16, /* an 8-bit color target made RGBA16F (scene_hdr): D3D's BGRA8 to and from half floats */
+	CONV_F16, /* 8-bit target made RGBA16F (scene_hdr): BGRA8 <-> half */
 };
 
-/* the bindings of the draw functions' set (gfx_msl.h) */
+/* Bindings of the draw functions' set (gfx_msl.h) */
 enum {
 	B_U = 0,
 	B_STREAM0 = 1,
 	B_SHADOW = 5,
 	B_RT_OUT =
-		6, /* captured for ray tracing (GfxVsKey.shadow 2): the corners written, where and how, the indices */
+		6, /* ray tracing capture (GfxVsKey.shadow 2): corners out */
 	B_RT_C = 7,
 	B_TEX0 = 8,
 	B_WATER_U = 16,
@@ -131,31 +146,37 @@ struct GfxTex {
 	VkImage img;
 	VmaAllocation mem;
 	VkImageView
-		view; /* what is sampled: every level, swizzled for the formats that need it */
+		view; /* what is sampled: all levels, swizzled if needed */
 	VkImageView
-		mipview; /* the whole chain of a large render target, once the scene filter filled it */
+		mipview; /* a large target's whole chain, once scene-filtered */
 	VkImageView *
-		rtv; /* attachment views, one per face and level, made on first use */
+		rtv; /* attachment views per face and level, made lazily */
 	VkFormat vf;
 	VkImageAspectFlags aspect;
 	int type, use, conv;
 	uint32_t fmt, w, h, levels;
-	uint32_t block; /* bytes per 4x4 block for the compressed formats, else 0 */
+	uint32_t block; /* bytes per 4x4 block if compressed, else 0 */
 	uint32_t texel; /* bytes per texel in Vulkan's layout */
 	uint64_t used; /* the last frame serial that referenced it */
-	uint64_t rec; /* the command buffer (g_cb_index) that last referenced it */
+	uint64_t rec; /* the command buffer (g_cb_index) that last used it */
 	int has_stencil, x8;
-	uint32_t mips; /* levels of the image: t->levels, or a whole chain for a large render target */
+	uint32_t mips; /* t->levels, or a whole chain for a large target */
 	uint32_t filled; /* the levels uploaded so far, a bit each */
-	uint64_t scene; /* its mips hold its first level as it is now (the scene filter): 0 once drawn to again */
+	uint64_t scene; /* mips match level 0 (scene filter); 0 once redrawn */
 	VkImageView *
-		levelv; /* sampled views of one level each, made on first use (the occlusion's depth) */
-	/* a render target: the depth its first level was last drawn with, and the depth the scene's
-     * casters (its world) were last drawn with - what the scene effects read */
+		levelv; /* per-level sampled views, made lazily (AO depth) */
+	/*
+	 * A render target's depth: the one its first level was last drawn with,
+	 * and the one its world casters were last drawn with. The scene effects
+	 * read these.
+	 */
 	struct GfxTex *depth_seen, *depth_world;
 	struct GfxTex *rt_prev,
 		*rt_next; /* the render targets, for a depth surface's destruction to reach */
-	/* asynchronous readbacks (gfx_tex_read_async): staging buffers and the frame each was recorded in */
+	/*
+	 * Async readbacks (gfx_tex_read_async): staging buffers and the frame
+	 * each was recorded in
+	 */
 	VkBuffer rb[GFX_READBACKS];
 	VmaAllocation rbm[GFX_READBACKS];
 	void *rbp[GFX_READBACKS];
@@ -165,7 +186,7 @@ struct GfxTex {
 		rb_index[GFX_READBACKS];
 	uint64_t rb_frame;
 	uint32_t rb_count;
-	uint32_t nlayers; /* a 2D array's layers (the scene renderer's shadow maps; tex_make's array), else 0 */
+	uint32_t nlayers; /* 2D array layers (shadow maps), else 0 */
 };
 
 struct GfxBuf {
@@ -176,10 +197,14 @@ struct GfxBuf {
 	uint64_t used;
 	uint64_t up_last,
 		up_prev; /* the frames of its last two uploads (buf_volatile) */
-	/* the bytes it was last filled from, which the caller keeps (gfx.h; d3d8.c: the buffer's own memory),
-     * as gfx_d3d12.c keeps them: draw_clip0 reads them instead of p, which is write-combined. The sun
-     * cache's copies (cache_copy) still read p: they are made when the scene is done, and by then the
-     * game may have written newer bytes here than the draw had */
+	/*
+	 * The bytes it was last filled from, which the caller keeps (gfx.h;
+	 * d3d8.c uses the buffer's own memory), as in gfx_d3d12.c. draw_clip0
+	 * reads these instead of p, which is write-combined. The sun cache's
+	 * copies (cache_copy) still read p. They are made when the scene is
+	 * done, and by then the game may have written newer bytes than the draw
+	 * used.
+	 */
 	const uint8_t *cpu;
 	uint32_t cpu_size;
 };
@@ -191,7 +216,7 @@ typedef struct Chunk {
 	uint32_t used, size;
 } Chunk;
 
-/* what a frame let go of, destroyed once the GPU is past it */
+/* What a frame let go of, destroyed once the GPU is past it */
 typedef struct Trash {
 	int kind; /* 0 image, 1 view, 2 buffer, 3 acceleration structure */
 	uint64_t h;
@@ -205,11 +230,11 @@ typedef struct Frame {
 	VkCommandBuffer *cbs;
 	uint32_t ncbs, cbs_used;
 	uint64_t serial; /* the frame recorded in this slot */
-	uint64_t value; /* the timeline value of its last submission: done when the semaphore is there */
+	uint64_t value; /* timeline value of its last submission */
 	Trash *trash;
 	uint32_t ntrash, cap;
 	VkSemaphore
-		acquired; /* the swapchain image's, waited on by the present's submission */
+		acquired; /* swapchain image's, waited on by the present */
 } Frame;
 
 static VkInstance g_inst;
@@ -222,12 +247,12 @@ static VkPhysicalDeviceProperties g_props;
 static int g_has_bc, g_has_aniso, g_has_lines, g_has_mirror_once,
 	g_has_large_points;
 static int
-	g_has_clamp; /* depth clamped rather than clipped (the scene renderer's shadow casters) */
+	g_has_clamp; /* depth clamp instead of clip (shadow casters) */
 static int
-	g_has_rt; /* ray queries and acceleration structures, and what rt_capture needs besides (gfx_init) */
+	g_has_rt; /* ray queries and what rt_capture needs (gfx_init) */
 static float g_max_aniso;
 static VkFormat
-	g_depth_format; /* D24S8 and D24X8: D32_SFLOAT_S8_UINT where the device has it */
+	g_depth_format; /* D24S8/D24X8: D32_SFLOAT_S8_UINT if supported */
 static PFN_vkCmdPushDescriptorSetKHR p_push;
 
 static VkSemaphore g_tl; /* the timeline: one step per submission */
@@ -238,9 +263,12 @@ static uint64_t g_serial = 1; /* the frame being recorded */
 static uint64_t g_completed; /* the last frame the GPU finished */
 static int g_frame_open;
 static VkCommandBuffer g_cb; /* the frame's commands being recorded */
-/* GPU time per pass (gfx_pass_timing): a timestamp before and after each timed pass into the frame's
- * query pool, two queries a pass, and two for the frame (its first command buffer's start, the
- * present's end); read when its slot comes round again, the frame done (FRAMES - 1 frames late). */
+/*
+ * GPU time per pass (gfx_pass_timing). Each timed pass writes a timestamp
+ * before and after into the frame's query pool. The frame gets two more: the
+ * start of its first command buffer and the end of the present. They are read
+ * when the slot comes round again, FRAMES - 1 frames late.
+ */
 enum { TS_MAX = 128, TS_FRAME = 2 * TS_MAX, TS_QUERIES = TS_FRAME + 2 };
 static VkQueryPool g_ts_pool[FRAMES];
 static uint8_t
@@ -248,20 +276,20 @@ static uint8_t
 		 [TS_MAX]; /* each frame's timed passes' GFX_PASS_* in order */
 static uint32_t g_ts_n[FRAMES]; /* how many */
 static uint8_t g_ts_state
-	[FRAMES]; /* 0 untimed, 1 the pool reset and the start written, 2 the end too */
+	[FRAMES]; /* 0 untimed, 1 reset and start written, 2 end too */
 static uint64_t
 	g_ts_mask; /* the queue's valid timestamp bits; 0: no timestamps */
 static double g_ts_period; /* ns a tick */
 static int g_pass =
 	GFX_PASS_COMP; /* what the next fx_pass or rt_pass times as */
 static int g_pass_next =
-	-1; /* the next render pass of the game's targets is timed as this (the scene renderer's) */
+	-1; /* how the next pass on the game's targets is timed */
 static int g_pass_ts = -1; /* the open pass's ts_begin, for its ts_end */
 static VkCommandBuffer g_upcb; /* uploads to submit ahead of g_cb */
 static uint64_t g_cb_index = 1;
 static int g_in_pass, g_dirty;
 static int
-	g_up_dirty; /* the uploads' command buffer cleared a new texture since its last barrier */
+	g_up_dirty; /* new-texture clear since the uploads' last barrier */
 
 static VkDescriptorSetLayout g_dsl, g_util_dsl;
 static VkPipelineLayout g_layout, g_util_layout;
@@ -276,13 +304,16 @@ static GfxTex *g_rt;
 static uint32_t g_rt_face, g_rt_level;
 static GfxTex *g_ds;
 static GfxTex *g_scratch_depth;
-static uint32_t g_pending_clear; /* D3DCLEAR flags for the next pass's load ops */
+static uint32_t g_pending_clear; /* D3DCLEAR flags for the next load ops */
 static float g_clear_color[4], g_clear_z;
 static uint32_t g_clear_stencil;
 static VkPipeline g_bound;
-/* The dynamic state draw_encode last set in the frame's command buffer: what is the same is not set again
- * (valid 0 once anything else binds a pipeline, which sets them its own way, or a new buffer begins).
- * Setting each at every draw cost RADV GPU time as well: 10-15% of the frame in crowds on a Radeon 8060S. */
+/*
+ * The dynamic state draw_encode last set in this command buffer, so unchanged
+ * state is not set again. valid is 0 once something else binds a pipeline or a
+ * new buffer begins. Setting it all on every draw cost 10-15% of the frame in
+ * crowds on RADV (Radeon 8060S).
+ */
 static struct {
 	int valid;
 	VkBool32 zt, zw, st, dbe;
@@ -296,7 +327,6 @@ static struct {
 	VkRect2D sc;
 } g_dyn;
 
-/* the window */
 static SDL_Window *g_window;
 static VkSurfaceKHR g_surface;
 static VkSwapchainKHR g_swap;
@@ -311,12 +341,12 @@ static int g_vsync, g_swap_stale;
 static VkPipeline g_present_pipe, g_present_cas_pipe, g_overlay_pipe;
 static VkFormat g_present_pipe_format;
 
-/* the frame-rate overlay (g_fxs.fps): presents counted over half-second windows */
+/* Frame-rate overlay (g_fxs.fps): presents counted over half-second windows */
 static uint64_t g_fps_since;
 static uint32_t g_fps_frames;
 static char g_fps_text[32] = "-- FPS";
 
-/* --- small hash maps (key bytes -> object) ------------------------------------------------------------- */
+/* --- small hash maps (key bytes -> object) --- */
 typedef struct MapEnt {
 	uint64_t hash;
 	void *key;
@@ -377,7 +407,7 @@ static void map_put(Map *m, const void *key, size_t klen, void *obj)
 
 static Map g_pipes, g_samplers;
 
-/* --- the frame profile ------------------------------------------------------------------------------------ */
+/* --- the frame profile --- */
 int gfx_profiling;
 
 typedef struct Prof {
@@ -413,7 +443,7 @@ void gfx_prof_shim(uint64_t ns)
 		g_prof.shim_ns += ns;
 }
 
-/* at each Present: every two seconds, the average frame and where it went */
+/* Every two seconds at Present: the average frame and where it went */
 static void prof_frame(uint64_t present_start)
 {
 	uint64_t now = gfx_now_ns();
@@ -461,7 +491,9 @@ uint32_t gfx_failures(void)
 	return atomic_load(&g_failures);
 }
 
-/* --- buffers in host memory the GPU reads (the ring, static buffers, readbacks) ------------------------- */
+/*
+ * --- host memory buffers the GPU reads (ring, static buffers, readbacks) ---
+ */
 static int host_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
 		       int readback, VkBuffer *b, VmaAllocation *m, void **p)
 {
@@ -491,9 +523,13 @@ static int host_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
 	 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | \
 	 VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
 
-/* --- frames, command buffers and the upload ring ------------------------------------------------------- */
-/* destroyed once the frame that may have used it is done: this one, or between frames (g_frame the next,
- * whose slot is emptied as it opens, while the two before may still be drawing) the last one */
+/*
+ * --- frames, command buffers and the upload ring ---
+ *
+ * Destroyed once the frame that may have used it is done. Between frames that
+ * is the last frame: g_frame is the next one, whose slot is emptied as it
+ * opens, while the two before may still be drawing.
+ */
 static void trash(int kind, uint64_t h, VmaAllocation mem)
 {
 	if (!h)
@@ -507,9 +543,12 @@ static void trash(int kind, uint64_t h, VmaAllocation mem)
 	f->trash[f->ntrash++] = (Trash){ kind, h, mem };
 }
 
-/* the pipelines built for a target's format (fmt_build), each on first use; two formats kept (the world target 8-bit
- * and float, scene_hdr, so turning it on and off builds nothing again): a third replaces the older, its pipelines
- * destroyed once the frame is done */
+/*
+ * Pipelines built per target format (fmt_build), each on first use. Two formats
+ * are kept, so the world target can switch between 8-bit and float (scene_hdr)
+ * without rebuilding. A third replaces the older one, whose pipelines are
+ * destroyed once the frame is done.
+ */
 enum {
 	FP_FX_COMP, /* the effects' composite and anti-aliasing */
 	FP_FX_AA,
@@ -519,7 +558,7 @@ enum {
 	FP_SHAFT_COMP,
 	FP_SHAFT_ADD,
 	FP_SHAFT_DBG,
-	FP_SHAFT_VOL, /* the shafts as the fog volume: premultiplied over (built on first use, as those after it) */
+	FP_SHAFT_VOL, /* shafts as fog volume: premultiplied over (lazy) */
 	FP_FOG, /* the modern fog: over by its alpha */
 	FP_GLOW, /* the lamps' glows */
 	FP_HDR_COPY, /* the world target into its other format */
@@ -532,7 +571,10 @@ static struct {
 } g_fmtp;
 static VkPipeline fmt_build(VkFormat f, int which);
 
-/* the pipeline which (FP_*) into format f; VK_NULL_HANDLE when it failed (not tried again) */
+/*
+ * Pipeline which (FP_*) for format f. VK_NULL_HANDLE if it failed; it is not
+ * tried again.
+ */
 static VkPipeline fmt_pipe(VkFormat f, int which)
 {
 	uint32_t i = 0;
@@ -587,7 +629,7 @@ static void wait_value(uint64_t v)
 	VK_CHECK(vkWaitSemaphores(g_dev, &wi, UINT64_MAX));
 }
 
-/* the newest frame the GPU has finished */
+/* The newest frame the GPU has finished */
 static uint64_t completed(void)
 {
 	uint64_t v = 0;
@@ -601,7 +643,7 @@ static uint64_t completed(void)
 	return g_completed;
 }
 
-/* a slot's timestamps, its frame done, into the profile's sums */
+/* Adds a finished slot's timestamps to the profile's sums. */
 static void ts_read(uint32_t slot)
 {
 	uint32_t n = g_ts_n[slot];
@@ -614,8 +656,9 @@ static void ts_read(uint32_t slot)
 	    vkGetQueryPoolResults(g_dev, g_ts_pool[slot], 0, 2 * n,
 				  2 * n * sizeof(uint64_t), t, sizeof(uint64_t),
 				  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+		/* as gfx_metal.m: from its start or last pass's end */
 		uint64_t last =
-			0; /* as gfx_metal.m's: a pass from its start, or the last one's end if later */
+			0;
 		for (uint32_t i = 0; i < n; ++i) {
 			uint64_t a = t[2 * i] & g_ts_mask,
 				 z = t[2 * i + 1] & g_ts_mask;
@@ -640,7 +683,10 @@ static void ts_read(uint32_t slot)
 	gfx_pass_frame();
 }
 
-/* the frame's first command buffer: its pool reset (outside a pass), and the frame's start */
+/*
+ * Starts the frame's first command buffer: resets its pool (outside a pass) and
+ * writes the frame's start.
+ */
 static void ts_frame_start(VkCommandBuffer cb)
 {
 	if (g_ts_state[g_frame] || !gfx_pass_timing_on())
@@ -658,8 +704,10 @@ static void ts_frame_start(VkCommandBuffer cb)
 	g_ts_state[g_frame] = 1;
 }
 
-/* a timed pass's start, before it begins rendering (after gpu_sync's barrier: what came before is
- * done): its index for ts_end, or -1 untimed */
+/*
+ * Starts a timed pass, before it begins rendering and after gpu_sync's barrier.
+ * Returns its index for ts_end, or -1 if untimed.
+ */
 static int ts_begin(VkCommandBuffer cb, int pass)
 {
 	uint32_t i = g_ts_n[g_frame];
@@ -672,7 +720,7 @@ static int ts_begin(VkCommandBuffer cb, int pass)
 	return (int)i;
 }
 
-/* its end, after its rendering ended */
+/* Ends a timed pass, after its rendering ends. */
 static void ts_end(VkCommandBuffer cb, int i)
 {
 	if (i >= 0)
@@ -680,9 +728,12 @@ static void ts_end(VkCommandBuffer cb, int i)
 				    g_ts_pool[g_frame], 2 * (uint32_t)i + 1);
 }
 
-/* FFXI_GPU_TIMES=<path>: GPU time per group of draws. A timestamp is written whenever the game's call site of
- * the draws changes (GfxDraw.site) and around the back end's own passes; each second, <path> gets the time and
- * draws per site since the last. A probe for the census of the game's draws; off, it costs a test per draw. */
+/*
+ * FFXI_GPU_TIMES=<path>: GPU time per group of draws. A timestamp is written
+ * whenever the game's draw call site changes (GfxDraw.site) and around the back
+ * end's own passes. Each second, <path> gets the time and draw count per site.
+ * It is a probe for the draw census. When off, it costs one test per draw.
+ */
 #define GT_MAX 4096
 enum {
 	GT_FRAME = 1,
@@ -731,15 +782,18 @@ static double gt_epoch(void)
 static void gt_add(uint64_t tag, uint64_t ns, uint32_t draws)
 {
 	uint32_t h = (uint32_t)((tag * 0x9E3779B97F4A7C15ull) >> 50) & 16383u;
+	/* all slots taken this second: sample dropped */
 	for (uint32_t k = 0; g_gt_sum[h].used && g_gt_sum[h].tag != tag;
 	     ++k, h = (h + 1) & 16383u)
 		if (k == 16383u)
-			return; /* every slot this second taken by another site: the sample is dropped */
+			return;
 	GtSum *e = &g_gt_sum[h];
 	e->used = 1, e->tag = tag, e->ns += ns, e->draws += draws, e->segs++;
 }
 
-/* the slot's timestamps from its last frame, which the GPU has finished */
+/*
+ * Reads the slot's timestamps from its last frame, which the GPU has finished.
+ */
 static void gt_collect(void)
 {
 	GtFrame *t = &g_gt[g_frame];
@@ -847,13 +901,13 @@ static VkCommandBuffer new_cb(void)
 
 static void gt_mark(uint64_t tag);
 
-/* the frame's command buffer, begun */
+/* The frame's command buffer, begun */
 static VkCommandBuffer cmd(void)
 {
 	if (!g_cb) {
 		g_cb = new_cb();
 		g_dirty =
-			1; /* the work submitted before it may still be writing */
+			1; /* earlier submissions may still be writing */
 		g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
 		ts_frame_start(g_cb);
 		if (g_gt_on > 0 && !g_gt[g_frame].n)
@@ -862,7 +916,7 @@ static VkCommandBuffer cmd(void)
 	return g_cb;
 }
 
-/* a timestamp in the frame's command buffer: what follows, up to the next, is the tag's */
+/* Writes a timestamp. What follows, up to the next one, counts for tag. */
 static void gt_mark(uint64_t tag)
 {
 	if (!g_ts_mask) /* the queue has no timestamps (none valid when the device was set up) */
@@ -893,8 +947,10 @@ static void gt_mark(uint64_t tag)
 	g_gt_last = tag;
 }
 
-/* the uploads' command buffer: submitted just before the frame's, so it may only touch what the
- * frame's commands recorded so far have not */
+/*
+ * The uploads' command buffer. It is submitted just before the frame's, so it
+ * may only touch what the frame's commands so far have not.
+ */
 static VkCommandBuffer upcmd(void)
 {
 	if (!g_upcb) {
@@ -905,7 +961,10 @@ static VkCommandBuffer upcmd(void)
 	return g_upcb;
 }
 
-/* before a transfer or a pass in the frame's command buffer: what wrote before is done */
+/*
+ * Before a transfer or a pass in the frame's command buffer: waits for earlier
+ * writes.
+ */
 static void gpu_sync(void)
 {
 	VkCommandBuffer cb = cmd();
@@ -913,9 +972,9 @@ static void gpu_sync(void)
 		full_barrier(cb), g_dirty = 0;
 }
 
-/* n bytes of this frame's ring; the buffer and offset for binding */
+/* n bytes of this frame's ring, with the buffer and offset for binding */
 static const uint8_t *
-	g_ring_base; /* the chunk the last ring() came from: its bytes, how many */
+	g_ring_base; /* the last ring() chunk: its bytes and size */
 static uint32_t g_ring_size;
 
 static void *ring(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
@@ -952,7 +1011,7 @@ static void *ring(size_t n, size_t align, VkBuffer *buf, VkDeviceSize *off)
 	}
 }
 
-/* n bytes of p into the ring, as a uniform or storage binding takes them */
+/* Copies n bytes of p into the ring as a uniform or storage binding. */
 static VkDescriptorBufferInfo ring_put(const void *p, size_t n)
 {
 	VkDescriptorBufferInfo bi = { VK_NULL_HANDLE, 0, n };
@@ -960,8 +1019,11 @@ static VkDescriptorBufferInfo ring_put(const void *p, size_t n)
 	return bi;
 }
 
-/* the same, put once a frame while the bytes stay the same (the scene renderer's uniforms, which its zone and character
- * batches share): k the last put and its bytes */
+/*
+ * Like ring_put, but puts the bytes once a frame while they stay the same. The
+ * scene renderer's zone and character batches share these uniforms. k holds the
+ * last put and its bytes.
+ */
 typedef struct RingSame {
 	uint64_t serial;
 	VkDescriptorBufferInfo bi;
@@ -991,8 +1053,10 @@ static void end_pass(void)
 
 static int begin_pass(void);
 
-/* closes the pass, first opening one if a clear is still pending, so the clear happens before whatever
- * comes next (a copy, a readback, other targets) */
+/*
+ * Closes the pass. If a clear is still pending, opens a pass first so the clear
+ * happens before what comes next (a copy, a readback, other targets).
+ */
 static void flush_pass(void)
 {
 	if (g_pending_clear)
@@ -1000,8 +1064,10 @@ static void flush_pass(void)
 	end_pass();
 }
 
-/* what is recorded to the GPU: the uploads first, then the frame's commands. wait_sem / signal_sem:
- * the present's binary semaphores */
+/*
+ * Submits the uploads first, then the frame's commands. wait_sem and signal_sem
+ * are the present's binary semaphores.
+ */
 static void submit_ex(int wait, VkSemaphore wait_sem, VkSemaphore signal_sem)
 {
 	flush_pass();
@@ -1053,7 +1119,7 @@ static void submit(int wait)
 	submit_ex(wait, VK_NULL_HANDLE, VK_NULL_HANDLE);
 }
 
-/* --- formats ---------------------------------------------------------------------------------------------- */
+/* --- formats --- */
 static VkFormat vk_format(uint32_t fmt, int use, int *conv, uint32_t *block,
 			  uint32_t *texel, VkComponentMapping *sw)
 {
@@ -1170,7 +1236,10 @@ unit_from_f16(uint16_t h) /* a half float saturated to 0..1, as a byte */
 	return f >= 1.0f ? 255 : (uint8_t)lrintf(f * 255.0f);
 }
 
-/* one row of a 16-bit D3D format into BGRA8 (CONV_F16: BGRA8 into RGBA16F) */
+/*
+ * Converts one row of a 16-bit D3D format to BGRA8 (CONV_F16: BGRA8 to
+ * RGBA16F).
+ */
 static void convert_row(int conv, const uint8_t *src, uint8_t *dst, uint32_t w)
 {
 	if (conv == CONV_F16) {
@@ -1212,14 +1281,17 @@ static void convert_row(int conv, const uint8_t *src, uint8_t *dst, uint32_t w)
 	}
 }
 
-/* --- static buffers --------------------------------------------------------------------------------------------- */
+/* --- static buffers --- */
 #define STATIC_USAGE \
 	(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT)
 
 static void sun_cache_forget(VkBuffer buf);
 
-/* a static buffer the game keeps rewriting (uploaded in two frames within the last 300): what is drawn
- * from it cannot be drawn again later from it, so the sun's cache keeps a copy instead */
+/*
+ * A static buffer the game keeps rewriting (uploaded in two frames within the
+ * last 300). Its draws cannot be replayed from it later, so the sun cache keeps
+ * a copy instead.
+ */
 static int buf_volatile(const GfxBuf *b)
 {
 	return b->up_prev && b->up_last - b->up_prev <= 300 &&
@@ -1256,12 +1328,15 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	if (size > b->size)
 		size = b->size;
 	sun_cache_forget(
-		b->b); /* new contents: the cache's copy of what it drew is no longer it */
+		b->b); /* new contents: the cache's copy no longer matches */
 	b->cpu = (const uint8_t *)data, b->cpu_size = size;
 	if (b->up_last != g_serial)
 		b->up_prev = b->up_last, b->up_last = g_serial;
 	if (b->used > completed()) {
-		/* recorded or running work still reads the old contents: rename */
+		/*
+		 * Recorded or running work still reads the old contents:
+		 * rename.
+		 */
 		trash(2, (uint64_t)(uintptr_t)b->b, b->mem);
 		host_buffer((b->size + 3) & ~3u, STATIC_USAGE, 0, &b->b,
 			    &b->mem, &b->p);
@@ -1269,7 +1344,7 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	memcpy(b->p, data, size);
 }
 
-/* --- textures ------------------------------------------------------------------------------------------------ */
+/* --- textures --- */
 static void level_size(const GfxTex *t, uint32_t level, uint32_t *w,
 		       uint32_t *h)
 {
@@ -1305,9 +1380,12 @@ static VkImageView make_view(const GfxTex *t, VkImageViewType type,
 
 static GfxTex *g_rts; /* the render targets (GfxTex.rt_next) */
 
-/* force: the format (the effects' own targets, the float world target), else the D3D format's; plain: no mip chain
- * for a large render target (the effects' own); array: a 2D array of that many layers (its view one), else 0; usage:
- * more than use's (a storage image) */
+/*
+ * force: the format to use (the effects' own targets, the float world target),
+ * else the D3D format's. plain: no mip chain for a large render target (the
+ * effects' own). array: a 2D array of that many layers (its view one layer),
+ * else 0. usage: flags beyond use's (a storage image).
+ */
 static GfxTex *tex_make(int type, uint32_t fmt, uint32_t w, uint32_t h,
 			uint32_t levels, int use, VkFormat force, int plain,
 			uint32_t array, VkImageUsageFlags usage)
@@ -1317,7 +1395,10 @@ static GfxTex *tex_make(int type, uint32_t fmt, uint32_t w, uint32_t h,
 	t->vf = vk_format(fmt, use, &t->conv, &t->block, &t->texel, &sw);
 	if (force && force != t->vf) {
 		t->vf = force;
-		/* a target made float keeps the game's reads and writes BGRA8, converted (its readbacks sized by texel) */
+		/*
+		 * A target made float keeps the game's reads and writes BGRA8,
+		 * converted. Its readbacks are sized by texel.
+		 */
 		if (force == VK_FORMAT_R16G16B16A16_SFLOAT &&
 		    use == GFX_USE_RT && t->texel == 4)
 			t->texel = 8, t->conv = CONV_F16;
@@ -1341,8 +1422,11 @@ static GfxTex *tex_make(int type, uint32_t fmt, uint32_t w, uint32_t h,
 		t->vf = VK_FORMAT_B8G8R8A8_UNORM; /* TODO: decode on the CPU */
 	}
 	t->mips = t->levels;
-	/* a large color target (FFXI's background) gets a whole mip chain: the finished scene is made
-     * smaller through it rather than one bilinear sample per screen pixel (scene_mips) */
+	/*
+	 * A large color target (FFXI's background) gets a whole mip chain. The
+	 * finished scene is shrunk through it, not with one bilinear sample per
+	 * screen pixel (scene_mips).
+	 */
 	if (use == GFX_USE_RT && !plain && type == GFX_TEX_2D &&
 	    t->levels == 1 && t->w >= 1024 && t->h >= 1024)
 		while ((t->w >> t->mips) || (t->h >> t->mips))
@@ -1386,8 +1470,10 @@ static GfxTex *tex_make(int type, uint32_t fmt, uint32_t w, uint32_t h,
 		t->view = make_view(t, vt, 0, t->mips, 0, layers(t), NULL,
 				    VK_IMAGE_ASPECT_DEPTH_BIT);
 	else {
-		/* the game's draws see the levels it made: the rest of a large target's chain holds nothing
-         * until the scene filter builds it */
+		/*
+		 * The game's draws see the levels it made. The rest of a large
+		 * target's chain stays empty until the scene filter builds it.
+		 */
 		t->view = make_view(t, vt, 0, t->levels, 0, layers(t), &sw,
 				    VK_IMAGE_ASPECT_COLOR_BIT);
 		if (t->mips > t->levels)
@@ -1403,7 +1489,10 @@ static GfxTex *tex_make(int type, uint32_t fmt, uint32_t w, uint32_t h,
 			g_rts->rt_prev = t;
 		g_rts = t;
 	}
-	/* into GENERAL, where it stays; cleared, so a level read before it is written reads zeros */
+	/*
+	 * Into GENERAL, where it stays. Cleared, so a level read before it is
+	 * written reads zeros.
+	 */
 	VkCommandBuffer cb = upcmd();
 	VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
 	b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1450,7 +1539,10 @@ static void sao_forget(const GfxTex *t);
 static void glows_forget(const GfxTex *t);
 static void hdr_forget(const GfxTex *t);
 
-/* what the effects keep of t (their caches and history) let go: t goes, or its image changes */
+/*
+ * Lets go of what the effects keep of t (caches, history), when t goes or its
+ * image changes.
+ */
 static void tex_forget(const GfxTex *t)
 {
 	sun_cache_forget_tex(t);
@@ -1500,13 +1592,16 @@ void gfx_tex_destroy(GfxTex *t)
 	free(t);
 }
 
-/* the command buffer a transfer touching t goes into: the uploads' when the frame has not used t yet,
- * else the frame's own, outside a pass */
+/*
+ * The command buffer for a transfer touching t: the uploads' one when the frame
+ * has not used t yet, else the frame's own, outside a pass.
+ */
 static VkCommandBuffer transfer_cb(GfxTex *t)
 {
 	if (t->rec != g_cb_index || !g_cb) {
 		VkCommandBuffer cb = upcmd();
-		if (g_up_dirty) /* a texture's clear at creation before its first upload */
+		/* a new texture cleared before its first upload */
+		if (g_up_dirty)
 			full_barrier(cb), g_up_dirty = 0;
 		return cb;
 	}
@@ -1570,7 +1665,7 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 	gfx_tex_upload_rect(t, face, level, 0, 0, w, h, src, pitch);
 }
 
-/* rows of a level read back in Vulkan's layout -> D3D's */
+/* Converts rows of a read-back level from Vulkan's layout to D3D's. */
 static void copy_out(const GfxTex *t, const uint8_t *s, uint32_t w, uint32_t h,
 		     uint32_t row, void *dst, uint32_t pitch)
 {
@@ -1579,8 +1674,9 @@ static void copy_out(const GfxTex *t, const uint8_t *s, uint32_t w, uint32_t h,
 		uint8_t *d = (uint8_t *)dst + (size_t)y * pitch;
 		if (!t->conv)
 			memcpy(d, s + (size_t)y * row, (size_t)w * bpp);
+		/* the float world target: saturated, as the tonemap's input */
 		else if (t->conv ==
-			 CONV_F16) /* the float world target: its colors saturated, as the tonemap's input */
+			 CONV_F16)
 			for (uint32_t x = 0; x < w; ++x) {
 				const uint16_t *p =
 					(const uint16_t *)(s + (size_t)y * row +
@@ -1616,7 +1712,7 @@ static void copy_out(const GfxTex *t, const uint8_t *s, uint32_t w, uint32_t h,
 	}
 }
 
-/* a copy of the level into buf, recorded with the frame's other work */
+/* Records a copy of the level into buf with the frame's other work. */
 static void queue_readback(GfxTex *t, uint32_t face, uint32_t level, uint32_t w,
 			   uint32_t h, VkBuffer buf)
 {
@@ -1628,7 +1724,7 @@ static void queue_readback(GfxTex *t, uint32_t face, uint32_t level, uint32_t w,
 	c.imageExtent = (VkExtent3D){ w, h, 1 };
 	vkCmdCopyImageToBuffer(g_cb, t->img, VK_IMAGE_LAYOUT_GENERAL, buf, 1,
 			       &c);
-	/* the host reads it after the submission's wait */
+	/* The host reads it after the submission's wait. */
 	VkMemoryBarrier m = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 	m.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	m.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -1663,8 +1759,11 @@ void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	vmaDestroyBuffer(g_vma, buf, mem);
 }
 
-/* A surface read several times a frame keeps each read's history apart (gfx_metal.m's note): the k-th
- * read this frame gets the k-th read of the newest frame the GPU has finished. */
+/*
+ * A surface read several times a frame keeps each read's history apart (see
+ * gfx_metal.m). The k-th read this frame gets the k-th read of the newest frame
+ * the GPU has finished.
+ */
 void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 			uint32_t pitch)
 {
@@ -1691,7 +1790,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	if (best < 0)
 		gfx_tex_read(
 			t, face, level, dst,
-			pitch); /* nothing finished for this read yet: wait, once */
+			pitch); /* nothing finished for this read: wait, once */
 	else {
 		vmaInvalidateAllocation(g_vma, t->rbm[best], 0, VK_WHOLE_SIZE);
 		copy_out(t, (const uint8_t *)t->rbp[best], w, h, row, dst,
@@ -1745,11 +1844,16 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 		dst->scene = 0;
 }
 
-/* --- render passes --------------------------------------------------------------------------------------------- */
-/* A frame goes to the GPU in one submission, at Present (or earlier where a readback must wait for it). It used
- * to go in chunks of ~100 draws so the GPU could start early, but the GPU works on the previous frame meanwhile,
- * and the extra submissions cost: with effects off, one per frame was 2-7% faster in every replay scene, and
- * the GPU's clock could rise where it had thermal headroom. */
+/*
+ * --- render passes ---
+ *
+ * A frame goes to the GPU in one submission at Present, or earlier when a
+ * readback must wait for it. Splitting it into chunks of ~100 draws does not
+ * let the GPU start sooner, since it is busy with the previous frame, and the
+ * extra submissions cost. With effects off, one submission per frame was 2-7%
+ * faster in every replay scene, and left thermal headroom for the GPU clock to
+ * rise.
+ */
 
 static void color_size(uint32_t *w, uint32_t *h)
 {
@@ -1765,8 +1869,10 @@ static VkImageView attachment_view(GfxTex *t, uint32_t face, uint32_t level)
 	return *v;
 }
 
-/* the depth attachment for the current color target: the bound one when it is at least as large, or
- * a scratch one of the color target's size */
+/*
+ * The depth attachment for the current color target: the bound one if it is at
+ * least as large, else a scratch one of the color target's size.
+ */
 static GfxTex *depth_attachment(void)
 {
 	if (!g_ds || !g_rt)
@@ -1858,11 +1964,15 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 		end_pass();
 }
 
-/* --- shaders and pipelines, built off the game's thread ---------------------------------------------------
- * A pipeline for a key seen for the first time is built on a worker thread; the draws that need it are
- * skipped until it is ready (the game never waits for the compiler). Every key built is recorded in
- * the pipeline cache file and built again at start-up, as gfx_metal.m does; the driver's own cache
- * (VkPipelineCache, saved beside it) makes those builds quick. */
+/*
+ * --- shaders and pipelines, built off the game's thread ---
+ *
+ * A pipeline for a new key is built on a worker thread. Draws that need it are
+ * skipped until it is ready, so the game never waits for the compiler. Every
+ * key built is recorded in the pipeline cache file and built again at start-up,
+ * as in gfx_metal.m. The driver's own cache (VkPipelineCache, saved beside it)
+ * makes those builds quick.
+ */
 typedef struct LibKey {
 	GfxVsKey vs;
 	GfxFsKey fs;
@@ -1885,7 +1995,7 @@ typedef struct PipeKey {
 #define PIPE_MAGIC 0x314B5056u /* "VPK1" */
 
 typedef struct PipeEntry {
-	void *_Atomic state; /* NULL while building, PIPE_FAILED, or the VkPipeline */
+	void *_Atomic state; /* NULL building, PIPE_FAILED, or the VkPipeline */
 } PipeEntry;
 
 typedef struct PipeJob {
@@ -1925,8 +2035,10 @@ static uint32_t *copy_tok(const uint32_t *t, uint32_t *n)
 	return c;
 }
 
-/* GLSL to a shader module: one stage of a text with both (GFX_VS / GFX_FS) */
-/* text as SPIR-V: a vertex (0), fragment (1) or compute (2) function, GFX_VS, GFX_FS or GFX_CS defined */
+/*
+ * Compiles text to SPIR-V: a vertex (0), fragment (1) or compute (2) function,
+ * with GFX_VS, GFX_FS or GFX_CS defined.
+ */
 static VkShaderModule compile_glsl(const char *text, int fragment)
 {
 	size_t n = strlen(text);
@@ -1968,10 +2080,13 @@ static VkShaderModule compile_glsl(const char *text, int fragment)
 			glslang_program_get_info_log(prog));
 		goto done;
 	}
-	/* not glslang_program_SPIRV_generate, which runs SPIRV-Tools' validator on every module: the kit's glslang
-     * is built without SPIRV-Tools (platforms/linux/kit.sh, ENABLE_OPT off) so never did, but a build on the system's
-     * glslang (ARM Linux) did, on the pipeline workers, and crashed in it (spvtools::val); its findings went
-     * nowhere anyway */
+	/*
+	 * Not glslang_program_SPIRV_generate, which runs the SPIRV-Tools
+	 * validator on every module. The kit's glslang is built without
+	 * SPIRV-Tools (platforms/linux/kit.sh, ENABLE_OPT off), but the system
+	 * glslang on ARM Linux has it, and it crashed in spvtools::val on the
+	 * pipeline workers. Its findings went nowhere anyway.
+	 */
 	glslang_spv_options_t so = { 0 };
 	so.disable_optimizer = true;
 	glslang_program_SPIRV_generate_with_options(prog, stage, &so);
@@ -2038,8 +2153,10 @@ static VkBlendOp blend_op(uint32_t op)
 	}
 }
 
-/* a pipeline from two modules (fs may be null: depth alone) and the fixed state the key gives */
-/* make_pipeline into ncolor colour targets (blend one each) */
+/*
+ * A pipeline from two modules into ncolor color targets, one blend each, with
+ * the fixed state the key gives. fs may be null for depth alone.
+ */
 static VkPipeline
 make_pipeline_n(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
 		const VkPipelineColorBlendAttachmentState *blend,
@@ -2047,8 +2164,12 @@ make_pipeline_n(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
 		VkFormat stencil, VkPrimitiveTopology topo, VkPolygonMode fill,
 		const VkDynamicState *dyn, uint32_t ndyn, int discard)
 {
-	/* discard: 1 the rasterizer discards (ray tracing's capture: the vertex function's writes alone), 2 the depth
-     * clamped rather than clipped where the device can (the scene renderer's shadow casters) */
+	/*
+	 * discard: 1 makes the rasterizer discard (ray tracing's capture, which
+	 * needs only the vertex function's writes). 2 clamps depth rather than
+	 * clipping it where the device can (the scene renderer's shadow
+	 * casters).
+	 */
 	VkPipelineShaderStageCreateInfo st[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }
@@ -2157,9 +2278,12 @@ static const VkDynamicState DRAW_DYNAMIC[] = {
 	VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
 };
 
-/* The modules for a pair of shader keys, compiled once: pipelines that differ only in blending, their
- * attachments or topology share them (the source is the keys' alone). Kept for the session, g_libs
- * under g_lib_lock: the pipelines are built on several workers. */
+/*
+ * The modules for a pair of shader keys, compiled once. Pipelines that differ
+ * only in blending, attachments or topology share them, since the source
+ * depends on the keys alone. Kept for the session in g_libs, under g_lib_lock,
+ * because several workers build pipelines.
+ */
 typedef struct Lib {
 	VkShaderModule vm, fm; /* fm VK_NULL_HANDLE for depth alone */
 	int ok;
@@ -2179,8 +2303,12 @@ static const Lib *library(const LibKey *k, const uint32_t *vs,
 	l = (Lib *)calloc(1, sizeof *l);
 	char *src = gfx_glsl_generate(&k->vs, &k->fs, vs, ps);
 	if (src) {
-		/* captured for ray tracing: no fragments at all. (The sun's maps draw depth alone unless alpha-tested,
-         * but the bounce light's draws its casters in colour: build_pipeline leaves the function out.) */
+		/*
+		 * Captured for ray tracing: no fragment function at all. The
+		 * sun's maps draw depth alone unless alpha-tested, but bounce
+		 * light draws its casters in color, so build_pipeline leaves
+		 * the function out.
+		 */
 		int none = k->vs.shadow == 2;
 		l->vm = compile_glsl(src, 0);
 		l->fm = l->vm && !none ? compile_glsl(src, 1) : VK_NULL_HANDLE;
@@ -2210,7 +2338,7 @@ static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
 	const Lib *l = library(&k->lib, vs, ps);
 	VkShaderModule vm = l->vm, fm = l->fm;
 	if (k->lib.vs.shadow && !alpha_tested(&k->lib.fs) &&
-	    !k->pipe.write_mask) /* depth alone: nothing for the fragments to do */
+	    !k->pipe.write_mask) /* depth alone: no fragment work */
 		fm = VK_NULL_HANDLE;
 	VkPipeline p = VK_NULL_HANDLE;
 	if (l->ok) {
@@ -2231,7 +2359,10 @@ static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
 				blend_factor(sf, k->x8);
 			b.dstColorBlendFactor = b.dstAlphaBlendFactor =
 				blend_factor(df, k->x8);
-			/* SRC_ALPHA_SATURATE is not allowed for alpha: there it is ONE */
+			/*
+			 * SRC_ALPHA_SATURATE is not allowed for alpha. There it
+			 * is ONE.
+			 */
 			if (b.srcAlphaBlendFactor ==
 			    VK_BLEND_FACTOR_SRC_ALPHA_SATURATE)
 				b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -2256,7 +2387,10 @@ static VkPipeline build_pipeline(const PipeKey *k, const uint32_t *vs,
 	return p;
 }
 
-/* one record of the cache file: magic, the key, then each shader's tokens (count first) */
+/*
+ * One cache file record: magic, the key, then each shader's tokens (count
+ * first).
+ */
 static void record_job(const PipeJob *j)
 {
 	if (!g_pipe_cache[0])
@@ -2336,7 +2470,7 @@ static void queue_job(const PipeKey *k, const uint32_t *vs, uint32_t nvs,
 	pthread_mutex_unlock(&g_job_lock);
 }
 
-/* at start-up: the keys earlier sessions built, built again in the background */
+/* At start-up, rebuilds the keys earlier sessions built, in the background. */
 static void prewarm_pipelines(void)
 {
 	char dir[900];
@@ -2373,7 +2507,7 @@ static void prewarm_pipelines(void)
 		n, g_pipe_cache);
 }
 
-/* the driver's pipeline cache, beside the keys */
+/* The driver's pipeline cache, beside the keys */
 static void vk_cache_load(void)
 {
 	char dir[900];
@@ -2403,7 +2537,10 @@ static void vk_cache_load(void)
 	free(data);
 }
 
-/* every minute or so while new pipelines come: the driver's cache to disk */
+/*
+ * Saves the driver's cache to disk about once a minute while new pipelines
+ * arrive.
+ */
 static void vk_cache_save(void)
 {
 	static uint64_t last, last_count;
@@ -2432,7 +2569,9 @@ static void vk_cache_save(void)
 	free(data);
 }
 
-/* the pipeline for a key, queued for building the first time (null until built) */
+/*
+ * The pipeline for a key, queued for building the first time. NULL until built.
+ */
 static VkPipeline pipeline_for(const PipeKey *k, const uint32_t *vs_tokens,
 			       const uint32_t *ps_tokens)
 {
@@ -2466,7 +2605,7 @@ static VkPipeline pipeline(const GfxDraw *d, GfxTex *depth, int *water)
 	k.lib.vs = d->vs, k.lib.fs = d->fs, k.pipe = d->pipe;
 	k.lib.vs.water = *water == 1,
 	k.lib.fs.water = (uint8_t)*water; /* water_mode */
-	/* the world's lit draws lit per pixel (gfx_msl.c pixel_lit) */
+	/* The world's lit draws are lit per pixel (gfx_msl.c pixel_lit). */
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat)
 		k.lib.vs.pixel = g_fxs.light >= 2.0f ? 2 : 1;
@@ -2478,19 +2617,22 @@ static VkPipeline pipeline(const GfxDraw *d, GfxTex *depth, int *water)
 	k.fill = d->fill == 2 && k.topo == 2 && g_has_lines;
 	VkPipeline p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
 	if (!p && k.lib.vs.pixel) {
-		/* lit per pixel, still building: lit per vertex meanwhile */
+		/*
+		 * Per-pixel lighting still building: light per vertex
+		 * meanwhile.
+		 */
 		k.lib.vs.pixel = 0;
 		p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
 	}
 	if (!p && *water) {
-		/* water still building: as the game drew it meanwhile */
+		/* Water still building: draw it as the game did meanwhile. */
 		k.lib.vs.water = k.lib.fs.water = 0, *water = 0;
 		p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
 	}
 	return p;
 }
 
-/* --- samplers ------------------------------------------------------------------------------------------------- */
+/* --- samplers --- */
 static VkSamplerAddressMode address(uint32_t a)
 {
 	switch (a) {
@@ -2546,7 +2688,7 @@ static VkSampler sampler(const GfxSampler *k)
 	return s;
 }
 
-/* --- drawing --------------------------------------------------------------------------------------------------- */
+/* --- drawing --- */
 static VkCompareOp compare(uint32_t f)
 {
 	switch (f) {
@@ -2591,10 +2733,13 @@ static VkStencilOp stencil_op(uint32_t op)
 	}
 }
 
-/* D3D's viewport, clamped to the target, as Vulkan's with y flipped (a negative height: D3D's clip
- * space has y up, Vulkan's down). 0 when nothing of it is left. */
+/*
+ * D3D's viewport clamped to the target, as a Vulkan viewport with y flipped
+ * (negative height), since D3D clip space has y up and Vulkan's has y down. 0
+ * when none of it is left.
+ */
 static VkViewport
-	g_set_vp; /* the last viewport and scissor the draws set (a glow keeps them: glow_new) */
+	g_set_vp; /* last viewport and scissor set (glow_new keeps them) */
 static VkRect2D g_set_sc;
 
 static int set_viewport(const uint32_t vp[6])
@@ -2623,7 +2768,7 @@ static int set_viewport(const uint32_t vp[6])
 	return 1;
 }
 
-/* GfxDraw.scissor, clamped to the target; none: all of it */
+/* GfxDraw.scissor clamped to the target. None means all of it. */
 static void set_scissor(const int32_t sc[4])
 {
 	uint32_t w, h;
@@ -2650,7 +2795,7 @@ static void set_scissor(const int32_t sc[4])
 	g_set_sc = r;
 }
 
-/* index count for a D3D primitive count */
+/* Index count for a D3D primitive count */
 static uint32_t vertex_count(uint32_t prim, uint32_t n)
 {
 	switch (prim) {
@@ -2687,16 +2832,23 @@ static VkPrimitiveTopology vk_prim(uint32_t prim)
 	}
 }
 
-/* The scene filter (gfx_metal.m scene_mips): a large render target drawn smaller onto a large target
- * is sampled through its mips, made here from it as it is now. */
+/*
+ * The scene filter (gfx_metal.m scene_mips). A large render target drawn
+ * smaller onto a large target is sampled through its mips, built here from its
+ * current contents.
+ */
 static void scene_mips(const GfxDraw *d)
 {
 	if (g_fxs.fx == 0.0f || g_fxs.filter == 0.0f || !d->vs.rhw || !g_rt)
 		return;
 	uint32_t tw, th;
 	color_size(&tw, &th);
+	/*
+	 * Only onto a large target: not the flare's probe, nor the game's
+	 * 256x256 targets (gfx_metal.m).
+	 */
 	if (tw < 512 || th < 512)
-		return; /* onto a large target only: not the flare's probe, nor the game's 256x256 targets (gfx_metal.m) */
+		return;
 	for (int i = 0; i < 8; ++i) {
 		GfxTex *t = d->tex[i];
 		int wanted = d->fs.prog || i < d->fs.nstages ? d->fs.st[i].tex :
@@ -2735,42 +2887,54 @@ static void scene_mips(const GfxDraw *d)
 	}
 }
 
-/* --- the sun's shadow map: the scene's casters, drawn again from the sun (gfx_scene_done) --------------
- * Each opaque draw of the scene (GfxDraw.caster) is recorded as it is encoded - its pipeline key and the
- * buffers, uniforms and textures it was bound with, all alive until the frame ends - and when the scene
- * is done they are drawn again into a depth map from the sun (gfx_metal.m's note). A record keeps where
- * its bytes are on the CPU too (the cache copies what the game rewrites). */
+/*
+ * --- the sun's shadow map: the scene's casters, drawn again from the sun ---
+ *
+ * Each opaque draw of the scene (GfxDraw.caster) is recorded as it is encoded:
+ * its pipeline key and its buffers, uniforms and textures, all alive until the
+ * frame ends. When the scene is done (gfx_scene_done) they are drawn again into
+ * a depth map from the sun, as in gfx_metal.m. A record also keeps where its
+ * bytes are on the CPU, because the cache copies what the game rewrites.
+ */
 typedef struct Caster {
 	LibKey lib;
 	const uint32_t *vs, *ps;
 	VkBuffer vb[GFX_NSTREAMS], ub, ib;
 	VkDeviceSize voff[GFX_NSTREAMS], uoff, ioff;
+	/* whole CPU buffer each is bound from, and size */
 	const uint8_t *
-		vbp[GFX_NSTREAMS]; /* the whole buffer each is bound from, on the CPU, and its size */
+		vbp[GFX_NSTREAMS];
 	size_t vblen[GFX_NSTREAMS];
 	const uint8_t *ibp;
 	size_t iblen;
 	const GfxU *
-		up; /* the uniforms, as bound: its g_caster_u, not the ring's copy */
+		up; /* uniforms as bound: g_caster_u, not the ring */
+	/*
+	 * Textures for an alpha test and the bounce light's map (in color). The
+	 * cache keeps only an alpha test's.
+	 */
 	VkImageView
-		tex[8]; /* for an alpha test, and the bounce light's map (in colour); the cache's an alpha test's alone */
+		tex[8];
 	GfxSampler samp[8];
 	VkPrimitiveTopology prim;
 	uint32_t n, vstart;
 	uint8_t itype; /* 0 no indices, 2 or 4 bytes each */
-	uint8_t fixed; /* every vertex and index from buffers the game keeps (the zone's): cached (sun_cache) */
-	uint8_t keep; /* not fixed, but a placed object (not a character): kept as a copy (sun_cache_update) */
+	uint8_t fixed; /* all from buffers the game keeps (zone): cached */
+	uint8_t keep; /* placed object, not fixed: cached as a copy */
 	uint8_t has_pos;
-	uint8_t lost_tex; /* its alpha test's texture was destroyed this frame: drawn, but not cached (sun_cache_forget_tex) */
+	uint8_t lost_tex; /* alpha test texture destroyed: drawn, not cached */
 	int32_t zbias;
-	float clip0[4]; /* its first vertex in the camera's clip space (gfx_clip0): where this copy stands */
+	float clip0[4]; /* first vertex in clip space (gfx_clip0) */
 } Caster;
 
 static Caster *g_casters;
 static uint32_t g_ncasters, g_casters_cap;
-/* each caster's uniforms in host memory (g_casters[i].up is &g_caster_u[i]), as gfx_d3d12.c keeps them: the
- * ring is write-combined, and reading it back is uncached - sun_cache_update's copy from it took 40 ms of
- * a 50 ms frame in Bastok Markets */
+/*
+ * Each caster's uniforms in host memory (g_casters[i].up is &g_caster_u[i]), as
+ * in gfx_d3d12.c. The ring is write-combined, so reading it back is uncached.
+ * sun_cache_update's copy from it took 40 ms of a 50 ms frame in Bastok
+ * Markets.
+ */
 static GfxU *g_caster_u;
 
 static void casters_clear(void)
@@ -2778,17 +2942,22 @@ static void casters_clear(void)
 	g_ncasters = 0;
 }
 
-/* --- the glow: the scene's additive draws, drawn again for the post bloom (post_bloom; gfx_metal.m's glow_new) ---
- * The world's lamps, spell effects and the sun's halo are additive draws (the destination blended by ONE). Each one into
- * a 3D scene's target is recorded as it is encoded - its pipeline, dynamic state and bindings, all alive until the
- * frame ends - and when the scene is done they are drawn again onto black over the scene's depth (post_glow): what
- * glows, as bright as it was added. */
+/*
+ * --- the glow: additive draws drawn again for the post bloom ---
+ *
+ * The world's lamps, spell effects and the sun's halo are additive draws
+ * (destination blended by ONE). Each one into a 3D scene's target is recorded
+ * as it is encoded: its pipeline, dynamic state and bindings, all alive until
+ * the frame ends. When the scene is done, post_glow draws them again onto black
+ * over the scene's depth. That gives what glows, as bright as it was added
+ * (post_bloom; gfx_metal.m's glow_new).
+ */
 typedef struct Glow {
 	const GfxTex *
-		rt; /* the target (compared only: gfx_tex_destroy drops its glows) */
-	VkFormat fmt; /* its format, which the pipeline was built for */
+		rt; /* target, compared only (gfx_tex_destroy drops glows) */
+	VkFormat fmt; /* the format its pipeline was built for */
 	VkImageView
-		depth; /* the depth attachment it was tested against (VK_NULL_HANDLE: none) */
+		depth; /* depth attachment tested (VK_NULL_HANDLE: none) */
 	int stencil; /* that attachment has stencil */
 	VkPipeline pipe;
 	VkViewport vp;
@@ -2807,7 +2976,7 @@ typedef struct Glow {
 
 static Glow *g_glows;
 static uint32_t g_nglows, g_glows_cap;
-/* a glow's binding: a write of one buffer or one image */
+/* A glow's binding: a write of one buffer or one image */
 typedef struct GlowBind {
 	uint32_t binding;
 	VkDescriptorType type;
@@ -2824,7 +2993,7 @@ static void glows_clear(void)
 	g_nglows = g_nglow_binds = 0;
 }
 
-/* the draw's writes kept for its glow */
+/* Keeps the draw's writes for its glow. */
 static void glow_binds(Glow *g, const VkWriteDescriptorSet *w, uint32_t nw)
 {
 	if (g_nglow_binds + nw > g_glow_binds_cap) {
@@ -2845,7 +3014,7 @@ static void glow_binds(Glow *g, const VkWriteDescriptorSet *w, uint32_t nw)
 	}
 }
 
-/* a target going: its glows go too */
+/* When a target goes, its glows go too. */
 static void glows_forget(const GfxTex *t)
 {
 	uint32_t k = 0;
@@ -2855,7 +3024,10 @@ static void glows_forget(const GfxTex *t)
 	g_nglows = k;
 }
 
-/* a record for this draw when it glows: post bloom on, an additive 3D draw into the target's first level */
+/*
+ * A glow record for this draw if it glows: post bloom on, and an additive 3D
+ * draw into the target's first level.
+ */
 static Glow *glow_new(const GfxDraw *d, int water)
 {
 	if (g_fxs.post_bloom <= 0.0f || g_fxs.bloom_emissive_fx <= 0.0f ||
@@ -2863,8 +3035,11 @@ static Glow *glow_new(const GfxDraw *d, int water)
 	    d->depth.stencil || g_rt_face || g_rt_level || !g_rt ||
 	    g_nglows >= 4096)
 		return NULL;
-	/* not the sky's own layers (drawn round the camera: no translation in world x view), which would haze all of it;
-     * the sun and a bright sky glow by the threshold instead */
+	/*
+	 * Not the sky's own layers, which are drawn round the camera (no
+	 * translation in world x view) and would haze the whole sky. The sun
+	 * and a bright sky glow through the threshold instead.
+	 */
 	if (!d->vs.prog &&
 	    fabsf(d->u.wv[12]) + fabsf(d->u.wv[13]) + fabsf(d->u.wv[14]) <
 		    1e-3f)
@@ -2878,7 +3053,10 @@ static Glow *glow_new(const GfxDraw *d, int water)
 	return g;
 }
 
-/* clip-space position of the draw's first vertex in out (gfx_clip0); 0 when it cannot be had */
+/*
+ * Clip-space position of the draw's first vertex in out (gfx_clip0). 0 when it
+ * cannot be found.
+ */
 static int draw_clip0(const GfxDraw *d, float out[4])
 {
 	const uint8_t *base[GFX_NSTREAMS];
@@ -2899,9 +3077,11 @@ static int draw_clip0(const GfxDraw *d, float out[4])
 	return gfx_clip0(d, base, have, out);
 }
 
-/* a shader's tokens as casters hold them: the game's own are freed by DeleteVertexShader, but an entry
- * of the sun's cache may build its shadow pipeline from them long after. One copy per program (its
- * hash, as the pipelines' keys have it), kept for the session. */
+/*
+ * A shader's tokens kept for casters. DeleteVertexShader frees the game's copy,
+ * but a sun cache entry may build its shadow pipeline from them long after. One
+ * copy per program (its hash, as in the pipeline keys), kept for the session.
+ */
 static const uint32_t *tokens_kept(uint32_t prog, int pixel, const uint32_t *t)
 {
 	static Map kept;
@@ -2954,7 +3134,10 @@ static VkImageView fsr_view(GfxTex *t, const uint32_t vp[6]);
 
 static void draw_encode(const GfxDraw *d)
 {
-	/* the world put on a larger target (FSR 1): what is sampled in its place, made up first (it ends the pass) */
+	/*
+	 * The world drawn onto a larger target (FSR 1): what is sampled in its
+	 * place, made first because it ends the pass.
+	 */
 	VkImageView fsr[8] = { 0 };
 	if (g_fxs.upscale >= 0.5f && d->vs.rhw && g_rt)
 		for (int i = 0; i < 8; ++i) {
@@ -3027,7 +3210,10 @@ static void draw_encode(const GfxDraw *d)
 		vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK,
 					 sref),
 			g_dyn.sref = sref;
-	/* D3D's front faces are clockwise on screen; CULL_CCW (the default) culls the back ones */
+	/*
+	 * D3D's front faces are clockwise on screen. CULL_CCW (the default)
+	 * culls the back ones.
+	 */
 	if (!v)
 		vkCmdSetFrontFace(cb, VK_FRONT_FACE_CLOCKWISE);
 	VkCullModeFlags cull = d->cull == 3 ? VK_CULL_MODE_BACK_BIT :
@@ -3051,8 +3237,11 @@ static void draw_encode(const GfxDraw *d)
 	VkDescriptorBufferInfo bi[GFX_NSTREAMS + 2];
 	VkDescriptorImageInfo ii[10];
 	uint32_t nw = 0;
-	/* the uniforms the draw's functions read (as gfx_metal.m: what the key uses, room for the whole
-     * struct), with each stream's bytes past its binding's aligned offset added to its registers' */
+	/*
+	 * The uniforms the draw's functions read, as in gfx_metal.m: what the
+	 * key uses, with room for the whole struct. Each stream's bytes past
+	 * its binding's aligned offset are added to its registers.
+	 */
 	size_t need = offsetof(GfxU, light) +
 		      (size_t)d->vs.nlights * sizeof(GfxLight);
 	if (d->vs.prog)
@@ -3067,7 +3256,10 @@ static void draw_encode(const GfxDraw *d)
 	Caster *rec = d->caster && g_fxs.fx != 0.0f && g_fxs.sun > 0.0f ?
 			      caster_new(d) :
 			      NULL;
-	/* put together in host memory (a caster's in its g_caster_u) and copied to the write-combined ring once */
+	/*
+	 * Built in host memory (a caster's in its g_caster_u) and copied to the
+	 * write-combined ring once.
+	 */
 	GfxU own;
 	GfxU *hu = rec ? &g_caster_u[g_ncasters - 1] : &own;
 	memcpy(hu, &d->u, need);
@@ -3144,8 +3336,11 @@ static void draw_encode(const GfxDraw *d)
 		else {
 			view = t->view;
 			if (g_fxs.fx != 0.0f) {
-				/* the world's solid textures, where every mip is there: trilinear and anisotropic
-                 * (gfx_metal.m draw_encode) */
+				/*
+				 * The world's solid textures with every mip
+				 * present: trilinear and anisotropic
+				 * (gfx_metal.m draw_encode).
+				 */
 				if (!d->vs.rhw && d->depth.zwrite &&
 				    !d->fs.st[i].projected &&
 				    g_fxs.aniso > 1.0f && t->levels > 1 &&
@@ -3157,7 +3352,10 @@ static void draw_encode(const GfxDraw *d)
 						(uint8_t)(g_fxs.aniso > 16.0f ?
 								  16.0f :
 								  g_fxs.aniso);
-				/* the finished scene made smaller: through its mips */
+				/*
+				 * The finished scene drawn smaller: sample
+				 * through its mips.
+				 */
 				else if (t->scene && t->mipview)
 					sk.min = 3, sk.mag = 2, sk.mip = 2,
 					sk.max_aniso = 16, sk.max_level = 0,
@@ -3205,7 +3403,7 @@ static void draw_encode(const GfxDraw *d)
 		glow_binds(gl, w, nw);
 	}
 	if (d->prim == GFX_TRIANGLEFAN) {
-		/* a list with the same vertices, as on Metal */
+		/* A list with the same vertices, as on Metal */
 		uint32_t *idx = (uint32_t *)ring((size_t)n * 4, 16, &buf, &off);
 		for (uint32_t i = 0; i < d->count; ++i) {
 			uint32_t k[3] = { 0, i + 1, i + 2 };
@@ -3284,7 +3482,7 @@ void gfx_draw(const GfxDraw *d)
 		g_prof.draw_ns += gfx_now_ns() - t0, g_prof.draws++;
 }
 
-/* --- clears ---------------------------------------------------------------------------------------------------- */
+/* --- clears --- */
 void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	       uint32_t color, float z, uint32_t stencil, const uint32_t vp[6])
 {
@@ -3302,7 +3500,7 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	int whole = !nrects && vp[0] == 0 && vp[1] == 0 && vp[2] >= w &&
 		    vp[3] >= h;
 	if (whole) {
-		/* the next pass starts cleared: close this one */
+		/* The next pass starts cleared, so close this one. */
 		end_pass();
 		g_pending_clear |= flags;
 		if (flags & 1)
@@ -3336,7 +3534,7 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	}
 	if (!nca)
 		return;
-	/* the viewport, intersected with each rectangle */
+	/* The viewport, intersected with each rectangle */
 	int32_t vx0 = (int32_t)vp[0], vy0 = (int32_t)vp[1],
 		vx1 = vx0 + (int32_t)vp[2], vy1 = vy0 + (int32_t)vp[3];
 	if (vx1 > (int32_t)w)
@@ -3366,12 +3564,17 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	}
 }
 
-/* --- scene effects (gfx_scene_done) -----------------------------------------------------------------------------
- * gfx_metal.m's, on Vulkan: on the finished 3D scene, in place, when fx is on - ambient occlusion and the
- * sun's shadows (its maps and contact shadows), height fog, bloom, god rays and a color grade; FXAA on
- * its own (aa). The passes are FX_MSL's in GLSL, one text with each pass under FX_<NAME>; their
- * uniforms are FxU (gfx_scene.h), at binding 0, their textures t0..t5 at 1-6 and the sun's maps again
- * through a compare sampler at 7 and 8. Every pass is a full-screen triangle into its own target. */
+/*
+ * --- scene effects (gfx_scene_done) ---
+ *
+ * gfx_metal.m's, on Vulkan. When fx is on, these run in place on the finished
+ * 3D scene: ambient occlusion, the sun's shadows (maps and contact shadows),
+ * height fog, bloom, god rays and a color grade. FXAA runs on its own (aa). The
+ * passes are FX_MSL's in GLSL, one text with each pass under FX_<NAME>.
+ * Uniforms are FxU (gfx_scene.h) at binding 0, textures t0..t5 at 1-6, and the
+ * sun's maps again through a compare sampler at 7 and 8. Each pass is a
+ * full-screen triangle into its own target.
+ */
 static const char FX_GLSL[] =
 	"layout(std140, set = 0, binding = 0) uniform FxUB {\n"
 	"  vec4 proj;   // P00, P11, P20, P21\n"
@@ -3548,7 +3751,10 @@ static const char FX_GLSL[] =
 	"float sun_map(vec3 P, vec3 N, float dist, float k) {\n"
 	"  float nl = dot(N, u.sun.xyz);\n"
 	"  float face = mix(1.0 - 0.6 * u.smap2.y, 1.0, smoothstep(-0.3, 0.25, nl)), use = smoothstep(-0.05, 0.15, nl);\n"
-	/* turned from the sun: looked up too, shaded only by casters a unit or more away (gfx_hlsl.c) */
+	/*
+	 * Facing away from the sun: still looked up, but shaded only by casters
+	 * a unit or more away (gfx_hlsl.c).
+	 */
 	"  float mw = mix(max(u.smap2.z, 1.0), u.smap2.z, use);\n"
 	"  float en = 0.0, ef = 0.0, s = 1.0;\n"
 	"  if (u.smapn2.y > 0.0)\n"
@@ -3566,7 +3772,10 @@ static const char FX_GLSL[] =
 	"  if (dist <= 0.0) { oc = vec4(1.0, 0.0, 1.0, 1.0); return; }\n"
 	"  vec3 r = pos_ic(kc + vec2(1, 0)) - P, l = P - pos_ic(kc - vec2(1, 0));\n"
 	"  vec3 d = pos_ic(kc + vec2(0, 1)) - P, t = P - pos_ic(kc - vec2(0, 1));\n"
-	/* at the viewport's edge one side is the pixel itself (pos_at clamps to it): zero, its cross a NaN */
+	/*
+	 * At the viewport's edge one neighbor is the pixel itself (pos_at
+	 * clamps to it). That gives zero, and its cross product a NaN.
+	 */
 	"  vec3 dx = (abs(r.z) < abs(l.z) && dot(r, r) > 0.0) || dot(l, l) == 0.0 ? r : l;\n"
 	"  vec3 dy = (abs(d.z) < abs(t.z) && dot(d, d) > 0.0) || dot(t, t) == 0.0 ? d : t;\n"
 	"  vec3 nc = cross(dx, dy);\n"
@@ -3598,8 +3807,11 @@ static const char FX_GLSL[] =
 	"}\n"
 	"#endif\n"
 	"\n"
-	/* the bounce light (gfx_hlsl.c's fx_gi, which says what each step does): depth at t0, the map's depth
-     * at t1, its colour at t2; rgb the light, a the distance */
+	/*
+	 * Bounce light (gfx_hlsl.c's fx_gi says what each step does). t0 is
+	 * depth, t1 the map's depth, t2 its color. Output rgb is the light, a
+	 * the distance.
+	 */
 	"#ifdef FX_GI\n"
 	"vec3 normal_at(vec2 px, vec3 P) {\n"
 	"  vec3 r = pos_at(t0, px + vec2(1, 0)) - P, l = P - pos_at(t0, px - vec2(1, 0));\n"
@@ -3672,7 +3884,10 @@ static const char FX_GLSL[] =
 	"}\n"
 	"#endif\n"
 	"\n"
-	/* one level of the bounce light's map from the level above: the average of the 2x2 over it */
+	/*
+	 * One level of the bounce light's map from the level above: the average
+	 * of the 2x2 over it.
+	 */
 	"#ifdef FX_MIP\n"
 	"void main() { oc = texture(t0, vuv); }\n"
 	"#endif\n"
@@ -3727,8 +3942,11 @@ static const char FX_GLSL[] =
 	"  vec2 uv = (u.vp.xy + vuv * u.vp.zw) / u.size.xy, t = 1.0 / u.size.xy;\n"
 	"  vec3 c = 0.25 * (texture(t0, uv + t * vec2(-1, -1)).rgb + texture(t0, uv + t * vec2(1, -1)).rgb +\n"
 	"                   texture(t0, uv + t * vec2(-1, 1)).rgb + texture(t0, uv + t * vec2(1, 1)).rgb);\n"
-	/* as the composite will shade it: the scene is read as it was before the occlusion and the sun's shadows,
-     * and a character in a cliff's shadow, drawn dark, still glowed as bright as in the open */
+	/*
+	 * Shade it as the composite will. The scene is read as it was before
+	 * occlusion and sun shadows, so a character drawn dark in a cliff's
+	 * shadow would otherwise glow as bright as in the open.
+	 */
 	"  if (u.ao.y > 0.0 || u.shadow.x > 0.0 || u.smap.x > 0.0) {\n"
 	"    vec4 os = textureLod(t1, vuv, 0.0);\n"
 	"    c *= mix(1.0, os.x, u.ao.y) * mix(1.0, os.z, u.smap.x) * mix(1.0, os.w, u.shadow.x);\n"
@@ -3740,11 +3958,17 @@ static const char FX_GLSL[] =
 	"}\n"
 	"#endif\n"
 	"\n"
-	/* FSR 1 (upscale on the back ends other than Metal; the host draws the world smaller, upscale_background):
-     * EASU makes the world up to the size the game puts it at, RCAS sharpens it. AMD FidelityFX Super
-     * Resolution 1.0, ported from third_party/fsr1/ffx_fsr1.h (the 32-bit float paths). Copyright (c) 2021
-     * Advanced Micro Devices, Inc. All rights reserved; MIT license (third_party/fsr1/license.txt).
-     * u.vp: the input's size, the output's; u.size: the input texture's size, RCAS's strength (its con). */
+	/*
+	 * FSR 1, the upscaler on back ends other than Metal. The host draws the
+	 * world smaller (upscale_background). EASU scales it up to the size the
+	 * game shows it at, and RCAS sharpens it. Ported from AMD FidelityFX
+	 * Super Resolution 1.0, third_party/fsr1/ffx_fsr1.h (the 32-bit float
+	 * paths). Copyright (c) 2021 Advanced Micro Devices, Inc. All rights
+	 * reserved. MIT license (third_party/fsr1/license.txt).
+	 *
+	 * u.vp: the input's size, then the output's. u.size: the input
+	 * texture's size, then RCAS's strength (its con).
+	 */
 	"#if defined(FX_EASU) || defined(FX_RCAS)\n"
 	"float fsr_rcp_lo(float a) { return uintBitsToFloat(0x7ef07ebbu - floatBitsToUint(a)); }\n"
 	"float fsr_rcp_med(float a) { float b = uintBitsToFloat(0x7ef19fffu - floatBitsToUint(a)); return b * (-b * a + 2.0); }\n"
@@ -3946,7 +4170,10 @@ static const char FX_GLSL[] =
 	"  return w > 0.0 ? s / w : vec3(1.0);\n"
 	"}\n"
 	"vec3 screen(vec3 a, vec3 b) { return 1.0 - (1.0 - clamp(a, 0.0, 1.0)) * (1.0 - clamp(b, 0.0, 1.0)); }\n"
-	/* the bounce light at uv from its half size: the four round it, each as near in distance as it is */
+	/*
+	 * Bounce light at uv from its half-size map: the four texels around it,
+	 * each weighted by how close its distance is.
+	 */
 	"vec3 gi_at(vec2 uv, float dist) {\n"
 	"  if (dist <= 0.0) return vec3(0.0);\n"
 	"  ivec2 sz = textureSize(t6, 0), hi = sz - 1;\n"
@@ -3969,12 +4196,18 @@ static const char FX_GLSL[] =
 	"  int dbg = int(u.grade.w);\n"
 	"  float vz = view_z(depth_at(t2, px));\n" /* once: the grade wants it always */
 	"  vec3 os = u.ao.y > 0.0 || u.shadow.x > 0.0 || u.smap.x > 0.0 ? ao_at(vuv, vz * u.hand.x) : vec3(1.0);\n"
-	/* what glows (a lamp's glass, a lit doorway: near white in a colour) is light, not a surface: the occlusion
-     * leaves it, as it greyed the lamps it stood next to */
+	/*
+	 * What glows (a lamp's glass, a lit doorway: near white in a color) is
+	 * light, not a surface. Occlusion leaves it alone, or it grays lamps
+	 * that stand next to walls.
+	 */
 	"  float o = mix(os.x, 1.0, smoothstep(0.6, 0.95, max(c.r, max(c.g, c.b)))), sun = mix(1.0, os.y, u.smap.x) * mix(1.0, os.z, u.shadow.x);\n"
 	"  if (dbg == 1) { oc = vec4(o, o, o, c.a); return; }\n"
 	"  if (dbg == 5) { oc = vec4(vec3(sun), c.a); return; }\n"
-	/* the bounce light (t6) on the surface's own colour, mostly where the sun does not reach (gfx_hlsl.c) */
+	/*
+	 * Bounce light (t6) on the surface's own color, mostly where the sun
+	 * does not reach (gfx_hlsl.c)
+	 */
 	"  vec3 gl = u.gi.x > 0.0 ? gi_at(vuv, vz * u.hand.x) : vec3(0.0);\n"
 	"  if (dbg == 6) { oc = vec4(gl * 3.0, c.a); return; }\n"
 	"  if (dbg == 7 && px.x < u.vp.x + u.vp.z * 0.5) gl = vec3(0.0);\n"
@@ -4009,8 +4242,11 @@ static const char FX_GLSL[] =
 	"  c.rgb = screen(c.rgb, add);\n"
 	"  vec3 x = mix(vec3(dot(c.rgb, LUMA)), c.rgb, u.grade.y);\n"
 	"  x = clamp(x, 0.0, 1.0);\n"
-	/* the contrast curve leaves what nothing was drawn on (no depth). (The game's sky dome has depth: it
-     * stands round the camera, no farther than the walls, so the curve still darkens it.) */
+	/*
+	 * The contrast curve skips pixels with no depth (nothing drawn). The
+	 * game's sky dome has depth, no farther than the walls, so the curve
+	 * still darkens it.
+	 */
 	"  x = mix(x, x * x * (3.0 - 2.0 * x), u.grade.z * (vz != 0.0 ? 1.0 : 0.0));\n"
 	"  c.rgb = mix(c.rgb, x, u.grade.x);\n"
 	"  oc = c;\n"
@@ -4027,45 +4263,53 @@ static struct {
 	VkPipeline ao_pipe, blur_pipe, bright_pipe, down_pipe, gauss_pipe,
 		raymask_pipe, rays_pipe, comp_pipe, temporal_pipe, aa_pipe,
 		linz_pipe, zmip_pipe, gi_pipe, gitemp_pipe, mip_pipe;
-	GfxTex *lz; /* the occlusion's depth: view z at its size and three levels below (FX_LINZ, FX_ZMIP) */
-	GfxTex *aa_src; /* the scene as it was, for the anti-aliasing pass to read (scene_aa) */
+	GfxTex *lz; /* AO depth: view z, its size plus three levels */
+	GfxTex *aa_src; /* the scene before anti-aliasing (scene_aa) */
 	GfxTex *src, *ao0, *ao1, *b1a, *b1b, *b2a, *b2b, *ra,
 		*rb; /* src: the composite's spare (or the scene copied) */
-	GfxTex *hist[2]; /* the occlusion and shadows after the temporal pass: this frame's and the one before */
+	GfxTex *hist[2]; /* AO and shadows after the temporal pass, 2 frames */
 	int hist_at; /* which of hist[] the frame before wrote */
 	uint64_t hist_serial; /* the frame it was written (0: none) */
 	float prev_view[16], prev_proj[16], prev_cam[3];
 	float last_cam
-		[3]; /* where the camera was at the last scene (a jump is a new place) */
+		[3]; /* camera at the last scene (a jump: a new place) */
 	GfxTex *smap, *smapn,
 		*sdummy; /* the sun's shadow maps (far, near), a stand-in */
-	/* the bounce light: the casters near the camera as the sun sees them, depth and colour (with three
-     * levels below); the gather at half the occlusion's size; after the temporal pass, this frame's and
-     * the one before; the sampler that reads the colour's levels (samp reads level 0 alone) */
+	/*
+	 * Bounce light: the casters near the camera as the sun sees them, depth
+	 * and color (with three levels below). The gather at half the
+	 * occlusion's size. After the temporal pass, this frame's and the
+	 * previous one. The sampler that reads the color's levels (samp reads
+	 * level 0 only).
+	 */
 	GfxTex *gimap, *gicol, *gi0, *gi1,
 		*gih[2]; /* (gi1: the traced bounce light's smoothing, rt_giblur) */
 	int gih_at;
 	uint64_t gih_serial,
-		prev_serial; /* the frames the bounce's history and the camera (prev_view) were kept */
+		prev_serial; /* frames the GI history and prev_view were kept */
 	VkSampler mipsamp;
-	uint32_t mip_in; /* fx_pass: the inputs read through mipsamp (a bit each) */
+	uint32_t mip_in; /* fx_pass inputs read through mipsamp, a bit each */
 	float focus[3]; /* the player's place in the world (gfx_set_focus) */
 	int has_focus;
-	/* what the fog and rays follow, eased from frame to frame (fx_ease) */
+	/* What the fog and rays follow, eased from frame to frame (fx_ease) */
 	int eased;
 	uint64_t eased_serial;
 	float fog_on, fogc[3], up[3], sun[3], suncol[3];
-	float sunw[3]; /* toward the sun in the world, as the last lit draw gave it, and the frame it was seen */
+	/*
+	 * World direction to the sun from the last lit draw, and the frame it
+	 * was seen
+	 */
+	float sunw[3];
 	float sun0[3], sunt[3],
-		sunp; /* the sun's glide from its last step (sun0) to the game's (sunt), sunp of the way */
+		sunp; /* sun glide from sun0 to the game's sunt, sunp done */
 	float direct; /* how much of the game's light is the sun's, eased */
 	uint64_t sunw_seen;
-	/* the shadows' profile (FFXI_PROFILE) */
+	/* The shadows' profile (FFXI_PROFILE) */
 	uint32_t st_frames, st_own, st_map, st_cmin, st_cmax, st_drawn_this,
 		st_cached;
 	float st_across;
 	uint64_t st_last;
-	/* the trace (gfx_trace_dump): each scene done */
+	/* The trace (gfx_trace_dump), per scene done */
 	uint32_t tr_live, tr_cached, tr_skipped, tr_depth;
 	float tr_strength, tr_day, tr_dl, tr_al, tr_fog[3];
 	int fogc_set;
@@ -4075,8 +4319,11 @@ static struct {
 		float fog[3], dl, al, strength, day, sun[3], cam[3], across;
 	} trace[1200];
 	uint32_t ntrace;
-	/* the water (water_mode): the scene's camera and light as its draws need them (set by gfx_scene_done
-     * the frame it was), and the copies of the target it draws over */
+	/*
+	 * Water (water_mode): the scene's camera and light for its draws, set
+	 * by gfx_scene_done for that frame, and copies of the target it draws
+	 * over.
+	 */
 	struct WaterU {
 		float iv[16], view[16], zp[4], hand[4], size[4], sun[4],
 			suncol[4], sky[4], p[4], p2[4];
@@ -4086,30 +4333,36 @@ static struct {
 	const GfxTex
 		*w_from; /* the target they were copied from, and the frame */
 	uint64_t w_serial;
-	VkBuffer ub; /* the uniforms of the passes being recorded (fx_uniforms) */
+	VkBuffer ub; /* uniforms of the passes being recorded */
 	VkDeviceSize uoff;
 } g_fx;
 
 static VkDescriptorSetLayout g_fx_dsl;
 static VkPipelineLayout g_fx_layout;
 
-/* a toward b by k; the first time, b */
+/* Moves a toward b by k. The first time, a becomes b. */
 static void fx_ease(float *a, const float *b, int n, float k)
 {
 	for (int i = 0; i < n; ++i)
 		a[i] = g_fx.eased ? a[i] + (b[i] - a[i]) * k : b[i];
 }
 
-/* In a Mog House (host64.c, from the zone-in packet): the room's ceiling stands between the sun and
- * everything in it, so the sun's shadows would black the room out; they are scaled by the moghouse
- * setting there (0, the default: none, the room as the game lights it). */
+/*
+ * In a Mog House (host64.c, from the zone-in packet) the ceiling stands between
+ * the sun and the room, so the sun's shadows would black it out. They are
+ * scaled by the moghouse setting there. The default, 0, means no sun shadow:
+ * the room as the game lights it.
+ */
 static volatile int g_moghouse;
 void gfx_set_moghouse(int in)
 {
 	g_moghouse = in;
 }
 
-/* the last frame the sun's shadows were drawn a quarter or more of a day's strength (scene_fx) */
+/*
+ * The last frame the sun's shadows were drawn at a quarter or more of a day's
+ * strength (scene_fx)
+ */
 static uint64_t g_sun_shown;
 int gfx_sun_shadows_shown(void)
 {
@@ -4128,7 +4381,7 @@ void gfx_set_focus(const float *pos)
 		memcpy(g_fx.focus, pos, sizeof g_fx.focus);
 }
 
-/* defines and then text, compiled as one module (stage as compile_glsl's) */
+/* Compiles defines then text as one module (stage as in compile_glsl). */
 static VkShaderModule compile_with(const char *defines, const char *text,
 				   int stage)
 {
@@ -4140,8 +4393,11 @@ static VkShaderModule compile_with(const char *defines, const char *text,
 	return m;
 }
 
-/* the blend of a full-screen pass: 0 none, 1 added, 2 screen (src (1 - dst) + dst), 3 over by the source's alpha, 4 over
- * premultiplied; the target's alpha kept where blended */
+/*
+ * Blend for a full-screen pass: 0 none, 1 add, 2 screen (src (1 - dst) + dst),
+ * 3 over by source alpha, 4 over premultiplied. The target's alpha is kept
+ * where blended.
+ */
 static VkPipelineColorBlendAttachmentState fs_blend(int blend)
 {
 	VkPipelineColorBlendAttachmentState b = { 0 };
@@ -4162,8 +4418,11 @@ static VkPipelineColorBlendAttachmentState fs_blend(int blend)
 	return b;
 }
 
-/* a pass's pipeline, only its viewport and scissor dynamic, into one colour target of format fmt: vs, and the fragment
- * functions defines + text (compiled here); blended as fs_blend says */
+/*
+ * A pass's pipeline into one color target of format fmt, with only viewport and
+ * scissor dynamic. vs is the vertex module. The fragment function is defines +
+ * text, compiled here. Blend as fs_blend.
+ */
 static VkPipeline fs_pipeline(VkShaderModule vs, const char *defines,
 			      const char *text, VkPipelineLayout layout,
 			      VkFormat fmt, int blend, VkPrimitiveTopology topo)
@@ -4184,7 +4443,7 @@ static VkPipeline fs_pipeline(VkShaderModule vs, const char *defines,
 	return p;
 }
 
-/* a compute pipeline: defines + text on layout */
+/* A compute pipeline from defines + text on layout */
 static VkPipeline compute_pipeline(const char *defines, const char *text,
 				   VkPipelineLayout layout)
 {
@@ -4208,7 +4467,10 @@ static VkPipeline compute_pipeline(const char *defines, const char *text,
 	return p;
 }
 
-/* a push-descriptor set layout of n bindings, and a pipeline layout of it with pcr (NULL: no push constants) */
+/*
+ * A push-descriptor set layout of n bindings, and a pipeline layout with it and
+ * pcr (NULL: no push constants).
+ */
 static void push_layout(const VkDescriptorSetLayoutBinding *b, uint32_t n,
 			const VkPushConstantRange *pcr,
 			VkDescriptorSetLayout *dsl, VkPipelineLayout *layout)
@@ -4230,9 +4492,13 @@ static void push_layout(const VkDescriptorSetLayoutBinding *b, uint32_t n,
 	VK_CHECK(vkCreatePipelineLayout(g_dev, &pl, NULL, layout));
 }
 
-/* the full-screen passes' layout - their uniforms, six textures, the two sun maps with a compare sampler, a seventh
- * texture, the lamps' list and tiles (the modern fog's halos), a push constant - and vertex function: the effects', the
- * scene renderer's occlusion's and the post effects' */
+/*
+ * The full-screen passes' layout and vertex function, shared by the effects,
+ * the scene renderer's occlusion and the post effects. The layout holds the
+ * uniforms, six textures, the two sun maps with a compare sampler, a seventh
+ * texture, the lamps' list and tiles (the modern fog's halos), and a push
+ * constant.
+ */
 static int fs_init(void)
 {
 	static int tried;
@@ -4259,7 +4525,10 @@ static int fs_init(void)
 	return g_fx_layout && g_fx.vs;
 }
 
-/* one pass's pipeline: the shared vertex function, FX_<name>, into a target of format fmt */
+/*
+ * One pass's pipeline: the shared vertex function and FX_<name>, into a target
+ * of format fmt
+ */
 static VkPipeline fx_pipeline(const char *name, VkFormat fmt)
 {
 	char d[64];
@@ -4314,8 +4583,10 @@ static int fx_init(void)
 	return 1;
 }
 
-/* a texture of this size and format in *t, made again when either changes: a render target, or a
- * depth surface (use) */
+/*
+ * A texture of this size and format in *t, made again when either changes. A
+ * render target, or a depth surface (use).
+ */
 static GfxTex *fx_tex(GfxTex **t, VkFormat fmt, uint32_t w, uint32_t h, int use,
 		      uint32_t levels)
 {
@@ -4328,7 +4599,10 @@ static GfxTex *fx_tex(GfxTex **t, VkFormat fmt, uint32_t w, uint32_t h, int use,
 	return *t;
 }
 
-/* *t made like `like`, mip chain and all, for the two to trade images (swap_images); NULL if it can't be */
+/*
+ * Makes *t like `like`, with the same mip chain, so the two can trade images
+ * (swap_images). NULL if that is not possible.
+ */
 static GfxTex *fx_tex_like(GfxTex **t, const GfxTex *like)
 {
 	if (!*t || (*t)->w != like->w || (*t)->h != like->h ||
@@ -4342,8 +4616,11 @@ static GfxTex *fx_tex_like(GfxTex **t, const GfxTex *like)
 									NULL;
 }
 
-/* a and b (made alike: fx_tex_like) trade their images and the views of them; each keeps what it is to the
- * rest - the game's render target, its depths, its readbacks */
+/*
+ * a and b (made alike by fx_tex_like) trade their images and views. Each keeps
+ * its role for everything else: the game's render target, its depths, its
+ * readbacks.
+ */
 static void swap_images(GfxTex *a, GfxTex *b)
 {
 	VkImage img = a->img;
@@ -4362,7 +4639,7 @@ static void swap_images(GfxTex *a, GfxTex *b)
 	a->scene = b->scene = 0;
 }
 
-/* a view of one level of t, to read it while another level is drawn */
+/* A view of one level of t, to read it while another level is drawn */
 static VkImageView level_view(GfxTex *t, uint32_t level)
 {
 	if (!t->levelv)
@@ -4374,7 +4651,7 @@ static VkImageView level_view(GfxTex *t, uint32_t level)
 	return t->levelv[level];
 }
 
-/* the uniforms the passes recorded next read */
+/* The uniforms that passes recorded next will read */
 static void fx_uniforms(const FxU *u)
 {
 	void *p = ring(sizeof *u, RING_ALIGN, &g_fx.ub, &g_fx.uoff);
@@ -4393,9 +4670,13 @@ static void image_copy(GfxTex *src, GfxTex *dst, VkImageAspectFlags aspect)
 	src->rec = dst->rec = g_cb_index;
 }
 
-/* a pass of the effects' own, after what came before it, into one layer and level of t (and t2, a second colour target
- * the same size; NULL none): its colour, or its depth for a depth texture; load LOAD, CLEAR (depth 1, colour 0) or
- * DONT_CARE; within v (NULL: all of it); timed as pass. Its timestamp's index, for pass_close */
+/*
+ * Opens one of the effects' own passes after what came before, into one layer
+ * and level of t, and t2 if not NULL (a second color target of the same size).
+ * Writes color, or depth for a depth texture. load is LOAD, CLEAR (depth 1,
+ * color 0) or DONT_CARE. v limits it (NULL: all). Timed as pass. Returns the
+ * timestamp index for pass_close.
+ */
 static int pass_open2(GfxTex *t, GfxTex *t2, uint32_t layer, uint32_t level,
 		      VkAttachmentLoadOp load, const VkViewport *v, int pass)
 {
@@ -4446,15 +4727,19 @@ static void pass_close(int ts)
 	g_dirty = 1;
 }
 
-/* one full-screen triangle into a level of target (within vp, x y w h; NULL: all of it), reading
- * in[0..n) as t0.. (up to seven), and the sun maps sh[0..2) through the compare sampler; load keeps
- * what is there */
+/*
+ * One full-screen triangle into a level of target, within vp (x y w h; NULL:
+ * all). Reads in[0..n) as t0.. (up to seven), and the sun maps sh[0..2) through
+ * the compare sampler. load keeps what is there.
+ */
 static void fx_pass(GfxTex *target, uint32_t level, int load, VkPipeline p,
 		    const float *vp, const VkImageView *in, int n,
 		    const VkImageView *sh, const int32_t *dir)
 {
 	if (g_gt_on > 0) {
-		/* each kind of pass its own tag: GT_FXP + its index here */
+		/*
+		 * Each kind of pass gets its own tag: GT_FXP + its index here.
+		 */
 		const VkPipeline k[] = {
 			g_fx.linz_pipe,	  g_fx.zmip_pipe,     g_fx.ao_pipe,
 			g_fx.blur_pipe,	  g_fx.temporal_pipe, g_fx.gi_pipe,
@@ -4484,10 +4769,11 @@ static void fx_pass(GfxTex *target, uint32_t level, int load, VkPipeline p,
 	w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	w[0].pBufferInfo = &bi;
 	for (int i = 0; i < 9; ++i) {
+		/* 1..6 are t0..t5, 9 t6, 7 and 8 the sun maps */
 		int t = i < 6 ? i :
 			i == 8 ?
 				6 :
-				-1; /* bindings 1..6 are t0..t5, 9 is t6; 7 and 8 the sun maps */
+				-1;
 		if (t >= 0)
 			ii[i] = (VkDescriptorImageInfo){
 				(g_fx.mip_in >> t) & 1 ? g_fx.mipsamp :
@@ -4518,7 +4804,10 @@ static void fx_pass(GfxTex *target, uint32_t level, int load, VkPipeline p,
 	pass_close(ts);
 }
 
-/* the occlusion's depth texture at w x h, four levels; made again when the size changes */
+/*
+ * The occlusion's depth texture at w x h, four levels, made again when the size
+ * changes
+ */
 static GfxTex *fx_lz(uint32_t w, uint32_t h)
 {
 	if (w < 8 || h < 8)
@@ -4528,16 +4817,23 @@ static GfxTex *fx_lz(uint32_t w, uint32_t h)
 
 enum { SUN_CACHE_FRAMES = 60 * 30, SUN_CACHE_MAX = 8192 };
 #define SUN_CACHE_NEAR \
-	40.0f /* what was seen within this of the camera stays past SUN_CACHE_FRAMES */
+	40.0f /* seen this near the camera: outlives SUN_CACHE_FRAMES */
+/*
+ * kept within this many times the far map's reach (sun_distance, 100 at least),
+ * plus 200
+ */
 #define SUN_CACHE_FAR \
-	4.0f /* kept within this many times the far map's reach (sun_distance, 100 at least), and 200 more */
+	4.0f
 #define SUN_COPY_BYTES \
 	(48u * 1024 * 1024) /* the copies' vertices and indices, all told */
 
-/* The zone's casters, kept after they leave the view (gfx_metal.m's note): each caster drawn from
- * buffers the game keeps is kept with a copy of its uniforms and that frame's camera, and drawn into
- * the map from there while it is out of view; what the game draws from buffers it rewrites is kept as
- * a copy of its vertices and indices as last drawn. */
+/*
+ * The zone's casters, kept after they leave the view (see gfx_metal.m). A
+ * caster drawn from buffers the game keeps is stored with a copy of its
+ * uniforms and that frame's camera, and drawn into the map from there while out
+ * of view. One drawn from buffers the game rewrites is stored as a copy of its
+ * vertices and indices as last drawn.
+ */
 typedef struct CacheKey {
 	uint64_t vb[GFX_NSTREAMS];
 	VkDeviceSize voff[GFX_NSTREAMS];
@@ -4548,14 +4844,19 @@ typedef struct CacheKey {
 } CacheKey;
 
 typedef struct Cached {
-	Caster c; /* c.ub is the entry's own copy of the uniforms (ubuf); a copy's c.vb[] and c.ib are own */
+	/*
+	 * c.ub is the entry's own copy of the uniforms (ubuf). A copy's c.vb[]
+	 * and c.ib are its own too.
+	 */
+	Caster c;
 	float clip_world[16];
 	float pos[3],
-		cam[3]; /* where it stood and where the camera was, when last seen */
+		cam[3]; /* its place, and the camera's, when last seen */
 	uint64_t seen, replayed;
 	int32_t next; /* the next entry with its key, -1 none */
 	uint32_t copy_bytes; /* a copy's vertices and indices */
-	int dead; /* a buffer or texture it draws from went (the game let go of it: a zone left behind) */
+	/* a buffer or texture it draws from was freed (a zone left behind) */
+	int dead;
 	VkBuffer own, ubuf;
 	VmaAllocation own_mem, ubuf_mem;
 	void *own_p, *ubuf_p;
@@ -4563,8 +4864,12 @@ typedef struct Cached {
 
 static Cached *g_cache;
 static uint32_t g_ncache, g_cache_cap, g_copy_bytes;
+/*
+ * Where a trim left the cache past SUN_CACHE_MAX (else 0). The next trim waits
+ * for a quarter more.
+ */
 static uint32_t
-	g_ncache_over; /* where a trim left the cache past SUN_CACHE_MAX (else 0): the next waits for a quarter more */
+	g_ncache_over;
 static Map g_cache_map; /* CacheKey -> the first entry's index + 1 */
 static float g_cache_cam[3];
 
@@ -4605,7 +4910,7 @@ static void cached_release(Cached *ce)
 	g_copy_bytes -= ce->copy_bytes, ce->copy_bytes = 0;
 }
 
-/* a buffer the game destroyed or rewrote: what the cache draws from it goes */
+/* A buffer the game destroyed or rewrote: drop what the cache draws from it. */
 static void sun_cache_forget(VkBuffer buf)
 {
 	if (!buf)
@@ -4620,9 +4925,12 @@ static void sun_cache_forget(VkBuffer buf)
 		if (hit)
 			g_cache[i].dead = 1;
 	}
-	/* this frame's casters from it still draw (the buffer they read goes to the trash, kept until the
-     * frame is done, and gfx_buf_upload renames it), but none may go into the cache as drawn from the
-     * game's buffer, whose handle would outlive it: kept, they are kept as copies */
+	/*
+	 * This frame's casters from it still draw: the buffer they read goes to
+	 * the trash until the frame is done, and gfx_buf_upload renames it. But
+	 * none may enter the cache as drawn from the game's buffer, whose
+	 * handle would outlive it. They are kept as copies instead.
+	 */
 	for (uint32_t i = 0; i < g_ncasters; ++i) {
 		Caster *c = &g_casters[i];
 		int hit = c->ib == buf;
@@ -4633,7 +4941,7 @@ static void sun_cache_forget(VkBuffer buf)
 	}
 }
 
-/* caster c draws with texture t (either of its views) */
+/* Whether caster c draws with texture t (either of its views) */
 static int reads_tex(const Caster *c, const GfxTex *t)
 {
 	for (int k = 0; k < 8; ++k)
@@ -4643,10 +4951,13 @@ static int reads_tex(const Caster *c, const GfxTex *t)
 	return 0;
 }
 
-/* a texture the game destroyed: what the cache draws with it (an alpha test's) goes. This frame's alpha
- * tests that read it still draw (its views go to the trash, kept until the frame is done), but none goes
- * into the cache, whose handle would outlive the view (gfx_d3d12.c's casters hold the GfxTex, freed now,
- * so it drops their draw instead) */
+/*
+ * A texture the game destroyed: drop what the cache draws with it (an alpha
+ * test's). This frame's alpha tests that read it still draw, because its views
+ * stay in the trash until the frame is done. But none enters the cache, whose
+ * handle would outlive the view. gfx_d3d12.c's casters hold the GfxTex, now
+ * freed, so it drops their draw instead.
+ */
 static void sun_cache_forget_tex(const GfxTex *t)
 {
 	for (uint32_t i = 0; i < g_ncache; ++i)
@@ -4658,7 +4969,10 @@ static void sun_cache_forget_tex(const GfxTex *t)
 			g_casters[i].lost_tex = 1;
 }
 
-/* gone from the cache's view: not seen for SUN_CACHE_FRAMES, and the camera has moved on from where it was */
+/*
+ * Gone from the cache's view: not seen for SUN_CACHE_FRAMES, and the camera has
+ * moved on from where it was
+ */
 static int cached_expired(const Cached *ce)
 {
 	if (ce->seen + SUN_CACHE_FRAMES >= g_serial)
@@ -4669,16 +4983,18 @@ static int cached_expired(const Cached *ce)
 	return dx * dx + dy * dy + dz * dz > SUN_CACHE_NEAR * SUN_CACHE_NEAR;
 }
 
-/* qsort's order for frames seen: the latest first */
+/* qsort order for frames seen: latest first */
 static int seen_later(const void *a, const void *b)
 {
 	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
 	return x < y ? 1 : x > y ? -1 : 0;
 }
 
-/* drops what is dead or expired (all of it when all is true) and rebuilds the map and its chains;
- * past SUN_CACHE_MAX, down to three quarters of it, what was seen longest ago going first (what the
- * latest frame drew all stays, so it can end above that) */
+/*
+ * Drops what is dead or expired (everything when all is true) and rebuilds the
+ * map and its chains. Past SUN_CACHE_MAX it trims to three quarters, oldest
+ * seen first. Everything the latest frame drew stays, so it can end above that.
+ */
 static void sun_cache_trim(int all)
 {
 	uint32_t n = 0;
@@ -4721,8 +5037,11 @@ static void sun_cache_trim(int all)
 	}
 }
 
-/* the entry for caster c (its key k) this frame: the nearest of its key within a unit not yet updated
- * this frame, else one at the very same place (the same thing drawn twice), else a new one */
+/*
+ * The entry for caster c (key k) this frame: the nearest one with that key
+ * within a unit and not yet updated this frame, else one at the same place (the
+ * same thing drawn twice), else a new one.
+ */
 static Cached *cache_slot(const CacheKey *k, const Caster *c, const float *pos,
 			  int *fresh)
 {
@@ -4769,7 +5088,10 @@ static Cached *cache_slot(const CacheKey *k, const Caster *c, const float *pos,
 	return ce;
 }
 
-/* makes room for a copy of `need` bytes: the copies seen longest ago go (not `keep`'s) */
+/*
+ * Makes room for a copy of `need` bytes by dropping the oldest seen copies,
+ * never `keep`'s.
+ */
 static int copy_room(uint32_t need, const Cached *keep)
 {
 	if (need > SUN_COPY_BYTES / 4)
@@ -4789,8 +5111,11 @@ static int copy_room(uint32_t need, const Cached *keep)
 	return 1;
 }
 
-/* the vertices and indices caster c draws, copied into ce's own buffer: only the vertices its indices
- * reach, with the uniforms' vertex offset (ub, the cache's copy) moved to match. 0 if it cannot be. */
+/*
+ * Copies the vertices and indices caster c draws into ce's own buffer: only the
+ * vertices its indices reach. The uniforms' vertex offset (ub, the cache's
+ * copy) moves to match. 0 if it cannot.
+ */
 static int cache_copy(Cached *ce, const Caster *c, GfxU *ub)
 {
 	long lo = c->vstart, hi = (long)c->vstart + (long)c->n - 1;
@@ -4810,8 +5135,11 @@ static int cache_copy(Cached *ce, const Caster *c, GfxU *ub)
 	lo += ub->vofs, hi += ub->vofs;
 	if (lo < 0 || hi < lo)
 		return 0;
-	/* each stream at a storage-buffer offset; past its last vertex, the bytes its binding's aligned
-     * offset moved its registers by (draw_encode) */
+	/*
+	 * Each stream at a storage-buffer offset. Past its last vertex come the
+	 * bytes its binding's aligned offset moved its registers by
+	 * (draw_encode).
+	 */
 	uint32_t off[GFX_NSTREAMS], len[GFX_NSTREAMS], total = 0;
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
 		off[s] = total, len[s] = 0;
@@ -4832,7 +5160,9 @@ static int cache_copy(Cached *ce, const Caster *c, GfxU *ub)
 	total += (ilen + 15) & ~15u;
 	if (!total)
 		return 0;
-	/* the copy's buffer again when it fits and no frame in flight reads it */
+	/*
+	 * Reuse the copy's buffer if it fits and no frame in flight reads it.
+	 */
 	if (!(ce->own && ce->copy_bytes == total &&
 	      ce->replayed + FRAMES < g_serial)) {
 		if (!copy_room(total, ce))
@@ -4854,7 +5184,7 @@ static int cache_copy(Cached *ce, const Caster *c, GfxU *ub)
 			       len[s]);
 	if (ilen)
 		memcpy(dst + ioff, c->ibp + c->ioff, ilen);
-	/* the copy's own buffer in place of the caster's */
+	/* The copy's own buffer in place of the caster's */
 	g_copy_bytes -= ce->copy_bytes;
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
 		ce->c.vb[s] = len[s] ? ce->own : g_dummy;
@@ -4869,7 +5199,10 @@ static int cache_copy(Cached *ce, const Caster *c, GfxU *ub)
 	return 1;
 }
 
-/* is a world point in plain view of this frame's camera (w >= 1, within 90% of the frustum)? */
+/*
+ * Whether a world point is in plain view of this frame's camera (w >= 1, within
+ * 90% of the frustum)
+ */
 static int in_plain_view(const float *p, const float *vp)
 {
 	float q[4] = { p[0], p[1], p[2], 1.0f }, c[4];
@@ -4878,8 +5211,11 @@ static int in_plain_view(const float *p, const float *vp)
 	       fabsf(c[1]) <= 0.9f * c[3];
 }
 
-/* this frame's casters into the cache (new ones added, seen ones brought up to date), then those in
- * plain view the game did not draw dropped (gfx_metal.m's sun_cache_update) */
+/*
+ * Adds this frame's casters to the cache (new ones added, seen ones updated),
+ * then drops those in plain view that the game did not draw (gfx_metal.m's
+ * sun_cache_update).
+ */
 static void sun_cache_update(const float *clip_world, const float *view,
 			     const float *vp, const float *cam)
 {
@@ -4898,7 +5234,10 @@ static void sun_cache_update(const float *clip_world, const float *view,
 	if (!(g_serial & 255) || (g_ncache > SUN_CACHE_MAX &&
 				  g_ncache > g_ncache_over + SUN_CACHE_MAX / 4))
 		sun_cache_trim(0);
-	/* what is not drawn from the zone's own buffers: a placed object (keep) or a character (not kept) */
+	/*
+	 * What is not drawn from the zone's own buffers: a placed object (kept)
+	 * or a character (not kept)
+	 */
 	float invView[16];
 	int have_iv = gfx_mat_inverse(invView, view);
 	for (uint32_t i = 0; i < g_ncasters; ++i) {
@@ -4919,9 +5258,12 @@ static void sun_cache_update(const float *clip_world, const float *view,
 	if (g_fxs.sun_casters ==
 	    1.0f) /* characters alone cast: the cache is not drawn */
 		return;
-	/* none of what stands further out casts into the map (whose casters stand up to 200 units sunward
-     * of it: gfx_sun_fit), and what moves out there (an airship's view at the longest draw distance)
-     * would leave a new entry each frame, never expiring while the camera stays aboard */
+	/*
+	 * Nothing further out casts into the map, whose casters stand up to 200
+	 * units sunward of it (gfx_sun_fit). What moves out there, such as an
+	 * airship's view at the longest draw distance, would leave a new entry
+	 * each frame that never expires while the camera stays aboard.
+	 */
 	float keep_within =
 		SUN_CACHE_FAR * fmaxf(g_fxs.sun_distance, 100.0f) + 200.0f;
 	for (uint32_t i = 0; i < g_ncasters; ++i) {
@@ -4957,16 +5299,23 @@ static void sun_cache_update(const float *clip_world, const float *view,
 			}
 			ce->c.ub = VK_NULL_HANDLE, ce->c.up = NULL;
 		} else if (copy) {
-			/* the textures as of this frame (an alpha test's) */
+			/* The textures as of this frame (an alpha test's) */
 			memcpy(ce->c.tex, c->tex, sizeof c->tex);
 			memcpy(ce->c.samp, c->samp, sizeof c->samp);
 			ce->c.n = c->n, ce->c.vstart = c->vstart,
 			ce->c.prim = c->prim, ce->c.itype = c->itype;
 		}
+		/*
+		 * its textures are the bounce light's, which draws this frame's
+		 * casters only
+		 */
 		if (!alpha_tested(
-			    &c->lib.fs)) /* its textures are the bounce light's, which draws this frame's alone */
+			    &c->lib.fs))
 			memset(ce->c.tex, 0, sizeof ce->c.tex);
-		/* the uniforms as of this frame: in place, unless a frame the GPU may still be drawing read them */
+		/*
+		 * The uniforms as of this frame: in place, unless a frame the
+		 * GPU may still be drawing reads them.
+		 */
 		if (!(ce->ubuf && ce->replayed + FRAMES < g_serial)) {
 			trash(2, (uint64_t)(uintptr_t)ce->ubuf, ce->ubuf_mem);
 			ce->ubuf = VK_NULL_HANDLE;
@@ -4978,8 +5327,11 @@ static void sun_cache_update(const float *clip_world, const float *view,
 				continue;
 			}
 		}
-		/* a copy's vertex offset moves to its own vertices (cache_copy) before ubuf is written: like the
-         * ring, ubuf is write-combined and not read back */
+		/*
+		 * A copy's vertex offset moves to its own vertices (cache_copy)
+		 * before ubuf is written. Like the ring, ubuf is write-combined
+		 * and not read back.
+		 */
 		GfxU moved;
 		if (copy) {
 			memcpy(&moved, src, sizeof moved);
@@ -4999,7 +5351,7 @@ static void sun_cache_update(const float *clip_world, const float *view,
 		memcpy(ce->clip_world, clip_world, 64);
 		ce->seen = g_serial;
 	}
-	/* in plain view, and the game did not draw it: it has gone */
+	/* In plain view and not drawn by the game: it has gone. */
 	for (uint32_t i = 0; i < g_ncache; ++i) {
 		Cached *ce = &g_cache[i];
 		if (!ce->dead && ce->seen != g_serial && ce->c.has_pos &&
@@ -5017,9 +5369,12 @@ static GfxTex *sun_target(GfxTex **t, int size)
 		      GFX_USE_DEPTH, 1);
 }
 
-/* the casters into one cascade's map: this frame's, and the zone's kept from before (cache). With col,
- * the bounce light's: every caster (whoever casts) in its own colour as well, through its own pixel
- * function, unfogged (gfx_d3d12.c's) */
+/*
+ * Draws the casters into one cascade's map: this frame's, and the zone's kept
+ * in the cache. With col, it is the bounce light's map: every caster, whoever
+ * casts, also in its own color through its own pixel function, unfogged (as in
+ * gfx_d3d12.c).
+ */
 static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 			 const float *invV, const SunCascade *k, int cache)
 {
@@ -5056,7 +5411,10 @@ static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 	}
 	int ts = ts_begin(cb, GFX_PASS_SUN);
 	vkCmdBeginRendering(cb, &ri);
-	/* y up, as the draws' (set_viewport): the map's rows as sun_look reads them */
+	/*
+	 * y up, as the draws' (set_viewport): the map's rows as sun_look reads
+	 * them
+	 */
 	VkViewport v = { 0, (float)k->size, (float)k->size, -(float)k->size, 0,
 			 1 };
 	VkRect2D sc = { { 0, 0 }, { (uint32_t)k->size, (uint32_t)k->size } };
@@ -5072,13 +5430,20 @@ static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 			cs = &g_casters[i];
 			if (!mb)
 				memcpy(ring(64, RING_ALIGN, &mb, &moff), M, 64);
-			/* sun_casters 1: characters alone cast; 2: the zone alone (the bounce light's map has them all) */
+			/*
+			 * sun_casters 1: characters alone cast. 2: the zone
+			 * alone. The bounce light's map has them all.
+			 */
 			if (!col && ((g_fxs.sun_casters == 1.0f &&
 				      (cs->fixed || cs->keep)) ||
 				     (g_fxs.sun_casters == 2.0f && !cs->fixed &&
 				      !cs->keep)))
 				continue;
-			/* more than 96 units outside the map's sides (the bounce light's: 16): no shadow of it falls in it */
+			/*
+			 * More than 96 units outside the map's sides (16 for
+			 * the bounce light's): its shadow cannot fall in the
+			 * map.
+			 */
 			if (cs->has_pos) {
 				float h[4];
 				gfx_xform4(h, cs->clip0, clip_world);
@@ -5102,12 +5467,18 @@ static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 		} else {
 			if (g_fxs.sun_casters == 1.0f)
 				break;
-			/* the zone out of view: as it was drawn when last seen, through that frame's camera */
+			/*
+			 * The zone out of view: as it was drawn when last seen,
+			 * through that frame's camera
+			 */
 			Cached *ce = &g_cache[i - g_ncasters];
 			if (ce->dead || ce->seen == g_serial ||
 			    cached_expired(ce) || !ce->c.ub)
 				continue;
-			/* standing more than 96 units outside the map's sides: no shadow of it falls in the map */
+			/*
+			 * More than 96 units outside the map's sides: its
+			 * shadow cannot fall in the map.
+			 */
 			if (ce->c.has_pos) {
 				const float *q = ce->pos;
 				float mx = q[0] * k->S[0] + q[1] * k->S[4] +
@@ -5133,9 +5504,12 @@ static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 		if (col)
 			pk.lib.fs.fog = 0,
 			pk.pipe.write_mask =
-				15; /* its colour as the sun sees it: no fog of the camera's */
+				15; /* color as the sun sees it: no fog */
 		else if (!at) {
-			/* the position alone: one pipeline serves every draw with the same vertex layout */
+			/*
+			 * Position alone, so one pipeline serves every draw
+			 * with the same vertex layout.
+			 */
 			GfxVsKey *vk = &pk.lib.vs;
 			vk->lighting = vk->normalize = vk->localviewer =
 				vk->specular = 0;
@@ -5276,8 +5650,11 @@ static uint32_t sun_draw(GfxTex *target, GfxTex *col, const float *invP,
 	return drawn;
 }
 
-/* The sun's maps for the scene: a near cascade out to sun_near units past the player and a far one out
- * to sun_distance (gfx_metal.m's sun_map). Fills the effects' uniforms for both; 0 when nothing was drawn. */
+/*
+ * The sun's maps for the scene: a near cascade out to sun_near units past the
+ * player and a far one out to sun_distance (gfx_metal.m's sun_map). Fills the
+ * effects' uniforms for both. 0 when nothing was drawn.
+ */
 static int sun_map(const GfxScene *s, const float *L, FxU *u)
 {
 	if (!g_ncasters && !g_ncache)
@@ -5289,7 +5666,10 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 	gfx_mat_mul(clip_world, invP, invV);
 	gfx_mat_mul(vp, s->view, s->proj);
 	sun_cache_update(clip_world, s->view, vp, invV + 12);
-	/* sun_near 3 to 80 (0 or less: no near map); past the far map's reach it stops at it */
+	/*
+	 * sun_near is 3 to 80 (0 or less: no near map), capped at the far map's
+	 * reach.
+	 */
 	float dfar = fmaxf(g_fxs.sun_distance, 4.0f),
 	      dnear = g_fxs.sun_near > 0.0f ?
 			      fminf(fmaxf(g_fxs.sun_near, 3.0f), 80.0f) :
@@ -5303,7 +5683,7 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 	u->smap[1] = far.texel, u->smap[2] = far.bias, u->smap[3] = far.soft;
 	u->smap2[0] = far.slope, u->smap2[3] = far.range;
 	u->smapn2[1] = 0.0f;
-	/* the near map reaches sun_near past the player, not the camera */
+	/* The near map reaches sun_near past the player, not the camera. */
 	float lead = 0.0f;
 	if (g_fx.has_focus) {
 		float dx = g_fx.focus[0] - invV[12],
@@ -5322,8 +5702,11 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 		u->smapn[2] = near.soft, u->smapn[3] = near.slope;
 		u->smapn2[0] = near.range, u->smapn2[1] = 1.0f;
 	}
-	/* the bounce light's map: this frame's casters over the first gi_distance units the camera sees, in
-     * colour, 1024 across, and its levels below (gfx_d3d12.c's) */
+	/*
+	 * The bounce light's map: this frame's casters over the first
+	 * gi_distance units the camera sees, in color, 1024 across, with its
+	 * levels below (as in gfx_d3d12.c).
+	 */
 	u->gi[0] = 0.0f;
 	float gd = fminf(fmaxf(g_fxs.gi_distance, 8.0f), dfar);
 	if (g_fxs.gi > 0.0f && sun_target(&g_fx.gimap, GI_MAP) &&
@@ -5334,7 +5717,7 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 		if (sun_draw(g_fx.gimap, g_fx.gicol, invP, invV, &gk, 0) &&
 		    gfx_mat_inverse(inv, gk.lmat)) {
 			fx_uniforms(
-				u); /* (the levels read none of them, but the pass binds them) */
+				u); /* unread, but the pass binds them */
 			for (uint32_t lv = 1; lv < 4; ++lv) {
 				VkImageView prev =
 					level_view(g_fx.gicol, lv - 1);
@@ -5357,28 +5740,48 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 	return drawn != 0;
 }
 
-/* --- ray tracing (rt) -------------------------------------------------------------------------------------------
- * The world for rays (gfx_d3d12.c's, which says more; gfx_metal.m's the same way), made from the frame's
- * casters as the sun's maps are: each drawn once more through its own vertex function (the capture key,
- * GfxVsKey.shadow 2: rasterization off, the function run once a corner of its triangles, writing each
- * corner's point in this frame's view space into one buffer - gfx_msl.c emit_rt_index), a structure built
- * over the solid triangles and one over the alpha-tested, and one over both on top, every frame. The casters
- * out of view come from the sun's cache, through the camera they were drawn with. Rays are traced inline
- * (ray queries) from the scene effects' passes (RT_GLSL). Where the device cannot (g_has_rt), none are. */
+/*
+ * --- ray tracing (rt) ---
+ *
+ * The world for rays, as in gfx_d3d12.c (which says more) and gfx_metal.m. It
+ * is built every frame from the frame's casters, like the sun's maps:
+ * - Each caster is drawn once more through its own vertex function with the
+ *   capture key (GfxVsKey.shadow 2). Rasterization is off. The function runs
+ *   once per triangle corner and writes the corner's point in this frame's view
+ *   space into one buffer (gfx_msl.c emit_rt_index).
+ * - One structure is built over the solid triangles, one over the alpha-tested
+ *   ones, and one over both on top.
+ * - Casters out of view come from the sun's cache, through the camera they were
+ *   drawn with.
+ *
+ * Rays are traced inline (ray queries) from the scene effects' passes
+ * (RT_GLSL). None are traced where the device cannot (g_has_rt).
+ */
 #define RT_REACH \
-	150.0f /* the cache's casters further than this from the camera are left out */
+	150.0f /* cached casters further than this are left out */
+/* alpha tests' textures a frame (set 1): those past it trace as solid */
 #define RT_TEXS \
-	1024 /* the alpha tests' textures a frame (set 1 of the passes): those past it are traced solid */
+	1024
 #define RT_TEXS_S "1024"
 
-/* Ray tracing's passes (gfx_rt.hlsl's, gfx_metal.m RT_MSL's, as GLSL ray queries): compiled with FX_GLSL
- * around them (rt_fx_pipeline puts this in its fragment part, FX_RT and FX_RT_<NAME> defined). Set 0 as
- * the passes' (FxU at 0, t0..t6) and the world: the structure at 10 (two instances, custom index 0 the
- * solid triangles, mask 1, and 1 the alpha-tested, mask 2), the corners at 11 (two vec4s each: the point,
- * then the first texture coordinates and the diffuse alpha), their smooth normals at 12, the alpha tests'
- * table at 13 (each its first triangle, its texture in set 1, stage 0's alpha op << 2 and its arguments
- * << 8 and << 16, its test: D3DCMPFUNC << 8 | reference | the texture factor's alpha << 16); set 1 the
- * alpha tests' textures, each with its own sampler. pc.rtp: the solid triangles' count, the alpha tests'. */
+/*
+ * Ray tracing's passes as GLSL ray queries (gfx_rt.hlsl, gfx_metal.m RT_MSL).
+ * rt_fx_pipeline puts this inside FX_GLSL's fragment part, with FX_RT and
+ * FX_RT_<NAME> defined.
+ *
+ * Set 0 is the passes' layout (FxU at 0, t0..t6) plus the world:
+ * - 10: the structure. Two instances: custom index 0 is the solid triangles
+ *   (mask 1), 1 the alpha-tested (mask 2).
+ * - 11: the corners, two vec4s each: the point, then the first texture
+ *   coordinates and the diffuse alpha.
+ * - 12: the corners' smooth normals.
+ * - 13: the alpha tests' table. Each entry: its first triangle; its texture in
+ *   set 1, stage 0's alpha op << 2, and its arguments << 8 and << 16; its test,
+ *   D3DCMPFUNC << 8 | reference | texture factor alpha << 16.
+ *
+ * Set 1 holds the alpha tests' textures, each with its own sampler. pc.rtp is
+ * the solid triangle count, then the alpha test count.
+ */
 static const char RT_GLSL[] =
 	"#ifdef FX_RT\n"
 	"layout(set = 0, binding = 10) uniform accelerationStructureEXT world;\n"
@@ -5400,7 +5803,10 @@ static const char RT_GLSL[] =
 	"  n = normalize(n);\n"
 	"  return dot(n, geo) < 0.0 ? -n : n;\n"
 	"}\n"
-	/* does an alpha-tested triangle (prim, of all of them) let a ray through where it meets it (bary)? */
+	/*
+	 * Whether an alpha-tested triangle (prim, of all of them) lets a ray
+	 * through at bary
+	 */
 	"bool rt_alpha_holds(uint prim, vec2 bary) {\n"
 	"  uint lo = 0u, hi = pc.rtp.y;\n"
 	"  while (hi - lo > 1u) { uint mid = (lo + hi) / 2u; if (tab[mid].x <= prim) lo = mid; else hi = mid; }\n"
@@ -5429,7 +5835,10 @@ static const char RT_GLSL[] =
 	"  default: return true;\n"
 	"  }\n"
 	"}\n"
-	/* the nearest hit along a ray, t in [tmin, tmax]; prim the triangle (of all of them; -1 none), bary where */
+	/*
+	 * The nearest hit along a ray, t in [tmin, tmax]. prim is the triangle
+	 * (of all of them; -1 none), bary where it was hit.
+	 */
 	"float rt_trace(vec3 o, vec3 d, float tmin, float tmax, out int prim, out vec2 bary) {\n"
 	"  rayQueryEXT q;\n"
 	"  rayQueryInitializeEXT(q, world, gl_RayFlagsNoneEXT, 0xFFu, o, tmin, d, tmax);\n"
@@ -5443,7 +5852,10 @@ static const char RT_GLSL[] =
 	"  bary = rayQueryGetIntersectionBarycentricsEXT(q, true);\n"
 	"  return rayQueryGetIntersectionTEXT(q, true);\n"
 	"}\n"
-	/* the nearest hit among the solid triangles alone (the bounce light's and occlusion's rays pass the leaves) */
+	/*
+	 * The nearest hit among the solid triangles only. Bounce light and
+	 * occlusion rays pass through leaves.
+	 */
 	"float rt_trace_solid(vec3 o, vec3 d, float tmin, float tmax, out int prim) {\n"
 	"  rayQueryEXT q;\n"
 	"  rayQueryInitializeEXT(q, world, gl_RayFlagsOpaqueEXT, 0x01u, o, tmin, d, tmax);\n"
@@ -5490,7 +5902,7 @@ static const char RT_GLSL[] =
 	"  return dot(N, P) > 0.0 ? -N : N;\n"
 	"}\n"
 	"#ifdef FX_RT_CLAY\n"
-	/* debug=clay (8): the world as the rays see it. The depth at t0. */
+	/* debug=clay (8): the world as the rays see it. Depth at t0. */
 	"float rt_sun_seen(vec3 p, vec3 n, vec3 g, vec2 pos, int rays) {\n"
 	"  float nl = dot(n, u.sun.xyz);\n"
 	"  if (nl <= 0.0) return 0.0;\n"
@@ -5525,8 +5937,10 @@ static const char RT_GLSL[] =
 	"}\n"
 	"#endif\n"
 	"#ifdef FX_RT_GI\n"
-	/* the bounce light traced. t0 the depth, t1 the scene as drawn, t2 the occlusion and sun (z), t3 and t4
-     * the bounce map's depth and colour */
+	/*
+	 * Bounce light, traced. t0 depth, t1 the scene as drawn, t2 occlusion
+	 * and sun (z), t3 and t4 the bounce map's depth and color.
+	 */
 	"vec3 rt_radiance(vec3 Q) {\n"
 	"  float qd = Q.z * u.hand.x;\n"
 	"  if (qd > 0.05) {\n"
@@ -5575,7 +5989,7 @@ static const char RT_GLSL[] =
 	"}\n"
 	"#endif\n"
 	"#ifdef FX_RT_AO\n"
-	/* the occlusion traced: fx_ao's result (t0) with x traced; the depth at t1 */
+	/* Occlusion, traced: fx_ao's result (t0) with x traced. Depth at t1. */
 	"void main() {\n"
 	"  vec4 c = texelFetch(t0, ivec2(gl_FragCoord.xy), 0);\n"
 	"  if (c.y <= 0.0) { oc = c; return; }\n"
@@ -5604,7 +6018,10 @@ static const char RT_GLSL[] =
 	"#endif\n"
 	"#endif\n"
 	"#ifdef FX_RT_GIBLUR\n"
-	/* the bounce light smoothed: a 5x5 at the step pc.dir, by how near each distance is (needs no world) */
+	/*
+	 * Bounce light smoothed: a 5x5 at step pc.dir, weighted by how close
+	 * each distance is. Needs no world.
+	 */
 	"void main() {\n"
 	"  ivec2 p = ivec2(gl_FragCoord.xy), hi = textureSize(t0, 0) - 1;\n"
 	"  vec4 c = texelFetch(t0, p, 0);\n"
@@ -5622,12 +6039,17 @@ static const char RT_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* The world's smooth normals (gfx_rt.hlsl rt_nclear, rt_nsum, rt_nresolve), compute: the corners that share
- * a place (to 1/256 of a unit) found through a hash table, each place summing its faces' normals (in
- * 1/4096ths), each corner taking its place's average unless it turns more than 60 degrees from its own face.
- * Bindings (pushed): the table 0 (four words a slot: its tag, the sum), the corners 1, the normals 2;
- * NC (push constants): the triangles' count, the table's mask (its slots less one), the corners' count.
- * RT_NCLEAR, RT_NSUM or RT_NRESOLVE picks the pass. */
+/*
+ * The world's smooth normals, in compute (gfx_rt.hlsl rt_nclear, rt_nsum,
+ * rt_nresolve). Corners that share a place (to 1/256 of a unit) are found
+ * through a hash table. Each place sums its faces' normals in 1/4096ths. Each
+ * corner takes its place's average, unless that turns more than 60 degrees from
+ * its own face.
+ *
+ * Pushed bindings: 0 the table (four words a slot: tag, then the sum), 1 the
+ * corners, 2 the normals. NC push constants: triangle count, table mask (slots
+ * - 1), corner count. RT_NCLEAR, RT_NSUM or RT_NRESOLVE picks the pass.
+ */
 static const char RT_NORMALS_GLSL[] =
 	"layout(local_size_x = 256) in;\n"
 	"layout(push_constant) uniform NC { uint tris, mask, verts, pad; } n;\n"
@@ -5706,20 +6128,25 @@ static struct {
 		tab[FRAMES];
 	VkAccelerationStructureKHR tlas,
 		blas[2]; /* (blas[1]: the alpha-tested) */
-	uint32_t rtp[4]; /* RT_GLSL pc.rtp: the solid triangles, the alpha tests */
+	uint32_t rtp[4]; /* RT_GLSL pc.rtp: solid triangles, alpha tests */
 	uint32_t verts;
 	VkDeviceSize scratch_align;
-	/* the profile: casters captured, from the cache, skipped (no pipeline yet), triangles */
+	/*
+	 * Profile: casters captured, from the cache, skipped (no pipeline yet),
+	 * triangles
+	 */
 	uint32_t st_live, st_cached, st_skipped, st_frames;
 	uint64_t st_tris;
 } g_ray;
 
-/* one of RT_GLSL's passes (FX_RT_<name>) into fmt */
+/* One of RT_GLSL's passes (FX_RT_<name>) into fmt */
 static VkPipeline rt_fx_pipeline(const char *name, VkFormat fmt)
 {
 	size_t fl = strlen(FX_GLSL), rl = strlen(RT_GLSL), n = fl + rl + 256;
 	char *src = (char *)malloc(n);
-	/* RT_GLSL goes inside FX_GLSL's fragment part: before its last #endif */
+	/*
+	 * RT_GLSL goes inside FX_GLSL's fragment part, before its last #endif.
+	 */
 	int at = (int)(fl - strlen("#endif\n"));
 	snprintf(
 		src, n,
@@ -5755,7 +6182,7 @@ static VkPipeline rt_compute(const char *pass)
 	return compute_pipeline(d, RT_NORMALS_GLSL, g_ray.clayout);
 }
 
-/* whether rays can be traced here (asking once; after fx_init) */
+/* Whether rays can be traced here. Asks once, after fx_init. */
 static int rt_init(void)
 {
 	if (g_ray.tried)
@@ -5778,7 +6205,10 @@ static int rt_init(void)
 		asp.minAccelerationStructureScratchOffsetAlignment ?
 			asp.minAccelerationStructureScratchOffsetAlignment :
 			256;
-	/* the passes': FX_GLSL's ten (fx_init), and the world (10-13), pushed; the textures (set 1) */
+	/*
+	 * The passes' bindings: FX_GLSL's ten (fx_init) and the world (10-13),
+	 * pushed. The textures are set 1.
+	 */
 	VkDescriptorSetLayoutBinding b[14];
 	b[0] = (VkDescriptorSetLayoutBinding){
 		0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
@@ -5839,7 +6269,10 @@ static int rt_init(void)
 		VK_CHECK(vkCreateDescriptorPool(g_dev, &pi, NULL,
 						&g_ray.pool[i]));
 	}
-	/* the normals' compute passes: three storage buffers, pushed; NC as push constants */
+	/*
+	 * The normals' compute passes: three pushed storage buffers, NC as push
+	 * constants
+	 */
 	VkDescriptorSetLayoutBinding cb[3];
 	for (uint32_t i = 0; i < 3; ++i)
 		cb[i] = (VkDescriptorSetLayoutBinding){
@@ -5872,8 +6305,11 @@ int gfx_rt_supported(void)
 	return rt_init();
 }
 
-/* the soft shadows' disc (the sun's and moon's, SHADOW_GLSL, and the lamps', LAMP_GLSL): sixteen points on a Vogel
- * spiral, n of them turned by r; sh_turn, a turn from a hash of the place, so neighbouring pixels' taps differ */
+/*
+ * The soft shadows' disc (sun and moon in SHADOW_GLSL, lamps in LAMP_GLSL):
+ * sixteen points on a Vogel spiral, n of them turned by r. sh_turn is a turn
+ * hashed from the place, so neighboring pixels' taps differ.
+ */
 #define SHDISC_GLSL                                                                                                                     \
 	"#ifdef GFX_FS\n"                                                                                                               \
 	"vec2 sh_turn(vec3 p) {\n"                                                                                                      \
@@ -5890,10 +6326,15 @@ int gfx_rt_supported(void)
 	"}\n"                                                                                                                           \
 	"#endif\n"
 
-/* --- the scene renderer's sun and moon shadows, the receivers' side (gfx_metal.m's SHADOW_MSL) ----------------------
- * SH is ShU: the cascades' matrices and ranges, the characters' layers (last frame's), the light, the camera, the
- * filters. The maps are depth arrays a cascade a layer, compared through cs (LESS_OR_EQUAL, linear) and gathered
- * through ps (nearest); their rows run down from the map's +y, as the casters' viewport draws them. */
+/*
+ * --- scene renderer sun and moon shadows, receiver side (SHADOW_MSL) ---
+ *
+ * SH is ShU: the cascades' matrices and ranges, the characters' layers (last
+ * frame's), the light, the camera and the filters. The maps are depth arrays
+ * with one cascade per layer. They are compared through cs (LESS_OR_EQUAL,
+ * linear) and gathered through ps (nearest). Their rows run down from the map's
+ * +y, as the casters' viewport draws them.
+ */
 #define SHADOW_GLSL                                                                                                                                                      \
 	"layout(std140, set = 0, binding = 6) uniform SHB { mat4 m[4]; vec4 cas[4]; vec4 cbox[4]; vec4 dir; vec4 cam; vec4 info;\n"                                      \
 	"  mat4 cm[4]; vec4 ctx; vec4 pk; } S;\n"                                                                                                                        \
@@ -5987,8 +6428,10 @@ int gfx_rt_supported(void)
 	"}\n"                                                                                                                                                            \
 	"#endif\n"
 
-/* a character's vertex in the game's skinned space (CHARS_GLSL, CAST_GLSL): two bones, or their mirror bones mirrored;
- * GfxCharVertex is 18 words */
+/*
+ * A character's vertex in the game's skinned space (CHARS_GLSL, CAST_GLSL): two
+ * bones, or their mirror bones mirrored. GfxCharVertex is 18 words.
+ */
 #define SKIN_GLSL                                                                                                      \
 	"layout(std430, set = 0, binding = 3) readonly buffer VB { uint vb[]; };\n"                                    \
 	"layout(std430, set = 0, binding = 5) readonly buffer UB { vec2 uvs[]; };\n"                                   \
@@ -6010,11 +6453,18 @@ int gfx_rt_supported(void)
 	"  return (MA * va + MB * vb4).xyz;\n"                                                                         \
 	"}\n"
 
-/* the scene renderer's occlusion, the shading's side (gfx_ao_msl.h's AO_MSL; how it is made: SAO_GLSL): AU the last
- * result's view and projection (pvp), its viewport's size and the share of the texture it fills (vp), the zone's
- * strength, the characters', debug and the depth test's tolerance (k). ao_at: a bilinear gather of the half-size result
- * (x the occlusion, y the distance it was made at), each tap weighted by how near its distance is to the point's; 1
- * where nothing matches */
+/*
+ * The scene renderer's occlusion, shading side (gfx_ao_msl.h's AO_MSL; it is
+ * made by SAO_GLSL).
+ *
+ * AU holds the last result's view and projection (pvp); its viewport size and
+ * the share of the texture it fills (vp); and in k the zone's strength, the
+ * characters', debug, and the depth test's tolerance.
+ *
+ * ao_at is a bilinear gather of the half-size result (x the occlusion, y the
+ * distance it was made at). Each tap is weighted by how close its distance is
+ * to the point's. It returns 1 where nothing matches.
+ */
 #define AO_GLSL                                                                                                              \
 	"layout(std140, set = 0, binding = 12) uniform AUB { mat4 pvp; vec4 vp; vec4 k; } A;\n"                              \
 	"#ifdef GFX_FS\n"                                                                                                    \
@@ -6034,9 +6484,12 @@ int gfx_rt_supported(void)
 	"}\n"                                                                                                                \
 	"#endif\n"
 
-/* the highlights (scene_spec, gfx_metal.m's SPEC_MSL and its notes): GGX with Schlick's Fresnel and Smith-Schlick
- * visibility; the roughness widened by how fast the normal turns across the pixel. SP: k (strength, the lamps' share,
- * wetness, anti-aliasing), pad.x 1 on an HDR target */
+/*
+ * Highlights (scene_spec; see gfx_metal.m's SPEC_MSL): GGX with Schlick's
+ * Fresnel and Smith-Schlick visibility. Roughness widens with how fast the
+ * normal turns across the pixel. SP.k: strength, the lamps' share, wetness,
+ * anti-aliasing. pad.x is 1 on an HDR target.
+ */
 #define SPEC_GLSL                                                                                             \
 	"layout(std140, set = 0, binding = 14) uniform SPB { vec4 k; vec4 pad; } SPc;\n"                      \
 	"#ifdef GFX_FS\n"                                                                                     \
@@ -6058,11 +6511,19 @@ int gfx_rt_supported(void)
 	"}\n"                                                                                                 \
 	"#endif\n"
 
-/* the lamps (scene_lamps, gfx_metal.m's LAMP_MSL and its notes): every lit point light of the pool, binned into 64-pixel
- * tiles once a frame (lamps_bin); a pixel takes its tile's, each faded to nothing at its range. LS the lamps, TL the
- * tiles (32 16-bit words each: the count, the lamps), LU the viewport (vp), tiles across and down, shadows on and debug
- * (t), the zone's cubes, the lamp's size and the taps (k). The characters' shadows from the nearest lamps are cubes
- * (lsm, a lamp six layers, LM their faces' matrices), the zone's in zlsm, compared through lcs */
+/*
+ * Lamps (scene_lamps; see gfx_metal.m's LAMP_MSL). Every lit point light of the
+ * pool is binned into 64-pixel tiles once a frame (lamps_bin). A pixel takes
+ * its tile's lamps, each faded to nothing at its range.
+ *
+ * - LS: the lamps.
+ * - TL: the tiles, 32 16-bit words each: the count, then the lamps.
+ * - LU: the viewport (vp); tiles across and down, shadows on, debug (t); the
+ *   zone's cubes, lamp size and taps (k).
+ * - lsm: the characters' shadows from the nearest lamps, as cubes of six layers
+ *   per lamp. LM holds their faces' matrices.
+ * - zlsm: the zone's cubes. Both are compared through lcs.
+ */
 #define LAMP_GLSL                                                                                                                                                                                                                                             \
 	"struct LL { vec4 pos, col, att, amb; };\n"                                                                                                                                                                                                           \
 	"#ifdef GFX_FS\n"                                                                                                                                                                                                                                     \
@@ -6119,11 +6580,17 @@ int gfx_rt_supported(void)
 	"}\n"                                                                                                                                                                                                                                                 \
 	"#endif\n"
 
-/* the bounce light, the shading's side (gfx_gi_msl.h's GI_MSL and its notes; what the probes are: GI_KERNELS_GLSL),
- * in the zone's and characters' functions and the probes' own kernels, which say where it is bound (GI_B_*) and
- * whether PS is written (GI_PS_Q). gi_at: the probes at P (normal N): rgb the bounce light (not scaled by strength), a
- * what the ambient is multiplied by (1 outside the grid). GLSL's % is undefined for negative operands: gi_slot wraps
- * with floor */
+/*
+ * Bounce light, shading side (gfx_gi_msl.h's GI_MSL; GI_KERNELS_GLSL makes the
+ * probes). Used in the zone's and characters' functions and in the probes' own
+ * kernels, which say where it is bound (GI_B_*) and whether PS is written
+ * (GI_PS_Q).
+ *
+ * gi_at gives the probes at P with normal N: rgb is the bounce light (not
+ * scaled by strength), a is what the ambient is multiplied by (1 outside the
+ * grid). GLSL's % is undefined for negative operands, so gi_slot wraps with
+ * floor.
+ */
 #define GI_OCT_GLSL                                                                          \
 	"float gi_sgn(float v) { return v >= 0.0 ? 1.0 : -1.0; }\n"                          \
 	"vec2 gi_oct(vec3 n) {\n"                                                            \
@@ -6167,7 +6634,7 @@ int gfx_rt_supported(void)
 	"    float wb = (dot(dn, N) + 1.0) * 0.5;\n" /* probes behind the surface count less */                                                                                      \
 	"    w *= wb * wb + 0.2;\n"                                                                                                                                                  \
 	"    vec2 m = textureLod(gid, gi_uv(s, -dn, 14.0, G.inv.zw), 0.0).rg;\n"                                                                                                     \
-	"    if (dl > m.x) {\n" /* the probe sees something nearer than this point that way: it is likely hidden */                                                                  \
+	"    if (dl > m.x) {\n" /* the probe sees something nearer than this point that way: treat it as hidden */                                                                   \
 	"      float v = abs(m.y - m.x * m.x), t = dl - m.x, ch = v / (v + t * t);\n"                                                                                                \
 	"      w *= max(ch * ch * ch, 0.05);\n"                                                                                                                                      \
 	"    }\n"                                                                                                                                                                    \
@@ -6183,11 +6650,17 @@ int gfx_rt_supported(void)
 	"  return vec4(sum / ws * fade, mix(1.0, mix(1.0, sky / ws, G.k.y), fade));\n"                                                                                               \
 	"}\n"
 
-/* where the zone's and characters' functions take the bounce light (W_GU..W_GID) */
+/*
+ * Where the zone's and characters' functions take the bounce light
+ * (W_GU..W_GID)
+ */
 #define GI_SHADE_GLSL \
 	"#define GI_B_GU 22\n#define GI_B_PS 23\n#define GI_B_IR 24\n#define GI_B_DS 25\n#define GI_PS_Q readonly\n" GI_GLSL
 
-/* the effects' functions the zone's and the characters' draws take, as their W_* defines say */
+/*
+ * The effect functions the zone's and characters' draws take, as their W_*
+ * defines say
+ */
 #define WFX_GLSL                                           \
 	"#if W_SHADOW || W_LAMPS\n" SHDISC_GLSL "#endif\n" \
 	"#if W_SHADOW\n" SHADOW_GLSL "#endif\n"            \
@@ -6196,15 +6669,27 @@ int gfx_rt_supported(void)
 	"#if W_LAMPS\n" LAMP_GLSL "#endif\n"               \
 	"#if W_GI\n" GI_SHADE_GLSL "#endif\n"
 
-/* --- the scene renderer's zone (gfx_world_draw, gfx.h) --------------------------------------------------------------
- * gfx_metal.m's WORLD_MSL: D3D's fixed function as the game lights its zone, COLORVERTEX with the vertex colour as
- * diffuse and ambient reflectance, the sun (and moon) and the instance's four point lights, then MODULATE2X and
- * MODULATE4X and table fog. W_PIXEL lights per pixel (scene 2), W_ATEST alpha tests GREATER the reference, W_SHADOW
- * shades the directional light along the shadows' (the sun's or the moon's) with them. The vertices are the game's own
- * buffers, fetched as the generated functions fetch theirs (36 bytes: position, normal, D3DCOLOR, uv); the instance
- * (inst) and its flags are push constants. W_AO takes the occlusion from the ambient, W_SPEC adds the highlights (with
- * W_SHADOW), W_LAMPS lights every lamp per pixel in place of the instance's four point lights (with W_PIXEL), W_GI adds
- * the bounce light to the ambient (per vertex, or per pixel at its quality 3 in scene 2). */
+/*
+ * --- the scene renderer's zone (gfx_world_draw, gfx.h) ---
+ *
+ * gfx_metal.m's WORLD_MSL. It is D3D's fixed function as the game lights its
+ * zone: COLORVERTEX with the vertex color as diffuse and ambient reflectance,
+ * the sun (and moon) and the instance's four point lights, then MODULATE2X,
+ * MODULATE4X and table fog. The vertices are the game's own buffers, fetched as
+ * the generated functions fetch theirs (36 bytes: position, normal, D3DCOLOR,
+ * uv). The instance (inst) and its flags are push constants.
+ *
+ * - W_PIXEL lights per pixel (scene 2).
+ * - W_ATEST alpha tests GREATER than the reference.
+ * - W_SHADOW shades the directional light along the shadows' direction (sun or
+ *   moon) with them.
+ * - W_AO takes the occlusion from the ambient.
+ * - W_SPEC adds the highlights (with W_SHADOW).
+ * - W_LAMPS lights every lamp per pixel in place of the instance's four point
+ *   lights (with W_PIXEL).
+ * - W_GI adds the bounce light to the ambient, per vertex, or per pixel at
+ *   quality 3 in scene 2.
+ */
 static const char WORLD_GLSL[] =
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
 	"layout(std140, set = 0, binding = 0) uniform WF { mat4 vp; vec4 params; } F;\n" /* params: alpha reference 0..255, the pixel-centre fixup */
@@ -6213,11 +6698,17 @@ static const char WORLD_GLSL[] =
 	"layout(std430, set = 0, binding = 1) readonly buffer WIB { WI I[]; };\n"
 	"layout(std430, set = 0, binding = 2) readonly buffer WLB { WL L[]; };\n"
 	"layout(push_constant) uniform WD { uint inst, flags; } D;\n" WFX_GLSL
-	/* saturate(vc * (ambient + each light's ambient) + vc * sum of N.L x diffuse) without the saturate, and without the
-     * directional light along sd, which goes into sun: saturate(the two's sum) is D3D's. lmp: the point lights' share,
-     * which fills the sun's (the moon's) shadow (shadow_fill); amb: the ambient's, which the occlusion scales. With
-     * W_LAMPS the point lights are the lamps', every one, per pixel (lamp_light). g: the bounce light, added to the
-     * ambient, and what the ambient is multiplied by ((0, 0, 0, 1) without it) */
+	/*
+	 * D3D's saturate(vc * (ambient + each light's ambient) + vc * sum of
+	 * N.L x diffuse), but unsaturated and without the directional light
+	 * along sd, which goes into sun. saturate of the two's sum is D3D's.
+	 * - lmp: the point lights' share, which fills the sun's (moon's) shadow
+	 *   (shadow_fill). With W_LAMPS these are every lamp, per pixel
+	 *   (lamp_light).
+	 * - amb: the ambient's share, which the occlusion scales.
+	 * - g: the bounce light, added to the ambient, and what the ambient is
+	 *   multiplied by ((0, 0, 0, 1) without it).
+	 */
 	"vec3 lit(vec3 P, vec3 N, vec3 vc, vec3 sd, vec4 g, out vec3 sun, out vec3 amb, out vec3 lmp) {\n"
 	"  vec3 a = I[D.inst].ambient.rgb * g.a + g.rgb, d = vec3(0.0), s = vec3(0.0), pl = vec3(0.0);\n"
 	"  if (I[D.inst].sun_dir.w > 0.0) {\n"
@@ -6392,15 +6883,23 @@ static const char WORLD_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* --- the scene renderer's characters (gfx_chars_draw, gfx.h) -------------------------------------------------------
- * gfx_metal.m's CHARS_MSL: skinned from the frame's bone palettes (each vertex its bone-space position and normal for
- * two bones, weights applied, and their mirror bones), lit per vertex with D3D's fixed function as the game sets it
- * for a character, then its two texture stages; alpha tested, no culling. W_SHADOW: the sun's (the moon's) light
- * shaded with the shadows, looked up where the character stood when last frame's layers were drawn (lag); W_AO, W_SPEC,
- * W_LAMPS and W_GI as the zone's (the lamps per pixel, in place of the state's point lights; the bounce light per
- * vertex). The vertices (GfxCharVertex)
- * and uvs are storage buffers, the indices the game's own; the palette, state, mirror, lag and the frame's parameters
- * are push constants. */
+/*
+ * --- the scene renderer's characters (gfx_chars_draw, gfx.h) ---
+ *
+ * gfx_metal.m's CHARS_MSL. Skinned from the frame's bone palettes: each vertex
+ * has its bone-space position and normal for two bones, weights applied, and
+ * their mirror bones. Lit per vertex with D3D's fixed function as the game sets
+ * it for a character, then its two texture stages. Alpha tested, no culling.
+ *
+ * - W_SHADOW shades the sun's (moon's) light with the shadows, looked up where
+ *   the character stood when last frame's layers were drawn (lag).
+ * - W_AO, W_SPEC, W_LAMPS and W_GI work as for the zone. Lamps are per pixel,
+ *   in place of the state's point lights. Bounce light is per vertex.
+ *
+ * The vertices (GfxCharVertex) and uvs are storage buffers, the indices are the
+ * game's own. The palette, state, mirror, lag and frame parameters are push
+ * constants.
+ */
 static const char CHARS_GLSL[] =
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
 	"struct CL { vec4 pos, dir, diffuse, ambient, att; };\n"
@@ -6537,9 +7036,15 @@ static const char CHARS_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* --- the shadows' casters: the zone into a cascade of its layer (C_CHARS 0: depth alone, or alpha tested as the walk
- * tests it, MODULATE4X GREATER 0x60), the characters into a layer of theirs (C_CHARS 1, alpha tested as they are drawn).
- * F.M is the layer's matrix; the zone's world matrices are a storage buffer (inst a push constant) */
+/*
+ * --- shadow casters ---
+ *
+ * The zone goes into a cascade of its layer (C_CHARS 0): depth alone, or alpha
+ * tested as the walk tests it (MODULATE4X GREATER 0x60). Characters go into a
+ * layer of theirs (C_CHARS 1), alpha tested as they are drawn. F.M is the
+ * layer's matrix. The zone's world matrices are a storage buffer, inst a push
+ * constant.
+ */
 static const char CAST_GLSL[] =
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
 	"layout(std140, set = 0, binding = 0) uniform CF { mat4 M; vec4 params; } F;\n" /* params.x: the alpha reference */
@@ -6589,12 +7094,19 @@ static const char CAST_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* the zone's and characters' bindings (push descriptors): 0 the frame's uniforms (WF; a caster's CF), 1 the instances or
- * the bone palettes (a zone caster's world matrices), 2 the lights or the characters' states, 3 the vertices, 4 the
- * texture, 5 the characters' uvs; with the shadows 6 their uniforms (SH), 7-9 the zone's, the characters' and the
- * fitted maps, 10 the comparing sampler, 11 the gathering one; with the occlusion 12 its uniforms (AU), 13 the result;
- * with the highlights 14 theirs (SP); with the lamps 15 the lamps, 16 the tiles, 17 their uniforms (LU), 18-19 the
- * characters' and the zone's cubes, 20 the cubes' faces, 21 their comparing sampler */
+/*
+ * The zone's and characters' push-descriptor bindings:
+ * - 0: the frame's uniforms (WF; a caster's CF).
+ * - 1: the instances, or the bone palettes (a zone caster's world matrices).
+ * - 2: the lights, or the characters' states.
+ * - 3: vertices. 4: texture. 5: the characters' uvs.
+ * - Shadows: 6 uniforms (SH); 7-9 the zone's, characters' and fitted maps; 10
+ *   the comparing sampler; 11 the gathering one.
+ * - Occlusion: 12 uniforms (AU), 13 the result.
+ * - Highlights: 14 uniforms (SP).
+ * - Lamps: 15 lamps, 16 tiles, 17 uniforms (LU), 18-19 the characters' and
+ *   zone's cubes, 20 the cube faces, 21 their comparing sampler.
+ */
 enum {
 	W_FRAME = 0,
 	W_INST = 1,
@@ -6618,7 +7130,7 @@ enum {
 	W_ZLSM = 19,
 	W_LSMM = 20,
 	W_LCS = 21,
-	W_GU = 22, /* the bounce light (GI_SHADE_GLSL): its uniforms, the probes' states, the atlases */
+	W_GU = 22, /* GI (GI_SHADE_GLSL): uniforms, probe states, atlases */
 	W_GPS = 23,
 	W_GIR = 24,
 	W_GID = 25,
@@ -6629,8 +7141,11 @@ static struct {
 	int tried, ok;
 	VkDescriptorSetLayout dsl;
 	VkPipelineLayout layout;
-	/* the zone's (by W_PIXEL, W_ATEST, W_SHADOW, W_AO, W_SPEC, W_LAMPS, W_GI) and the characters' (by W_SHADOW, W_AO,
-     * W_SPEC, W_LAMPS, W_GI) functions, made on first use: [stage][key] */
+	/*
+	 * The zone's functions (keyed by W_PIXEL, W_ATEST, W_SHADOW, W_AO,
+	 * W_SPEC, W_LAMPS, W_GI) and the characters' (W_SHADOW, W_AO, W_SPEC,
+	 * W_LAMPS, W_GI), made on first use: [stage][key]
+	 */
 	VkShaderModule mod[2][256];
 	VkShaderModule cast[2][2]; /* the casters': [stage][C_CHARS] */
 	struct {
@@ -6749,7 +7264,7 @@ static int world_init(void)
 	return g_world.ok;
 }
 
-/* the effects a zone's or characters' pipeline has (the GLSL's defines): WK_* bits */
+/* The effects a zone or character pipeline has (the GLSL's defines) */
 enum {
 	WK_PIXEL = 1,
 	WK_ATEST = 2,
@@ -6760,8 +7275,11 @@ enum {
 	WK_GI = 64,
 };
 
-/* one stage of the zone's (chars 0) or the characters' (1) functions, compiled on first use (k: WK_*; the characters'
- * are neither per pixel nor alpha tested by a define) */
+/*
+ * One stage of the zone's (chars 0) or characters' (1) functions, compiled on
+ * first use. k is WK_*. Characters are never per pixel or alpha tested by a
+ * define.
+ */
 static VkShaderModule world_module(int chars, uint32_t k, int fragment)
 {
 	if (chars)
@@ -6785,7 +7303,10 @@ static VkShaderModule world_module(int chars, uint32_t k, int fragment)
 	return *m;
 }
 
-/* a pipeline into the current targets: the zone's or the characters', with the effects k (WK_*), blended or not */
+/*
+ * A pipeline into the current targets: the zone's or the characters', with
+ * effects k (WK_*), blended or not
+ */
 static VkPipeline world_pipeline(int chars, uint32_t k, int blend,
 				 GfxTex *depth)
 {
@@ -6822,7 +7343,7 @@ static VkPipeline world_pipeline(int chars, uint32_t k, int blend,
 			VK_POLYGON_MODE_FILL, WORLD_DYNAMIC,
 			sizeof WORLD_DYNAMIC / sizeof WORLD_DYNAMIC[0], 0);
 	}
-	/* (a failure is kept too: not tried again every draw) */
+	/* A failure is kept too, so it is not retried every draw. */
 	g_world.pipe[g_world.npipe].key[0] = key[0],
 	g_world.pipe[g_world.npipe].key[1] = key[1];
 	g_world.pipe[g_world.npipe++].p = p;
@@ -6841,7 +7362,7 @@ static void desc_write(VkWriteDescriptorSet *w, uint32_t binding,
 	w->pImageInfo = ii;
 }
 
-/* an acceleration structure's write: wa holds it, until the push */
+/* An acceleration structure's write. wa holds it until the push. */
 static void as_write(VkWriteDescriptorSet *w, uint32_t binding,
 		     VkWriteDescriptorSetAccelerationStructureKHR *wa,
 		     const VkAccelerationStructureKHR *as)
@@ -6855,8 +7376,11 @@ static void as_write(VkWriteDescriptorSet *w, uint32_t binding,
 	w->pNext = wa;
 }
 
-/* the state the zone's and characters' draws share: no stencil, front faces clockwise (D3D's), the depth tested as
- * the game tests its zone (LESSEQUAL) when there is one, no scissor */
+/*
+ * State shared by the zone's and characters' draws: no stencil, clockwise front
+ * faces (D3D's), depth tested as the game tests its zone (LESSEQUAL) when there
+ * is depth, no scissor.
+ */
 static void world_state(GfxTex *depth)
 {
 	VkCommandBuffer cb = g_cb;
@@ -6883,11 +7407,19 @@ void gfx_world_time(int pass)
 				  -1;
 }
 
-/* --- the lamps (scene_lamps): gfx_lamps hands the frame's; binned into 64-pixel tiles of the scene's viewport at the
- * frame's first zone batch (its camera), the list and the tiles in the frame's ring (gfx_metal.m's, its notes there) */
+/*
+ * --- lamps (scene_lamps) ---
+ *
+ * gfx_lamps hands over the frame's lamps. They are binned into 64-pixel tiles
+ * of the scene's viewport at the frame's first zone batch (its camera). The
+ * list and tiles live in the frame's ring. See gfx_metal.m.
+ */
 
-/* a zone item kept for the lamps' zone cubes at the frame's end: its buffer, texture and sampler as handles (the game
- * may destroy the GfxBuf meanwhile; the handles live until the frame is done) */
+/*
+ * A zone item kept for the lamps' zone cubes at frame end. Its buffer, texture
+ * and sampler are held as handles, since the game may destroy the GfxBuf first.
+ * The handles live until the frame is done.
+ */
 typedef struct LampZoneItem {
 	VkBuffer vb;
 	VkImageView tex; /* alpha tested with it; VK_NULL_HANDLE: depth alone */
@@ -6900,25 +7432,34 @@ static struct {
 	uint32_t n;
 	uint64_t set, binned; /* the frames they were set, binned */
 	VkBuffer lb,
-		tb; /* the lamps (LL), the tiles (32 16-bit words each: count, indices) */
+		tb; /* lamps (LL), tiles (32 16-bit words: count, indices) */
 	VkDeviceSize lo, to, lsz, tsz;
-	float lu[12]; /* LU: viewport, tiles across, down; shadows; debug; the zone's cubes, size, taps */
+	float lu[12]; /* LU: viewport, tiles, shadows, debug, cubes, taps */
 	float vp[16]; /* the camera's view x projection, for the glows */
 	float cam[3];
-	/* the characters' shadows from the nearest lamps (scene_lamp_shadows): drawn at a frame's end into a cube a lamp
-     * (six layers each of lsm), read by the next frame; each its lamp's place, to find it again */
+	/*
+	 * The characters' shadows from the nearest lamps (scene_lamp_shadows).
+	 * Drawn at frame end into one cube per lamp (six layers of lsm) and
+	 * read by the next frame. Each keeps its lamp's place to find it again.
+	 */
 	GfxTex *lsm, *dummy;
 	uint32_t lsize, nsh;
 	float shpos[4][4]; /* the shadowed lamps' places (w: range) */
 	float shm[24][16]; /* their faces' matrices */
 	uint64_t sh_serial; /* the frame they were drawn */
-	/* the zone into the same lamps' cubes (zlsm, Depth32F), kept: drawn again when the shadowed lamps change or every
-     * 600 frames (a door, a lift) */
+	/*
+	 * The zone in the same lamps' cubes (zlsm, Depth32F), kept. Redrawn
+	 * when the shadowed lamps change, or every 600 frames for doors and
+	 * lifts.
+	 */
 	GfxTex *zlsm;
 	float zpos[4][4];
 	uint32_t zn;
 	uint64_t z_serial;
-	/* the frame's opaque zone items, every batch's, and their world matrices, for the cubes at the frame's end */
+	/*
+	 * The frame's opaque zone items from every batch, with their world
+	 * matrices, for the cubes at frame end
+	 */
 	LampZoneItem *zi;
 	float (*zw)[16];
 	uint32_t nzi, czi, nzw, czw;
@@ -6933,14 +7474,15 @@ void gfx_lamps(const GfxWorldLight *l, uint32_t n)
 	g_lamps.set = g_serial;
 }
 
+/* fixed zone light (scene.c, weather record): the modern fog is a light dust */
 static int
-	g_fixed_light; /* the zone's light is fixed (scene.c, the weather record): the modern fog a light dust */
+	g_fixed_light;
 void gfx_set_fixed_light(int fixed)
 {
 	g_fixed_light = fixed != 0;
 }
 static int g_weather =
-	-1; /* the zone's weather (host64, the server's packets): the ground mist and its drift */
+	-1; /* weather (host64, from packets): ground mist, drift */
 void gfx_set_weather(int weather)
 {
 	g_weather = weather;
@@ -6951,38 +7493,62 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			      VkDescriptorBufferInfo st);
 static void lamp_zone_cubes(void);
 
-/* --- the scene renderer's sun and moon shadows (gfx_shadow_begin, gfx.h): gfx_metal.m's, on Vulkan ----------------
- * Two depth arrays a cascade a layer: the zone's, 32-bit and kept (a layer drawn again only when host/scene.c says),
- * and the characters', 16-bit, drawn at each frame's end into the first cascades and a fitted layer round those near
- * the camera, read by the next frame. Casters are drawn with no culling, the depth clamped rather than clipped where
- * the device can (what stands nearer the light than the cascade's box still casts) and a slope bias; the receivers'
- * side (SHADOW_GLSL) adds a normal offset. The passes are the frame's command buffer's, between the game's. */
+/*
+ * --- the scene renderer's sun and moon shadows (gfx_shadow_begin) ---
+ *
+ * gfx_metal.m's, on Vulkan. Two depth arrays, one cascade per layer:
+ * - The zone's: 32-bit and kept. A layer is redrawn only when host/scene.c
+ *   says.
+ * - The characters': 16-bit, drawn at each frame's end into the first cascades
+ *   plus a fitted layer round those near the camera, and read by the next
+ *   frame.
+ *
+ * Casters draw with no culling and a slope bias. Depth is clamped rather than
+ * clipped where the device can, so what stands nearer the light than the
+ * cascade's box still casts. The receiver side (SHADOW_GLSL) adds a normal
+ * offset. The passes go in the frame's command buffer, between the game's.
+ */
 
-/* the shadows' uniforms for the draws, as SHADOW_GLSL's SH */
+/* The shadows' uniforms for the draws: SHADOW_GLSL's SH */
 typedef struct ShU {
 	float m[GFX_SHADOW_CASCADES][16];
+	/* reach from the camera, texel, depth range (world units), valid */
 	float cas[GFX_SHADOW_CASCADES]
-		 [4]; /* reach from the camera, texel, depth range (world units), valid */
+		 [4];
 	float cbox[GFX_SHADOW_CASCADES]
-		  [4]; /* the characters in the map (x0, y0, x1, y1), with a margin */
+		  [4]; /* the characters in the map, with a margin */
 	float dir[4], cam[4];
-	float info[4]; /* cascades, of them the characters', strength, 1 / size */
+	/* cascades, how many are the characters', strength, 1 / size */
+	float info[4];
+	/*
+	 * The characters' layers (last frame's): 0 is fitted round those near
+	 * the camera, 1 and on are the first cascades'.
+	 */
 	float cm[GFX_SHADOW_CASCADES]
-		[16]; /* the characters' layers (last frame's): 0 fitted round those near the camera, 1
-                                        * and on the first cascades' */
-	float ctx[4]; /* world units a texel in the fitted layer (0: none), 1 / its size, the penumbra's width (1 the sun's), how
-                    * the lamps fill the shadow */
-	float pk[4]; /* soft shadows: the light's tan(angular radius) (0: off), the blocker search's taps, the filter's */
+		[16];
+	/*
+	 * World units a texel in the fitted layer (0: none), 1 / its size, the
+	 * penumbra's width (1 the sun's), how much the lamps fill the shadow
+	 */
+	float ctx[4];
+	/*
+	 * Soft shadows: the light's tan(angular radius) (0: off), the blocker
+	 * search's taps, the filter's
+	 */
+	float pk[4];
 } ShU;
 
-/* a character's draw as the shadow passes take it at the frame's end: its buffers' and texture's handles as they were
- * (the game may let them go or fill them anew first: both wait for the frame) */
+/*
+ * A character's draw as the frame-end shadow passes take it, with its buffers'
+ * and texture's handles as they were. The game may free or refill them first;
+ * both wait for the frame.
+ */
 typedef struct ShItem {
 	VkBuffer vb, uv, ib;
 	VkImageView tex;
 	VkSampler samp;
 	uint32_t index_size, first, count, prim, palette, state, mirror;
-	float at[3]; /* its place, world: its first bone through its state's WORLD */
+	float at[3]; /* place in world: first bone through WORLD */
 	uintptr_t key;
 } ShItem;
 
@@ -6997,35 +7563,42 @@ static struct {
 	int tried;
 	float freach; /* the fitted layer's reach from the camera */
 	uint64_t cframe; /* the frame of the last batch */
-	uint32_t cdone; /* of the frame's characters (the host's list grows batch by batch), those taken so far */
+	uint32_t cdone; /* frame's characters, and those taken so far */
 	float near_lo[2],
 		near_hi[2]; /* the frame's near characters in cascade 0's map */
 	float cbox[GFX_SHADOW_CASCADES]
 		  [4]; /* the frame's characters in each cascade's map */
-	/* the frame's characters for the layers drawn at its end: its last batch (the host's palette and states hold until
-     * the next frame) and every batch's items */
+	/*
+	 * The frame's characters for the layers drawn at its end: its last
+	 * batch (the host's palette and states hold until the next frame) and
+	 * every batch's items
+	 */
 	GfxShadowFrame lf;
 	GfxCharFrame lc;
 	ShItem *items;
 	uint32_t nitems, capitems;
 	uint32_t lnch;
 	uint64_t lserial;
-	/* the layers drawn at a frame's end, read by the next frame */
+	/* The layers drawn at a frame's end, read by the next frame */
 	struct {
 		uint64_t serial; /* the frame they hold */
 		uint32_t n; /* cascade layers */
 		float cm[2][16]; /* their matrices */
 		float cbox[2][4]; /* their characters' boxes, with a margin */
+		/* fitted layer's matrix, texel (0 none), half size */
 		float tm[16], ttx,
-			chs; /* the fitted layer's matrix, texel (0 none), half size */
-		/* where each character's part (its vertex buffer and mirror) was: open addressing, cap a power of two */
+			chs;
+		/*
+		 * Where each character's part (vertex buffer and mirror) was.
+		 * Open addressing; cap is a power of two.
+		 */
 		uintptr_t *key;
 		float (*at)[3];
 		uint32_t cap;
 	} lag;
 } g_shd;
 static uint32_t g_shd_drawn
-	[2]; /* character draws into the cascades and the fitted layer since the last log line */
+	[2]; /* character draws into layers since last log */
 
 static void char_at(const GfxCharFrame *cf, const GfxCharItem *it, float at[3])
 {
@@ -7045,8 +7618,11 @@ static uintptr_t char_key(const GfxCharItem *it)
 	return (uintptr_t)it->vb ^ (uintptr_t)(it->mirror != 0);
 }
 
-/* how far a character's part moved since last frame's layers were drawn (where it was, less where it is): its shadow
- * lookups go back by it, so it is shadowed as it stood then; 0 when it wasn't there (or jumped) */
+/*
+ * How far a character's part moved since last frame's layers were drawn (where
+ * it was, less where it is). Its shadow lookups go back by this, so it is
+ * shadowed as it stood then. 0 if it was not there or jumped.
+ */
 static void char_lag(const GfxCharFrame *cf, const GfxCharItem *it, float d[4])
 {
 	d[0] = d[1] = d[2] = d[3] = 0.0f;
@@ -7070,7 +7646,10 @@ static void char_lag(const GfxCharFrame *cf, const GfxCharItem *it, float d[4])
 	}
 }
 
-/* the host's items [from, nitem) taken (marked used this frame, so a later update renames rather than overwrites) */
+/*
+ * Takes the host's items [from, nitem) and marks them used this frame, so a
+ * later update renames rather than overwrites.
+ */
 static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 {
 	if (g_shd.nitems + (cf->nitem - from) > g_shd.capitems)
@@ -7098,14 +7677,20 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 	}
 }
 
-/* a depth array of n layers, size across (an attachment view a layer, attachment_view's face), cleared to 1 */
+/*
+ * A depth array of n layers, size across, cleared to 1. Each layer has an
+ * attachment view (attachment_view's face).
+ */
 static GfxTex *tex_array(VkFormat vf, uint32_t size, uint32_t n)
 {
 	return tex_make(GFX_TEX_2D, F_D16, size, size, 1, GFX_USE_DEPTH, vf, 1,
 			n, 0);
 }
 
-/* a caster pipeline: the zone's (chars 0; atest: with its fragment function) into Depth32F, the characters' into Depth16 */
+/*
+ * A caster pipeline: the zone's (chars 0) into Depth32F, with its fragment
+ * function if atest; the characters' into Depth16.
+ */
 static VkPipeline cast_pipeline(int chars, int atest)
 {
 	VkShaderModule m[2] = { VK_NULL_HANDLE, VK_NULL_HANDLE };
@@ -7113,8 +7698,11 @@ static VkPipeline cast_pipeline(int chars, int atest)
 		if (s && !atest)
 			break;
 		VkShaderModule *p = &g_world.cast[s][chars];
-		/* without depth clamp, a caster nearer the light than the cascade is flattened onto its near plane instead of
-         * clipped (the cascades are orthographic: z is the depth) */
+		/*
+		 * Without depth clamp, a caster nearer the light than the
+		 * cascade is flattened onto its near plane instead of clipped.
+		 * The cascades are orthographic, so z is the depth.
+		 */
 		char d[96];
 		snprintf(d, sizeof d,
 			 "#define C_CHARS %d\n#define CLAMP_Z %s\n", chars,
@@ -7156,8 +7744,9 @@ static int shadow_init(uint32_t size)
 	if (g_shd.size != size || g_shd.fsize != fsz || !g_shd.zmap ||
 	    !g_shd.cmap || !g_shd.cmt) {
 		end_pass(); /* (a pass of the game's may hold them) */
+		/* the zone's layers are kept: only a new size redraws them */
 		if (g_shd.size != size ||
-		    !g_shd.zmap) /* the zone's layers are kept: only a new size draws them anew */
+		    !g_shd.zmap)
 			gfx_tex_destroy(g_shd.zmap),
 				g_shd.zmap = tex_array(VK_FORMAT_D32_SFLOAT,
 						       size,
@@ -7172,9 +7761,13 @@ static int shadow_init(uint32_t size)
 	return g_shd.zmap && g_shd.cmap && g_shd.cmt;
 }
 
-/* a depth pass into one layer of a shadow map, cleared, y up as the draws' (set_viewport): the map's rows as
- * SHADOW_GLSL reads them; the casters' state set; its timestamp's index (ts_end's). next: a layer after another of the
- * same group, which wrote apart from it and read nothing since - no barrier between them */
+/*
+ * Opens a depth pass into one layer of a shadow map, cleared, with the casters'
+ * state set. y is up, as in set_viewport, so the map's rows match how
+ * SHADOW_GLSL reads them. Returns the timestamp index for ts_end. next: a layer
+ * after another of the same group, which wrote apart from it and read nothing
+ * since, so no barrier is needed.
+ */
 static int shadow_pass_begin(GfxTex *t, uint32_t layer, int pass, int next)
 {
 	if (next)
@@ -7192,9 +7785,12 @@ static int shadow_pass_begin(GfxTex *t, uint32_t layer, int pass, int next)
 	return ts;
 }
 
-/* a caster layer's draws (the cascades', the lamps' cubes'): its uniforms (W_FRAME: the layer's matrix, the alpha
- * reference), the zone's instances' matrices or the characters' palette (W_INST) and states (W_LIGHTS), and what the
- * last draw left bound */
+/*
+ * A caster layer's draws (cascades, lamp cubes): its uniforms (W_FRAME: the
+ * layer's matrix and alpha reference), the zone instances' matrices or the
+ * characters' palette (W_INST) and states (W_LIGHTS), and what the last draw
+ * left bound
+ */
 typedef struct Cast {
 	VkDescriptorBufferInfo bi[3];
 	float alpha_ref;
@@ -7202,7 +7798,10 @@ typedef struct Cast {
 	uint32_t drawn;
 } Cast;
 
-/* the layer's uniforms; p bound for every draw (the characters'), or VK_NULL_HANDLE (the zone's: chosen per draw) */
+/*
+ * The layer's uniforms. p is bound for every draw (characters), or
+ * VK_NULL_HANDLE (zone: chosen per draw).
+ */
 static void cast_begin(Cast *c, const float *m, float alpha_ref,
 		       VkDescriptorBufferInfo inst,
 		       VkDescriptorBufferInfo states, VkPipeline p)
@@ -7226,7 +7825,10 @@ static void cast_topo(Cast *c, uint32_t prim)
 			c->topo = strip;
 }
 
-/* a zone caster: alpha tested with tex (and samp) where there is one, else depth alone */
+/*
+ * A zone caster: alpha tested with tex (and samp) if it has one, else depth
+ * alone
+ */
 static void cast_zone(Cast *c, VkBuffer vb, VkImageView tex, VkSampler samp,
 		      uint32_t inst, uint32_t first, uint32_t count,
 		      uint32_t prim)
@@ -7260,7 +7862,7 @@ static void cast_zone(Cast *c, VkBuffer vb, VkImageView tex, VkSampler samp,
 	++c->drawn;
 }
 
-/* a character caster (g_shd.chars bound by cast_begin) */
+/* A character caster (g_shd.chars bound by cast_begin) */
 static void cast_char(Cast *c, const ShItem *it)
 {
 	VkCommandBuffer cb = g_cb;
@@ -7301,7 +7903,7 @@ static void cast_char(Cast *c, const ShItem *it)
 	++c->drawn;
 }
 
-/* one cascade of the zone's layer drawn again */
+/* Redraws one cascade of the zone's layer. */
 static uint32_t shadow_zone(const GfxShadowFrame *f)
 {
 	int ts = shadow_pass_begin(g_shd.zmap, (uint32_t)f->redraw,
@@ -7332,11 +7934,16 @@ static uint32_t shadow_zone(const GfxShadowFrame *f)
 	return c.drawn;
 }
 
-/* characters into a characters' map (tex): the frame's taken items, each into the layers of mats. reach NULL: the one
- * layer, the characters whose place is within two units of its square; else a layer each cascade, a character into
- * the one its place (its first bone) from the camera falls in and the next (the cascades blend over their last tenth),
- * none beyond scene_shadow_char_far. A pass a layer (Metal's one layered pass, without a layer from the vertex
- * function). pal, st: the frame's palette and states in the ring */
+/*
+ * Draws the frame's taken characters into a characters' map (tex), into the
+ * layers of mats. One pass per layer, since unlike Metal's one layered pass the
+ * vertex function cannot pick a layer. pal and st are the frame's palette and
+ * states in the ring.
+ * - reach NULL: one layer, with the characters within two units of its square.
+ * - Else one layer per cascade. A character goes into the cascade its place
+ *   (first bone) falls in from the camera, and the next one, since cascades
+ *   blend over their last tenth. None beyond scene_shadow_char_far.
+ */
 static void shadow_chars_pass(const GfxCharFrame *cf,
 			      VkDescriptorBufferInfo pal,
 			      VkDescriptorBufferInfo st, const float *cam,
@@ -7347,7 +7954,7 @@ static void shadow_chars_pass(const GfxCharFrame *cf,
 	float lim =
 		1.0f +
 		2.0f * sqrtf(M[0] * M[0] + M[4] * M[4] +
-			     M[8] * M[8]); /* the square and two units, in the layer */
+			     M[8] * M[8]); /* the square plus two units */
 	float far2 = g_fxs.scene_shadow_char_far * g_fxs.scene_shadow_char_far;
 	for (uint32_t layer = 0; layer < nmat; ++layer) {
 		int ts = shadow_pass_begin(tex, layer, GFX_PASS_SHADOW_CHARS,
@@ -7386,9 +7993,12 @@ static void shadow_chars_pass(const GfxCharFrame *cf,
 	}
 }
 
-/* a fitted layer round the near characters (their extent lo..hi in cascade 0's map, M): its square rounded up to a power
- * of two (kept in *hs until they outgrow it or fit in a third of it), its centre on whole texels, so it holds still while
- * the characters do; 0 when there are none */
+/*
+ * A fitted layer round the near characters (extent lo..hi in cascade 0's map,
+ * M). Its square is rounded up to a power of two and kept in *hs until they
+ * outgrow it or fit in a third of it. Its center sits on whole texels, so it
+ * holds still while the characters do. 0 when there are none.
+ */
 static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 		      float *hs_kept, float tm[16], float *ttx)
 {
@@ -7397,9 +8007,10 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 	float half0 =
 		1.0f / sqrtf(M[0] * M[0] + M[4] * M[4] +
 			     M[8] * M[8]); /* cascade 0's half size, world */
+	/* a 1.5 unit margin (the places are hips and feet), 2 at least */
 	float m = 1.5f / half0,
 	      minhs = 2.0f /
-		      half0; /* a unit and a half's margin (the places are hips and feet), two at least */
+		      half0;
 	float e = 0.5f * fmaxf(hi[0] - lo[0], hi[1] - lo[1]) + m;
 	float hs = *hs_kept > 0.0f ? *hs_kept : 1.0f;
 	if (e > hs || e < hs * (1.0f / 3.0f))
@@ -7418,9 +8029,13 @@ static int shadow_fit(const float *M, const float lo[2], const float hi[2],
 	return 1;
 }
 
-/* The characters' layers drawn at the frame's end, after all its draws, from all of the frame's characters: the first
- * cascades' (half size) and a fitted one round those near the camera. The next frame's zone reads them (its draws come
- * before any character is known), and so do its characters beyond the near ones, a frame late. */
+/*
+ * Draws the characters' layers at frame end, after all its draws, from all of
+ * the frame's characters: the first cascades (half size) and a fitted one round
+ * those near the camera. The next frame's zone reads them, since its draws come
+ * before any character is known. So do its characters beyond the near ones, a
+ * frame late.
+ */
 static void shadow_frame_end(void)
 {
 	if (g_shd.lserial != g_serial || !g_shd.cmap || !g_shd.lnch)
@@ -7443,7 +8058,7 @@ static void shadow_frame_end(void)
 	if (g_fxs.scene_shadow_fit > 0.0f)
 		shadow_fit(f->c[0].lmat, g_shd.near_lo, g_shd.near_hi,
 			   &g_shd.lag.chs, g_shd.lag.tm, &g_shd.lag.ttx);
-	/* where each part is, for the next frame's lookups */
+	/* Where each part is, for the next frame's lookups */
 	uint32_t cap = 64;
 	while (cap < 2 * g_shd.nitems)
 		cap *= 2;
@@ -7505,10 +8120,14 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 				       f->c[0].valid ?
 			       (f->nchar < nc ? f->nchar : nc) :
 			       0;
-	/* The characters' shadows. A frame has a batch for each run of the game's draws between the scene renderer's (a
-     * crowd: several), and the zone's come before any character is known: the characters' layers are drawn at the
-     * frame's end from all of them (shadow_frame_end) and read by the next frame - the zone a frame late, the
-     * characters each as it stood then (char_lag). Here each batch's new characters are taken. */
+	/*
+	 * Characters' shadows. A frame has a batch for each run of the game's
+	 * draws between the scene renderer's (several in a crowd), and the
+	 * zone's come before any character is known. So the characters' layers
+	 * are drawn at frame end from all batches (shadow_frame_end) and read
+	 * by the next frame: the zone a frame late, each character as it stood
+	 * then (char_lag). Here each batch's new characters are taken.
+	 */
 	int first = g_shd.cframe != g_serial;
 	if (first || (f->chars && f->chars->nitem < g_shd.cdone)) {
 		g_shd.near_lo[0] = g_shd.near_lo[1] = 1e30f,
@@ -7525,8 +8144,11 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 	uint32_t from = g_shd.nitems;
 	if (nch) {
 		float reach2 = g_shd.freach * g_shd.freach;
-		/* this batch's characters into the boxes: the near ones' extent, each cascade's box (by their places; the
-         * margins take the rest of them) */
+		/*
+		 * This batch's characters into the boxes: the near ones'
+		 * extent, and each cascade's box by their places. The margins
+		 * take the rest.
+		 */
 		shadow_items_add(f->chars, g_shd.cdone);
 		for (uint32_t k = from; k < g_shd.nitems; ++k) {
 			const float *p = g_shd.items[k].at;
@@ -7567,8 +8189,8 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 			*f->chars; /* (the frame's characters so far, in arrays the host may have grown since) */
 	if (f->redraw >= 0 && f->redraw < (int32_t)nc)
 		shadow_zone(
-			f); /* (between the game's draws: its pass is taken up again after) */
-	/* the characters' layers they read: last frame's, when it drew them */
+			f); /* between the game's draws; resumed after */
+	/* The characters' layers they read: last frame's, if it drew them */
 	if (g_shd.lag.serial && g_shd.lag.serial + 1 == g_serial) {
 		memcpy(u->cm[0], g_shd.lag.tm, 64);
 		for (uint32_t i = 0; i < g_shd.lag.n; ++i)
@@ -7605,7 +8227,10 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 	}
 }
 
-/* the shadows' bindings for a draw (6-11), their uniforms in bi: how many writes */
+/*
+ * The shadows' bindings for a draw (6-11), with their uniforms in bi. Returns
+ * the number of writes.
+ */
 static uint32_t shadow_writes(VkWriteDescriptorSet *w,
 			      const VkDescriptorBufferInfo *bi,
 			      VkDescriptorImageInfo ii[5])
@@ -7630,7 +8255,7 @@ static uint32_t shadow_writes(VkWriteDescriptorSet *w,
 	return 6;
 }
 
-/* the shadows' uniforms into the ring, when the batch is shadowed */
+/* Puts the shadows' uniforms into the ring if the batch is shadowed. */
 static int shadow_uniforms(VkDescriptorBufferInfo *bi)
 {
 	if (!g_shd.on)
@@ -7640,11 +8265,14 @@ static int shadow_uniforms(VkDescriptorBufferInfo *bi)
 	return 1;
 }
 
-/* A camera cut (gfx_metal.m's cam_cut_note, its note there): the view jumped (first person and back, a cutscene, a
- * warp) - the camera moved more than two units or turned more than 25 degrees since the last frame that had a view.
- * The scene renderer's occlusion starts afresh rather than show the last view's for a frame. */
+/*
+ * A camera cut (see gfx_metal.m's cam_cut_note): the view jumped (first person
+ * and back, a cutscene, a warp). The camera moved more than two units or turned
+ * more than 25 degrees since the last frame with a view. The scene renderer's
+ * occlusion starts afresh rather than show the last view's for a frame.
+ */
 static uint64_t g_cam_cut; /* the last frame found to be a cut */
-static uint64_t g_cam_seen; /* the last frame a view was noted */
+static uint64_t g_cam_seen; /* the last frame that noted a view */
 static float g_cam_last[16];
 static void cam_cut_note(const float *view)
 {
@@ -7672,21 +8300,37 @@ static int cam_cut(void)
 	return g_cam_cut == g_serial;
 }
 
-/* --- the scene renderer's bounce light: its state (gfx_gi_zone, gfx_gi_frame and the kernels further on, by the ray
- * tracing's helpers), and what the zone's and characters' draws bind of it ---------------------------------------- */
+/*
+ * --- the scene renderer's bounce light ---
+ *
+ * Its state (gfx_gi_zone, gfx_gi_frame, and the kernels further on, near the
+ * ray tracing helpers), and what the zone's and characters' draws bind of it.
+ */
 #define GI_IRR 6 /* texels across a probe's irradiance map, inside its border */
 #define GI_DIS 14 /* its distance map's */
 
-/* GU of GI_GLSL */
+/* GI_GLSL's GU */
 typedef struct GiU {
-	float org[4]; /* x 1: looked up per pixel (scene 2), y 1: the shadows' zone layer is there, w: world units between
-                       * probes */
-	int32_t base[4]; /* the grid's lowest cell (world cells); w 1 when the grid is there */
+	/*
+	 * x 1: looked up per pixel (scene 2). y 1: the shadows' zone layer is
+	 * there. w: world units between probes.
+	 */
+	float org[4];
+	int32_t base[4]; /* the grid's lowest cell; w 1 if the grid exists */
 	int32_t dims[4]; /* cells each way; w all of them */
-	float k[4]; /* strength, the sky's share's hold on the ambient, debug, the shading's normal offset */
-	float inv[4]; /* 1 / the atlases' sizes: irradiance w, h, distance w, h */
-	float tr[4]; /* the rays' reach, hysteresis, the earlier bounces' weight, the ambient's weight at a hit */
-	uint32_t n[4]; /* rays a probe, 1 probe in this many traced an update, this update's phase, lamps */
+	/*
+	 * Strength, the sky share's hold on the ambient, debug, the shading's
+	 * normal offset
+	 */
+	float k[4];
+	float inv[4]; /* 1 / atlas sizes: irradiance w h, distance w h */
+	/*
+	 * Ray reach, hysteresis, the earlier bounces' weight, the ambient's
+	 * weight at a hit
+	 */
+	float tr[4];
+	/* rays a probe, 1 in N probes traced an update, phase, lamps */
+	uint32_t n[4];
 	float sun_dir[4], sun_col[4], sun2_dir[4], sun2_col[4], amb[4];
 	float rot[16]; /* this update's rays' rotation (columns) */
 } GiU;
@@ -7697,18 +8341,24 @@ static struct {
 	VkPipelineLayout layout;
 	VkPipeline flatten, scroll, trace, birr, bdis;
 	VkQueryPool csize; /* the zone's structure's compacted size */
-	VkSampler rep; /* the zone's textures' as they are flattened (repeated, mips) */
+	VkSampler rep; /* zone textures for flattening (repeat, mips) */
 	GfxTex *nozm; /* bound for the shadows' zone layer when there is none */
-	/* the zone: its triangles' colours and normals, one structure over them, one instance of it at the top */
+	/*
+	 * The zone: its triangles' colors and normals, one structure over them,
+	 * and one instance of it at the top
+	 */
 	RtBuf attr, blas_buf, tlas_buf, inst;
 	VkAccelerationStructureKHR blas, tlas;
 	uint32_t ntri;
-	/* the probes: the irradiance's and the distance's atlases, their states, cells, and an update's rays */
+	/*
+	 * The probes: the irradiance and distance atlases, their states, cells,
+	 * and an update's rays
+	 */
 	GfxTex *irr, *dis;
 	RtBuf ps, pc, rb;
-	int clear; /* ps and pc to be zeroed before the next update (every probe afresh) */
+	int clear; /* ps and pc zeroed before the next update */
 	uint32_t quality;
-	uint32_t failed; /* the qualities whose atlases or buffers couldn't be made (a bit each): not tried again */
+	uint32_t failed; /* qualities that failed, a bit each: not retried */
 	uint64_t updated; /* the frame they were last traced */
 	uint32_t phase;
 	uint32_t seed;
@@ -7716,7 +8366,9 @@ static struct {
 	GiU u;
 } g_gi;
 
-/* the bounce light for a batch's draws: its uniforms into the ring (*bi); 0 off */
+/*
+ * Puts the bounce light's uniforms for a batch into the ring (*bi). 0 when off.
+ */
 static int gi_uniforms(VkDescriptorBufferInfo *bi)
 {
 	if (!g_gi.on)
@@ -7726,7 +8378,10 @@ static int gi_uniforms(VkDescriptorBufferInfo *bi)
 	return 1;
 }
 
-/* its bindings (W_GU..W_GID): bi[0] its uniforms, bi[1] set here (the probes' states); how many writes */
+/*
+ * Its bindings (W_GU..W_GID). bi[0] holds its uniforms; bi[1] is set here (the
+ * probes' states). Returns the number of writes.
+ */
 static uint32_t gi_writes(VkWriteDescriptorSet *w, VkDescriptorBufferInfo bi[2],
 			  VkDescriptorImageInfo ii[2])
 {
@@ -7747,19 +8402,35 @@ static uint32_t gi_writes(VkWriteDescriptorSet *w, VkDescriptorBufferInfo bi[2],
 	return 4;
 }
 
-/* --- the scene renderer's ambient occlusion (scene_ao): gfx_ao_metal.inc's, on Vulkan (its notes there) -------------
- * Made once a frame at half size when the scene is done (gfx_scene_done, ahead of the effects), from the depth the
- * zone and characters were drawn with: SAO_PREP the nearest of each 2x2 as distance along the view (0 the sky),
- * SAO_GTAO ground-truth occlusion, SAO_RESOLVE a 3x3 blur that keeps to its own depth blended over frames with the last
- * result reprojected (the result keeps its distance and count beside it). Full-screen passes into float targets as
- * the effects' are (fx_pass), where Metal has compute kernels. The zone and characters read the last frame's result
- * (AO_GLSL). The rays (scene_ao_q 3, 4: SAO_RAYS) trace the bounce light's structure (built while scene_gi or they are
- * on); without it, or without ray queries, GTAO high instead, as on Metal. */
+/*
+ * --- the scene renderer's ambient occlusion (scene_ao) ---
+ *
+ * gfx_ao_metal.inc's, on Vulkan (see its notes). Made once a frame at half size
+ * when the scene is done (gfx_scene_done, before the effects), from the depth
+ * the zone and characters were drawn with:
+ * - SAO_PREP: the nearest of each 2x2 as distance along the view (0 for sky).
+ * - SAO_GTAO: ground-truth occlusion.
+ * - SAO_RESOLVE: a 3x3 blur that keeps to its own depth, blended over frames
+ *   with the last result reprojected. The result keeps its distance and count
+ *   beside it.
+ *
+ * These are full-screen passes into float targets like the effects' (fx_pass),
+ * where Metal uses compute kernels. The zone and characters read the last
+ * frame's result (AO_GLSL). The rays (scene_ao_q 3, 4: SAO_RAYS) trace the
+ * bounce light's structure, built while scene_gi or the rays are on. Without
+ * it, or without ray queries, GTAO high is used, as on Metal.
+ */
 static const char SAO_GLSL[] =
-	/* vp: the viewport in the target (x, y, w, h); hs: the half size and its inverse; pr: P00, P11, P20, P21 (D3D's
-     * projection, row-major); pz: P22, P32, P23 (+-1), the depth's far end; prm: the reach, steps, slices, the reach's
-     * largest size in half pixels; tp: the blend's least weight, whether there is a last result, the frame, the frames
-     * it counts at most */
+	/*
+	 * - vp: the viewport in the target (x, y, w, h).
+	 * - hs: the half size and its inverse.
+	 * - pr: P00, P11, P20, P21 (D3D's projection, row-major).
+	 * - pz: P22, P32, P23 (+-1), the depth's far end.
+	 * - prm: the reach, steps, slices, and the reach's largest size in half
+	 *   pixels.
+	 * - tp: the blend's least weight, whether there is a last result, the
+	 *   frame, and the most frames it counts.
+	 */
 	"layout(std140, set = 0, binding = 0) uniform AoUB { vec4 vp, hs, pr, pz, prm, tp; mat4 iv, pvp; } U;\n"
 	"layout(set = 0, binding = 1) uniform sampler2D t0;\n"
 	"layout(set = 0, binding = 2) uniform sampler2D t1;\n"
@@ -7774,7 +8445,10 @@ static const char SAO_GLSL[] =
 	"  float r = (-0.156583 * abs(x) + 1.5707963) * sqrt(clamp(1.0 - abs(x), 0.0, 1.0));\n"
 	"  return x >= 0.0 ? r : 3.14159265 - r;\n"
 	"}\n"
-	/* half pixel h (its corner) at distance z, in the view: x right, y up, z the distance */
+	/*
+	 * Half pixel h (its corner) at distance z, in view space: x right, y
+	 * up, z the distance
+	 */
 	"vec3 ao_vpos(vec2 h, float z) {\n"
 	"  vec2 ndc = vec2((h.x + 0.5) * 2.0 * U.hs.z - 1.0, 1.0 - (h.y + 0.5) * 2.0 * U.hs.w);\n"
 	"  float vz = z * U.pz.z;\n"
@@ -7782,8 +8456,10 @@ static const char SAO_GLSL[] =
 	"}\n"
 	"vec3 ao_world(vec3 P) { return (U.iv * vec4(P.x, P.y, P.z * U.pz.z, 1.0)).xyz; }\n"
 	"float hz(ivec2 q) { return texelFetch(t0, q, 0).x; }\n"
-	/* the normal from the neighbours, each way the side whose depth is nearer this one's (edges stay sharp); toward the
-     * eye */
+	/*
+	 * The normal from the neighbors, facing the eye. Each way it takes the
+	 * side whose depth is closer to this one's, so edges stay sharp.
+	 */
 	"vec3 ao_normal(ivec2 p, vec3 P) {\n"
 	"  ivec2 hi = ivec2(U.hs.xy) - 1;\n"
 	"  float zl = hz(clamp(p - ivec2(1, 0), ivec2(0), hi)), zr = hz(clamp(p + ivec2(1, 0), ivec2(0), hi));\n"
@@ -7810,7 +8486,10 @@ static const char SAO_GLSL[] =
 	"  oc = vec4(z < 1e29 && z > 0.0 ? z : 0.0);\n"
 	"#elif defined(SAO_GTAO)\n" /* t0: the half-size distances */
 	"  float z = hz(p);\n"
-	/* the reach in texels each way (the texels need not be square on screen), held to prm.w texels near the eye */
+	/*
+	 * The reach in texels each way (texels need not be square on screen),
+	 * held to prm.w texels near the eye
+	 */
 	"  float R = U.prm.x;\n"
 	"  vec2 rpx = R / max(z, 1e-3) * vec2(U.pr.x, U.pr.y) * 0.5 * U.hs.xy;\n"
 	"  float big = max(rpx.x, rpx.y);\n"
@@ -7917,13 +8596,13 @@ static const char SAO_GLSL[] =
 	"#endif\n"
 	"}\n";
 
-/* AoUB of SAO_GLSL */
+/* SAO_GLSL's AoUB */
 typedef struct AoU {
 	float vp[4], hs[4], pr[4], pz[4], prm[4], tp[4];
 	float iv[16], pvp[16];
 } AoU;
 
-/* AUB of AO_GLSL */
+/* AO_GLSL's AUB */
 typedef struct AoShadeU {
 	float pvp[16];
 	float vp[4];
@@ -7933,7 +8612,10 @@ typedef struct AoShadeU {
 static struct {
 	int tried, ok;
 	VkPipeline prep, gtao, resolve;
-	/* the rays (SAO_RAYS): their layout (the effects' four, the structure and the triangles), made on first use */
+	/*
+	 * The rays (SAO_RAYS): their layout (the effects' four, the structure
+	 * and the triangles), made on first use
+	 */
 	int rtried;
 	VkDescriptorSetLayout rdsl;
 	VkPipelineLayout rlayout;
@@ -7942,12 +8624,18 @@ static struct {
 	int cur; /* hist[cur] is the last result */
 	uint32_t hw, hh;
 	uint32_t frame;
-	/* the zone's draw this frame: its depth, target, camera and viewport (ao_note) */
+	/*
+	 * The zone's draw this frame: its depth, target, camera and viewport
+	 * (ao_note)
+	 */
 	GfxTex *depth, *rt;
 	uint64_t noted;
 	float view[16], proj[16];
 	uint32_t vp[4];
-	/* the last result's camera (row-major view x projection) and viewport; made: its frame */
+	/*
+	 * The last result's camera (row-major view x projection) and viewport.
+	 * made is its frame.
+	 */
 	float made_vp[16];
 	uint32_t made_view[4];
 	uint64_t made;
@@ -7960,8 +8648,10 @@ static void sao_forget(const GfxTex *t)
 		g_sao.depth = g_sao.rt = NULL, g_sao.noted = 0, g_sao.made = 0;
 }
 
-/* one of SAO_GLSL's passes, on the effects' layout (its uniforms, then samplers; the rays' own) and full-screen
- * triangle */
+/*
+ * One of SAO_GLSL's passes on the effects' layout (uniforms, then samplers; the
+ * rays have their own) and full-screen triangle
+ */
 static VkPipeline sao_pipeline(const char *name, VkFormat fmt)
 {
 	int rays = !strcmp(name, "SAO_RAYS");
@@ -7993,7 +8683,10 @@ static int sao_init(void)
 	return g_sao.ok;
 }
 
-/* the rays' pass (SAO_RAYS), made on first use where there are ray queries: 1 when it is there */
+/*
+ * The rays' pass (SAO_RAYS), made on first use where ray queries exist. Returns
+ * 1 if it is available.
+ */
 static int sao_rays_init(void)
 {
 	if (g_sao.rtried)
@@ -8031,8 +8724,11 @@ static int sao_rays_init(void)
 	return g_sao.rays != VK_NULL_HANDLE;
 }
 
-/* one full-screen triangle into all of target, reading in[0..n) as t0.. through the nearest sampler; timed as pass. The
- * rays' (p g_sao.rays) take the bounce light's structure and triangles too */
+/*
+ * One full-screen triangle into all of target, reading in[0..n) as t0.. through
+ * the nearest sampler, timed as pass. The rays' pass (p is g_sao.rays) also
+ * takes the bounce light's structure and triangles.
+ */
 static void sao_pass(GfxTex *target, VkPipeline p,
 		     const VkDescriptorBufferInfo *ub, GfxTex *const *in, int n,
 		     int pass)
@@ -8067,7 +8763,10 @@ static void sao_pass(GfxTex *target, VkPipeline p,
 	pass_close(ts);
 }
 
-/* the zone's draw (gfx_world_draw): its depth and camera, the first this frame into the main target */
+/*
+ * Notes the zone's draw (gfx_world_draw): its depth and camera, the first this
+ * frame into the main target.
+ */
 static void ao_note(const GfxWorldFrame *f, GfxTex *depth)
 {
 	if (g_fxs.scene_ao <= 0.0f || !depth || !g_rt || g_rt_face ||
@@ -8084,17 +8783,27 @@ static void ao_note(const GfxWorldFrame *f, GfxTex *depth)
 	g_sao.noted = g_serial;
 }
 
-/* the scene done (gfx_scene_done): this frame's occlusion from the zone's depth, ahead of the effects. The quality's
- * method: 1 GTAO low (2 slices of 4 steps each way), 2 GTAO high (3 of 6), 3 rays low (1 a pixel), 4 rays high (2); the
- * rays GTAO high while the bounce light's structure is not there */
+/*
+ * When the scene is done (gfx_scene_done), makes this frame's occlusion from
+ * the zone's depth, before the effects. Quality picks the method:
+ * - 1: GTAO low (2 slices of 4 steps each way).
+ * - 2: GTAO high (3 of 6).
+ * - 3: rays low (1 a pixel).
+ * - 4: rays high (2).
+ * The rays fall back to GTAO high while the bounce light's structure is
+ * missing.
+ */
 static void ao_make(GfxTex *color)
 {
 	if (g_fxs.scene_ao <= 0.0f || g_sao.noted != g_serial || !color ||
 	    color != g_sao.rt || !g_sao.depth || !sao_init())
 		return;
 	flush_pass();
-	/* half the viewport across, and down as many as keep the texels square on screen (the scene's target can be a
-     * square stretched to the window: its projection says the window's shape) */
+	/*
+	 * Half the viewport across, and as many down as keep the texels square
+	 * on screen. The scene's target can be a square stretched to the
+	 * window, and its projection gives the window's shape.
+	 */
 	const float *P = g_sao.proj;
 	uint32_t hw = (g_sao.vp[2] + 1) / 2;
 	float sq = P[5] != 0.0f ? fabsf(P[0] / P[5]) : 1.0f;
@@ -8157,7 +8866,7 @@ static void ao_make(GfxTex *color)
 	memcpy(g_sao.made_vp, vpm, 64);
 	memcpy(g_sao.made_view, g_sao.vp, sizeof g_sao.vp);
 	g_sao.made = g_serial;
-	/* what the next frame's shading reads */
+	/* What the next frame's shading reads */
 	AoShadeU *s = &g_sao.su;
 	memcpy(s->pvp, vpm, 64);
 	s->vp[0] = (float)g_sao.vp[2], s->vp[1] = (float)g_sao.vp[3];
@@ -8172,7 +8881,7 @@ static void ao_make(GfxTex *color)
 			(double)P[5], (double)u.prm[0]);
 }
 
-/* the occlusion for a batch's draws: its uniforms into the ring (*bi); 0 off */
+/* Puts the occlusion's uniforms for a batch into the ring (*bi). 0 when off. */
 static int ao_uniforms(VkDescriptorBufferInfo *bi)
 {
 	if (g_fxs.scene_ao <= 0.0f || !g_sao.made ||
@@ -8202,7 +8911,10 @@ static uint32_t ao_writes(VkWriteDescriptorSet *w,
 	return 2;
 }
 
-/* the highlights' settings for a batch's draws (*bi); 0 off (scene_spec 0, or no sun shadows to place them by) */
+/*
+ * The highlights' settings for a batch (*bi). 0 when off: scene_spec 0, or no
+ * sun shadows to place them by.
+ */
 static int spec_uniforms(int can, VkDescriptorBufferInfo *bi)
 {
 	if (!can || g_fxs.scene_spec <= 0.0f)
@@ -8243,7 +8955,7 @@ static void lamps_bin(const float *view, const float *proj,
 				 &g_lamps.lo);
 	static uint16_t
 		T[4096 *
-		  32]; /* binned here, then into the ring at once (its memory is for writing, not reading) */
+		  32]; /* binned here, then copied to the ring once */
 	memset(T, 0, g_lamps.tsz);
 	for (uint32_t i = 0; i < g_lamps.n; ++i) {
 		const GfxWorldLight *l = &g_lamps.l[i];
@@ -8270,18 +8982,22 @@ static void lamps_bin(const float *view, const float *proj,
 		if (dx * dx + dy * dy + dz * dz >
 		    far2 + r * r + 2.0f * r * sqrtf(far2))
 			continue;
-		/* the lamp's sphere wholly behind the camera: none */
+		/* The lamp's sphere is wholly behind the camera: none. */
 		{
 			float vz = l->pos[0] * view[2] + l->pos[1] * view[6] +
 				   l->pos[2] * view[10] + view[14];
+			/* along the view, toward what is seen */
 			float depth =
 				proj[11] < 0.0f ?
 					-vz :
-					vz; /* along the view, toward what is seen */
+					vz;
 			if (depth < -r)
 				continue;
 		}
-		/* its box's corners on screen: the rectangle it can light (all of it when a corner is behind the camera) */
+		/*
+		 * Its box's corners on screen give the rectangle it can light.
+		 * All of it if a corner is behind the camera.
+		 */
 		float sx0 = 1e30f, sy0 = 1e30f, sx1 = -1e30f, sy1 = -1e30f;
 		int behind = 0;
 		for (int c = 0; c < 8; ++c) {
@@ -8325,15 +9041,18 @@ static void lamps_bin(const float *view, const float *proj,
 	g_lamps.binned = g_serial;
 }
 
-/* a batch's lamps: what its draws bind (lamps_writes) */
+/* A batch's lamps: what its draws bind (lamps_writes) */
 typedef struct LampBind {
 	VkDescriptorBufferInfo
 		bi[4]; /* the lamps, the tiles, LU, the cubes' faces */
 	VkDescriptorImageInfo
-		ii[3]; /* the characters' cubes, the zone's, the comparing sampler */
+		ii[3]; /* characters' cubes, zone's, compare sampler */
 } LampBind;
 
-/* the lamps for a batch's draws: binned at the frame's first zone batch (view etc. given), then bound; 0 none */
+/*
+ * The lamps for a batch's draws, binned at the frame's first zone batch (view
+ * etc. given), then bound. 0 when none.
+ */
 static int lamps_bind(LampBind *b, const float *view, const float *proj,
 		      const uint32_t *vp)
 {
@@ -8399,8 +9118,10 @@ static uint32_t lamps_writes(VkWriteDescriptorSet *w, const LampBind *b)
 	return 7;
 }
 
-/* a zone batch's opaque items and their world matrices, kept for lamp_zone_cubes at the frame's end (a frame draws the
- * zone in several batches) */
+/*
+ * Keeps a zone batch's opaque items and world matrices for lamp_zone_cubes at
+ * frame end. A frame draws the zone in several batches.
+ */
 static void lamp_zone_collect(const GfxWorldFrame *f)
 {
 	if (g_fxs.scene_lamp_zone <= 0.0f || g_fxs.scene_lamp_shadows <= 0.0f ||
@@ -8450,9 +9171,13 @@ static void lamp_zone_collect(const GfxWorldFrame *f)
 	}
 }
 
-/* the characters' shadows from the nearest lamps (scene_lamp_shadows): a cube each (six layers of lsm) at the frame's
- * end, of the frame's characters within its reach (gfx_metal.m's, a pass a layer as the cascades' are here, each face
- * drawing only the characters toward it); pal, st the frame's palette and states in the ring */
+/*
+ * The characters' shadows from the nearest lamps (scene_lamp_shadows): one cube
+ * per lamp (six layers of lsm) at frame end, of the frame's characters within
+ * its reach. As gfx_metal.m, but one pass per layer as with the cascades here.
+ * Each face draws only the characters toward it. pal and st are the frame's
+ * palette and states in the ring.
+ */
 static void lamp_shadows_draw(const GfxCharFrame *cf,
 			      VkDescriptorBufferInfo pal,
 			      VkDescriptorBufferInfo st)
@@ -8473,9 +9198,12 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 		if (!g_lamps.lsm)
 			return;
 	}
-	/* the nearest lamps to the camera with a character within their reach: the lamps in order of their distance (the
-     * first of equals first), each tried against the characters' places (a character's parts, one after another, share
-     * theirs) until enough have one */
+	/*
+	 * The nearest lamps to the camera with a character in reach. Lamps are
+	 * tried by distance (first of equals first) against the characters'
+	 * places until enough have one. A character's parts, one after another,
+	 * share a place.
+	 */
 	float dist[256];
 	uint32_t order[256];
 	for (uint32_t i = 0; i < g_lamps.n; ++i) {
@@ -8506,7 +9234,7 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			pick[np++] = (int)order[o];
 	}
 	static const float AX[6][3][3] = {
-		/* each face: right, up, forward */
+		/* Each face: right, up, forward */
 		{ { 0, 0, -1 }, { 0, -1, 0 }, { 1, 0, 0 } },
 		{ { 0, 0, 1 }, { 0, -1, 0 }, { -1, 0, 0 } },
 		{ { 1, 0, 0 }, { 0, 0, 1 }, { 0, 1, 0 } },
@@ -8560,8 +9288,11 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 				       it->at[2] - Lp[2] };
 			if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > r * r)
 				continue;
-			/* within the face's quarter of the cube: three units round the part's place, a large character's reach,
-             * inside each of its four sides */
+			/*
+			 * Within the face's quarter of the cube: three units
+			 * round the part's place (a large character's reach),
+			 * inside each of its four sides
+			 */
 			float f = F[0] * d[0] + F[1] * d[1] + F[2] * d[2] +
 				  3.0f * 1.41421356f;
 			if (fabsf(R[0] * d[0] + R[1] * d[1] + R[2] * d[2]) >
@@ -8576,8 +9307,11 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 	g_lamps.nsh = ns, g_lamps.sh_serial = g_serial;
 }
 
-/* the frame's zone into the cubes of the lamps lamp_shadows_draw just took, when they changed or every 600 frames; read
- * from the next frame on. The zone is what the game drew this frame: none of what lies out of its view */
+/*
+ * Draws the frame's zone into the cubes of the lamps lamp_shadows_draw just
+ * took, when they changed or every 600 frames. Read from the next frame on. The
+ * zone is what the game drew this frame, so nothing out of its view.
+ */
 static void lamp_zone_cubes(void)
 {
 	if (!g_lamps.nsh || g_lamps.sh_serial != g_serial ||
@@ -8628,9 +9362,12 @@ static void lamp_zone_cubes(void)
 	g_lamps.zn = g_lamps.nsh, g_lamps.z_serial = g_serial;
 }
 
-/* the lamps' glows (scene_lamp_glow): a soft sprite at each lamp, its own colour, hidden by what stands in front of it
- * (the scene's depth, softly), faded with distance; added to the scene (gfx_metal.m's lamp_glow_vs/fs). GLU in W_FRAME,
- * the lamps in W_LL, the depth in W_TEX */
+/*
+ * Lamp glows (scene_lamp_glow; gfx_metal.m's lamp_glow_vs/fs): a soft sprite at
+ * each lamp in its own color, softly hidden by what stands in front (the
+ * scene's depth), faded with distance, and added to the scene. GLU is in
+ * W_FRAME, the lamps in W_LL, the depth in W_TEX.
+ */
 static const char GLOW_GLSL[] =
 	"struct GLL { vec4 pos, col, att, amb; };\n"
 	"layout(std140, set = 0, binding = 0) uniform GLU { mat4 vp; vec4 p; vec4 cam; vec4 zp; vec4 vpr; vec4 pr; } G;\n"
@@ -8670,8 +9407,11 @@ static const char GLOW_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* the lamps' glows onto the finished scene (color, its depth), before what takes the scene from here (the effects'
- * bloom, as Metal's post effects do); the viewport in the target */
+/*
+ * Draws the lamp glows onto the finished scene (color, its depth) within the
+ * viewport, before what takes the scene from here (the effects' bloom, as
+ * Metal's post effects do).
+ */
 static void post_lamp_glows(GfxTex *color, const GfxScene *s, GfxTex *depth,
 			    float vx, float vy, float vw, float vh)
 {
@@ -8725,8 +9465,11 @@ static void post_lamp_glows(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	depth->used = g_serial, depth->rec = g_cb_index;
 }
 
-/* the effects a batch's draws take (shadows, occlusion, highlights, lamps, bounce light): their uniforms and writes,
- * made once a batch, every draw pushing them after its own */
+/*
+ * The effects a batch's draws take (shadows, occlusion, highlights, lamps,
+ * bounce light). Their uniforms and writes are made once a batch, and every
+ * draw pushes them after its own.
+ */
 typedef struct WorldFx {
 	uint32_t wk; /* WK_SHADOW, WK_AO, WK_SPEC, WK_LAMPS, WK_GI */
 	VkDescriptorBufferInfo sbi, abi, pbi, gbi[2];
@@ -8734,8 +9477,11 @@ typedef struct WorldFx {
 	LampBind lb;
 } WorldFx;
 
-/* f the zone's batch (its occlusion noted, its lamps binned and its items kept for the cubes, per pixel only), NULL the
- * characters'; the writes into w (x holds what they point at); how many */
+/*
+ * Builds the effects' writes into w (x holds what they point at) and returns
+ * how many. f is the zone's batch (its occlusion noted, lamps binned, items
+ * kept for the cubes, per pixel only), or NULL for the characters'.
+ */
 static uint32_t world_fx(WorldFx *x, const GfxWorldFrame *f, GfxTex *depth,
 			 VkWriteDescriptorSet *w)
 {
@@ -8771,7 +9517,10 @@ int gfx_world_draw(const GfxWorldFrame *f)
 	if (!g_dev || !f->nitem || !world_init())
 		return 0;
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
-	/* timed: a render pass of its own (an extra load and store of the target, only while timing) */
+	/*
+	 * When timed, it gets its own render pass. That costs an extra load and
+	 * store of the target, only while timing.
+	 */
 	int timed = gfx_pass_timing_on();
 	if (timed)
 		end_pass(), g_pass_next = GFX_PASS_WORLD;
@@ -8801,7 +9550,10 @@ int gfx_world_draw(const GfxWorldFrame *f)
 	bi[2] = ring_put(f->nlight ? f->light : &none,
 			 (size_t)nl * sizeof none);
 	world_state(depth);
-	/* the batch's bindings made once: the draws' own five (bi[3] and ii set per item), then the effects' */
+	/*
+	 * The batch's bindings, made once: the draws' own five (bi[3] and ii
+	 * set per item), then the effects'
+	 */
 	VkDescriptorImageInfo ii;
 	VkWriteDescriptorSet w[W_COUNT];
 	desc_write(&w[0], W_FRAME, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &bi[0],
@@ -8818,7 +9570,7 @@ int gfx_world_draw(const GfxWorldFrame *f)
 	uint32_t nw = 5 + world_fx(&x, f, depth, &w[5]);
 	uint32_t wk = (f->mode == 2 ? WK_PIXEL : 0) | x.wk;
 	VkPipeline pipes[4],
-		cur = VK_NULL_HANDLE; /* by blend and alpha test, each found once */
+		cur = VK_NULL_HANDLE; /* by blend and alpha test, found once */
 	uint32_t found = 0;
 	int cull = -1, bias = INT_MIN, write = -1, topo = -1;
 	for (uint32_t i = 0; i < f->nitem; ++i) {
@@ -8919,7 +9671,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 	}
 	GfxTex *depth = depth_attachment();
 	int drew = 0;
-	/* the batch's bindings made once: the draws' own five (bi[2], bi[3] and ii set per item), then the effects' */
+	/*
+	 * The batch's bindings, made once: the draws' own five (bi[2], bi[3]
+	 * and ii set per item), then the effects'
+	 */
 	VkDescriptorBufferInfo bi[4];
 	VkDescriptorImageInfo ii;
 	VkWriteDescriptorSet w[W_COUNT];
@@ -9005,9 +9760,12 @@ done:
 	return drew > 0;
 }
 
-/* a buffer of at least need bytes in *b (made again, half as large again - or as large, exact: one made once, as the
- * bounce light's zone - when smaller; the old one let go once the GPU is past it): the GPU's own, or one the CPU
- * writes (host) */
+/*
+ * A buffer of at least need bytes in *b: GPU-only, or CPU-written (host). When
+ * too small it is remade 1.5 times as large, or exactly need bytes if exact
+ * (for one made once, like the bounce light's zone). The old one goes once the
+ * GPU is past it.
+ */
 static int rt_buffer_ex(RtBuf *b, VkDeviceSize need, VkBufferUsageFlags usage,
 			int host, int exact)
 {
@@ -9050,7 +9808,10 @@ static int rt_buffer(RtBuf *b, VkDeviceSize need, VkBufferUsageFlags usage,
 	return rt_buffer_ex(b, need, usage, host, 0);
 }
 
-/* an acceleration structure of at least need bytes in *s, over its own buffer (exact: rt_buffer_ex's) */
+/*
+ * An acceleration structure of at least need bytes in *s, over its own buffer
+ * (exact as in rt_buffer_ex)
+ */
 static int rt_structure_ex(VkAccelerationStructureKHR *s, RtBuf *buf,
 			   VkDeviceSize need,
 			   VkAccelerationStructureTypeKHR type, int exact)
@@ -9087,24 +9848,36 @@ static void rt_free(RtBuf *b)
 	memset(b, 0, sizeof *b);
 }
 
-/* --- the scene renderer's bounce light (gfx_gi_zone, gfx_gi_frame, gfx.h): gfx_gi_metal.inc's, on Vulkan (its notes
- * there; the shading's side is GI_GLSL, the state g_gi) -------------------------------------------------------------
- * The same kernels as compute passes with ray queries: the zone flattened into world-space triangles (GI_FLATTEN) and
- * built into one bottom-level structure, one instance of it at the top; each frame's share of the probes traced
- * (GI_SCROLL, GI_TRACE) and blended into the two atlases (GI_BLEND, the distances' first), storage images the zone's
- * and characters' functions sample (W_GI). Recorded into the frame's command buffer outside a pass, where Metal commits
- * a command buffer of its own ahead of the frame's; the zone's structure is built and waited for once, as it loads.
- * Without ray queries (g_has_rt) both calls do nothing. Both atlases are RGBA16F (the distances' RG16F on Metal: an
- * extended storage format here). */
+/*
+ * --- the scene renderer's bounce light (gfx_gi_zone, gfx_gi_frame) ---
+ *
+ * gfx_gi_metal.inc's, on Vulkan (see its notes). The shading side is GI_GLSL,
+ * the state g_gi. The same kernels run as compute passes with ray queries:
+ * - The zone is flattened into world-space triangles (GI_FLATTEN) and built
+ *   into one bottom-level structure, with one instance of it at the top.
+ * - Each frame's share of the probes is traced (GI_SCROLL, GI_TRACE) and
+ *   blended into the two atlases (GI_BLEND, distances first). The zone's and
+ *   characters' functions sample these storage images (W_GI).
+ *
+ * The work is recorded into the frame's command buffer outside a pass, where
+ * Metal commits its own command buffer ahead of the frame's. The zone's
+ * structure is built and waited for once, as it loads. Without ray queries
+ * (g_has_rt) both calls do nothing. Both atlases are RGBA16F. Metal's distance
+ * atlas is RG16F, an extended storage format here.
+ */
 static const char GI_KERNELS_GLSL[] =
 	"#if defined(GI_TRACE)\n"
 	"#extension GL_EXT_ray_query : require\n"
 	"#endif\n"
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
 	"#if defined(GI_FLATTEN)\n" GI_OCT_GLSL
-	/* the zone flattened: triangle t of an item into world space, with its albedo and its normal (faced as its vertex
-     * normals face, its corners turned to match); flags 1 textured, 2 two-sided. I: the item's world matrix and its
-     * inverse, a (first vertex, triangles, primitive, its first triangle in the list), b (flags, the texture's level) */
+	/*
+	 * The zone flattened: triangle t of an item into world space, with its
+	 * albedo and normal (facing as its vertex normals do, corners turned to
+	 * match). Flags: 1 textured, 2 two-sided. I holds the item's world
+	 * matrix and its inverse, a (first vertex, triangles, primitive, its
+	 * first triangle in the list) and b (flags, the texture's level).
+	 */
 	"layout(local_size_x = 64) in;\n"
 	"layout(std430, set = 0, binding = 10) readonly buffer VBB { uint vb[]; };\n"
 	"layout(set = 0, binding = 11) uniform sampler2D tx;\n"
@@ -9150,12 +9923,15 @@ static const char GI_KERNELS_GLSL[] =
 	"}\n"
 	"#else\n"
 	"#define GI_B_GU 0\n#define GI_B_PS 1\n#define GI_B_IR 8\n#define GI_B_DS 9\n#define GI_PS_Q\n" GI_GLSL
-	/* probe l's world cell */
+	/* Probe l's world cell */
 	"ivec3 gi_cell(uint l) {\n"
 	"  ivec3 s = ivec3(int(l) % G.dims.x, (int(l) / G.dims.x) % G.dims.y, int(l) / (G.dims.x * G.dims.y));\n"
 	"  return G.base.xyz + gi_slot(s - G.base.xyz);\n"
 	"}\n"
-	/* ray r of n: a spherical Fibonacci direction, turned by this update's rotation */
+	/*
+	 * Ray r of n: a spherical Fibonacci direction, turned by this update's
+	 * rotation
+	 */
 	"vec3 gi_ray(uint r) {\n"
 	"  float n = float(G.n.x), z = 1.0 - (2.0 * float(r) + 1.0) / n, s = sqrt(sat(1.0 - z * z));\n"
 	"  float ph = 6.2831853 * fract(float(r) * 0.6180340);\n"
@@ -9171,19 +9947,25 @@ static const char GI_KERNELS_GLSL[] =
 	"  if (any(notEqual(PC[l].xyz, c)) || PC[l].w == 0) { PC[l] = ivec4(c, 1); PS[l] = 0u; }\n"
 	"}\n"
 	"#elif defined(GI_TRACE)\n"
-	/* ray x of this update's probe y: what it brings back (rgb) and how far it went (a; < 0 a backface, 1e4 the sky) */
+	/*
+	 * Ray x of this update's probe y: what it brings back (rgb) and how far
+	 * it went (a; < 0 a backface, 1e4 the sky)
+	 */
 	"layout(local_size_x = 64) in;\n"
 	"struct GL { vec4 pos, diffuse, ambient, att; };\n" /* GfxWorldLight */
 	"layout(std430, set = 0, binding = 3) readonly buffer ATB { uvec2 attr[]; };\n"
 	"layout(std430, set = 0, binding = 4) readonly buffer LTB { GL LT[]; };\n"
 	"layout(std430, set = 0, binding = 5) writeonly buffer RBB { vec4 RB[]; };\n"
 	"layout(set = 0, binding = 6) uniform accelerationStructureEXT gas;\n"
-	/* the shadows' uniforms (SHADOW_GLSL's SH) and their zone layer */
+	/* The shadows' uniforms (SHADOW_GLSL's SH) and their zone layer */
 	"layout(std140, set = 0, binding = 7) uniform SHB { mat4 m[4]; vec4 cas[4]; vec4 cbox[4]; vec4 dir; vec4 cam; vec4 info;\n"
 	"  mat4 cm[4]; vec4 ctx; vec4 pk; } S;\n"
 	"layout(set = 0, binding = 14) uniform sampler2DArray zm;\n"
-	/* the sun's or moon's shadow at X (normal n) from the zone's cascades, one texel read: 1 lit, 0 not, -1 outside
-     * them (a ray then) */
+	/*
+	 * The sun's or moon's shadow at X (normal n) from the zone's cascades,
+	 * in one texel read. 1 lit, 0 shadowed, -1 outside them (then a ray is
+	 * used).
+	 */
 	"float gi_cascade(vec3 X, vec3 n) {\n"
 	"  float d = length(X - S.cam.xyz);\n"
 	"  for (uint c = 0u; c < uint(S.info.x); ++c) {\n"
@@ -9244,11 +10026,16 @@ static const char GI_KERNELS_GLSL[] =
 	"  RB[u * G.n.x + r] = res;\n"
 	"}\n"
 	"#else\n"
-	/* GI_BLEND: a probe's map (GI_TS texels a side, a border of one round N inside) from its rays: texel tid of update
-     * slot gid; the border copied from the inside as the octahedron folds (bilinear lookups wrap across its edges).
-     * GI_DIS 1: the distance map (mean and square, sharp weights), else the irradiance (cosine-weighted, and the sky's
-     * share). The irradiance's pass also marks the probe traced, and inside something when a quarter of its rays hit
-     * backfaces */
+	/*
+	 * GI_BLEND: a probe's map from its rays. The map is GI_TS texels a
+	 * side, with a one-texel border round N inside. Thread tid is the
+	 * texel, gid the update slot. The border is copied from the inside as
+	 * the octahedron folds, so bilinear lookups wrap across its edges. With
+	 * GI_DIS 1 it makes the distance map (mean and square, sharp weights),
+	 * else the irradiance (cosine-weighted, plus the sky's share). The
+	 * irradiance pass also marks the probe traced, and marks it inside
+	 * something when a quarter of its rays hit backfaces.
+	 */
 	"layout(local_size_x = GI_TS, local_size_y = GI_TS) in;\n"
 	"layout(std430, set = 0, binding = 5) readonly buffer RBB { vec4 RB[]; };\n"
 	"layout(set = 0, binding = 15, rgba16f) uniform image2D m;\n"
@@ -9299,7 +10086,7 @@ static const char GI_KERNELS_GLSL[] =
 	"#endif\n"
 	"#endif\n";
 
-/* the kernels' bindings (GI_KERNELS_GLSL), pushed */
+/* The kernels' bindings (GI_KERNELS_GLSL), pushed */
 enum {
 	GB_GU = 0,
 	GB_PS = 1,
@@ -9335,7 +10122,10 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from,
 			  VkAccessFlags src, VkPipelineStageFlags dst_stage,
 			  VkAccessFlags dst);
 
-/* an atlas (or the stand-in for the shadows' zone layer: array 1): RGBA16F, sampled and stored, zeroed */
+/*
+ * An atlas, or the stand-in for the shadows' zone layer (array 1): RGBA16F,
+ * sampled and stored, zeroed
+ */
 static GfxTex *gi_image(uint32_t w, uint32_t h, int array)
 {
 	return tex_make(GFX_TEX_2D, F_A8R8G8B8, w, h, 1, GFX_USE_SAMPLE,
@@ -9411,7 +10201,7 @@ static void gi_push(VkCommandBuffer cb, const VkWriteDescriptorSet *w,
 	p_push(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_gi.layout, 0, n, w);
 }
 
-/* one instance of blas, unmoved, both faces, into d */
+/* One instance of blas into d: unmoved, both faces */
 static void tlas_instance(VkAccelerationStructureInstanceKHR *d,
 			  VkAccelerationStructureKHR blas, uint32_t custom,
 			  uint32_t mask)
@@ -9429,7 +10219,10 @@ static void tlas_instance(VkAccelerationStructureInstanceKHR *d,
 		vkGetAccelerationStructureDeviceAddressKHR(g_dev, &ai);
 }
 
-/* a top-level structure's build over the instances at addr: its geometry (tg) and what tl builds of it (for fast tracing) */
+/*
+ * A top-level structure's build over the instances at addr: its geometry (tg)
+ * and what tl builds of it (for fast tracing)
+ */
 static void tlas_info(VkAccelerationStructureGeometryKHR *tg,
 		      VkAccelerationStructureBuildGeometryInfoKHR *tl,
 		      VkDeviceAddress addr)
@@ -9450,7 +10243,7 @@ static void tlas_info(VkAccelerationStructureGeometryKHR *tg,
 	tl->geometryCount = 1, tl->pGeometries = tg;
 }
 
-/* the zone's structure let go (once the GPU is past it) */
+/* Lets go of the zone's structure once the GPU is past it. */
 static void gi_drop(void)
 {
 	if (g_gi.blas)
@@ -9494,7 +10287,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 	flush_pass();
 	gpu_sync();
 	VkCommandBuffer cb = g_cb;
-	/* the triangles, an item at a time */
+	/* The triangles, one item at a time */
 	vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_gi.flatten);
 	VkDescriptorBufferInfo pbi = { pos.b, 0, VK_WHOLE_SIZE },
 			       abi = { g_gi.attr.b, 0, VK_WHOLE_SIZE };
@@ -9519,7 +10312,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 				    NULL;
 		if (t) {
 			fi.flags |= 1u;
-			/* a level some 8 texels across, when the chain is all there */
+			/*
+			 * A level about 8 texels across, when the whole chain
+			 * is there
+			 */
 			uint32_t lv = 0, w = t->w < t->h ? t->w : t->h;
 			while (w > 8 && lv + 1 < t->levels)
 				w >>= 1, ++lv;
@@ -9554,7 +10350,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 		at += it->count;
 	}
 	full_barrier(cb);
-	/* one structure over them (compacted, as on Metal), one instance of it */
+	/*
+	 * One structure over them (compacted, as on Metal) and one instance of
+	 * it
+	 */
 	VkAccelerationStructureGeometryKHR g = {
 		VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR
 	};
@@ -9612,7 +10411,11 @@ void gfx_gi_zone(const GfxGiZone *z)
 	}
 	g_dirty = 1;
 	uint64_t t1 = gfx_now_ns();
-	submit(1); /* once a zone, while it loads: the corners and the scratch let go after, the compacted size read */
+	/*
+	 * Once a zone, while it loads. The corners and scratch are freed after,
+	 * and the compacted size is read.
+	 */
+	submit(1);
 	uint64_t t2 = gfx_now_ns();
 	rt_free(&pos), rt_free(&scratch);
 	VkDeviceSize full = g_gi.blas_buf.size, csize = 0;
@@ -9691,8 +10494,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 		(double)(gfx_now_ns() - t0) / 1e6);
 }
 
-/* the grid at each quality (1 low, 2 high): cells each way, world units between them, rays a probe, 1 in how many
- * traced a frame, hysteresis */
+/*
+ * The grid at each quality (1 low, 2 high): cells each way, world units between
+ * them, rays per probe, 1 in how many traced a frame, hysteresis
+ */
 typedef struct GiPreset {
 	int32_t d[3];
 	float sp;
@@ -9711,8 +10516,11 @@ static void gi_probes_free(void)
 
 static int gi_probes_make(uint32_t q);
 
-/* the probes at quality q, or the next lower that can be made (high's distance atlas is 6144 across, past some GPUs'
- * limit; one that failed is not tried again): g_gi.quality */
+/*
+ * Makes the probes at quality q, or the next lower one that works. High's
+ * distance atlas is 6144 across, past some GPUs' limit. A quality that failed
+ * is not tried again. Returns g_gi.quality.
+ */
 static int gi_probes(uint32_t q)
 {
 	for (; q >= 1; --q) {
@@ -9728,7 +10536,10 @@ static int gi_probes(uint32_t q)
 	return 0;
 }
 
-/* the probes at quality q made in place of what was there; 0 when they could not be (remembered in g_gi.failed) */
+/*
+ * Makes the probes at quality q in place of the old ones. 0 if they could not
+ * be made (remembered in g_gi.failed).
+ */
 static int gi_probes_make(uint32_t q)
 {
 	gi_probes_free();
@@ -9773,7 +10584,7 @@ static uint32_t gi_rand(void)
 	return g_gi.seed;
 }
 
-/* a random rotation (a random unit quaternion) into m, as columns */
+/* A random rotation (from a random unit quaternion) into m, as columns */
 static void gi_rotation(float *m)
 {
 	float r[3];
@@ -9826,7 +10637,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 	{
 		u->tr[0] = 16.0f * sp, u->tr[1] = hyst, u->tr[2] = f->bounce,
 		u->tr[3] = f->ambient_bounce;
-		/* the sun's visibility at a hit from the shadows' zone layer when it is there (one read), else a ray */
+		/*
+		 * The sun's visibility at a hit: from the shadows' zone layer
+		 * if present (one read), else a ray
+		 */
 		int zl = g_shd.on && g_shd.zmap;
 		u->org[1] = zl ? 1.0f : 0.0f;
 		uint32_t nl = f->nlight < 64 ? f->nlight : 64;
@@ -9894,7 +10708,7 @@ void gfx_gi_frame(const GfxGiFrame *f)
 					      VK_IMAGE_LAYOUT_GENERAL };
 		VkWriteDescriptorSetAccelerationStructureKHR wa;
 		VkWriteDescriptorSet w[GB_COUNT];
-		/* the cells new to the grid */
+		/* The cells new to the grid */
 		desc_write(&w[0], GB_GU, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 			   &ubi, NULL);
 		desc_write(&w[1], GB_PS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -9906,7 +10720,7 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		gi_push(cb, w, 3);
 		vkCmdDispatch(cb, (np + 63) / 64, 1, 1);
 		full_barrier(cb);
-		/* the rays */
+		/* The rays */
 		desc_write(&w[2], GB_ATTR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 			   &abi, NULL);
 		desc_write(&w[3], GB_LT, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -9930,7 +10744,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		gi_push(cb, w, 10);
 		vkCmdDispatch(cb, (rays + 63) / 64, slots, 1);
 		full_barrier(cb);
-		/* the maps: the distances' first (the irradiance's pass marks the probes traced) */
+		/*
+		 * The maps, distances first, because the irradiance pass marks
+		 * the probes traced
+		 */
 		VkDescriptorImageInfo mi[2] = {
 			{ VK_NULL_HANDLE, g_gi.dis->view,
 			  VK_IMAGE_LAYOUT_GENERAL },
@@ -9957,7 +10774,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 	g_gi.on = 1;
 }
 
-/* one caster to capture: what it draws, through which matrix (clip space to this frame's view space) */
+/*
+ * One caster to capture: what it draws, and the matrix from clip space to this
+ * frame's view space
+ */
 typedef struct RtItem {
 	const Caster *c;
 	float m[16];
@@ -9965,8 +10785,11 @@ typedef struct RtItem {
 	uint8_t alpha; /* traced through its alpha test (rt_alpha) */
 } RtItem;
 
-/* traced through its alpha test: the zone's and its placed objects' (leaves, grass) whose vertex function
- * gives texture coordinates and whose first stage's texture is there (gfx_d3d12.c rt_alpha) */
+/*
+ * Traced through its alpha test: the zone's and its placed objects' (leaves,
+ * grass), whose vertex function gives texture coordinates and whose first
+ * stage's texture is present (gfx_d3d12.c rt_alpha)
+ */
 static int rt_alpha(const Caster *c)
 {
 	return (c->fixed || c->keep) && alpha_tested(&c->lib.fs) &&
@@ -9990,7 +10813,10 @@ static VkPipeline rt_pipeline(const Caster *c, int alpha)
 	pk.lib = c->lib;
 	GfxVsKey *vk = &pk.lib.vs;
 	vk->shadow = 2, vk->pixel = 0, vk->water = 0;
-	/* the position alone - and an alpha test's texture coordinates and diffuse alpha (gfx_metal.m rt_pipeline) */
+	/*
+	 * Position alone, plus an alpha test's texture coordinates and diffuse
+	 * alpha (gfx_metal.m rt_pipeline)
+	 */
 	vk->normalize = vk->localviewer = vk->specular = 0;
 	vk->nlights = 0, memset(vk->light_type, 0, sizeof vk->light_type);
 	vk->fog_vertex = vk->range_fog = 0, vk->flat = 0;
@@ -10007,8 +10833,10 @@ static VkPipeline rt_pipeline(const Caster *c, int alpha)
 	return pipeline_for(&pk, c->vs, c->ps);
 }
 
-/* The world for this frame's rays (invP the projection's inverse, view the camera, cam where it is): 1
- * when it was made */
+/*
+ * Builds the world for this frame's rays. invP is the projection's inverse,
+ * view the camera, cam its position. Returns 1 if made.
+ */
 static int rt_capture(const float *invP, const float *view, const float *cam)
 {
 	static RtItem *items;
@@ -10055,7 +10883,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 	}
 	if (!n || verts > (1u << 26))
 		return 0;
-	/* the solid first, then the alpha-tested: the two structures */
+	/* Solid first, then alpha-tested: the two structures */
 	{
 		static RtItem *tmp;
 		static uint32_t tcap;
@@ -10075,7 +10903,10 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		    SB | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
 		    0) < 0)
 		return 0;
-	/* the capture: a pass with nothing to draw into, each caster's corners written by its function */
+	/*
+	 * The capture: a pass with no attachments. Each caster's function
+	 * writes its corners.
+	 */
 	end_pass();
 	gpu_sync();
 	VkCommandBuffer cb = g_cb;
@@ -10109,7 +10940,10 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					  ps),
 				bound = ps;
-			/* (rasterization off: the depth and stencil states are none of the pipeline's) */
+			/*
+			 * Rasterization is off, so the depth and stencil states
+			 * are not the pipeline's.
+			 */
 			vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
 			vkCmdSetFrontFace(cb, VK_FRONT_FACE_CLOCKWISE);
 			vkCmdSetDepthBiasEnable(cb, VK_FALSE);
@@ -10117,8 +10951,12 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 			vkCmdSetPrimitiveTopology(
 				cb, VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
 		}
-		/* where and how (emit_rt_index): the first corner written, the indices' size, a strip, the first
-         * vertex or index (the indices bound from an aligned offset: the rest counted here) */
+		/*
+		 * Where and how (emit_rt_index): the first corner written, the
+		 * index size, a strip, and the first vertex or index. The
+		 * indices are bound from an aligned offset, and the rest is
+		 * counted here.
+		 */
 		VkDeviceSize iat = 0;
 		uint32_t skip = 0;
 		if (cs->itype)
@@ -10180,11 +11018,14 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 	vkCmdEndRendering(cb);
 	g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
 	full_barrier(
-		cb); /* the corners written, before the structures' builds read them */
-	if (!vsolid) /* (the bounce light's and occlusion's rays trace the solid ones) */
+		cb); /* corners written before the builds read them */
+	if (!vsolid) /* GI and AO rays trace the solid ones */
 		return 0;
-	/* the alpha tests' table and textures: each one's first triangle, its texture (its index in set 1), stage
-     * 0's alpha op and arguments, its test with the texture factor's alpha */
+	/*
+	 * The alpha tests' table and textures. Each entry: its first triangle,
+	 * its texture (index in set 1), stage 0's alpha op and arguments, and
+	 * its test with the texture factor's alpha.
+	 */
 	uint32_t nalpha = 0, at = (uint32_t)(vsolid / 3);
 	for (uint32_t i = 0; i < n; ++i)
 		nalpha += items[i].alpha;
@@ -10243,8 +11084,11 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		w.pImageInfo = ii;
 		vkUpdateDescriptorSets(g_dev, 1, &w, 0, NULL);
 	}
-	/* a structure over the solid triangles and one over the alpha-tested, and the one over both: two
-     * instances, masks 1 and 2 (the bounce light's and occlusion's rays, mask 1, skip the leaves whole) */
+	/*
+	 * One structure over the solid triangles, one over the alpha-tested,
+	 * and one over both with two instances, masks 1 and 2. Bounce light and
+	 * occlusion rays use mask 1 and skip the leaves entirely.
+	 */
 	VkAccelerationStructureGeometryKHR g[2];
 	VkAccelerationStructureBuildGeometryInfoKHR bl[2], tl;
 	VkAccelerationStructureBuildRangeInfoKHR br[2], tr;
@@ -10297,7 +11141,10 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		br[k].primitiveCount = prims;
 		bl_go[nbl] = bl[k], br_go[nbl] = &br[k], nbl++;
 	}
-	/* the instances: the solid (custom index 0, mask 1), the alpha-tested (1, mask 2) */
+	/*
+	 * The instances: solid (custom index 0, mask 1), alpha-tested (1, mask
+	 * 2)
+	 */
 	RtBuf *ib = &g_ray.inst[g_frame];
 	if (rt_buffer(
 		    ib, 2 * sizeof(VkAccelerationStructureInstanceKHR),
@@ -10339,7 +11186,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 	tr = (VkAccelerationStructureBuildRangeInfoKHR){ ninst, 0, 0, 0 };
 	const VkAccelerationStructureBuildRangeInfoKHR *trp = &tr;
 	vkCmdBuildAccelerationStructuresKHR(cb, 1, &tl, &trp);
-	/* the corners' smooth normals (RT_NORMALS_GLSL) */
+	/* The corners' smooth normals (RT_NORMALS_GLSL) */
 	uint32_t slots = 1024;
 	while (slots < verts * 2u && slots < (1u << 26))
 		slots *= 2;
@@ -10376,7 +11223,10 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 	return 1;
 }
 
-/* one of ray tracing's passes (fx_pass's, with the world bound: RT_GLSL's 10-13 and set 1) */
+/*
+ * One of ray tracing's passes: fx_pass with the world bound (RT_GLSL's 10-13
+ * and set 1)
+ */
 static void rt_pass(GfxTex *target, int load, VkPipeline p, const float *vp,
 		    const VkImageView *in, int n, const int32_t *dir)
 {
@@ -10483,10 +11333,13 @@ void gfx_trace_dump(const char *path)
 	fclose(f);
 }
 
-/* --- water -----------------------------------------------------------------------------------------------------
- * The game's water draws come after the scene is done, so they have its camera and light (water_scene)
- * and can be drawn over a copy of what is behind them (water_capture, once a frame, at the first water
- * draw), as on Metal. */
+/*
+ * --- water ---
+ *
+ * The game's water draws come after the scene is done. So they have its camera
+ * and light (water_scene), and can be drawn over a copy of what is behind them
+ * (water_capture, once a frame at the first water draw), as on Metal.
+ */
 static void water_scene(const GfxScene *s, const float *vinv, const FxU *u,
 			const GfxTex *ct)
 {
@@ -10509,7 +11362,7 @@ static void water_scene(const GfxScene *s, const float *vinv, const FxU *u,
 	w->sky[3] = g_fxs.water_reflect;
 	w->p[0] = g_fxs.water_clarity, w->p[1] = fmaxf(g_fxs.water_soft, 1e-3f),
 	w->p[2] = g_fxs.water_ripple, w->p[3] = g_fxs.water_scale;
-	/* world up: the view's up back into the world */
+	/* World up: the view's up, back in world space */
 	for (int j = 0; j < 3; ++j)
 		w->p2[j] = g_fx.up[0] * vinv[j] + g_fx.up[1] * vinv[4 + j] +
 			   g_fx.up[2] * vinv[8 + j];
@@ -10518,7 +11371,9 @@ static void water_scene(const GfxScene *s, const float *vinv, const FxU *u,
 	g_fx.wu_serial = g_serial;
 }
 
-/* how a draw is drawn as water (GfxFsKey.water), 0 as the game drew it */
+/*
+ * How a draw is drawn as water (GfxFsKey.water). 0 means as the game drew it.
+ */
 static int water_mode(const GfxDraw *d)
 {
 	if (!d->water || g_fxs.fx == 0.0f || g_fxs.water <= 0.0f ||
@@ -10531,7 +11386,10 @@ static int water_mode(const GfxDraw *d)
 	return d->pipe.src == 2 ? 3 : 2; /* ONE: the color fades as well */
 }
 
-/* the target and its depth as they are, before the frame's first water draw into it: 0 if they cannot be */
+/*
+ * Copies the target and its depth before the frame's first water draw into it.
+ * 0 if that is not possible.
+ */
 static int water_capture(void)
 {
 	GfxTex *ct = g_rt, *depth = depth_attachment();
@@ -10553,7 +11411,9 @@ static int water_capture(void)
 	return 1;
 }
 
-/* the water's bindings for a draw (gfx_msl.h: 16-18) into w; how many */
+/*
+ * The water's bindings for a draw (gfx_msl.h: 16-18) into w. Returns how many.
+ */
 static uint32_t water_bind(VkWriteDescriptorSet *w, VkDescriptorBufferInfo *bi,
 			   VkDescriptorImageInfo *ii)
 {
@@ -10586,7 +11446,10 @@ static void water_forget(const GfxTex *t)
 		g_fx.w_from = NULL, g_fx.w_serial = 0;
 }
 
-/* The finished scene anti-aliased (g_fxs.aa: FXAA), within its viewport, before the interface goes on */
+/*
+ * Anti-aliases the finished scene within its viewport (g_fxs.aa: FXAA), before
+ * the interface goes on.
+ */
 static void scene_aa(GfxTex *color, const GfxScene *s)
 {
 	if (g_fxs.aa < 0.5f || !fx_init())
@@ -10615,13 +11478,23 @@ static void scene_aa(GfxTex *color, const GfxScene *s)
 	color->scene = 0; /* its mips are behind (scene_mips) */
 }
 
-/* --- post effects: bloom and depth of field (post_bloom, post_dof), the sun shafts (post_shafts), the HDR scene ----
- * gfx_metal.m's POST_MSL and post_effects, on Vulkan (their notes there). On the finished scene, before the interface and
- * the nameplates go over it, with or without the effects (FFXI_FX) and the scene renderer: the lamps' glows, the sun
- * shafts, then the depth of field (circles of confusion at half size, a disc gather, blended back by each pixel's own
- * circle), then the bloom (its source the glow - the scene's additive draws, drawn again: glow_new - and the sky over a
- * soft threshold; five levels down, a tent back up, screen-blended onto the scene). Each pass a full-screen triangle
- * of its own on the effects' layout (fs_init): the uniforms, then three textures; timed as Metal's. */
+/*
+ * --- post effects: bloom, depth of field, sun shafts, the HDR scene ---
+ *
+ * gfx_metal.m's POST_MSL and post_effects, on Vulkan (see its notes). They run
+ * on the finished scene before the interface and nameplates go over it, with or
+ * without the effects (FFXI_FX) and the scene renderer. In order:
+ * - The lamps' glows.
+ * - The sun shafts (post_shafts).
+ * - Depth of field (post_dof): circles of confusion at half size, a disc
+ *   gather, blended back by each pixel's own circle.
+ * - Bloom (post_bloom): its source is the glow (the scene's additive draws
+ *   drawn again, glow_new) plus the sky over a soft threshold. Five levels
+ *   down, a tent filter back up, screen-blended onto the scene.
+ *
+ * Each pass is its own full-screen triangle on the effects' layout (fs_init):
+ * the uniforms, then three textures. Timed as on Metal.
+ */
 static const char POST_GLSL[] =
 	"layout(std140, set = 0, binding = 0) uniform PU {\n"
 	"  vec4 vp;    // the scene's viewport in its target, pixels\n"
@@ -10788,9 +11661,12 @@ static const char POST_GLSL[] =
 	"}\n"
 	"#endif\n";
 
-/* the air the modern fog (fog_modern) and its volume share (gfx_metal.m's fog_tau/su_tau, fog_lamp/su_lamp): the lamps'
- * list and tiles (lamps_bin's) at 10 and 11 of the post's layout, the air's optical depth along a ray in closed form, and
- * the lamps' light it scatters toward the eye */
+/*
+ * Air shared by the modern fog (fog_modern) and its volume (gfx_metal.m's
+ * fog_tau/su_tau, fog_lamp/su_lamp). The lamps' list and tiles (from lamps_bin)
+ * are at 10 and 11 of the post layout. Gives the air's optical depth along a
+ * ray in closed form, and the lamp light it scatters toward the eye.
+ */
 #define AIR_GLSL                                                                                                                                                                                                         \
 	"struct LL { vec4 pos, col, att, amb; };\n"                                                                                                                                                                      \
 	"layout(std430, set = 0, binding = 10) readonly buffer LLB { LL LS[]; };\n"                                                                                                                                      \
@@ -10824,9 +11700,12 @@ static const char POST_GLSL[] =
 	"}\n"                                                                                                                                                                                                            \
 	"float air_dither(vec2 fp) { return fract(sin(dot(fp, vec2(12.9898, 78.233))) * 43758.5453) - 0.5; }\n"
 
-/* the modern fog (fog_modern; gfx_metal.m's fog_comp and its notes): light scattered by the air between the eye and
- * each point, and the point's light dimmed by it - not a fade to grey. Over the scene by its own alpha (the colour times
- * what gets through, plus what is scattered in); t0 the scene's depth */
+/*
+ * The modern fog (fog_modern; see gfx_metal.m's fog_comp). Light scattered by
+ * the air between the eye and each point, and the point's light dimmed by it,
+ * rather than a fade to gray. Drawn over the scene by its own alpha: the color
+ * times what gets through, plus what is scattered in. t0 is the scene's depth.
+ */
 static const char FOG_GLSL[] =
 	"layout(std140, set = 0, binding = 0) uniform FU {\n"
 	"  mat4 ivp;  // the scene's clip space to the world round the camera (the view's turn alone)\n"
@@ -10863,7 +11742,10 @@ static const char FOG_GLSL[] =
 	"  oc = vec4(max(I / max(a, 1e-4) + air_dither(fp) * u.p.w / max(a, 1e-4), 0.0), a); // over: I / a * a + scene * T; dithered at 8 bits\n"
 	"}\n";
 
-/* the sun shafts' passes (gfx_metal.m's shaft_march, shaft_resolve, shaft_comp), on the same layout with SU for PU */
+/*
+ * The sun shafts' passes (gfx_metal.m's shaft_march, shaft_resolve,
+ * shaft_comp), on the same layout with SU for PU
+ */
 static const char SHAFT_GLSL[] =
 	"layout(std140, set = 0, binding = 0) uniform SU {\n"
 	"  mat4 ivp;    // the scene's clip space to the world round the camera (the view's turn alone: no translation)\n"
@@ -11040,14 +11922,14 @@ typedef struct PostU {
 	float vp[4], src[4], bloom[4], dof[4], dof2[4], zp[4], aux[4];
 } PostU;
 
-/* the sun shafts' uniforms: SU in SHAFT_GLSL */
+/* The sun shafts' uniforms: SHAFT_GLSL's SU */
 typedef struct ShaftU {
 	float ivp[16], pvp[16], m[4][16], cas[4][4], cam[4], sun[4], sunc[4],
 		p[4], vp[4], lo[4], hist[4], pcam[4];
 	float airc[4], fv[4], wind[4], lt[4], fs[4];
 } ShaftU;
 
-/* the modern fog's uniforms: FU in FOG_GLSL */
+/* The modern fog's uniforms: FOG_GLSL's FU */
 typedef struct FogU {
 	float ivp[16];
 	float cam[4], sun[4], sunc[4], airc[4], p[4], vp[4], lt[4], dbg[4];
@@ -11056,12 +11938,13 @@ typedef struct FogU {
 enum { POST_LEVELS = 6 };
 static struct {
 	int tried, ok;
-	VkFormat lvl_fmt; /* the bloom's levels: R11G11B10 float where it blends, else RGBA16F */
+	/* bloom levels: R11G11B10F if blendable, else RGBA16F */
+	VkFormat lvl_fmt;
 	VkPipeline pre, down, up, coc,
-		gather; /* into the post's own textures (onto the scene: fmt_pipe's FP_*) */
+		gather; /* into the post's own textures */
 	VkPipeline smarch,
-		sresolve; /* the sun shafts' march and their resolve over frames */
-	GfxTex *lvl[POST_LEVELS]; /* the bloom's levels, from half the scene's size */
+		sresolve; /* sun shafts' march and temporal resolve */
+	GfxTex *lvl[POST_LEVELS]; /* bloom levels, from half scene size */
 	GfxTex *glow; /* the glow's draws, as the scene's target */
 	GfxTex *h0,
 		*h1; /* the depth of field at half size: colour and circle; gathered */
@@ -11076,8 +11959,10 @@ static struct {
 	uint64_t focus_ns;
 } g_post;
 
-/* one pass's pipeline: the post's vertex function and POST_<name> (or SHAFT_<name> from SHAFT_GLSL, FOG FOG_GLSL) into
- * fmt; blended as fs_blend says */
+/*
+ * One pass's pipeline into fmt: the post's vertex function and POST_<name> (or
+ * SHAFT_<name> from SHAFT_GLSL, FOG from FOG_GLSL), blended as fs_blend says
+ */
 static VkPipeline post_pipeline(const char *name, VkFormat fmt, int blend)
 {
 	int shaft = !strncmp(name, "SHAFT_", 6), fog = !strcmp(name, "FOG");
@@ -11122,7 +12007,10 @@ static int post_init(VkFormat scene_fmt)
 				post_pipeline("BLOOM_UP", g_post.lvl_fmt, 1);
 			g_post.coc = post_pipeline("DOF_COC", F16, 0);
 			g_post.gather = post_pipeline("DOF_GATHER", F16, 0);
-			/* the march: two targets, the in-scatter and distance, and what gets through */
+			/*
+			 * The march: two targets, the in-scatter and distance,
+			 * and what gets through
+			 */
 			VkShaderModule fs = compile_with(
 				"#define SHAFT_MARCH\n", SHAFT_GLSL, 1);
 			if (fs) {
@@ -11203,9 +12091,13 @@ static VkPipeline fmt_build(VkFormat f, int which)
 	return VK_NULL_HANDLE;
 }
 
-/* one full-screen triangle into the first level of target (and target2, NULL none) within vp (x y w h), its uniforms u
- * (un bytes) and t0..t2 (NULL: none) each through its sampler (VK_NULL_HANDLE: the linear one), with lamps (AIR_GLSL's
- * buffers: this frame's binned lamps, or with none an empty list); load keeps what is there; timed as pass */
+/*
+ * One full-screen triangle into the first level of target (and target2 if not
+ * NULL) within vp (x y w h). u is its uniforms (un bytes). t0..t2 (NULL: none)
+ * each go through their sampler (VK_NULL_HANDLE: the linear one). lamps binds
+ * AIR_GLSL's buffers: this frame's binned lamps, or an empty list. load keeps
+ * what is there. Timed as pass.
+ */
 static void post_pass_x(GfxTex *target, GfxTex *target2, int load, VkPipeline p,
 			const float *vp, const void *u, size_t un,
 			GfxTex *const *in, const VkSampler *samp, int lamps,
@@ -11260,13 +12152,20 @@ static void post_pass(GfxTex *target, int load, VkPipeline p, const float *vp,
 	post_pass_x(target, NULL, load, p, vp, u, un, in, samp, 0, pass);
 }
 
-/* The modern fog (fog_modern; FOG_GLSL, gfx_metal.m's scene_fog and its notes): over the finished scene before the
- * shafts, depth of field and bloom. Its density from the game's fog end (some 4% of a point's light left there) times
- * fog_density, thinning with height by fog_thin; indoors (a zone's fixed light) a light dust. With the sun's cascades
- * (fog_volume) it is the shafts' march instead: one volume, shadowed. */
+/*
+ * The modern fog (fog_modern; FOG_GLSL, see gfx_metal.m's scene_fog), over the
+ * finished scene before the shafts, depth of field and bloom. Density comes
+ * from the game's fog end (about 4% of a point's light left there) times
+ * fog_density, thinning with height by fog_thin. Indoors (a zone's fixed light)
+ * it is a light dust. With the sun's cascades (fog_volume) the shafts' march
+ * draws it instead, as one shadowed volume.
+ */
 
-/* the fog's fixed height in the world (y down): the player's feet as they arrived in a zone, kept until they jump far
- * (a zone change, a teleport), so the haze and the ground mist stay put as the player climbs or descends */
+/*
+ * The fog's fixed height in the world (y down): the player's feet on arrival in
+ * a zone, kept until they jump far (zone change, teleport). So the haze and
+ * ground mist stay put as the player climbs or descends.
+ */
 static float fog_ref(void)
 {
 	static float ref, last[3];
@@ -11282,7 +12181,10 @@ static float fog_ref(void)
 	return set ? ref : 0.0f;
 }
 
-/* the haze's density at the camera's height, from its density at the fixed height and its thinning upward */
+/*
+ * The haze's density at the camera's height, from its density at the fixed
+ * height and its thinning upward
+ */
 static float fog_at_cam(float sigma, float cam_y)
 {
 	float e =
@@ -11290,7 +12192,7 @@ static float fog_at_cam(float sigma, float cam_y)
 	return sigma * expf(e);
 }
 
-/* the haze's density at the fixed height */
+/* The haze's density at the fixed height */
 static float fog_sigma(const GfxScene *s)
 {
 	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
@@ -11301,7 +12203,10 @@ static float fog_sigma(const GfxScene *s)
 	return k * (g_fixed_light ? 0.15f : 1.0f);
 }
 
-/* the air's own colour: the game's fog colour, a little cooler and brighter where the sky lights it */
+/*
+ * The air's own color: the game's fog color, a little cooler and brighter where
+ * the sky lights it
+ */
 static void fog_air(const GfxScene *s, float *airc)
 {
 	const float *fc = s->fogcolor;
@@ -11311,7 +12216,10 @@ static void fog_air(const GfxScene *s, float *airc)
 		airc[c] = fmaxf(fc[c] * 0.7f + lum * cool[c] * 0.3f, 0.0f);
 }
 
-/* the lamps' tiles for the fog's halos (origin x, y, across, down), 0 none */
+/*
+ * The lamps' tiles for the fog's halos (origin x, y, across, down). 0 when
+ * none.
+ */
 static int fog_lamp_tiles(float *lt)
 {
 	if (g_fxs.scene_lamps <= 0.0f || g_lamps.binned != g_serial ||
@@ -11322,7 +12230,7 @@ static int fog_lamp_tiles(float *lt)
 	return 1;
 }
 
-/* the sun's cascades this frame, to shade the shafts and the fog volume by */
+/* The sun's cascades this frame, to shade the shafts and the fog volume */
 static int sun_cascades(void)
 {
 	return g_shd.zmap && g_shd.cframe == g_serial &&
@@ -11330,7 +12238,10 @@ static int sun_cascades(void)
 	       g_shd.u.info[2] > 0.0f;
 }
 
-/* whether the fog is the shafts' volume this frame (fog_modern, fog_volume and the cascades); else scene_fog's pass */
+/*
+ * Whether the fog is the shafts' volume this frame (fog_modern, fog_volume and
+ * the cascades), else scene_fog's pass
+ */
 static int fog_volume_on(void)
 {
 	return g_fxs.fog_modern > 0.0f && g_fxs.fog_volume > 0.0f &&
@@ -11366,7 +12277,10 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 								600.0f;
 	u.cam[0] = iv[12], u.cam[1] = iv[13], u.cam[2] = iv[14],
 	u.cam[3] = fminf(fmaxf(fog_end, 20.0f), 3000.0f) * 1.5f;
-	/* the sun (or moon) toward it, world: the scene's is in camera space */
+	/*
+	 * Toward the sun (or moon) in world space. The scene's is in camera
+	 * space.
+	 */
 	float sd[3] = { 0, -1, 0 };
 	if (s->sun_dir[3] != 0.0f)
 		for (int j = 0; j < 3; ++j)
@@ -11377,7 +12291,10 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	for (int j = 0; j < 3; ++j)
 		u.sun[j] = sl > 1e-4f ? sd[j] / sl : 0.0f;
 	u.sun[3] = 0.6f;
-	/* the sun's forward scattering in its own colour, none with the shafts on (theirs is shadowed) */
+	/*
+	 * The sun's forward scattering in its own color. None with the shafts
+	 * on, since theirs is shadowed.
+	 */
 	fog_air(s, u.airc);
 	int shafts = g_fxs.post_shafts > 0.0f && g_shd.zmap &&
 		     g_shd.cframe == g_serial && g_shd.u.dir[3] > 0.0f;
@@ -11387,7 +12304,7 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 				    0.0f :
 				    fmaxf(s->sun_color[c], 0.0f) *
 					    (0.15f + 0.6f * low * low);
-	/* (the mist round a lamp: its own, not the haze's) */
+	/* The mist round a lamp uses its own density, not the haze's. */
 	u.p[0] = fog_at_cam(fog_sigma(s), u.cam[1]),
 	u.p[1] = fmaxf(g_fxs.fog_thin, 0.0f),
 	u.p[2] = fmaxf(g_fxs.fog_lamps, 0.0f) * 0.05f;
@@ -11403,10 +12320,14 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 		    GFX_PASS_POST_SHAFTS);
 }
 
-/* The sun shafts (post_shafts; gfx_metal.m's note): the sun's or moon's light scattered toward the eye along each
- * pixel's ray, through haze as thick as the game's fog says, where the scene renderer's zone shadow cascades see the
- * light; with the modern fog's volume (fog_volume_on) the fog itself, marched the same way. Needs the scene renderer's
- * shadows (scene 1 or 2, scene_shadows): without them, or indoors, the pass stays off. */
+/*
+ * The sun shafts (post_shafts; see gfx_metal.m). The sun's or moon's light
+ * scattered toward the eye along each pixel's ray, through haze as thick as the
+ * game's fog says, where the scene renderer's zone shadow cascades see the
+ * light. With the modern fog's volume (fog_volume_on) it is the fog itself,
+ * marched the same way. It needs the scene renderer's shadows (scene 1 or 2,
+ * scene_shadows). Without them, or indoors, it stays off.
+ */
 static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 			float vx, float vy, float vw, float vh)
 {
@@ -11433,7 +12354,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		return;
 	memcpy(u.m, g_shd.u.m, sizeof u.m),
 		memcpy(u.cas, g_shd.u.cas, sizeof u.cas);
-	/* the haze: as thick as the game's fog, the nearer its end the thicker */
+	/* The haze: as thick as the game's fog, thicker the nearer its end */
 	float fog_end = s->fog[2] != 0.0f && s->fog[1] > 1.0f ? s->fog[1] :
 								1000.0f;
 	fog_end = fminf(fmaxf(fog_end, 30.0f), 3000.0f);
@@ -11442,7 +12363,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	memcpy(u.sun, g_shd.u.dir, 12),
 		u.sun[3] = fminf(fmaxf(g_shd.u.info[2], 0.0f),
 				 1.0f); /* (the ground mist's shade) */
-	/* the light: this frame's sun (or moon) colour, as strong as the shadows are drawn; strongest with the light low */
+	/*
+	 * The light: this frame's sun (or moon) color, as strong as the shadows
+	 * are drawn, strongest with the light low
+	 */
 	float sc[3] = { 1.0f, 0.95f, 0.85f };
 	if (s->sun_dir[3] != 0.0f)
 		sc[0] = s->sun_color[0], sc[1] = s->sun_color[1],
@@ -11452,7 +12376,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		g_fxs.post_shafts * g_shd.u.info[2] *
 		(0.35f +
 		 0.65f * low *
-			 low); /* (up to 1: 1.5 was too much at dawn and dusk) */
+			 low); /* at most 1: 1.5 is too strong at dawn, dusk */
 	for (int c = 0; c < 3; ++c)
 		u.sunc[c] = fmaxf(sc[c], 0.0f) * k;
 	u.sunc[3] = fminf(fmaxf(g_fxs.shafts_g, 0.0f), 0.95f);
@@ -11465,8 +12389,12 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		u.p[1] = fmaxf(g_fxs.fog_thin, 0.0f);
 	int vol = fog_volume_on();
 	if (vol) {
-		/* the fog volume: the air's own light, the ground fog's drift, the lamps; the sun's in-scatter the fog's when the
-         * shafts are off; to the fog's far limit, not the shafts' reach */
+		/*
+		 * The fog volume: the air's own light, the ground fog's drift,
+		 * the lamps. The sun's in-scatter is the fog's when the shafts
+		 * are off. It reaches the fog's far limit, not the shafts'
+		 * reach.
+		 */
 		fog_air(s, u.airc);
 		if (g_fxs.post_shafts <= 0.0f)
 			for (int c = 0; c < 3; ++c)
@@ -11477,7 +12405,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 		u.cam[3] = fog_end * 1.5f;
 		u.fv[0] = fmaxf(g_fxs.fog_lamps, 0.0f) * 0.05f,
 		u.fv[1] = g_fxs.fog_lamp_lift;
-		/* the weather: fog lies thick on the ground, rain and snow raise some, wind and gales thin it and blow it on */
+		/*
+		 * Weather: fog lies thick on the ground, rain and snow raise
+		 * some, wind and gales thin it and blow it along.
+		 */
 		float wm = g_weather == 3 ? 2.0f :
 			   g_weather == 6 || g_weather == 7 || g_weather == 12 ?
 					    1.8f :
@@ -11491,8 +12422,9 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 					     1.0f;
 		u.fv[2] = fmaxf(g_fxs.fog_ground, 0.0f) * wm,
 		u.fv[3] = 1.0f / fmaxf(g_fxs.fog_ground_size, 1.0f);
+		/* noise offset, kept so speed changes don't jump */
 		static double drift,
-			last_t; /* the noise's offset, carried frame to frame (a speed change doesn't jump it) */
+			last_t;
 		double t = (double)gfx_now_ns() * 1e-9,
 		       dt = last_t > 0.0 ? fmin(t - last_t, 0.25) : 0.0;
 		last_t = t,
@@ -11509,7 +12441,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	u.vp[0] = vx, u.vp[1] = vy, u.vp[2] = vw, u.vp[3] = vh;
 	u.lo[0] = (float)lw, u.lo[1] = (float)lh, u.lo[2] = 1.0f / (float)lw,
 	u.lo[3] = 1.0f / (float)lh;
-	/* last frame's, when it was the frame before at this size and the camera didn't jump */
+	/*
+	 * Last frame's, if it was the frame before at this size and the camera
+	 * did not jump
+	 */
 	float jx = u.cam[0] - g_post.sh_pcam[0],
 	      jy = u.cam[1] - g_post.sh_pcam[1],
 	      jz = u.cam[2] - g_post.sh_pcam[2];
@@ -11545,7 +12480,10 @@ static void post_shafts(GfxTex *color, const GfxScene *s, GfxTex *depth,
 	memcpy(g_post.sh_pvp, VP, 64), memcpy(g_post.sh_pcam, u.cam, 12);
 }
 
-/* the glow's draws again, onto black over the scene's depth (glow_new's records); 0 when there were none */
+/*
+ * Draws the glow's records (glow_new) again onto black over the scene's depth.
+ * 0 when there were none.
+ */
 static int post_glow(GfxTex *color)
 {
 	VkImageView depth = VK_NULL_HANDLE;
@@ -11554,7 +12492,7 @@ static int post_glow(GfxTex *color)
 	for (uint32_t i = 0; i < g_nglows; ++i)
 		if (g_glows[i].rt == color &&
 		    g_glows[i].fmt ==
-			    color->vf) /* (not those from before a format change) */
+			    color->vf) /* not from before a format change */
 		{
 			if (!n++)
 				depth = g_glows[i].depth,
@@ -11612,9 +12550,13 @@ static int post_glow(GfxTex *color)
 		vkCmdSetViewport(cb, 0, 1, &g->vp);
 		vkCmdSetScissor(cb, 0, 1, &g->sc);
 		vkCmdSetDepthTestEnable(cb, g->ztest ? VK_TRUE : VK_FALSE);
-		/* tested against the scene's depth, never written: Metal discards this pass's depth (DontCare), which here would
-         * leave the game's depth undefined for what reads it later (water, nameplates); the draws are additive, so the
-         * order among them that a write would have kept doesn't show */
+		/*
+		 * Depth is tested against the scene's but never written. Metal
+		 * discards this pass's depth (DontCare), but here that would
+		 * leave the game's depth undefined for later readers (water,
+		 * nameplates). The draws are additive, so their order, which a
+		 * depth write would keep, does not show.
+		 */
 		vkCmdSetDepthWriteEnable(cb, VK_FALSE);
 		vkCmdSetDepthCompareOp(cb, g->zfunc);
 		vkCmdSetCullMode(cb, g->cull);
@@ -11646,7 +12588,10 @@ static int post_glow(GfxTex *color)
 	return 1;
 }
 
-/* the textures of the effects turned off, let go (once the frames that drew with them are done) */
+/*
+ * Lets go of the textures of effects turned off, once the frames that drew with
+ * them are done.
+ */
 static void post_release(int bloom, int dof, int shafts)
 {
 	if (!bloom) {
@@ -11677,7 +12622,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 		shafts ||
 			(g_fxs.fog_modern > 0.0f &&
 			 g_fxs.fog_volume >
-				 0.0f)); /* (the volume: the shafts' textures) */
+				 0.0f)); /* the volume: the shafts' textures */
 	if (!bloom && !dof && !shafts && !glows && !vol) {
 		g_post.sh_serial = 0;
 		return;
@@ -11698,8 +12643,11 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 	if (maxz <= minz)
 		minz = 0, maxz = 1;
 	int full_depth = depth && depth->w == ct->w && depth->h == ct->h;
-	/* a texel step down the target per step across: the scene's square stretched to the screen's shape (the
-     * projection's aspect), so a blur is round on screen */
+	/*
+	 * Texel step down per step across: the scene's square stretched to the
+	 * screen's shape (the projection's aspect), so a blur is round on
+	 * screen
+	 */
 	float aspect = s->proj[0] != 0.0f ? fabsf(s->proj[5] / s->proj[0]) :
 					    1.0f;
 	PostU u = { { vx, vy, vw, vh },
@@ -11718,13 +12666,16 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 	if ((shafts || vol) && full_depth && s->proj[11] != 0.0f)
 		post_shafts(
 			color, s, depth, vx, vy, vw,
-			vh); /* (before the depth of field and the bloom: both take it; the fog volume too) */
+			vh); /* before DOF, bloom and the fog volume */
 	else
 		g_post.sh_serial = 0;
 	const VkFormat F16 = VK_FORMAT_R16G16B16A16_SFLOAT;
 	if (dof && full_depth && s->proj[11] != 0.0f) {
-		/* the focus: the player's distance along the view (or dof_focus), eased over some 0.2 s; a jump (a new place,
-         * the camera cut) taken at once */
+		/*
+		 * The focus: the player's distance along the view (or
+		 * dof_focus), eased over about 0.2 s. A jump (new place, camera
+		 * cut) is taken at once.
+		 */
 		float want = g_fxs.dof_focus > 0.0f ? g_fxs.dof_focus : 0.0f;
 		if (want <= 0.0f && g_fx.has_focus) {
 			const float *V = s->view;
@@ -11734,7 +12685,7 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 		}
 		if (!(want > 0.5f) ||
 		    !isfinite(
-			    want)) /* (no player, or the camera in its head: first person) */
+			    want)) /* no player, or first person */
 			want = g_post.focus > 0.5f && isfinite(g_post.focus) ?
 				       g_post.focus :
 				       10.0f;
@@ -11846,16 +12797,22 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 	color->used = g_serial, color->rec = g_cb_index;
 }
 
-/* --- the HDR scene (scene_hdr; gfx_metal.m's note) -----------------------------------------------------------------
- * The game's world target (its large background) made RGBA16F in place: a new image of the same size and levels, the
- * old one's first level drawn into it, so the frame goes on with what was drawn; its draws build their pipelines for the
- * float target as they would for any. One tonemap pass at the scene's end (hdr_tone) brings it back to the display's
- * range before the nameplates and the interface go over it - from a copy of the scene, as Vulkan has no reading the
- * pixel being shaded. The game's copies between targets of other formats are skipped (gfx_copy), as on Metal. */
+/*
+ * --- the HDR scene (scene_hdr; see gfx_metal.m) ---
+ *
+ * The game's world target (its large background) is made RGBA16F in place: a
+ * new image of the same size and levels, with the old first level drawn into
+ * it, so the frame goes on with what was drawn. Its draws build their pipelines
+ * for the float target as for any other. One tonemap pass at the scene's end
+ * (hdr_tone) brings it back to the display's range before the nameplates and
+ * interface go over it. It reads from a copy of the scene, since Vulkan cannot
+ * read the pixel being shaded. The game's copies between targets of other
+ * formats are skipped (gfx_copy), as on Metal.
+ */
 static struct {
 	GfxTex *t; /* the target made float */
 	VkPipeline tone;
-	GfxTex *src; /* the scene as it was, for the tonemap to read */
+	GfxTex *src; /* the scene before the tonemap, for it to read */
 } g_hdr;
 
 static void hdr_swap(GfxTex *t, VkFormat vf)
@@ -11865,7 +12822,10 @@ static void hdr_swap(GfxTex *t, VkFormat vf)
 	VkPipeline cp = fmt_pipe(vf, FP_HDR_COPY);
 	if (!cp)
 		return;
-	/* the new image as gfx_tex_create would make it in this format (the same levels and views), taken into t */
+	/*
+	 * The new image as gfx_tex_create would make it in this format (same
+	 * levels and views), taken into t
+	 */
 	GfxTex *n = tex_create(GFX_TEX_2D, t->fmt, t->w, t->h, t->levels,
 			       GFX_USE_RT, vf, 0);
 	if (!n)
@@ -11882,7 +12842,10 @@ static void hdr_swap(GfxTex *t, VkFormat vf)
 	VkSampler ns[3] = { g_near_samp, VK_NULL_HANDLE, VK_NULL_HANDLE };
 	float vp[4] = { 0, 0, (float)t->w, (float)t->h };
 	post_pass(n, 0, cp, vp, &u, sizeof u, in, ns, GFX_PASS_HDR);
-	/* n's image, views and format (its texel and conversion: tex_make's) become t's; t's go with n once the frame is done */
+	/*
+	 * n's image, views and format (texel size and conversion, as in
+	 * tex_make) become t's. t's old ones go with n once the frame is done.
+	 */
 #define SWAP(f) (k.f = t->f, t->f = n->f, n->f = k.f)
 	GfxTex k;
 	SWAP(img), SWAP(mem), SWAP(view), SWAP(mipview), SWAP(rtv),
@@ -11899,14 +12862,17 @@ static void hdr_swap(GfxTex *t, VkFormat vf)
 	t->scene = 0, t->used = g_serial, t->rec = g_cb_index;
 }
 
-/* the scene's target float while scene_hdr is on (and back once it is off) */
+/*
+ * Makes the scene's target float while scene_hdr is on, and back once it is
+ * off.
+ */
 static void hdr_update(GfxTex *color)
 {
 	int want = g_fxs.scene_hdr > 0.0f && color->use == GFX_USE_RT &&
 		   color->mips > 1 && !color->block;
 	if (g_hdr.t && g_hdr.t != color)
 		hdr_swap(g_hdr.t, VK_FORMAT_B8G8R8A8_UNORM),
-			g_hdr.t = NULL; /* (another target is the world now) */
+			g_hdr.t = NULL; /* another target is the world */
 	if (want && color->vf == VK_FORMAT_B8G8R8A8_UNORM)
 		hdr_swap(color, VK_FORMAT_R16G16B16A16_SFLOAT),
 			g_hdr.t = color->vf == VK_FORMAT_R16G16B16A16_SFLOAT ?
@@ -11923,7 +12889,7 @@ static void hdr_update(GfxTex *color)
 		gfx_tex_destroy(g_hdr.src), g_hdr.src = NULL;
 }
 
-/* the tonemap over the scene's viewport, from a copy of it */
+/* The tonemap over the scene's viewport, from a copy of it */
 static void hdr_tone(GfxTex *color, const GfxScene *s)
 {
 	if (g_hdr.t != color)
@@ -11957,7 +12923,10 @@ static void hdr_tone(GfxTex *color, const GfxScene *s)
 	u.bloom[0] = g_fxs.tonemap, u.bloom[1] = fmaxf(g_fxs.exposure, 0.01f),
 	u.bloom[2] = fmaxf(g_fxs.tone_white, 1.01f);
 	u.bloom[3] = fminf(fmaxf(g_fxs.tone_knee, 0.3f), 0.95f);
-	/* the grade with it, on the picture as shown (scene_fx leaves it to this with HDR) */
+	/*
+	 * The grade goes here too, on the picture as shown. scene_fx leaves it
+	 * to this pass with HDR.
+	 */
 	u.dof[0] = g_fxs.fx != 0.0f ? g_fxs.grade : 0.0f, u.dof[1] = g_fxs.sat,
 	u.dof[2] = g_fxs.contrast;
 	GfxTex *in[3] = { g_hdr.src, NULL, NULL };
@@ -11975,12 +12944,17 @@ static void hdr_forget(const GfxTex *t)
 
 static void scene_fx(GfxTex *color, const GfxScene *s);
 
-/* FSR 1 (upscale): the world drawn at fewer pixels than the screen (the host made its background smaller,
- * upscale_background) and made up to the size the game puts it at, where it does (fsr_view, from draw_encode):
- * EASU into a, RCAS from a into b. The world is its target and the viewport within it the scene was last done
- * at (gfx_scene_done): the game's target can be larger than the background it draws (a padded size), and the
- * quad that puts it on the screen reads that corner of it, so what is read in its place has the same corner,
- * made larger, in a target the same factor larger */
+/*
+ * FSR 1 (upscale). The host draws its background smaller than the screen
+ * (upscale_background). Where the game puts it on screen (fsr_view, from
+ * draw_encode), it is scaled up: EASU into a, RCAS from a into b.
+ *
+ * world is the target, and the viewport is where the scene was last done
+ * (gfx_scene_done). The game's target can be larger than the background it
+ * draws (a padded size), and the quad that puts it on screen reads that corner.
+ * So the replacement has the same corner, scaled up, in a target the same
+ * factor larger.
+ */
 static struct {
 	GfxTex *world;
 	uint32_t vw, vh; /* the scene's viewport within it, from its corner */
@@ -12000,8 +12974,11 @@ static VkImageView fsr_view(GfxTex *t, const uint32_t vp[6])
 {
 	uint32_t ow = vp[2], oh = vp[3], rw, rh;
 	color_size(&rw, &rh);
-	/* the world: the scene's target (with its viewport), or a target the quad puts over all of the one drawn
-     * to, of its shape (FFXI's background onto the back buffer; the front end may not have named the scene) */
+	/*
+	 * The world: the scene's target (with its viewport), or a target the
+	 * quad covers fully, of its shape. That is FFXI's background onto the
+	 * back buffer, when the front end did not name the scene.
+	 */
 	uint32_t cw = t == g_fsr.world ? g_fsr.vw : t->w,
 		 ch = t == g_fsr.world ? g_fsr.vh : t->h;
 	if (t->use != GFX_USE_RT || t->type != GFX_TEX_2D || !cw || !ch ||
@@ -12017,7 +12994,7 @@ static VkImageView fsr_view(GfxTex *t, const uint32_t vp[6])
 	if ((ow <= cw + cw / 16 && oh <= ch + ch / 16) || ow > 8192 ||
 	    oh > 8192 || !fx_init())
 		return VK_NULL_HANDLE; /* not made larger */
-	/* the whole target at the factor the corner is made larger by */
+	/* The whole target at the factor the corner is scaled by */
 	uint32_t tw = (uint32_t)((uint64_t)t->w * ow / cw),
 		 th = (uint32_t)((uint64_t)t->h * oh / ch);
 	if (tw > 16384 || th > 16384)
@@ -12040,7 +13017,10 @@ static VkImageView fsr_view(GfxTex *t, const uint32_t vp[6])
 	memset(&u, 0, sizeof u);
 	u.vp[0] = (float)cw, u.vp[1] = (float)ch, u.vp[2] = (float)ow,
 	u.vp[3] = (float)oh;
-	/* RCAS's strength: upscale_sharpen 1 the most it gives, each quarter less half a stop less */
+	/*
+	 * RCAS strength: upscale_sharpen 1 is the most. Each quarter less is
+	 * half a stop less.
+	 */
 	u.size[0] = (float)t->w, u.size[1] = (float)t->h,
 	u.size[2] = exp2f(-2.0f * (1.0f - sharpen));
 	fx_uniforms(&u);
@@ -12082,7 +13062,7 @@ void gfx_scene_done(GfxTex *color, const GfxScene *s)
 			   s->vp[3] :
 			   color->h;
 	hdr_update(color);
-	ao_make(color); /* the scene renderer's occlusion, for the next frame's zone and characters */
+	ao_make(color); /* scene AO for the next frame's zone and characters */
 	if (g_fxs.fx != 0.0f)
 		scene_fx(color, s);
 	scene_fog(color, s);
@@ -12092,8 +13072,11 @@ void gfx_scene_done(GfxTex *color, const GfxScene *s)
 	scene_aa(color, s);
 }
 
-/* The effects on the finished scene, in place (gfx_metal.m's scene_fx, its notes there): the
- * occlusion and sun shadows (with the sun's maps), height fog, bloom, god rays and a color grade. */
+/*
+ * The effects on the finished scene, in place (see gfx_metal.m's scene_fx):
+ * occlusion and sun shadows (with the sun's maps), height fog, bloom, god rays
+ * and a color grade.
+ */
 static void scene_fx(GfxTex *color, const GfxScene *s)
 {
 	flush_pass();
@@ -12109,7 +13092,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
 	if (depth && depth->w == ct->w && depth->h == ct->h &&
 	    s->proj[11] != 0.0f && fx_init()) {
-		/* the scene's viewport, within the target */
+		/* The scene's viewport within the target */
 		float vx = (float)s->vp[0], vy = (float)s->vp[1],
 		      vw = (float)s->vp[2], vh = (float)s->vp[3];
 		if (vw < 16 || vh < 16 || vx + vw > ct->w || vy + vh > ct->h)
@@ -12119,8 +13102,11 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		memcpy(&maxz, &s->vp[5], 4);
 		if (maxz <= minz)
 			minz = 0, maxz = 1;
-		/* the occlusion at 2048 pixels across or fewer (halved until it is: the background's 4096, 6144,
-         * 8192); bloom and rays, soft anyway, at about 1000 */
+		/*
+		 * Occlusion at 2048 pixels across or fewer, halved until it
+		 * fits (the background can be 4096, 6144 or 8192). Bloom and
+		 * rays, soft anyway, at about 1000.
+		 */
 		uint32_t div = 1, bdiv = vw > 2048 ? 4 : vw > 1024 ? 2 : 1;
 		while (vw > 2048.0f * (float)div)
 			div *= 2;
@@ -12138,7 +13124,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			{ g_fxs.grade, g_fxs.sat, g_fxs.contrast, g_fxs.debug },
 			{ hand, 0, 0, 0 },
 		};
-		/* an HDR scene: the grade after its tonemap (hdr_tone), on the picture as shown, not on the light here */
+		/*
+		 * An HDR scene: the grade comes after its tonemap (hdr_tone),
+		 * on the picture as shown, not on the light here.
+		 */
 		if (g_hdr.t == color && ct->vf == VK_FORMAT_R16G16B16A16_SFLOAT)
 			u.grade[0] = 0.0f;
 		u.aop[0] = g_fxs.ao_quality >= 1.5f ? 16.0f :
@@ -12146,19 +13135,26 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 						      6.0f;
 		u.aop[1] = gfx_contact_steps();
 		u.smapn2[2] = g_fxs.sun_soft <= 0.0f ? 1.0f : 0.0f;
-		/* world up in view space: the world's y axis through the inverse view matrix, pointing the way
-         * the camera's own up does (FFXI's world y points down) */
+		/*
+		 * World up in view space: the world's y axis through the
+		 * inverse view matrix, pointing the way the camera's up does
+		 * (FFXI's world y points down)
+		 */
+		/* 0.5 s with no scene: a fade or load screen */
 		int gap =
 			g_fx.eased_serial &&
 			g_serial - g_fx.eased_serial >
-				30; /* half a second with no scene: a fade, a loading screen */
+				30;
 		g_fx.eased = g_fx.eased_serial &&
 			     g_fx.eased_serial + 1 == g_serial;
 		g_fx.eased_serial = g_serial;
 		float inv[16], up[3];
 		if (gfx_mat_inverse(inv, s->view)) {
-			/* a new place (the camera jumped, or a gap: logging in, a zone change, a moghouse): what is
-             * eased and the sun held take this one's at once (gfx_metal.m) */
+			/*
+			 * A new place (a camera jump, or a gap: logging in, a
+			 * zone change, a Mog House). Eased values and the held
+			 * sun take this frame's at once (as in gfx_metal.m).
+			 */
 			float jx = inv[12] - g_fx.last_cam[0],
 			      jy = inv[13] - g_fx.last_cam[1],
 			      jz = inv[14] - g_fx.last_cam[2];
@@ -12170,10 +13166,15 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			up[0] = inv[1] * sign, up[1] = inv[5] * sign,
 			up[2] = inv[9] * sign;
 			gfx_normalize3(up);
-			/* fog where the game fogs its world, fading in and out */
+			/*
+			 * Fog where the game fogs its world, fading in and out
+			 */
 			float on = s->fog[2] != 0.0f ? 1.0f : 0.0f;
 			fx_ease(&g_fx.fog_on, &on, 1, 0.1f);
-			/* the fog's colour eased over about a second; a new zone or a camera jump takes it at once */
+			/*
+			 * Fog color eased over about a second. A new zone or a
+			 * camera jump takes it at once.
+			 */
 			if (g_fxs.fog <= 0.0f)
 				g_fx.fogc_set = 0;
 			else if (!g_fx.fogc_set)
@@ -12195,7 +13196,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			u.fogp[1] = g_fxs.fog_max, u.fogp[2] = g_fxs.fog_sun;
 			u.fogp[3] = fminf(fmaxf(g_fxs.fog_g, 0.0f), 0.95f);
 		}
-		/* the sun, kept in the world: a frame gives one only when a lit draw is in view */
+		/*
+		 * The sun, kept in world space. A frame gives one only when a
+		 * lit draw is in view.
+		 */
 		float vinv[16];
 		int have_v = gfx_mat_inverse(vinv, s->view),
 		    own = s->sun_dir[3] != 0.0f && have_v;
@@ -12206,9 +13210,14 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 				       s->sun_dir[1] * vinv[4 + j] +
 				       s->sun_dir[2] * vinv[8 + j];
 			gfx_normalize3(w);
-			/* the sun moves on in the game's steps (a quarter degree each game minute, every 2.4 s): the shadows
-             * glide from each to the next over the 150 frames to it rather than jump - long at dawn and dusk, a
-             * jump of their whole edge (a step past a few degrees, a new hour or place, is taken at once) */
+			/*
+			 * The game moves the sun in steps: a quarter degree
+			 * each game minute, every 2.4 s. The shadows glide from
+			 * one to the next over 150 frames rather than jump,
+			 * which at dawn and dusk would move their whole edge. A
+			 * step past a few degrees (a new hour or place) is
+			 * taken at once.
+			 */
 			float dot = w[0] * g_fx.sunt[0] + w[1] * g_fx.sunt[1] +
 				    w[2] * g_fx.sunt[2];
 			if (!g_fx.sunw_seen || dot < 0.995f)
@@ -12216,8 +13225,12 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 					memcpy(g_fx.sun0, w, 12),
 					memcpy(g_fx.sunt, w, 12),
 					g_fx.sunp = 1.0f;
+			/*
+			 * past the game's own noise, short of its
+			 * quarter-degree step
+			 */
 			else if (dot <
-				 0.999995f) /* (past the noise of the game's own, short of its quarter-degree step) */
+				 0.999995f)
 				memcpy(g_fx.sun0, g_fx.sunw, 12),
 					memcpy(g_fx.sunt, w, 12),
 					g_fx.sunp = 0.0f;
@@ -12234,8 +13247,12 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			g_fx.sunw_seen = g_serial;
 			fx_ease(g_fx.suncol, s->sun_color, 3, 0.1f);
 		}
-		/* the sun kept for whatever wants it: its shadows, the god rays and the fog's glow toward it (Low has no
-         * shadows, and its rays would go out with no lit draw in view - the sky, where they show) */
+		/*
+		 * Keep the sun for whatever wants it: its shadows, the god rays
+		 * and the fog's glow toward it. Low has no shadows, and its
+		 * rays would go out with no lit draw in view, which is the sky,
+		 * where they show.
+		 */
 		int wanted = g_fxs.sun > 0.0f || g_fxs.shadow > 0.0f ||
 			     g_fxs.rays > 0.0f ||
 			     (g_fxs.fog > 0.0f && g_fxs.fog_sun > 0.0f);
@@ -12249,7 +13266,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			memcpy(u.sun, g_fx.sun, 12);
 			u.sun[3] = 1.0f;
 			memcpy(u.suncol, g_fx.suncol, 12);
-			/* shadows while the sun (or moon) is up: fading as it nears the horizon */
+			/*
+			 * Shadows while the sun (or moon) is up, fading as it
+			 * nears the horizon
+			 */
 			float e = g_fx.sun[0] * g_fx.up[0] +
 				  g_fx.sun[1] * g_fx.up[1] +
 				  g_fx.sun[2] * g_fx.up[2];
@@ -12279,7 +13299,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 				g_fx.tr_dl = dl, g_fx.tr_al = al;
 			}
 			day *= g_fxs.sun_direct > 0.0f ? g_fx.direct : 1.0f;
-			/* in a Mog House, or under a zone's fixed light (GfxScene.indoors, easing out once the sun moves) */
+			/*
+			 * In a Mog House, or under a zone's fixed light
+			 * (GfxScene.indoors, easing out once the sun moves)
+			 */
 			float room = fminf(fmaxf(g_fxs.moghouse, 0.0f), 1.0f);
 			day *= g_moghouse ?
 				       room :
@@ -12301,7 +13324,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 			g_fx.tr_strength = u.smap[0], g_fx.tr_day = day;
 			u.smap2[1] = fminf(fmaxf(g_fxs.sun_face, 0.0f), 1.0f),
 			u.smap2[2] = fmaxf(g_fxs.sun_min, 0.0f);
-			/* the sun's place on screen: far along its direction, through the projection */
+			/*
+			 * The sun's place on screen: far along its direction,
+			 * through the projection
+			 */
 			const float *sd = g_fx.sun;
 			float cw = sd[2] * s->proj[11];
 			if (cw > 0.05f) {
@@ -12322,8 +13348,10 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 					fminf(cw / 0.3f, 1.0f);
 			}
 		}
-		/* the frame before, for the temporal pass: its camera, if it was the frame just before, at this
-         * size, and not a jump away */
+		/*
+		 * The previous frame for the temporal pass: its camera, if it
+		 * was the frame just before, at this size, and not a jump away
+		 */
 		{
 			float vinv2[16], m[16];
 			int cam = g_fx.prev_serial &&
@@ -12347,7 +13375,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 							g_fx.hist[0]->h == ah ?
 						1.0f :
 						0.0f;
-				/* the bounce light's too, at its own size */
+				/* The bounce light's too, at its own size */
 				u.gip[0] =
 					g_fx.gih_serial &&
 							g_fx.gih_serial + 1 ==
@@ -12361,7 +13389,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 						0.0f;
 			}
 			g_fx.prev_serial = g_serial;
-			/* the pattern's turn: a golden-ratio step each frame */
+			/* The pattern's turn: a golden-ratio step each frame */
 			u.hist[1] = (float)fmod((double)g_serial * 0.6180339887,
 						1.0);
 			u.hist[2] = fminf(fmaxf(g_fxs.temporal, 0.0f), 0.95f);
@@ -12382,7 +13410,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 				gt_mark(GT_FX);
 		}
 		const VkFormat F16 = VK_FORMAT_R16G16B16A16_SFLOAT;
-		/* the world for rays, before the passes that trace them */
+		/* The world for rays, before the passes that trace them */
 		int rt = 0;
 		if ((g_fxs.rt > 0.0f || (int)g_fxs.debug == 8) && have_v) {
 			float invP[16];
@@ -12400,14 +13428,19 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		u.gip[1] = fminf(fmaxf(g_fxs.temporal, 0.0f), 0.95f),
 		u.gip[2] =
 			12.0f; /* the history's share; the gather's samples */
-		if (rt) /* traced: rays reach further, two a texel, kept longer over frames (their noise averaged away) */
+		if (rt) /* traced: further, 2 rays a texel, longer history */
 			u.gi[2] = fmaxf(g_fxs.gi_radius * 2.5f, 4.0f),
 			u.gip[2] = 2.0f,
 			u.gip[1] = u.gip[1] > 0.0f ? fmaxf(u.gip[1], 0.95f) :
 						     0.0f;
-		/* where the composite covers the whole target it is drawn into a spare image made alike, which then takes
-         * the target's place (swap_images): the passes read the scene as it is, with no copy (0.7 ms a frame of
-         * a 4096x4096 background on a Radeon 8060S). Elsewhere the scene is copied and composited over itself. */
+		/*
+		 * Where the composite covers the whole target, it is drawn into
+		 * a spare image made alike, which then takes the target's place
+		 * (swap_images). The passes read the scene as it is, with no
+		 * copy. That saves 0.7 ms a frame for a 4096x4096 background on
+		 * a Radeon 8060S. Elsewhere the scene is copied and composited
+		 * over itself.
+		 */
 		int whole = s->vp[0] == 0 && s->vp[1] == 0 &&
 			    s->vp[2] == ct->w && s->vp[3] == ct->h &&
 			    !ct->conv && !ct->x8 &&
@@ -12427,11 +13460,13 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		    fx_tex(&g_fx.rb, F16, bw, bh, GFX_USE_RT, 1)) {
 			g_fx.comp_pipe = fmt_pipe(ct->vf, FP_FX_COMP);
 			if (g_fx.comp_pipe) {
+				/* what the passes read */
 				GfxTex *scene =
 					whole ? ct :
-						g_fx.src; /* what the passes read */
+						g_fx.src;
+				/* scene draws done before they read it */
 				g_dirty =
-					1; /* the scene's draws done before they read it */
+					1;
 				if (!whole) {
 					if (g_gt_on > 0)
 						gt_mark(GT_COPY);
@@ -12485,7 +13520,11 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 					g_pass = GFX_PASS_AO;
 					fx_pass(g_fx.ao0, 0, 0, g_fx.ao_pipe,
 						NULL, ao_in, 4, sh, NULL);
-					/* traced (rt): the occlusion from rays in the world, the sun's as fx_ao found it; ao1 then holds it */
+					/*
+					 * Traced (rt): occlusion from rays in
+					 * the world, with the sun's as fx_ao
+					 * found it. ao1 then holds it.
+					 */
 					GfxTex *a = g_fx.ao0, *bt = g_fx.ao1;
 					if (rt && u.ao[1] > 0.0f) {
 						VkImageView r_in[2] = {
@@ -12525,13 +13564,23 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 					}
 				} else
 					fx_uniforms(&u);
-				/* the bounce light: gathered from its map at half the occlusion's size, then over frames */
+				/*
+				 * Bounce light: gathered from its map at half
+				 * the occlusion's size, then over frames
+				 */
 				GfxTex *gi_out = NULL;
 				if (gi) {
 					g_pass = GFX_PASS_GI;
 					if (rt) {
-						/* traced (rt): rays from each texel into the world, the light they meet as the frame or the
-                         * sun saw it; smoothed four times (one texel apart, two, four, one) before the temporal pass */
+						/*
+						 * Traced (rt): rays from each
+						 * texel into the world, taking
+						 * the light they meet as the
+						 * frame or the sun saw it.
+						 * Smoothed four times (one
+						 * texel apart, two, four, one)
+						 * before the temporal pass.
+						 */
 						static const int32_t
 							s1[2] = { 1, 1 },
 							s2[2] = { 2, 2 },
@@ -12658,7 +13707,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		}
 	}
 	color->scene =
-		0; /* the effects changed it: its mips are behind (scene_mips) */
+		0; /* effects changed it: mips are behind */
 	color->used = g_serial;
 	if (gfx_profiling) {
 		g_fx.st_frames++;
@@ -12718,7 +13767,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 		g_prof.draw_ns += gfx_now_ns() - t0;
 }
 
-/* --- the window: swapchain, present ------------------------------------------------------------------------------ */
+/* --- the window: swapchain, present --- */
 static const char UTIL_GLSL[] =
 	"#ifdef GFX_VS\n"
 	"layout(location = 0) out vec2 uv;\n"
@@ -12740,7 +13789,10 @@ static const char UTIL_GLSL[] =
 	"layout(set = 0, binding = 0) uniform sampler2D t;\n"
 	"layout(push_constant) uniform PC { vec4 rect; vec2 size; float scale; uint n; uvec4 text[2]; } pc;\n"
 	"#ifdef OVERLAY\n"
-	/* the frame-rate overlay: a 5x7 bitmap font drawn per pixel, no texture (gfx_metal.m's) */
+	/*
+	 * Frame-rate overlay: a 5x7 bitmap font drawn per pixel with no texture
+	 * (as in gfx_metal.m)
+	 */
 	"const uint FONT[17 * 7] = uint[17 * 7](\n"
 	"  0x0E,0x11,0x13,0x15,0x19,0x11,0x0E, 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E, 0x0E,0x11,0x01,0x02,0x04,0x08,0x1F,\n"
 	"  0x1F,0x02,0x04,0x02,0x01,0x11,0x0E, 0x02,0x06,0x0A,0x12,0x1F,0x02,0x02, 0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E,\n"
@@ -12758,7 +13810,10 @@ static const char UTIL_GLSL[] =
 	"  }\n"
 	"}\n"
 	"#elif defined(CAS)\n"
-	/* sharpened by k (0..1): contrast-adaptive, as gfx_metal.m's present_cas_fs */
+	/*
+	 * Contrast-adaptive sharpening by k (0..1), as gfx_metal.m's
+	 * present_cas_fs
+	 */
 	"void main() {\n"
 	"  float k = pc.rect.x;\n"
 	"  vec2 tx = 1.0 / vec2(textureSize(t, 0));\n"
@@ -12944,7 +13999,10 @@ static int swap_create(void)
 	return 1;
 }
 
-/* "60 FPS 16.7ms": the text of the overlay, from the presents of the last half second */
+/*
+ * Builds the overlay's text ("60 FPS 16.7ms") from the last half second's
+ * presents.
+ */
 static void fps_tick(void)
 {
 	uint64_t now = gfx_now_ns();
@@ -13004,17 +14062,23 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from,
 			     &b);
 }
 
-/* how long a frame waits for the window's next image: one the window system never hands back (#75, KDE
- * on Wayland at /shutdown) leaves frames unshown, the game going on, not stuck in vkAcquireNextImageKHR
- * (gfx_metal.m's nextDrawable gives up after a second) */
+/*
+ * How long a frame waits for the window's next image. Some window systems never
+ * hand one back (#75, KDE on Wayland at /shutdown). Then frames go unshown but
+ * the game keeps running, rather than hanging in vkAcquireNextImageKHR.
+ * gfx_metal.m's nextDrawable gives up after a second.
+ */
 #define ACQUIRE_TIMEOUT_NS 100000000ull
 static uint32_t
-	g_timeouts; /* acquires timed out since the window last gave images steadily (60 in a row) */
+	g_timeouts; /* timeouts since 60 images in a row arrived */
 static uint32_t g_steady; /* images in a row since one timed out */
 static VkResult g_acquire_failed =
-	VK_SUCCESS; /* the last acquire error logged, until an image comes again */
+	VK_SUCCESS; /* last acquire error logged, until an image comes */
 
-/* the back buffer onto the window's next image; 0 when there is none to draw to now */
+/*
+ * Draws the back buffer onto the window's next image. 0 when there is none to
+ * draw to now.
+ */
 static int present_to_window(GfxTex *bb)
 {
 	if (g_swap_stale || !g_swap)
@@ -13040,8 +14104,12 @@ static int present_to_window(GfxTex *bb)
 		return 0;
 	}
 	if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
-		/* a lost surface or device, out of memory, ...: the frame goes unshown, and likely every one after it.
-         * Say so once per kind, so a window that stops updating shows up in the log (#107) */
+		/*
+		 * A lost surface or device, out of memory, and so on. The frame
+		 * goes unshown, and often every one after it. Log it once per
+		 * kind, so a window that stops updating shows up in the log
+		 * (#107).
+		 */
 		if (r != g_acquire_failed) {
 			fprintf(stderr,
 				"[recomp] gfx: vkAcquireNextImageKHR failed (VkResult %d): frames go unshown\n",
@@ -13059,7 +14127,7 @@ static int present_to_window(GfxTex *bb)
 	}
 	if (g_timeouts &&
 	    ++g_steady ==
-		    60) /* (one that gives an image now and then logs once, not with each) */
+		    60) /* one that recovers now and then logs once */
 		fprintf(stderr,
 			"[recomp] gfx: images from the window again, after %u acquires timed out\n",
 			g_timeouts),
@@ -13156,9 +14224,10 @@ static void frame_end(void)
 		gt_mark(GT_END);
 	submit(0);
 	Frame *f = &g_frames[g_frame];
+	/* nothing of its own: done with what went before */
 	if (!f->value)
 		f->value =
-			g_submits; /* nothing of its own: done with whatever went before */
+			g_submits;
 	g_frame_open = 0;
 	g_frame = (g_frame + 1) % FRAMES;
 	g_serial++;
@@ -13173,7 +14242,11 @@ void gfx_present(GfxTex *bb)
 	flush_pass();
 	if (g_gt_on > 0)
 		gt_mark(GT_SUN);
-	shadow_frame_end(); /* the scene renderer's characters' shadows, for the next frame: timed with the frame's passes */
+	/*
+	 * The scene renderer's characters' shadows for the next frame, timed
+	 * with the frame's passes
+	 */
+	shadow_frame_end();
 	if (g_gt_on > 0)
 		gt_mark(GT_PRESENT);
 	if (g_surface && bb && bb->use != GFX_USE_DEPTH) {
@@ -13209,7 +14282,7 @@ void gfx_resize(uint32_t w, uint32_t h)
 	g_swap_stale = 1;
 }
 
-/* --- bring-up ----------------------------------------------------------------------------------------------------- */
+/* --- bring-up --- */
 uint64_t gfx_window_flags(void)
 {
 	return SDL_WINDOW_VULKAN;
@@ -13291,7 +14364,10 @@ static GfxTex *dummy_texture(int type)
 int gfx_init(void *window, int vsync)
 {
 	if (g_dev) {
-		/* up already (host64's sign-in screen, on this same window): the game's present interval */
+		/*
+		 * Already up (host64's sign-in screen, on this same window):
+		 * apply the game's present interval.
+		 */
 		if (g_vsync != vsync)
 			g_vsync = vsync, g_swap_stale = 1;
 		return 1;
@@ -13305,7 +14381,7 @@ int gfx_init(void *window, int vsync)
 	}
 	glslang_initialize_process();
 
-	/* the instance: what SDL needs for the window's surface */
+	/* The instance: what SDL needs for the window's surface */
 	uint32_t nsdl = 0;
 	const char *const *sdl_ext =
 		g_window ? SDL_Vulkan_GetInstanceExtensions(&nsdl) : NULL;
@@ -13350,7 +14426,10 @@ int gfx_init(void *window, int vsync)
 	}
 	vkGetPhysicalDeviceProperties(g_phys, &g_props);
 
-	/* the device: Vulkan 1.3's dynamic rendering and state, 1.2's timeline semaphores */
+	/*
+	 * The device: Vulkan 1.3's dynamic rendering and state, 1.2's timeline
+	 * semaphores
+	 */
 	VkPhysicalDeviceFeatures have;
 	vkGetPhysicalDeviceFeatures(g_phys, &have);
 	VkPhysicalDeviceVulkan12Features have12 = {
@@ -13368,8 +14447,11 @@ int gfx_init(void *window, int vsync)
 	have2.pNext = &have12;
 	have12.pNext = &have_as, have_as.pNext = &have_rq;
 	vkGetPhysicalDeviceFeatures2(g_phys, &have2);
-	/* ray tracing (rt_capture): ray queries over acceleration structures, buffers by their addresses, the
-     * capture's vertex functions writing, and the alpha tests' textures indexed per ray */
+	/*
+	 * Ray tracing (rt_capture): ray queries over acceleration structures,
+	 * buffers by address, vertex functions that write (the capture), and
+	 * the alpha tests' textures indexed per ray
+	 */
 	{
 		uint32_t ne = 0;
 		vkEnumerateDeviceExtensionProperties(g_phys, NULL, &ne, NULL);
@@ -13386,8 +14468,12 @@ int gfx_init(void *window, int vsync)
 				!strcmp(es[j].extensionName,
 					VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 		free(es);
-		/* FFXI_RT_OFF=1: none, for a driver whose builds misbehave. lavapipe on aarch64 (Mesa 25.2) faults in
-         * its own structure builder - the Linux test box on an ARM Mac - so the CPU's device there has none */
+		/*
+		 * FFXI_RT_OFF=1 turns it off, for a driver whose builds
+		 * misbehave. lavapipe on aarch64 (Mesa 25.2), the Linux test
+		 * box on an ARM Mac, faults in its own structure builder, so
+		 * that CPU device gets none.
+		 */
 		const char *no = getenv("FFXI_RT_OFF");
 		int cpu_arm = 0;
 #if defined(__aarch64__)
@@ -13521,7 +14607,9 @@ int gfx_init(void *window, int vsync)
 		VK_CHECK(vkCreateSemaphore(g_dev, &bsi, NULL,
 					   &g_frames[i].acquired));
 	}
-	/* the timestamps per pass (gfx_pass_timing), where the queue has them */
+	/*
+	 * Per-pass timestamps (gfx_pass_timing), where the queue supports them
+	 */
 	{
 		uint32_t nq = 0;
 		vkGetPhysicalDeviceQueueFamilyProperties(g_phys, &nq, NULL);
@@ -13544,7 +14632,7 @@ int gfx_init(void *window, int vsync)
 			g_ts_period = (double)g_props.limits.timestampPeriod;
 	}
 
-	/* the draw functions' bindings (gfx_msl.h), pushed per draw */
+	/* The draw functions' bindings (gfx_msl.h), pushed per draw */
 	VkDescriptorSetLayoutBinding b[B_COUNT];
 	uint32_t nb = 0;
 	b[nb++] = (VkDescriptorSetLayoutBinding){
@@ -13602,7 +14690,7 @@ int gfx_init(void *window, int vsync)
 	pl.setLayoutCount = 1;
 	pl.pSetLayouts = &g_dsl;
 	VK_CHECK(vkCreatePipelineLayout(g_dev, &pl, NULL, &g_layout));
-	/* the present's and overlay's: one texture, and push constants */
+	/* The present's and overlay's: one texture, and push constants */
 	VkDescriptorSetLayoutBinding ub = {
 		0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
 		VK_SHADER_STAGE_FRAGMENT_BIT, NULL
@@ -13623,8 +14711,11 @@ int gfx_init(void *window, int vsync)
 	memset(p, 0, 256);
 	g_dummy2d = dummy_texture(GFX_TEX_2D);
 	g_dummycube = dummy_texture(GFX_TEX_CUBE);
-	/* the fixed samplers, clamped: linear (the present's, the effects'), nearest, and the depth maps' comparing one
-     * (LESSEQUAL), filtered where the device filters both depth formats the maps have */
+	/*
+	 * The fixed samplers, clamped: linear (present, effects), nearest, and
+	 * the depth maps' comparing one (LESSEQUAL), filtered where the device
+	 * filters both of the maps' depth formats
+	 */
 	VkSamplerCreateInfo ps = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 	ps.magFilter = ps.minFilter = VK_FILTER_LINEAR;
 	ps.addressModeU = ps.addressModeV = ps.addressModeW =

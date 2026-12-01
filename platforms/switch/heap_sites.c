@@ -1,12 +1,20 @@
-/* Built with XI_SWITCH_HEAP_SITES=1, and on with FFXI_HEAP_SITES=1 (run.args): the C heap's live memory by where it
- * was allocated, to find what keeps growing (it found the pool's idle threads and gfx_queue.c's grown batches).
- * newlib's allocators are wrapped at the link (build_switch.py: --wrap=_malloc_r and the rest; malloc, calloc,
- * realloc, memalign and free all end in them, so libdeko3d's and libstdc++'s allocations are counted too). Each
- * allocation is kept in a table by its address with its size and its site: the three return addresses above the
- * allocator (the caller, and the two calls above it). heap_sites_report logs the sites holding the most, and how
- * much each grew since the last report, every 30 s with FFXI_FRAMELOG (host64.c's heap line). Addresses are the
- * .nro's own (its load address taken off): tools/debug symbolizes them with the .elf. Off, the wrappers only pass
- * the calls on. A test aid: not for a normal build's run.args. */
+/*
+ * A test aid that tracks the C heap's live memory by allocation site, to
+ * find what keeps growing. It found the pool's idle threads and
+ * gfx_queue.c's grown batches. Not for a normal build's run.args.
+ *
+ * Built with XI_SWITCH_HEAP_SITES=1 and turned on with FFXI_HEAP_SITES=1
+ * (run.args). newlib's allocators are wrapped at link time (build_switch.py:
+ * --wrap=_malloc_r and the rest). malloc, calloc, realloc, memalign and free
+ * all end in them, so libdeko3d and libstdc++ allocations count too.
+ *
+ * A table keyed by address holds each allocation's size and site: the three
+ * return addresses above the allocator. With FFXI_FRAMELOG, heap_sites_report
+ * logs the sites holding the most, and how much each grew, every 30 s
+ * (host64.c's heap line). Addresses are relative to the .nro's load address.
+ * tools/debug symbolizes them with the .elf. When off, the wrappers only pass
+ * the calls on.
+ */
 #include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -159,8 +167,10 @@ static void drop(void *p)
 	unlock();
 }
 
-/* (malloc and the rest tail-call these with the caller's x29 and x30 back: x30 is the caller, our frame record's
- * first word its frame) */
+/*
+ * malloc and the rest tail-call these with the caller's x29 and x30 restored.
+ * x30 is the caller, and our frame record's first word is its frame.
+ */
 #define CALLER                                  \
 	(uintptr_t)__builtin_return_address(0), \
 		*(const uintptr_t *)__builtin_frame_address(0)

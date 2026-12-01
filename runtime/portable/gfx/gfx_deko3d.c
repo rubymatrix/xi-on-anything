@@ -1,38 +1,51 @@
-/* The graphics back end on deko3d, the Switch's own low-level API (devkitPro): gfx.h for the Nintendo Switch,
- * next to gfx_gl.c (OpenGL on Mesa's nouveau), chosen at build time (tools/build_switch.py, XI_SWITCH_GFX=deko3d).
- * Why: nouveau's CPU work per draw is the limit at stock clocks; deko3d records a draw for under a microsecond
+/*
+ * The graphics back end on deko3d, the Switch's own low-level API (devkitPro).
+ * It implements gfx.h for the Nintendo Switch alongside gfx_gl.c (OpenGL on
+ * Mesa's nouveau); the build picks one (tools/build_switch.py,
+ * XI_SWITCH_GFX=deko3d). Why: nouveau's CPU work per draw is the limit at stock
+ * clocks, while deko3d records a draw in under a microsecond
  * (platforms/switch/tests/drawcost).
  *
- * Threads: as gfx_gl.c, the game is built with the render queue (GFX_QUEUE, gfx_queue.c), whose render thread
- * makes the device and makes every call (GFXQ_OWNED). Shaders are compiled on a thread of their own (uam,
- * prog_main). Log lines are handed to the game's thread (gfx_gl_prof_take, from host64.c and the sign-in
- * screen), which writes them: stdio from another thread breaks the main thread's.
+ * Threads: as with gfx_gl.c, the game is built with the render queue
+ * (GFX_QUEUE, gfx_queue.c), whose render thread makes the device and every call
+ * (GFXQ_OWNED). Shaders compile on their own thread (uam, prog_main). Log lines
+ * go to the game thread to write (gfx_gl_prof_take, from host64.c and the
+ * sign-in screen), since stdio from another thread breaks the main thread's.
  *
- * Coordinates: deko3d's defaults are D3D8's (depth 0..1, the origin at the top left, clip-space y up), so the
- * shaders (gfx_msl.c's deko3d dialect, gfx_dk_generate) keep D3D's clip space and nothing is flipped; row 0 of
- * every image is D3D's top row.
+ * Coordinates: deko3d's defaults match D3D8 (depth 0..1, top-left origin,
+ * clip-space y up). So the shaders (the deko3d dialect, gfx_dk_generate) keep
+ * D3D's clip space and nothing is flipped. Row 0 of every image is D3D's top
+ * row.
  *
- * Memory: images in heaps of 32 MB blocks (GPU-cached), buffers and the uploads' staging in CPU-written ones,
- * suballocated (heap_*); what is freed is kept until the GPU is done with the frame that freed it (the slot's
- * fence: garbage). One command buffer, recorded through the frame into the slot's command memory (more is added
- * when it runs out: cmd_more) and submitted at the present; each command list starts by invalidating the GPU's
- * caches, so whatever the CPU wrote before it was sent (uploads, descriptors, shader code, the ring) is seen.
- * Uploads are copies from the slot's staging, which when full sends the frame so far and waits (cmd_sync), as do
- * reads. Transfers and drawing are kept apart by a barrier where one follows the other (work_kind).
+ * Memory: images live in heaps of 32 MB GPU-cached blocks. Buffers and upload
+ * staging live in CPU-written heaps, suballocated (heap_*). Freed memory is
+ * held until the GPU finishes the frame that freed it (the slot's fence;
+ * garbage). One command buffer is recorded through the frame into the slot's
+ * command memory (cmd_more adds more when it runs out) and submitted at
+ * present. Each command list starts by invalidating GPU caches, so all CPU
+ * writes before it (uploads, descriptors, shader code, the ring) are seen.
+ * Uploads copy from the slot's staging. When staging is full, the frame so far
+ * is sent and waited for (cmd_sync); reads do the same. A barrier separates
+ * transfers from drawing where one follows the other (work_kind).
  *
- * Draws (as gfx_gl.c's): the vertex functions read their streams as buffer textures of words. Each block of the
- * buffer heap (and the ring) is one buffer texture, so a stream is that block's texture with the buffer's place
- * in it added to its registers' offsets (GfxU.offset); the frame's uniforms, the draws' own vertices and indices
- * go into the slot's ring. Textures and samplers have descriptors in two tables; a stage's texture is a handle of
- * both. Programs: one per key pair (LibKey), generated here and compiled by uam on its thread (or read from the
- * card, shader-cache/dk); a draw whose program isn't ready yet is skipped.
+ * Draws work as in gfx_gl.c: vertex functions read their streams as buffer
+ * textures of words. Each buffer heap block (and the ring) is one buffer
+ * texture. A stream is its block's texture, with the buffer's offset added to
+ * its registers' offsets (GfxU.offset). The frame's uniforms and the draws' own
+ * vertices and indices go into the slot's ring. Textures and samplers have
+ * descriptors in two tables; a stage's texture is a handle to both. Programs:
+ * one per key pair (LibKey), generated here and compiled by uam on its thread,
+ * or read from the card (shader-cache/dk). A draw whose program is not ready
+ * yet is skipped.
  *
- * Where it is (the plan's phase 2, its milestones):
- *  1. bring-up: the device, the queue, the swapchain on the default window and the present;
- *  2. resources: buffers, textures in the game's formats, targets, clears, copies, reads (waiting), the back
- *     buffer shown at the present;
- *  3. programs, state and draws (this);
- *  4. the world, the characters, reads without waiting, the per-pixel lighting variant, the CRT pass. */
+ * Progress (the plan's phase 2 milestones):
+ *  1. bring-up: device, queue, swapchain on the default window, present;
+ *  2. resources: buffers, textures in the game's formats, targets, clears,
+ *     copies, reads (waiting), the back buffer shown at present;
+ *  3. programs, state and draws (current);
+ *  4. world, characters, reads without waiting, per-pixel lighting
+ *     variant, CRT pass.
+ */
 #include <malloc.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -49,7 +62,8 @@
 
 #include "../gfx.h"
 #include "../plat.h"
-#include "dk_shaders.h" /* (tools/build_switch.py: the dk_shaders folder's .glsl files as strings) */
+/* the dk_shaders .glsl files as strings (tools/build_switch.py) */
+#include "dk_shaders.h"
 #include "dk_uam.h"
 #include "gfx_fx.h"
 #include "gfx_msl.h"
@@ -60,9 +74,9 @@
 	((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | \
 	 (uint32_t)(d) << 24)
 #define FB_NUM \
-	3 /* three: with two, a swap interval of 0 still waited for the display */
+	3 /* with two, swap interval 0 still waited for the display */
 #define FB_W \
-	1920 /* the swapchain's images: the docked screen's size, cropped to the handheld's at each present */
+	1920 /* docked screen size, cropped to handheld at each present */
 #define FB_H 1080
 #define CMD_SLOTS 2
 #define CMD_SLICE (1u << 20)
@@ -76,7 +90,7 @@
 #define CODE_BLOCK (8u << 20)
 #define U_SIZE ((uint32_t)ALIGN(sizeof(GfxU), 256))
 #define UNIT0 \
-	8 /* the stages' textures are bindings 8-15 (the generated functions'); streams are 1-4 */
+	8 /* stage textures are bindings 8-15; streams are 1-4 */
 
 enum {
 	F_A8R8G8B8 = 21,
@@ -92,7 +106,7 @@ enum {
 	F_D16 = 80,
 };
 
-/* --- the log: lines handed to the game's thread --------------------------------------------------------- */
+/* --- log: lines handed to the game thread --- */
 enum { LOG_LINES = 64, LOG_LEN = 512 };
 static char g_log[LOG_LINES][LOG_LEN];
 static uint32_t g_log_head,
@@ -119,7 +133,7 @@ static void dk_log(const char *fmt, ...)
 	pthread_mutex_unlock(&g_log_lock);
 }
 #define LOG(...) dk_log(__VA_ARGS__)
-/* a message at most n times */
+/* Log a message at most n times. */
 #define LOG_N(n, ...)                        \
 	do {                                 \
 		static int said_;            \
@@ -127,7 +141,10 @@ static void dk_log(const char *fmt, ...)
 			dk_log(__VA_ARGS__); \
 	} while (0)
 
-/* host64.c's switch_fps, once a frame on the game's thread: one line at a time (the name is gfx_gl.c's) */
+/*
+ * host64.c's switch_fps calls this once a frame on the game thread, one line at
+ * a time. The name is gfx_gl.c's.
+ */
 int gfx_gl_prof_take(char *out, size_t n)
 {
 	int got = 0;
@@ -150,7 +167,7 @@ static int env_on(const char *name)
 	return e && e[0] && e[0] != '0';
 }
 
-/* --- the profile ---------------------------------------------------------------------------------------- */
+/* --- profile --- */
 int gfx_profiling;
 
 uint64_t gfx_now_ns(void)
@@ -190,14 +207,14 @@ void gfx_prof_shim(uint64_t ns)
 
 static uint32_t g_tex_live, g_buf_live;
 
-/* --- the device ----------------------------------------------------------------------------------------- */
+/* --- device --- */
 static DkDevice g_dev;
 static DkQueue g_q;
 static DkMemBlock g_fb_mem, g_cmd_mem, g_stage_mem, g_ring_mem, g_desc_mem;
 static uint8_t *g_stage_cpu, *g_ring_cpu;
 static DkGpuAddr g_stage_gpu, g_ring_gpu;
 static DkImageDescriptor *
-	g_img_desc; /* the tables (CPU-written; seen from the next command list) */
+	g_img_desc; /* CPU-written; seen from the next command list */
 static DkSamplerDescriptor *g_samp_desc;
 static DkGpuAddr g_img_desc_gpu, g_samp_desc_gpu;
 static DkImage g_fb[FB_NUM];
@@ -213,7 +230,10 @@ static volatile uint32_t g_failures;
 static uint32_t g_dk_errors;
 static int g_prect[4];
 
-/* command memory added in a frame that ran out of its slice, kept for the slot's next frames */
+/*
+ * Command memory added when a frame outgrew its slice, kept for the slot's
+ * later frames.
+ */
 static struct {
 	DkMemBlock *b;
 	uint32_t n, used;
@@ -237,7 +257,9 @@ static DkMemBlock block(uint32_t size, uint32_t flags)
 	return dkMemBlockCreate(&m);
 }
 
-/* --- descriptor slots: given out, given back once the GPU is past the frame that let them go -------------- */
+/*
+ * --- descriptor slots: freed once the GPU passes the frame that freed them ---
+ */
 typedef struct {
 	uint32_t *free;
 	uint32_t nfree, total;
@@ -263,7 +285,10 @@ static int slot_take(Slots *s)
 	return (int)s->free[--s->nfree];
 }
 
-/* a buffer texture of 32-bit words over memory (a heap block, the ring) in descriptor slot `slot` */
+/*
+ * A buffer texture of 32-bit words over memory (a heap block or the ring) in
+ * descriptor slot `slot`.
+ */
 static void buffer_descriptor(int slot, DkMemBlock mem, uint32_t off,
 			      uint32_t size)
 {
@@ -281,7 +306,7 @@ static void buffer_descriptor(int slot, DkMemBlock mem, uint32_t off,
 	dkImageDescriptorInitialize(&g_img_desc[slot], &v, false, false);
 }
 
-/* --- memory: heaps of blocks, suballocated -------------------------------------------------------------- */
+/* --- memory: heaps of blocks, suballocated --- */
 typedef struct {
 	uint32_t off, size;
 } Span;
@@ -289,28 +314,31 @@ typedef struct {
 typedef struct {
 	DkMemBlock mem;
 	uint32_t size;
-	int desc; /* the buffer heap's: its buffer texture (-1 none) */
-	Span *free; /* sorted by offset, neighbours joined */
+	int desc; /* buffer heap only: its buffer texture (-1 none) */
+	Span *free; /* sorted by offset, neighbors merged */
 	uint32_t nfree, cap;
 } Chunk;
 
 typedef struct {
 	const char *name;
 	uint32_t flags, chunk_size;
-	int buffers; /* its blocks are read as buffer textures (each has a descriptor) */
+	int buffers; /* its blocks are read as buffer textures */
 	Chunk *c;
 	uint32_t n;
 	uint64_t used,
-		own; /* bytes handed out from chunks; in blocks of their own */
+		own; /* bytes from chunks; own blocks separate */
 } Heap;
 
-/* a piece of a heap: a chunk's (chunk >= 0) or a block of its own (chunk -1, for what is over half a chunk) */
+/*
+ * A piece of a heap: part of a chunk (chunk >= 0) or its own block (chunk -1,
+ * for anything over half a chunk).
+ */
 typedef struct {
 	Heap *heap;
 	DkMemBlock mem;
 	uint32_t off, size;
 	int32_t chunk;
-	int desc; /* the buffer texture over its block (the buffer heap's) */
+	int desc; /* buffer texture over its block (buffer heap) */
 } Mem;
 
 static Heap g_img_heap = {
@@ -439,7 +467,9 @@ static void heap_free_now(Mem *m)
 	m->mem = NULL;
 }
 
-/* what was freed in a frame: given back once the GPU is past it (its slot's fence) */
+/*
+ * Memory freed in a frame, released once the GPU passes it (the slot's fence).
+ */
 static struct {
 	Mem *m;
 	uint32_t n, cap;
@@ -494,7 +524,7 @@ static DkGpuAddr mem_gpu(const Mem *m)
 	return dkMemBlockGetGpuAddr(m->mem) + m->off;
 }
 
-/* --- the command buffer --------------------------------------------------------------------------------- */
+/* --- command buffer --- */
 static void cmd_more(void *user, DkCmdBuf cb, size_t need)
 {
 	(void)user;
@@ -509,7 +539,7 @@ static void cmd_more(void *user, DkCmdBuf cb, size_t need)
 		b = block(size, DkMemBlockFlags_CpuUncached |
 					DkMemBlockFlags_GpuCached);
 		if (size ==
-		    CMD_MORE) /* (kept for the slot's next frames; a larger one is not) */
+		    CMD_MORE) /* kept for later frames; a larger one is not */
 		{
 			m->b = (DkMemBlock *)realloc(
 				m->b, (m->n + 1) * sizeof(DkMemBlock));
@@ -523,7 +553,10 @@ static void cmd_more(void *user, DkCmdBuf cb, size_t need)
 	dkCmdBufAddMemory(cb, b, 0, size);
 }
 
-/* what the commands since the last barrier were: drawing (clears, draws) or transfers (uploads, copies, blits) */
+/*
+ * What the commands since the last barrier were: drawing (clears, draws) or
+ * transfers (uploads, copies, blits).
+ */
 enum { WK_NONE, WK_DRAW, WK_XFER };
 static int g_work_kind;
 static int g_bound; /* the targets are bound (bind_targets) */
@@ -542,7 +575,10 @@ static void work_kind(int k)
 	g_work_kind = k;
 }
 
-/* the draws' state as last set in this command list (st_*: set again only when it changes) */
+/*
+ * Draw state as last set in this command list. st_* sets it only when it
+ * changes.
+ */
 static struct {
 	int valid;
 	DkRasterizerState rs;
@@ -562,12 +598,6 @@ static struct {
 	uint32_t known; /* K_* bits: set in this list since S.valid was 0 */
 } S;
 
-/*
- * State that only some draws set. A draw makes S.valid 1 even when it
- * did not set these, so they need their own bits. Otherwise a pass that
- * binds its own (the characters' white texture on stage 1) is missed:
- * the next bump-mapped draw skips binding its normal map and reads white.
- */
 enum {
 	K_BLEND = 1u << 0,
 	K_STENCIL = 1u << 1,
@@ -578,11 +608,19 @@ enum {
 /* deko3d's memory on the CPU. A command buffer's control memory is a chain of 1 KB chunks (a frame's ~100 full
  * barriers take four), and dkCmdBufClear keeps only the newest of the chain, its link overwritten: the others leaked,
  * 3 KB a frame, the heap gone in an hour and a half. The chunks a list took are noted here and, at its clear, all
- * but the newest (deko3d's own free one until the next list, whose first chunk it is) are kept for later ones. */
+ * but the newest (deko3d's own free one until the next list, whose first chunk it is) are kept for later ones.
+ * deko3d's CPU memory. A command buffer's control memory is a chain of 1 KB
+ * chunks (a frame's ~100 full barriers take four). dkCmdBufClear keeps only the
+ * newest, overwriting its link, so the others leaked: 3 KB a frame, the heap
+ * gone in an hour and a half. So the chunks a list took are noted here, and at
+ * its clear all but the newest are kept for later lists. deko3d frees the
+ * newest itself once the next list starts in it.
+ */
+
 #define CTL_CHUNK 1024u
 static void *g_ctl_new[1024]; /* taken since the last clear, in order */
 static uint32_t g_ctl_nnew;
-static void *g_ctl_last; /* the newest of them (g_ctl_new can be full) */
+static void *g_ctl_last; /* newest of them (g_ctl_new can be full) */
 static void *g_ctl_held; /* deko3d's free one */
 static void **g_ctl_pool;
 static uint32_t g_ctl_npool, g_ctl_cap;
@@ -623,7 +661,10 @@ static void ctl_keep(void *p)
 	g_ctl_pool[g_ctl_npool++] = p;
 }
 
-/* before dkCmdBufClear, the list recorded so far submitted (deko3d has read its control memory) */
+/*
+ * Before dkCmdBufClear, submit the list so far, since deko3d has read its
+ * control memory.
+ */
 static void ctl_reclaim(void)
 {
 	if (g_ctl_nnew) {
@@ -647,8 +688,11 @@ static void cmd_begin_memory(void)
 	g_stage_at = 0, g_ring_at = 0;
 	g_bound = 0;
 	S.valid = 0;
-	/* what the CPU wrote since the last list (uploads' sources, descriptors, shader code, the ring, buffers):
-     * the caches that may hold the old contents of that memory forgotten */
+	/*
+	 * Invalidate caches that may hold stale copies of memory the CPU wrote
+	 * since the last list (upload sources, descriptors, shader code, the
+	 * ring, buffers).
+	 */
 	dkCmdBufBarrier(g_cb, DkBarrier_None,
 			DkInvalidateFlags_Image | DkInvalidateFlags_Shader |
 				DkInvalidateFlags_Descriptors |
@@ -657,11 +701,15 @@ static void cmd_begin_memory(void)
 	dkCmdBufBindSamplerDescriptorSet(g_cb, g_samp_desc_gpu, N_SAMP_DESC);
 	dkCmdBufBindVtxAttribState(g_cb, NULL, 0);
 	dkCmdBufBindVtxBufferState(g_cb, NULL, 0);
+	/* last frame's drawing may still run; a transfer waits first */
 	g_work_kind =
-		WK_DRAW; /* (the frame before's drawing may still be running: a transfer first waits for it) */
+		WK_DRAW;
 }
 
-/* the frame's commands: its slot's memory, once the GPU is done with that slot's frame before */
+/*
+ * Opens the frame's commands in its slot's memory, once the GPU is done with
+ * that slot's previous frame.
+ */
 static void cmd_open(void)
 {
 	if (g_open)
@@ -673,9 +721,12 @@ static void cmd_open(void)
 	g_open = 1;
 }
 
-/* what is recorded so far sent, and the GPU waited for (staging or the ring full, a read): then all is free */
+/*
+ * Sends what is recorded and waits for the GPU (staging or ring full, or a
+ * read). Afterwards everything is free.
+ */
 static uint32_t
-	g_syncs; /* how many: what was recorded before one is done after it */
+	g_syncs; /* count: work recorded before one is done after it */
 
 static void cmd_sync(void)
 {
@@ -692,7 +743,7 @@ static void cmd_sync(void)
 	g_prof.sync_ns += gfx_now_ns() - t0;
 }
 
-/* a place in the slot's staging for an upload (at most STAGE_SLICE) */
+/* Space in the slot's staging for an upload (at most STAGE_SLICE). */
 static uint32_t stage(uint32_t size)
 {
 	cmd_open();
@@ -703,7 +754,9 @@ static uint32_t stage(uint32_t size)
 	return g_cur * STAGE_SLICE + at;
 }
 
-/* --- the ring: room reserved for a draw at once (ring_reserve), then its pieces (ring_put) ------------------ */
+/*
+ * --- ring: room reserved per draw (ring_reserve), then pieces (ring_put) ---
+ */
 static int ring_reserve(uint32_t n)
 {
 	if (n > RING_SLICE)
@@ -713,7 +766,10 @@ static int ring_reserve(uint32_t n)
 	return 1;
 }
 
-/* n bytes at an alignment in the reserved room: their offset in the ring's block; written when p */
+/*
+ * Places n bytes at an alignment in the reserved room and returns the offset in
+ * the ring's block. Writes them when p is set.
+ */
 static uint32_t ring_put(const void *p, uint32_t n, uint32_t align)
 {
 	uint32_t at = ALIGN(g_ring_at, align);
@@ -727,13 +783,13 @@ static uint32_t ring_put(const void *p, uint32_t n, uint32_t align)
 
 static int g_ring_desc;
 
-/* --- textures ------------------------------------------------------------------------------------------- */
+/* --- textures --- */
 struct GfxTex {
 	DkImage img;
 	DkImageLayout layout;
 	Mem mem;
 	DkImageFormat dkfmt;
-	uint8_t sw[4]; /* the view's swizzle: D3D's channels from the format's */
+	uint8_t sw[4]; /* view swizzle: D3D channels from the format's */
 	int desc; /* its image descriptor (sampled) */
 	int type, use, has_stencil, dropped;
 	uint32_t fmt, w, h, levels, layers, block, bpp, id;
@@ -757,10 +813,14 @@ static void swz(GfxTex *t, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 	t->sw[0] = r, t->sw[1] = g, t->sw[2] = b, t->sw[3] = a;
 }
 
-/* deko3d's format for a D3DFORMAT, and the swizzle that makes the channels D3D's. Its packed formats are named
- * from their low bits up (format_traits.inc: RGB565 is red in the low bits), D3D's from the high bits down, so
- * D3D's R5G6B5 is BGR565, A1R5G5B5 BGR5A1 and A8R8G8B8 (bytes B, G, R, A) BGRA8; A4R4G4B4 has no such format
- * here: RGBA4 with red and blue swapped by the view (a view's swizzle picks from the format's channels). */
+/*
+ * deko3d format and swizzle for a D3DFORMAT. deko3d names packed formats from
+ * the low bits up (format_traits.inc: RGB565 has red in the low bits), D3D from
+ * the high bits down. So D3D's R5G6B5 is BGR565, A1R5G5B5 is BGR5A1, and
+ * A8R8G8B8 (bytes B, G, R, A) is BGRA8. A4R4G4B4 has no match: use RGBA4 with
+ * red and blue swapped by the view swizzle (which picks from the format's
+ * channels).
+ */
 static DkImageFormat tex_format(GfxTex *t)
 {
 	swz(t, DkImageSwizzle_Red, DkImageSwizzle_Green, DkImageSwizzle_Blue,
@@ -823,7 +883,7 @@ static DkImageFormat tex_format(GfxTex *t)
 	return DkImageFormat_BGRA8_Unorm;
 }
 
-/* a view of one level of one face (a cube's faces are its layers) */
+/* A view of one level of one face (a cube's faces are its layers). */
 static void tex_view(DkImageView *v, GfxTex *t, uint32_t face, uint32_t level)
 {
 	dkImageViewDefaults(v, &t->img);
@@ -861,11 +921,15 @@ GfxTex *gfx_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 		m.flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine;
 	else if (use == GFX_USE_DEPTH)
 		m.flags = DkImageFlags_UsageRender | DkImageFlags_HwCompression;
-	/* the tile height deko3d would pick, already shrunk to what fits the first level: deko3d picks it from 1.5
-     * times the height, and the sampler shrinks it to the level's height (as calcLevelOffset does), but the copy
-     * engine shrinks it only for the levels after the first. A texture 6-8 rows (of blocks) tall got two-GOB tiles
-     * for the copies and one-GOB tiles for the sampler: the uploads put a 32x32 DXT3's right half where the
-     * sampler doesn't read it (the compass), into the next texture's memory. */
+	/*
+	 * The tile height deko3d would pick, already shrunk to fit the first
+	 * level. deko3d picks it from 1.5 times the height, and the sampler
+	 * shrinks it to the level's height (as calcLevelOffset does), but the
+	 * copy engine shrinks it only for later levels. A texture 6-8 block
+	 * rows tall got two-GOB tiles for copies and one-GOB tiles for the
+	 * sampler. Uploads then put a 32x32 DXT3's right half (the compass)
+	 * where the sampler did not read it, in the next texture's memory.
+	 */
 	{
 		uint32_t rows = t->block ? (h + 3) / 4 : h;
 		uint32_t gobs = (rows + rows / 2 + 7) / 8;
@@ -890,7 +954,7 @@ GfxTex *gfx_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 		DkImageView v;
 		dkImageViewDefaults(&v, &t->img);
 		for (int c = 0; c < 4;
-		     ++c) /* (DkImageSwizzle is an enum: one at a time) */
+		     ++c) /* DkImageSwizzle is an enum: one at a time */
 			v.swizzle[c] = (DkImageSwizzle)t->sw[c];
 		dkImageDescriptorInitialize(&g_img_desc[t->desc], &v, false,
 					    false);
@@ -916,7 +980,7 @@ void gfx_tex_destroy(GfxTex *t)
 	free(t);
 }
 
-/* the rows of a rectangle (blocks' rows for a compressed format) and the bytes in one */
+/* Row count of a rectangle (block rows when compressed) and bytes per row. */
 static uint32_t rect_rows(const GfxTex *t, uint32_t w, uint32_t h,
 			  uint32_t *row)
 {
@@ -940,9 +1004,9 @@ void gfx_tex_upload_rect(GfxTex *t, uint32_t face, uint32_t level, uint32_t x,
 		h = lh - y;
 	uint32_t row, rows = rect_rows(t, w, h, &row);
 	uint32_t unit =
-		t->block ? 4 : 1; /* (rows of texels a row of the source is) */
+		t->block ? 4 : 1; /* texel rows per source row */
 	uint32_t band =
-		STAGE_SLICE / row; /* rows a staging copy takes at most */
+		STAGE_SLICE / row; /* max rows per staging copy */
 	if (!band)
 		return;
 	DkImageView v;
@@ -978,7 +1042,10 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 				    level_dim(t->h, level), src, pitch);
 }
 
-/* a level's texels, tightly packed, then into D3D's pitch: the GPU waited for (cmd_sync) */
+/*
+ * A level's texels, tightly packed, then into D3D's pitch. Waits for the GPU
+ * (cmd_sync).
+ */
 void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		  uint32_t pitch)
 {
@@ -1003,17 +1070,20 @@ void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	for (uint32_t y = 0; y < rows; ++y)
 		memcpy(d + (size_t)y * pitch, s + (size_t)y * row,
 		       row < pitch ? row : pitch);
-	heap_free_now(&m); /* (the GPU is done with it) */
+	heap_free_now(&m); /* the GPU is done with it */
 	g_prof.reads++;
 }
 
-/* The newest copy of the level the GPU has finished, and a new one recorded with this frame's work (three in flight
- * at most); only the first read of a level waits. A copy is done once its frame's slot comes round again (cmd_open
- * has waited for that frame's fence) or the GPU was waited for since (cmd_sync): no fence of its own. FFXI's
- * occlusion probes: 16x16, the sun's read about every frame. */
+/*
+ * Returns the newest finished copy of the level and records a new one with this
+ * frame's work (at most three in flight). Only a level's first read waits. A
+ * copy is done once its frame's slot comes round again (cmd_open waited for
+ * that frame's fence), or after a cmd_sync, so it needs no fence of its own.
+ * Used for FFXI's 16x16 occlusion probes; the sun's is read about every frame.
+ */
 typedef struct AsyncRead {
 	uint32_t face, level, size;
-	uint8_t *last; /* the newest copy taken, its rows tight */
+	uint8_t *last; /* newest copy taken, rows tight */
 	struct {
 		Mem mem;
 		uint32_t frame, sync, pending;
@@ -1053,9 +1123,10 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		r->face = face, r->level = level, r->size = size,
 		r->last = last;
 		t->rd = r;
-		gfx_tex_read(t, face, level, r->last, row); /* the first: now */
+		/* first read: wait now */
+		gfx_tex_read(t, face, level, r->last, row);
 	}
-	cmd_open(); /* (this slot's frame before is done from here) */
+	cmd_open(); /* this slot's previous frame is done from here */
 	int best = -1, idle = -1;
 	for (int i = 0; i < 3; ++i) {
 		if (!r->slot[i].pending)
@@ -1070,7 +1141,7 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	if (best >= 0) {
 		memcpy(r->last, mem_cpu(&r->slot[best].mem), size);
 		for (int i = 0; i < 3;
-		     ++i) /* (it, and any older one it overtook) */
+		     ++i) /* it, and any older one it overtook */
 			if (r->slot[i].pending &&
 			    (int32_t)(r->slot[best].frame - r->slot[i].frame) >=
 				    0)
@@ -1098,7 +1169,9 @@ void gfx_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	g_prof.async_reads++;
 }
 
-/* --- buffers: in CPU-written memory; an upload goes into fresh memory (the frames in flight keep the old) -- */
+/*
+ * --- buffers: CPU-written; uploads go to fresh memory for in-flight frames ---
+ */
 struct GfxBuf {
 	Mem mem;
 	uint32_t size; /* as made: a multiple of 4 */
@@ -1125,7 +1198,7 @@ void gfx_buf_destroy(GfxBuf *b)
 	if (!b)
 		return;
 	heap_free(
-		&b->mem); /* (a block of its own gives its buffer texture back with it) */
+		&b->mem); /* an own block frees its buffer texture too */
 	--g_buf_live;
 	free(b);
 }
@@ -1141,7 +1214,7 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 		return;
 	memcpy(mem_cpu(&fresh), data, size);
 	if (size <
-	    b->size) /* the rest as it was (a read of uncached memory: rare) */
+	    b->size) /* keep the rest (a rare read of uncached memory) */
 		memcpy(mem_cpu(&fresh) + size, mem_cpu(&b->mem) + size,
 		       b->size - size);
 	heap_free(&b->mem);
@@ -1149,7 +1222,7 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	++g_prof.uploads, g_prof.upload_bytes += size;
 }
 
-/* --- targets, clears, copies ---------------------------------------------------------------------------- */
+/* --- targets, clears, copies --- */
 void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 		     GfxTex *depth)
 {
@@ -1165,7 +1238,10 @@ static void color_size(uint32_t *w, uint32_t *h)
 	*h = g_rt ? level_dim(g_rt->h, g_rt_level) : 1;
 }
 
-/* the depth surface the draws get: the game's when it covers the target (as gfx_gl.c) */
+/*
+ * The depth surface draws get: the game's, when it covers the target (as in
+ * gfx_gl.c).
+ */
 static GfxTex *depth_attachment(void)
 {
 	uint32_t w, h;
@@ -1175,7 +1251,7 @@ static GfxTex *depth_attachment(void)
 	return g_ds;
 }
 
-/* the current targets bound to draw to; 0 when there is no color target */
+/* Binds the current targets for drawing. 0 when there is no color target. */
 static int bind_targets(void)
 {
 	if (!g_rt)
@@ -1188,15 +1264,19 @@ static int bind_targets(void)
 		GfxTex *ds = depth_attachment();
 		if (ds)
 			tex_view(&d, ds, 0, 0);
-		barrier(); /* (what was drawn to the targets before may be sampled now) */
+		/* earlier drawing to the targets may be sampled now */
+		barrier();
 		dkCmdBufBindRenderTarget(g_cb, &c, ds ? &d : NULL);
 		g_bound = 1;
-		S.sc.width = 0; /* (the scissor, set again) */
+		S.sc.width = 0; /* set the scissor again */
 	}
 	return 1;
 }
 
-/* each rectangle within the viewport, scissored (deko3d's clears keep to the scissor) */
+/*
+ * Clears each rectangle within the viewport, scissored (deko3d clears obey the
+ * scissor).
+ */
 void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	       uint32_t color, float z, uint32_t stencil, const uint32_t vp[6])
 {
@@ -1215,7 +1295,10 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 		vx1 = (int32_t)(vp[0] + vp[2]), vy1 = (int32_t)(vp[1] + vp[3]);
 	int32_t full[4] = { 0, 0, (int32_t)w, (int32_t)h };
 	uint32_t nr = nrects ? nrects : 1;
-	/* (the clears write what the masks let through: full masks for them, set back for the draws after) */
+	/*
+	 * Clears write only what the masks allow: set full masks, then restore
+	 * them for later draws.
+	 */
 	DkColorWriteState cws = { 0xF };
 	dkCmdBufBindColorWriteState(g_cb, &cws);
 	S.valid = 0;
@@ -1252,7 +1335,10 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 	++g_prof.clears;
 }
 
-/* between textures of one format (the copy engine: any format, compressed ones too) */
+/*
+ * Copies between textures of one format. The copy engine takes any format,
+ * compressed too.
+ */
 void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	      uint32_t sy, uint32_t w, uint32_t h, GfxTex *dst, uint32_t dface,
 	      uint32_t dlevel, uint32_t dx, uint32_t dy)
@@ -1282,8 +1368,11 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	DkImageView sv, dv;
 	tex_view(&sv, src, sface, slevel);
 	tex_view(&dv, dst, dface, dlevel);
-	/* a compressed format's rectangles in its 4x4 blocks: dkCmdBufCopyImage hands them to the copy engine as they
-     * are, which counts blocks (dkCmdBufCopyBufferToImage converts; this doesn't) */
+	/*
+	 * Compressed rectangles in 4x4 blocks. dkCmdBufCopyImage passes them as
+	 * is to the copy engine, which counts blocks (dkCmdBufCopyBufferToImage
+	 * converts; this does not).
+	 */
 	if (src->block)
 		sx /= 4, sy /= 4, dx /= 4, dy /= 4, w = (w + 3) / 4,
 						    h = (h + 3) / 4;
@@ -1292,7 +1381,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	++g_prof.copies;
 }
 
-/* --- samplers: one descriptor per kind, kept ------------------------------------------------------------ */
+/* --- samplers: one descriptor per kind, kept --- */
 static struct {
 	GfxSampler k;
 	int used;
@@ -1362,7 +1451,9 @@ static uint32_t sampler(const GfxSampler *k)
 	return i;
 }
 
-/* --- programs: one per key pair, compiled on a thread of their own (or read from the card) ---------------- */
+/*
+ * --- programs: one per key pair, compiled on own thread or read from card ---
+ */
 typedef struct LibKey {
 	GfxVsKey vs;
 	GfxFsKey fs;
@@ -1370,7 +1461,7 @@ typedef struct LibKey {
 
 enum {
 	P_QUEUED,
-	P_COMPILED, /* the code is there, not yet in the code memory (prog_install, the render thread's) */
+	P_COMPILED, /* code ready, not yet in code memory (prog_install) */
 	P_READY,
 	P_FAILED
 };
@@ -1379,9 +1470,9 @@ typedef struct Prog {
 	LibKey key;
 	uint64_t hash;
 	volatile int state;
-	char *text; /* the generated GLSL (both stages), until compiled */
+	char *text; /* generated GLSL (both stages), until compiled */
 	uint64_t text_hash;
-	void *code[2]; /* the vertex and fragment DKSH (uam's), until installed */
+	void *code[2]; /* vertex and fragment DKSH (uam), until installed */
 	size_t code_n[2];
 	int from_card;
 	DkShader sh[2];
@@ -1393,12 +1484,12 @@ static uint32_t g_progs_cap, g_progs_n;
 static struct {
 	uint32_t queued, compiled, cached, failed, installed;
 	double compile_ms;
-} g_pstat; /* (the compile thread's counts: read on the render thread for the profile only) */
+} g_pstat; /* compile thread counts, read for the profile only */
 static pthread_mutex_t g_job_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_job_cond = PTHREAD_COND_INITIALIZER;
 static Prog *g_job_head, *g_job_tail;
 static int
-	g_sync_progs; /* draws wait for their program (FFXI_DK_SYNC, gfx_set_sync_pipelines) */
+	g_sync_progs; /* draws wait for programs (FFXI_DK_SYNC) */
 static char g_cache_dir[256];
 
 static uint64_t hash64(const void *p, size_t n, uint64_t h)
@@ -1408,7 +1499,10 @@ static uint64_t hash64(const void *p, size_t n, uint64_t h)
 	return h;
 }
 
-/* shader code: blocks of code memory, filled in order and never given back (deko3d's rule for code) */
+/*
+ * Shader code: blocks of code memory, filled in order and never freed (deko3d's
+ * rule for code).
+ */
 static DkMemBlock g_code_mem;
 static uint32_t g_code_at;
 
@@ -1434,8 +1528,11 @@ static int code_put(const void *dksh, size_t n, DkShader *sh)
 	return 1;
 }
 
-/* the card's copy of a program: shader-cache/dk/<text hash>.bin, "XDK1", the text's length and hash, then each
- * stage's DKSH (size, bytes). Keyed by the text: a change to the generator makes new files. */
+/*
+ * A program's copy on the card: shader-cache/dk/<text hash>.bin holding "XDK1",
+ * the text's length and hash, then each stage's DKSH (size, bytes). Keyed by
+ * the text, so a generator change makes new files.
+ */
 #define CACHE_MAGIC 0x324b4458u /* XDK2: uam's delay at a block's end */
 
 static void cache_path(char *out, size_t n, uint64_t h)
@@ -1566,7 +1663,7 @@ static void prog_queue(Prog *p)
 	g_pstat.queued++;
 }
 
-/* compiled code into the code memory (the render thread's) */
+/* Copies compiled code into code memory (render thread). */
 static void prog_install(Prog *p)
 {
 	int ok = code_put(p->code[0], p->code_n[0], &p->sh[0]) &&
@@ -1617,7 +1714,10 @@ static void prog_add(Prog *p)
 	g_progs_n++;
 }
 
-/* a key's program, made and queued the first time (installed once compiled; waited for with g_sync_progs) */
+/*
+ * A key's program, made and queued on first use. Installed once compiled;
+ * g_sync_progs waits for it.
+ */
 static Prog *prog_get(const LibKey *k, const GfxDraw *d)
 {
 	static Prog *last[2];
@@ -1659,15 +1759,19 @@ static Prog *prog_get(const LibKey *k, const GfxDraw *d)
 	return p;
 }
 
-/* the draw's program: ready, or NULL (queued, failed). The world's lit draws are lit per pixel when the effects'
- * light setting says so (gfx_msl.c pixel_lit, as gfx_gl.c), by the vertex's light when that program fails. */
+/*
+ * The draw's program, or NULL when queued or failed. The world's lit draws are
+ * lit per pixel when the effects' light setting says so (pixel_lit in
+ * gfx_msl.c, as in gfx_gl.c), falling back to vertex lighting when that program
+ * fails.
+ */
 static Prog *program(const GfxDraw *d)
 {
 	LibKey k;
 	memset(&k, 0, sizeof k);
 	k.vs = d->vs, k.fs = d->fs;
 	k.vs.pixel = k.vs.shadow = k.vs.water =
-		0; /* the scene effects' variants are not drawn here yet */
+		0; /* scene effect variants are not drawn here yet */
 	k.fs.water = 0;
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat) {
@@ -1686,7 +1790,7 @@ void gfx_set_sync_pipelines(int on)
 	g_sync_progs = on || env_on("FFXI_DK_SYNC");
 }
 
-/* --- fixed-function state ------------------------------------------------------------------------------- */
+/* --- fixed-function state --- */
 static DkBlendFactor blend_factor(uint32_t f, int x8)
 {
 	switch (f) {
@@ -1736,15 +1840,16 @@ static DkBlendOp blend_op(uint32_t op)
 static DkCompareOp compare(uint32_t f)
 {
 	return f >= 1 && f <= 8 ? (DkCompareOp)f : DkCompareOp_Always;
-} /* (D3D's numbers) */
+} /* D3D's numbers */
 
 static DkStencilOp stencil_op(uint32_t op)
 {
 	return op >= 1 && op <= 8 ? (DkStencilOp)op : DkStencilOp_Keep;
 } /* (D3D's) */
 
+/* FFXI_DK_CULL_FLIP: cull the other faces (winding check) */
 static int
-	g_cull_flip; /* FFXI_DK_CULL_FLIP: the other faces culled (a check of the winding) */
+	g_cull_flip;
 
 static void set_state(const GfxDraw *d, const GfxTex *depth)
 {
@@ -1818,7 +1923,10 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 	}
 	if (!S.valid || memcmp(&S.ds, &ds, sizeof ds))
 		dkCmdBufBindDepthStencilState(cb, &ds), S.ds = ds;
-	/* rasterizing: D3D's front faces are clockwise, as deko3d's clip space is D3D's */
+	/*
+	 * Rasterizing: D3D front faces are clockwise, since deko3d's clip space
+	 * is D3D's.
+	 */
 	DkRasterizerState rs;
 	dkRasterizerStateDefaults(&rs);
 	rs.frontFace = DkFrontFace_CW;
@@ -1838,7 +1946,10 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 	if (!S.valid || memcmp(&S.rs, &rs, sizeof rs))
 		dkCmdBufBindRasterizerState(cb, &rs), S.rs = rs;
 	if (po) {
-		/* gfx_gl.c's glPolygonOffset(factor, units): deko3d doubles the constant for the hardware, as nouveau does GL's */
+		/*
+		 * As gfx_gl.c's glPolygonOffset(factor, units). deko3d doubles
+		 * the constant for the hardware, as nouveau does for GL.
+		 */
 		float units = (float)-d->zbias,
 		      factor = -(float)d->zbias * 0.5f;
 		if (!(S.known & K_BIAS) || S.bias[0] != units ||
@@ -1849,7 +1960,7 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 			S.known |= K_BIAS;
 		}
 	}
-	/* the scissor: the draw's, or the target */
+	/* Scissor: the draw's, or the whole target. */
 	uint32_t w, h;
 	color_size(&w, &h);
 	DkScissor sc = { 0, 0, w, h };
@@ -1872,7 +1983,7 @@ static void set_state(const GfxDraw *d, const GfxTex *depth)
 		dkCmdBufSetScissors(cb, 0, &sc, 1), S.sc = sc;
 }
 
-/* D3D's viewport, as it is. 0 when it is empty. */
+/* D3D's viewport as is. 0 when empty. */
 static int set_viewport(const uint32_t vp[6])
 {
 	if (!vp[2] || !vp[3])
@@ -1889,7 +2000,7 @@ static int set_viewport(const uint32_t vp[6])
 	return 1;
 }
 
-/* --- drawing -------------------------------------------------------------------------------------------- */
+/* --- drawing --- */
 static uint32_t vertex_count(uint32_t prim, uint32_t n)
 {
 	switch (prim) {
@@ -1927,7 +2038,7 @@ static DkPrimitive dk_prim(uint32_t prim)
 	}
 }
 
-/* the stages' texture kinds, two bits each (0 none, 1 2D, 2 cube) */
+/* Stage texture kinds, two bits each (0 none, 1 2D, 2 cube). */
 static uint32_t tex_mask(const GfxFsKey *fk)
 {
 	uint32_t m = 0;
@@ -1958,7 +2069,10 @@ void gfx_draw(const GfxDraw *d)
 		g_prof.pending++;
 		return;
 	}
-	/* the ring room the draw takes, reserved at once (a full ring sends the frame so far: before anything is set) */
+	/*
+	 * Reserve the draw's ring room at once. A full ring sends the frame so
+	 * far, so do it before setting anything.
+	 */
 	uint32_t need = U_SIZE + 256;
 	for (int s = 0; s < GFX_NSTREAMS; ++s)
 		if (!d->buf[s] && d->data[s] && d->size[s])
@@ -1969,14 +2083,16 @@ void gfx_draw(const GfxDraw *d)
 		gfx_prof_skip(GFX_SKIP_RANGE);
 		return;
 	}
-	if (!g_bound) /* (a sync in the reserve: a list of its own) */
+	if (!g_bound) /* a sync in the reserve starts a new list */
 		bind_targets();
 	GfxTex *depth = depth_attachment();
 	if (!set_viewport(d->vp))
 		return;
 	DkCmdBuf cb = g_cb;
-	/* the streams: the block's buffer texture (a heap block's, or the ring's), the stream's place in it added to
-     * its registers' offsets */
+	/*
+	 * Streams: the block's buffer texture (a heap block's or the ring's),
+	 * with the stream's offset added to its registers' offsets.
+	 */
 	GfxU *u = (GfxU *)(g_ring_cpu + ring_put(NULL, U_SIZE, 256));
 	DkGpuAddr ubo = g_ring_gpu + (DkGpuAddr)((uint8_t *)u - g_ring_cpu);
 	size_t un = offsetof(GfxU, light) +
@@ -2007,12 +2123,17 @@ void gfx_draw(const GfxDraw *d)
 				if (d->vs.el[r].used && d->vs.el[r].stream == s)
 					offs[r] += (int32_t)at;
 	}
-	/* the uniforms: the part the functions read, with the streams' offsets */
+	/*
+	 * Uniforms: only the part the functions read, with the stream offsets.
+	 */
 	memcpy(u, &d->u, un);
 	memcpy(u->offset, offs, sizeof offs);
 	dkCmdBufBindUniformBuffer(cb, DkStage_Vertex, 0, ubo, U_SIZE);
 	dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 0, ubo, U_SIZE);
-	/* the stages' textures: none, the wrong kind, depth, or the target being drawn are the white dummy */
+	/*
+	 * Stage textures: missing, wrong kind, depth, or the current target all
+	 * use the white dummy.
+	 */
 	uint32_t mask = tex_mask(&d->fs);
 	for (int i = 0; i < 8; ++i) {
 		uint32_t want = (mask >> (2 * i)) & 3;
@@ -2057,12 +2178,18 @@ void gfx_draw(const GfxDraw *d)
 	g_prof.draw_ns += gfx_now_ns() - t0;
 }
 
-/* --- the characters (host/scene.c's take of the game's skinned meshes): gfx_gl.c's gfx_chars_draw --------
- * dk_shaders/chars.glsl, compiled at the start on the compile thread (g_chars). Skinned from the bone palette, lit
- * per vertex, two texture stages, alpha tested, table fog; no culling, the depth tested LEQUAL and written. The
- * vertices and coordinates are their buffers' heap blocks as buffer textures, the buffers' first words in the
- * draw's block (D.at.x, .y); a mirrored copy right after its own item is the same draw's second instance, and lists
- * going on from the one before are one draw (as gfx_gl.c's chars_merge). */
+/*
+ * --- characters (host/scene.c's skinned meshes), as gfx_chars_draw in gfx_gl.c
+ * ---
+ *
+ * Uses dk_shaders/chars.glsl, compiled at start on the compile thread
+ * (g_chars). Skinned from the bone palette, lit per vertex, two texture stages,
+ * alpha test, table fog. No culling; depth test LEQUAL with writes. Vertices
+ * and coordinates are their buffers' heap blocks as buffer textures, with the
+ * buffers' first words in the draw's block (D.at.x, .y). A mirrored copy right
+ * after its own item is that draw's second instance, and lists that continue
+ * the previous one become one draw (as chars_merge in gfx_gl.c).
+ */
 static Prog *g_chars;
 static void crt_start(void);
 
@@ -2111,7 +2238,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 	uint64_t t0 = gfx_now_ns();
 	if (!bind_targets() || !set_viewport(f->vp))
 		return 0;
-	/* the ring: a state and a palette each time they change along the items, a block a draw */
+	/*
+	 * Ring room: a state and a palette each time they change across the
+	 * items, and a block per draw.
+	 */
 	const uint32_t st_sz = (uint32_t)sizeof(GfxCharState),
 		       pal_max = 128u * 64u,
 		       env_sz = (uint32_t)sizeof(GfxCharEnv);
@@ -2130,11 +2260,11 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		gfx_prof_skip(GFX_SKIP_RANGE);
 		return 0;
 	}
-	if (!g_bound) /* (a sync in the reserve: a list of its own) */
+	if (!g_bound) /* a sync in the reserve starts a new list */
 		bind_targets(), set_viewport(f->vp);
 	GfxTex *depth = depth_attachment();
 	DkCmdBuf cb = g_cb;
-	/* the fixed state */
+	/* fixed state */
 	DkShader const *sh[2] = { &g_chars->sh[0], &g_chars->sh[1] };
 	dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, sh, 2);
 	DkColorState cs;
@@ -2156,9 +2286,11 @@ int gfx_chars_draw(const GfxCharFrame *f)
 	color_size(&w, &h);
 	DkScissor sc = { 0, 0, w, h };
 	dkCmdBufSetScissors(cb, 0, &sc, 1);
-	S.valid = 0; /* (the draws after set everything again) */
-	/* the environment layer's block: an empty one for the items without it, and stage 1's textures something of
-     * their kind */
+	S.valid = 0; /* later draws set everything again */
+	/*
+	 * The environment layer's block: an empty one for items without it, and
+	 * stage 1's textures holding something of their kind.
+	 */
 	static const GfxCharEnv no_env;
 	uint32_t env_at = ring_put(&no_env, env_sz, 256), last_env = 0;
 	ubo_both(3, g_ring_gpu + env_at, ALIGN(env_sz, 16));
@@ -2251,7 +2383,10 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		if (ia != last_ib || ifmt != last_ifmt)
 			dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)ifmt, ia),
 				last_ib = ia, last_ifmt = ifmt;
-		/* this item's draw, with its mirrored copy as its second instance and the lists going on from it */
+		/*
+		 * This item's draw, with its mirrored copy as the second
+		 * instance and the lists that continue it.
+		 */
 		uint32_t count = it->count, inst = 1, used = 1;
 		if (i + 1 < f->nitem && chars_pair(it, &f->item[i + 1]))
 			inst = 2, used = 2;
@@ -2283,14 +2418,14 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		++drew;
 		i += used - 1;
 	}
-	/* (the bindings the ordinary draws keep as theirs: forgotten) */
+	/* Forget the bindings the ordinary draws keep. */
 	S.ib = 0, S.ib_fmt = -1;
 	g_prof.chars_items += f->nitem, g_prof.chars_draws += (uint32_t)drew;
 	g_prof.chars_ns += gfx_now_ns() - t0;
 	return drew > 0;
 }
 
-/* --- the device's start ---------------------------------------------------------------------------------- */
+/* --- device start --- */
 static void image_layout(DkImageLayout *l, uint32_t flags, DkImageFormat fmt,
 			 uint32_t w, uint32_t h)
 {
@@ -2303,8 +2438,10 @@ static void image_layout(DkImageLayout *l, uint32_t flags, DkImageFormat fmt,
 	dkImageLayoutInitialize(l, &m);
 }
 
-/* the part of the swapchain's images on the screen: the screen's size (sdl_nx.c's window: 1280x720 handheld,
- * 1920x1080 docked), from their top left */
+/*
+ * The part of the swapchain images on screen: the screen size (sdl_nx.c's
+ * window: 1280x720 handheld, 1920x1080 docked), from the top left.
+ */
 static void screen_size(int *w, int *h)
 {
 	*w = 1280, *h = 720;
@@ -2318,7 +2455,7 @@ static void set_interval(void)
 	dkSwapchainSetSwapInterval(g_sc, g_vsync ? (uint32_t)g_interval : 0);
 }
 
-/* the white textures a stage without one samples */
+/* White textures sampled by stages without a texture. */
 static void make_dummies(void)
 {
 	static const uint32_t white[16] = { 0xFFFFFFFFu, 0xFFFFFFFFu,
@@ -2349,7 +2486,10 @@ int gfx_init(void *sdl_window, int vsync)
 	dkDeviceMakerDefaults(&dm);
 	dm.cbDebug = on_debug;
 	dm.cbAlloc = dk_alloc, dm.cbFree = dk_free;
-	/* D3D's conventions are deko3d's defaults: depth 0..1, the origin at the top left, y up */
+	/*
+	 * D3D's conventions are deko3d's defaults: depth 0..1, top-left origin,
+	 * y up.
+	 */
 	g_dev = dkDeviceCreate(&dm);
 	if (!g_dev) {
 		LOG("[dk] gfx: no deko3d device\n");
@@ -2412,7 +2552,10 @@ int gfx_init(void *sdl_window, int vsync)
 	memset(g_img_desc, 0,
 	       img_desc_size + N_SAMP_DESC * sizeof(DkSamplerDescriptor));
 	slots_init(&g_img_slots, N_IMG_DESC, 0);
-	/* sampler 0: the defaults, for the streams' handles (a buffer texture's sampler is not used); never a key's */
+	/*
+	 * Sampler 0 has the defaults, for stream handles (a buffer texture's
+	 * sampler is unused). Never a key's.
+	 */
 	DkSampler s0;
 	dkSamplerDefaults(&s0);
 	dkSamplerDescriptorInitialize(&g_samp_desc[0], &s0);
@@ -2420,7 +2563,10 @@ int gfx_init(void *sdl_window, int vsync)
 	g_samp_map[0].used = 1, g_samp_n = 1;
 	g_ring_desc = slot_take(&g_img_slots);
 	buffer_descriptor(g_ring_desc, g_ring_mem, 0, RING_SLICE * CMD_SLOTS);
-	/* the compile thread (uam: one compile at a time, its own stack) and the card's cache */
+	/*
+	 * The compile thread (uam: one compile at a time, own stack) and the
+	 * card's cache.
+	 */
 	const char *cd = getenv("FFXI_DK_CACHE");
 	snprintf(g_cache_dir, sizeof g_cache_dir, "%s",
 		 cd ? cd : "sdmc:/switch/xi-on-anything/shader-cache/dk");
@@ -2450,7 +2596,7 @@ int gfx_init(void *sdl_window, int vsync)
 	g_up = 1;
 	fx_config();
 	const char *show_fps = getenv(
-		"FFXI_FPS"); /* (the Switch's is 0 unless run.args says) */
+		"FFXI_FPS"); /* 0 on the Switch unless run.args says */
 	if (show_fps && show_fps[0] == '0')
 		g_fxs.fps = 0.0f;
 	make_dummies();
@@ -2466,13 +2612,16 @@ int gfx_init(void *sdl_window, int vsync)
 void gfx_resize(uint32_t w, uint32_t h)
 {
 	(void)w, (void)h;
-} /* the screen's size is asked at each present */
+} /* screen size is queried at each present */
 uint64_t gfx_window_flags(void)
 {
 	return 0;
 }
 
-/* vblanks each frame is shown for (gfx_queue.c's adaptive cap): 1 for 60 fps, 2 for an even 30 */
+/*
+ * Vblanks each frame is shown for (gfx_queue.c's adaptive cap): 1 for 60 fps, 2
+ * for an even 30.
+ */
 void gfx_nx_swap_interval(int n)
 {
 	g_interval = n > 0 ? n : 1;
@@ -2480,7 +2629,7 @@ void gfx_nx_swap_interval(int n)
 		set_interval();
 }
 
-/* --- the present ---------------------------------------------------------------------------------------- */
+/* --- present --- */
 void gfx_set_present_rect(int x, int y, int w, int h)
 {
 	g_prect[0] = x, g_prect[1] = y, g_prect[2] = w, g_prect[3] = h;
@@ -2494,7 +2643,10 @@ void gfx_set_touch_shapes(const GfxTouchShape *shapes, int n)
 	(void)shapes, (void)n;
 }
 
-/* every 5 seconds (bring-up: always; FFXI_PROFILE or not): what the game asked of the back end */
+/*
+ * Every 5 seconds, with or without FFXI_PROFILE (bring-up): what the game asked
+ * of the back end.
+ */
 static void prof_frame(void)
 {
 	uint64_t now = gfx_now_ns();
@@ -2536,9 +2688,13 @@ static void prof_frame(void)
 	g_prof.since = now;
 }
 
-/* --- the CRT filter: the present through dk_shaders/crt.glsl (gfx_gl.c's) --------------------------------
- * FFXI_CRT=1 scanlines, 2 with an aperture grille too; FFXI_CRT_CURVE=1 the glass's curve. Until its program is
- * compiled (the first frames) the picture is blitted as without it. */
+/*
+ * --- CRT filter: present through dk_shaders/crt.glsl (as in gfx_gl.c) ---
+ *
+ * FFXI_CRT=1 for scanlines, 2 to add an aperture grille. FFXI_CRT_CURVE=1 for
+ * the glass curve. Until its program compiles (the first frames), the picture
+ * is blitted without it.
+ */
 static int g_crt, g_crt_curve;
 static Prog *g_crt_prog;
 
@@ -2575,7 +2731,10 @@ static int crt_ready(void)
 	return st == P_READY;
 }
 
-/* the picture at a whole multiple of its height when it is half the screen's or less (even scanlines) */
+/*
+ * Show the picture at a whole multiple of its height when it is half the screen
+ * or less, so scanlines are even.
+ */
 static void crt_fit(const GfxTex *b, int dw, int dh, int *rx, int *ry, int *rw,
 		    int *rh)
 {
@@ -2588,7 +2747,10 @@ static void crt_fit(const GfxTex *b, int dw, int dh, int *rx, int *ry, int *rw,
 	*rx = (dw - w) / 2, *ry = (dh - h) / 2, *rw = w, *rh = h;
 }
 
-/* the back buffer into the rectangle of the bound swapchain image, its constants in the ring at ubo */
+/*
+ * Draws the back buffer into the rectangle of the bound swapchain image, with
+ * its constants in the ring at ubo.
+ */
 static void crt_present(GfxTex *b, DkGpuAddr ubo, int x, int y, int w, int h)
 {
 	DkCmdBuf cb = g_cb;
@@ -2619,8 +2781,12 @@ static void crt_present(GfxTex *b, DkGpuAddr ubo, int x, int y, int w, int h)
 	S.valid = 0;
 }
 
-/* --- the frame-rate counter (FFXI_FPS=1; Config's FPS Counter): the presents of the last half second, at the
- * screen's top left - the other back ends' 5x7 font, each run of its pixels a scissored clear --------------- */
+/*
+ * --- frame-rate counter (FFXI_FPS=1; Config's FPS Counter) ---
+ *
+ * Presents in the last half second, at the screen's top left, in the other back
+ * ends' 5x7 font. Each run of pixels is a scissored clear.
+ */
 static void fps_draw(int dh)
 {
 	static const uint8_t font[13][7] = {
@@ -2700,7 +2866,10 @@ void gfx_present(GfxTex *backbuffer)
 		rx = g_prect[0], ry = g_prect[1], rw = g_prect[2],
 		rh = g_prect[3];
 	else if (backbuffer && backbuffer->w && backbuffer->h) {
-		/* a picture of another shape than the screen's: as large as fits, in the middle, black beside it */
+		/*
+		 * A picture of another shape than the screen is shown as large
+		 * as fits, centered, with black bars.
+		 */
 		long long bw = backbuffer->w, bh = backbuffer->h;
 		if (llabs(bw * dh - bh * dw) * 50 > (long long)dw * dh) {
 			if (bw * dh > bh * dw)
@@ -2723,7 +2892,10 @@ void gfx_present(GfxTex *backbuffer)
 		crt = 0;
 	if (crt) /* (before the image is bound: a full ring starts another list) */
 	{
-		/* the scanlines' depth: full at two of the screen's lines a row, none at one */
+		/*
+		 * Scanline depth: full at two screen lines per row, none at
+		 * one.
+		 */
 		float per_row = (float)rh / (float)backbuffer->h;
 		float depth = per_row <= 1.0f ? 0.0f :
 			      per_row >= 2.0f ? 1.0f :
@@ -2755,14 +2927,16 @@ void gfx_present(GfxTex *backbuffer)
 		dkCmdBufClearColorFloat(g_cb, 0, DkColorMask_RGBA, 0.0f, 0.0f,
 					0.0f, 1.0f);
 	else {
-		/* no picture: a slow pulse of blue, to show frames are presented */
+		/*
+		 * No picture: pulse blue slowly to show frames are presented.
+		 */
 		float pulse = (float)(g_slot % 120) / 120.0f;
 		pulse = pulse < 0.5f ? pulse * 2.0f : 2.0f - pulse * 2.0f;
 		dkCmdBufClearColorFloat(g_cb, 0, DkColorMask_RGBA, 0.02f, 0.03f,
 					0.10f + 0.15f * pulse, 1.0f);
 	}
 	if (show && crt) {
-		barrier(); /* (the picture drawn, then sampled) */
+		barrier(); /* picture drawn, then sampled */
 		crt_present(backbuffer, crt_ubo, rx, ry, rw, rh);
 	} else if (show) {
 		work_kind(WK_XFER);
@@ -2778,7 +2952,10 @@ void gfx_present(GfxTex *backbuffer)
 				  0);
 	}
 	fps_draw(dh);
-	/* flushed: the caches' writes are out when it signals, as the slot's memory is written again after */
+	/*
+	 * Flushed, so cache writes are out when it signals, since the slot's
+	 * memory is written again after.
+	 */
 	dkCmdBufSignalFence(g_cb, &g_fence[g_cur], true);
 	dkQueueSubmitCommands(g_q, dkCmdBufFinishList(g_cb));
 	nwindowSetCrop(nwindowGetDefault(), 0, 0, (s32)dw, (s32)dh);
@@ -2790,7 +2967,7 @@ void gfx_present(GfxTex *backbuffer)
 	prof_frame();
 }
 
-/* --- the rest of gfx.h: as gfx_gl.c's, not on this back end -------------------------------------------- */
+/* --- rest of gfx.h: as in gfx_gl.c, not on this back end --- */
 void gfx_set_focus(const float *pos)
 {
 	(void)pos;
@@ -2868,9 +3045,12 @@ uint32_t gfx_failures(void)
 }
 
 #if defined(GFX_QUEUE)
-#define GFX_QUEUE_IMPL /* the back end's own gfx_* names, not the queue's */
+#define GFX_QUEUE_IMPL /* use the back end's own gfx_* names */
 #include "gfx_queue.h"
-/* the render queue's hooks (gfx_queue.h), on its render thread: the read and the device at once */
+/*
+ * Render queue hooks (gfx_queue.h), on its render thread: read and device calls
+ * run at once.
+ */
 void gfx_tex_read_then(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		       uint32_t pitch, GfxqCall *call)
 {

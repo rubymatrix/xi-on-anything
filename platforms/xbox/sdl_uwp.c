@@ -1,10 +1,17 @@
-/* The SDL3 calls the runtime and the sign-in screen make (user32.c, input.c, dsound.c, host/signin/signin.c
- * and what it uses), for the UWP build, where SDL3 has no back end. Compiled against SDL3's headers for its types, linked instead of SDL3.lib. There is one
- * window, the app's view; its input arrives through uwp_bridge.h and leaves here as SDL events. Audio
- * is a thread that pulls the mix every 10 ms, as SDL's device would - dsound.c moves the DirectSound
- * cursors, and signals the game's notification events, from that callback - and hands it to the app.
+/*
+ * The SDL3 calls the runtime and sign-in screen make (user32.c, input.c,
+ * dsound.c, host/signin/signin.c), for the UWP build, where SDL3 has no back
+ * end. Compiled against SDL3's headers for its types, linked instead of
+ * SDL3.lib.
  *
- * Only Win32 calls UWP apps may make: SRW locks, threads, Sleep. */
+ * There is one window, the app's view. Its input arrives through
+ * uwp_bridge.h and leaves here as SDL events. An audio thread pulls the mix
+ * every 10 ms, as SDL's device would, and hands it to the app. From that
+ * callback dsound.c moves the DirectSound cursors and signals the game's
+ * notification events.
+ *
+ * Uses only the Win32 calls UWP apps may make: SRW locks, threads, Sleep.
+ */
 #include <windows.h>
 
 #include <stdarg.h>
@@ -82,8 +89,10 @@ bool SDL_InitSubSystem(SDL_InitFlags flags)
 	(void)flags;
 	return true;
 }
-/* nothing is reported initialized: callers that check (modern.c's display modes, the addons' sounds)
- * take their paths for no SDL */
+/*
+ * Nothing is reported initialized. Callers that check (modern.c's display
+ * modes, the addons' sounds) take their no-SDL paths.
+ */
 SDL_InitFlags SDL_WasInit(SDL_InitFlags flags)
 {
 	(void)flags;
@@ -431,8 +440,10 @@ bool SDL_StartTextInput(SDL_Window *w)
 	return true;
 }
 
-/* host/signin/signin.c asks for the keyboard over a field, with the field's text so far ("xi.textinput.text":
- * the app's keyboard edits the whole of it) */
+/*
+ * host/signin/signin.c asks for the keyboard over a field, with the field's
+ * text so far ("xi.textinput.text"). The app's keyboard edits all of it.
+ */
 bool SDL_StartTextInputWithProperties(SDL_Window *w, SDL_PropertiesID props)
 {
 	(void)w;
@@ -506,8 +517,10 @@ bool SDL_OpenURL(const char *url)
 	return false;
 } /* no browser from the game on the console */
 
-/* The key a scancode is on a US layout, as SDL would report it: the game reads scancodes, the
- * sign-in screen keys. */
+/*
+ * The key a scancode maps to on a US layout, as SDL would report it. The game
+ * reads scancodes, the sign-in screen reads keys.
+ */
 static SDL_Keycode keycode_of(int sc)
 {
 	static const char PUNCT[] =
@@ -581,9 +594,13 @@ void uwp_text(const char *utf8)
 	}
 }
 
-/* The on-screen keyboard's text, all of it, for the field it was opened over: the sign-in screen's
- * SDL_EVENT_USER (host/signin/signin.h's SIGNIN_KEYBOARD_TEXT), the text malloc'd for it to free. Setting
- * the whole text each time, rather than typing the change, cannot type anything twice. */
+/*
+ * The on-screen keyboard's whole text, for the field it was opened over, as
+ * the sign-in screen's SDL_EVENT_USER (SIGNIN_KEYBOARD_TEXT in
+ * host/signin/signin.h). The text is malloc'd for the receiver to free.
+ * Setting the whole text each time, instead of typing the change, can never
+ * type anything twice.
+ */
 #define SIGNIN_KEYBOARD_TEXT 0x5849
 void uwp_replace_text(const char *utf8)
 {
@@ -916,16 +933,22 @@ bool SDL_PutAudioStreamData(SDL_AudioStream *s, const void *buf, int len)
 	return true;
 }
 
-/* The addons' sounds (Windower's and Ashita's play_sound): no WAV loads, so none plays and no stream
- * of theirs is made; the game's own audio stream above is never destroyed. */
+/*
+ * Addon sounds (Windower's and Ashita's play_sound): no WAV loads, so none
+ * plays and no stream is made for them. The game's own audio stream above is
+ * never destroyed.
+ */
 bool SDL_LoadWAV(const char *path, SDL_AudioSpec *spec, Uint8 **buf,
 		 Uint32 *len)
 {
 	(void)path, (void)spec, (void)buf, (void)len;
 	return false;
 }
-/* The sign-in screen's sound effects (host/sewave.c) want a device of their own: none here, so the
- * screen is silent and the game's own sounds are unchanged. */
+/*
+ * The sign-in screen's sound effects (host/sewave.c) want their own device.
+ * There is none here, so the screen is silent and the game's own sounds are
+ * unchanged.
+ */
 SDL_AudioDeviceID SDL_OpenAudioDevice(SDL_AudioDeviceID dev,
 				      const SDL_AudioSpec *spec)
 {

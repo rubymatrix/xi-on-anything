@@ -1,14 +1,18 @@
-/* Our own gamecore, paths / files / registry group (R3): the slots specified in
+/*
+ * Our own gamecore, paths / files / registry group (R3): the slots in
  * runtime/specs/gamecore-slots.files.txt, all cdecl (RETC).
  *
- * The core's file cipher (used by patch.ver, option.bin, ContentsData and the dictionaries) is
- * implemented both ways; the decryption and its inverse were first checked in Python against the
- * retail patch.ver ("30260805_0", and a byte-identical round trip).
+ * The core's file cipher (patch.ver, option.bin, ContentsData and the
+ * dictionaries) is implemented both ways. Decryption and its inverse were
+ * checked in Python against the retail patch.ver ("30260805_0", with a
+ * byte-identical round trip).
  *
- * Choices where the spec left a design decision (docs/client-native-arm64.md, R3.1 progress):
- * patch.ver keyed from the game's registry key's Interface value, as retail; option.bin read, not
- * written back; the profanity filter off (LSB checks names server-side); no storage server
- * ("NO DATA"); our own English wording for the message lines. */
+ * Choices where the spec left a design decision (docs/client-native-arm64.md,
+ * R3.1 progress): patch.ver is keyed from the Interface value of the game's
+ * registry key, as retail. option.bin is read, not written back. The profanity
+ * filter is off (LSB checks names server-side). There is no storage server ("NO
+ * DATA"). Message lines use our own English wording.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

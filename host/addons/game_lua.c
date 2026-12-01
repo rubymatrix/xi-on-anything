@@ -1,39 +1,62 @@
-/* Lua access to the game's live structures (game.h): xi.game.
+/*
+ * Lua access to the game's live structures (game.h), as xi.game.
  *
- * xi_game_open(L) pushes a table of primitives; the Ashita layer (lua/ashita_memory.lua) and the
- * Windower layer shape them. Everything reads guest memory at call time (no snapshots), and
- * returns nil when the structure isn't there (before login, while zoning, no cast bar...).
+ * xi_game_open(L) pushes a table of primitives. The Ashita layer
+ * (lua/ashita_memory.lua) and the Windower layer shape them. Everything
+ * reads guest memory at call time, with no snapshots. Calls return nil
+ * when the structure isn't there (before login, while zoning, no cast
+ * bar...).
  *
- * `field` arguments are a path string in the structure ("ServerId", "Movement.LocalPosition.X",
- * "Look.Hair", "AbilityInfo[3].Recast") or a number from path(struct, path), which skips the
- * lookup (the Lua layers cache these). `sub` subscripts an array field (0-based). Values come
- * back as numbers; char arrays as strings (to the first NUL), uint8_t arrays as raw byte strings,
- * other arrays read without `sub` as 1-based tables, nested structs as their guest address plus
- * the struct's name. Addresses in and out are guest addresses (host addresses are accepted too).
+ * A `field` argument is a path string in the structure ("ServerId",
+ * "Movement.LocalPosition.X", "Look.Hair", "AbilityInfo[3].Recast"), or a
+ * number from path(struct, path), which skips the lookup. The Lua layers
+ * cache these numbers. `sub` subscripts an array field, 0-based.
  *
- *   descriptors  structs() -> {name, ...}      struct_info(name) -> {size=, fields={...}}
- *                path(struct, path) -> id|nil
- *   generic      read(struct, addr, field [, sub])          write(struct, addr, field, value [, sub])
- *                base(kind [, i [, j]]) -> guest address|nil   kinds: entity(i) party party_member(i)
- *                  alliance party_icons player target target_window char inventory item(c, s)
- *                  treasure(i) autofollow castbar recast_abilities recast_spells
- *   entities     entity(i, field [, sub])    set_entity(i, field, value [, sub])
- *                entity_count()  player_index()  entity_by_server_id(id)
- *   party        party_member(i, field [, sub])  set_party_member(i, field, value [, sub])
- *                alliance(field)  set_alliance(field, value)
- *                party_icons(member) -> {32 ids}   party_icons_field(member, field)
- *   player       player(field [, sub])  set_player(field, value [, sub])
- *                job_level(job)  master_level(job)  master_flags()  login_status()
- *                key_item(id)  key_item_seen(id)  spell_known(id)  has_spell_data()
- *                ability_known(bit)  has_ability_data()  pet() -> mpp, tp, index
- *   target       target(field [, sub])  set_target(...)  target_window(field [, sub])  set_target_window(...)
- *                set_target_index(i): target entity i as the game does (a guest call)
- *   inventory    inventory(field [, sub])  set_inventory(...)  item(c, slot, field [, sub])  set_item(...)
- *                treasure(i, field [, sub])  container_count(c)  container_max(c)  equipment(slot) -> slot, index
- *   misc         autofollow(field)  set_autofollow(field, value)  castbar(field)  set_castbar(field, value)
- *                ability_recast(i) -> timer, timer_id, recast, calc1, calc2
- *                spell_recast(id) -> timer (1/60 s)
- *                host_addr(guest)  pointers() -> {name = value}
+ * Values come back as numbers. char arrays come back as strings up to the
+ * first NUL, and uint8_t arrays as raw byte strings. Other arrays read
+ * without `sub` come back as 1-based tables. Nested structs come back as
+ * their guest address plus the struct's name. Addresses in and out are
+ * guest addresses, though host addresses are accepted too.
+ *
+ *   descriptors
+ *     structs() -> {name, ...}
+ *     struct_info(name) -> {size=, fields={...}}
+ *     path(struct, path) -> id|nil
+ *   generic
+ *     read(struct, addr, field [, sub])
+ *     write(struct, addr, field, value [, sub])
+ *     base(kind [, i [, j]]) -> guest address|nil
+ *       kinds: entity(i) party party_member(i) alliance party_icons player
+ *       target target_window char inventory item(c, s) treasure(i)
+ *       autofollow castbar recast_abilities recast_spells
+ *   entities
+ *     entity(i, field [, sub])  set_entity(i, field, value [, sub])
+ *     entity_count()  player_index()  entity_by_server_id(id)
+ *   party
+ *     party_member(i, field [, sub])
+ *     set_party_member(i, field, value [, sub])
+ *     alliance(field)  set_alliance(field, value)
+ *     party_icons(member) -> {32 ids}  party_icons_field(member, field)
+ *   player
+ *     player(field [, sub])  set_player(field, value [, sub])
+ *     job_level(job)  master_level(job)  master_flags()  login_status()
+ *     key_item(id)  key_item_seen(id)  spell_known(id)  has_spell_data()
+ *     ability_known(bit)  has_ability_data()  pet() -> mpp, tp, index
+ *   target
+ *     target(field [, sub])  set_target(...)
+ *     target_window(field [, sub])  set_target_window(...)
+ *     set_target_index(i): targets entity i as the game does (a guest call)
+ *   inventory
+ *     inventory(field [, sub])  set_inventory(...)
+ *     item(c, slot, field [, sub])  set_item(...)
+ *     treasure(i, field [, sub])  container_count(c)  container_max(c)
+ *     equipment(slot) -> slot, index
+ *   misc
+ *     autofollow(field)  set_autofollow(field, value)
+ *     castbar(field)  set_castbar(field, value)
+ *     ability_recast(i) -> timer, timer_id, recast, calc1, calc2
+ *     spell_recast(id) -> timer (1/60 s)
+ *     host_addr(guest)  pointers() -> {name = value}
  */
 #include <stdio.h>
 #include <string.h>
@@ -51,7 +74,7 @@ static const char *const type_names[] = { "u8",	 "i8",	  "u16",   "i16",
 					  "ptr", "chars", "bytes", "struct",
 					  "bits" };
 
-/* ---- helpers --------------------------------------------------------------------------------- */
+/* ---- helpers ------------------------------------------------------------- */
 
 static uint32_t arg_addr(lua_State *L, int i)
 {
@@ -67,7 +90,10 @@ static int32_t arg_sub(lua_State *L, int i)
 	return lua_isnoneornil(L, i) ? -1 : (int32_t)luaL_checkinteger(L, i);
 }
 
-/* The field named by the argument at `i` in struct `sid` (a path id or a path string). */
+/*
+ * The field named by the argument at `i` in struct `sid`. The argument is
+ * a path id or a path string.
+ */
 static const xi_field *arg_field(lua_State *L, int i, int sid, uint32_t *extra)
 {
 	*extra = 0;
@@ -160,7 +186,10 @@ static int sid_of(const char *name)
 	return xi_game_struct_id(name);
 }
 
-/* get/set over a base address, fields of struct `sname`; the field argument is at `fi`. */
+/*
+ * Get or set a field of struct `sname` at a base address. The field
+ * argument is at `fi`.
+ */
 static int get_at(lua_State *L, const char *sname, uint32_t base, int fi)
 {
 	uint32_t extra;
@@ -191,7 +220,7 @@ static uint32_t index_arg(lua_State *L, int i)
 	return n >= 0 && n < 4294967296.0 ? (uint32_t)n : 0xFFFFFFFFu;
 }
 
-/* ---- descriptors ----------------------------------------------------------------------------- */
+/* ---- descriptors --------------------------------------------------------- */
 
 static int l_structs(lua_State *L)
 {
@@ -345,7 +374,7 @@ static int l_base(lua_State *L)
 	return 1;
 }
 
-/* ---- entities -------------------------------------------------------------------------------- */
+/* ---- entities ------------------------------------------------------------ */
 
 static int l_entity(lua_State *L)
 {
@@ -380,7 +409,7 @@ static int l_entity_by_server_id(lua_State *L)
 	return 1;
 }
 
-/* ---- party ----------------------------------------------------------------------------------- */
+/* ---- party --------------------------------------------------------------- */
 
 static int l_party_member(lua_State *L)
 {
@@ -420,7 +449,7 @@ static int l_party_icons_field(lua_State *L)
 	return get_at(L, "statusiconsentry_t", p && m < 5 ? p + m * 48 : 0, 2);
 }
 
-/* ---- player ---------------------------------------------------------------------------------- */
+/* ---- player -------------------------------------------------------------- */
 
 static int l_player(lua_State *L)
 {
@@ -507,7 +536,7 @@ static int l_pet(lua_State *L)
 	return 3;
 }
 
-/* ---- target, inventory, the rest ------------------------------------------------------------- */
+/* ---- target, inventory, the rest ----------------------------------------- */
 
 static int l_target(lua_State *L)
 {

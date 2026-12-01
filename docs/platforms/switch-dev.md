@@ -23,45 +23,57 @@ what has been verified, and what is left.
 | `third_party/uam` | deko3d's shader compiler as a library for the console; its changes are in `XI_CHANGES.md` | devkitPro's uam 1.1.0 |
 | `platforms/switch/tests/switch_gfx_test.c` | `tests/gfx/gfx_test.c` on GL as its own `.nro` (`build_switch.py gfx-test`) | — |
 
-The translation is the Switch's own (`generated/switch-all`, `generated/switch-ffxi`): the desktop one with the
-faster forms measured on the console turned on (`XI_TRANSLATE_FAST=1`, `recomp/x86c.py`: native hot loops and matrix
-products, x87 in fixed locals, registers kept across calls, ftol inline), which the other ports leave out. The
-generated C is portable, and the Switch adds no wraps or hooks. Compile flags: `-D__SWITCH__ -DRT_GUEST_WINDOW -DFFXI_SWITCH
--DFFXI_GUEST_2GB`, libnx's `-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE`, GCC (devkitA64).
-The addon host is not built (`host/addons_none.c`), as in the browser build. Discord is off.
+- **Translation:** the Switch's own (`generated/switch-all`, `generated/switch-ffxi`). It is the
+  desktop one with the faster forms measured on the console turned on (`XI_TRANSLATE_FAST=1`,
+  `recomp/x86c.py`: native hot loops and matrix products, x87 in fixed locals, registers kept
+  across calls, ftol inline). The other ports leave these out. The generated C is portable, and
+  the Switch adds no wraps or hooks.
+- **Compile flags:** `-D__SWITCH__ -DRT_GUEST_WINDOW -DFFXI_SWITCH -DFFXI_GUEST_2GB`, libnx's
+  `-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE`, GCC (devkitA64).
+- **Left out:** the addon host (`host/addons_none.c`), as in the browser build, and Discord.
 
 ## Graphics
 
-`gfx_gl.c` is gfx.h on OpenGL 4.3 core. Its shaders are the generator's GL dialect (`gfx_gl_generate`,
-gfx_msl.c): Vulkan's GLSL without descriptor sets, clip-space y negated, and z from glClipControl when the
-driver has it. Row 0 of every texture and target is D3D's top row, so only the present is flipped. Vertex
-streams are texture buffers read with `texelFetch`, because Mesa compiles storage-buffer reads to the
-generic `LD`, which Ryubing's shader translator lacks. Every D3D8 format the game uses has a GL match
-(BGRA, packed 16-bit types, swizzles, S3TC), so nothing is converted on the CPU.
+`gfx_gl.c` is gfx.h on OpenGL 4.3 core.
 
-A GL context is current on one thread, but the game makes buffers and reads occlusion probes from its own
-threads. So the game uses the render queue (`GFX_QUEUE`, gfx_queue.c). With `GFX_GL` it brings the device
-up on the render thread and makes every call there (`GFXQ_OWNED`, as WebGPU does in the browser).
+- **Shaders:** the generator's GL dialect (`gfx_gl_generate`, gfx_msl.c): Vulkan's GLSL without
+  descriptor sets, clip-space y negated, and z from glClipControl when the driver has it.
+- **Orientation:** row 0 of every texture and target is D3D's top row, so only the present is
+  flipped.
+- **Vertex streams:** texture buffers read with `texelFetch`. Mesa compiles storage-buffer reads to
+  the generic `LD`, which Ryubing's shader translator lacks.
+- **Formats:** every D3D8 format the game uses has a GL match (BGRA, packed 16-bit types, swizzles,
+  S3TC), so nothing is converted on the CPU.
+- **Threads:** a GL context is current on one thread, but the game makes buffers and reads
+  occlusion probes from its own threads. So the game uses the render queue (`GFX_QUEUE`,
+  gfx_queue.c). With `GFX_GL` it brings the device up on the render thread and makes every call
+  there (`GFXQ_OWNED`, as WebGPU does in the browser).
 
 Test on a desktop first: `tools/build.py gfxtest-gl` (tests/gfx/gfx_test.c, offscreen) and
 `tools/build.py host64-gl` (the game; `FFXI_GL_DEBUG=1` for the debug context and checks). On the Switch
 the surface is 1920x1080, cropped to the screen at each present. The back end logs through
 `svcOutputDebugString` (in Ryubing's log).
 
-Threads: `plat_thread_start` puts them on cores 1 and 2 at the main thread's priority; the main thread
-(the game's) has core 0. Horizon doesn't share a core between threads of one priority, so a thread that
-never waits keeps the others off its core. Finished threads are kept for reuse (a pool in plat_posix.c).
-FFXiMain starts a thread for every sound, and a Horizon thread that ends unjoined keeps its 8 MB stack and
-its place in the thread limit: without the pool, CreateThread failed after 73 sounds and later effects
-were silent. The `[audio]` line counts the pool (`threads N (M idle)`).
+Threads:
+
+- `plat_thread_start` puts them on cores 1 and 2 at the main thread's priority. The main thread (the
+  game's) has core 0.
+- Horizon doesn't share a core between threads of one priority, so a thread that never waits keeps
+  the others off its core.
+- Finished threads are kept for reuse (a pool in plat_posix.c). FFXiMain starts a thread for every
+  sound, and a Horizon thread that ends unjoined keeps its 8 MB stack and its place in the thread
+  limit. Without the pool, CreateThread failed after 73 sounds and later effects were silent.
+- The `[audio]` line counts the pool (`threads N (M idle)`).
 
 ## Graphics on deko3d
 
-`python tools/build_switch.py host` builds the game on deko3d, the default since 2026-11-26, with no Mesa in it, as
-`build/switch/xi-on-anything.nro`. `XI_SWITCH_GFX=gl` builds the OpenGL one instead, as `xi-on-anything-gl.nro`, for a
-folder of its own on the card (the homebrew menu shows one `.nro` a folder); it uses the same `sdmc:/switch/xi-on-anything`
-data. `XI_SWITCH_DK_DEBUG=1` links
-deko3d's debug library, which checks every call.
+`python tools/build_switch.py host` builds the game on deko3d (the default since 2026-11-26), with
+no Mesa in it, as `build/switch/xi-on-anything.nro`.
+
+- `XI_SWITCH_GFX=gl` builds the OpenGL one instead, as `xi-on-anything-gl.nro`, for a folder of its
+  own on the card (the homebrew menu shows one `.nro` a folder). It uses the same
+  `sdmc:/switch/xi-on-anything` data.
+- `XI_SWITCH_DK_DEBUG=1` links deko3d's debug library, which checks every call.
 
 - **Same shape as OpenGL's**: the render thread owns the device (`GFXQ_OWNED`), streams are buffer textures, and the
   shaders are the generator's GL text in a dialect of its own (`gfx_dk_generate`). deko3d's conventions are D3D's, so
@@ -107,14 +119,18 @@ The thread waits on audout for every block and runs one priority step above the 
 returned buffer takes its core from a busy thread.
 
 Two lines in host64.log, both written on the main thread (stdio from other threads isn't safe here):
-- `[audio] blocks N underruns N mix max N us gap max N ms`, every 10 s while the device runs. Underruns are
-  blocks the device had nothing for (clock time since the first block against blocks queued). The maxima
-  are since the previous line.
-- `[dsound] ...`, at most every 10 s once the game has made DirectSound (user32's pump, `user32_pump_hook`),
-  skipped when nothing changed and no buffer is live: buffers made, duplicated, refused (and the last refused
-  format), live and peak, Play calls, the most playing at once, failed Locks, notifications set and refused,
-  interfaces dsound.c lacks (the IID's first dword), and the guest's `SetThreadPriority` requests by level
-  (not applied). On a desktop build: `FFXI_AUDIO_STATS=1`.
+- `[audio] blocks N underruns N mix max N us gap max N ms`, every 10 s while the device runs.
+  Underruns are blocks the device had nothing for (clock time since the first block against blocks
+  queued). The maxima are since the previous line.
+- `[dsound] ...`, at most every 10 s once the game has made DirectSound (user32's pump,
+  `user32_pump_hook`). It is skipped when nothing changed and no buffer is live. It counts:
+  - buffers made, duplicated and refused (and the last refused format), live and peak
+  - Play calls, the most playing at once, failed Locks
+  - notifications set and refused
+  - interfaces dsound.c lacks (the IID's first dword)
+  - the guest's `SetThreadPriority` requests by level (not applied)
+
+  On a desktop build, set `FFXI_AUDIO_STATS=1`.
 
 ## Guest memory
 
@@ -162,62 +178,80 @@ what Ryubing gives a bare `.nro`.
 These stopped the lobby in the emulator. A console has none of them.
 
 - `gethostname` on libnx returns the console's address as text, and the lobby looks it up with
-  `gethostbyname` before it connects. Ryubing's resolver fails on it. When the lookup fails, `ws2.c` now
+  `gethostbyname` before it connects. Ryubing's resolver fails on it. When the lookup fails, `ws2.c`
   answers a dotted address, and the machine's own name (127.0.0.1), as Winsock does.
 - Ryubing answers `ioctl(FIONREAD)` with `EOPNOTSUPP`, so the lobby always saw 0 bytes waiting. On a
   failure, `ws2.c` counts with `recv(MSG_PEEK | MSG_DONTWAIT)`.
-- The freeze: Ryubing serves the sockets (bsd) service on one thread. Its `Poll`, which libnx's `select()`
-  and `poll()` both use, sleeps 50 ms whenever nothing is ready, even with timeout 0. With `ws2.c`'s
-  watcher polling every 5 ms and `lsb_login.c`'s `data_thread` in a blocking `recv`, each of the lobby's
-  `socket()`/`fcntl()`/`getsockopt()` calls waited seconds with the guest lock held, stalling every guest
-  thread. On the Switch, `host_select()` calls the service's `Select` (`bsdSelect`, answered at once) with
-  a zero timeout and sleeps between tries outside it; `data_thread` peeks with `MSG_DONTWAIT` and sleeps
-  20 ms. `sh_socket` and its kind still hold the guest lock across service calls (to look at).
-- Against a remote server, two more. Ryubing ends a read under `SO_RCVTIMEO` after ~70 ms with
-  `ETIMEDOUT` (asked for 15 s), so the sign-in's TLS handshake failed (`-0x6800`). On the Switch,
-  `lsb_login.c` sets no timeout and `bio_recv` peeks with `MSG_DONTWAIT`, sleeping 20 ms, for up to 15 s.
-  And Ryubing's `Select` marks a socket still in a non-blocking connect as ready, so the lobby's first read
-  got `ENOTCONN` and it gave up the link. `ws2.c`'s `still_connecting()` (a peer and no `SO_ERROR`) keeps
-  such a socket out of the watcher's events and `select`'s sets. A server on 127.0.0.1 hides both: it
-  answers within 70 ms and connects at once.
+- The freeze: Ryubing serves the sockets (bsd) service on one thread. Its `Poll`, which libnx's
+  `select()` and `poll()` both use, sleeps 50 ms whenever nothing is ready, even with timeout 0.
+  With `ws2.c`'s watcher polling every 5 ms and `lsb_login.c`'s `data_thread` in a blocking `recv`,
+  each of the lobby's `socket()`/`fcntl()`/`getsockopt()` calls waited seconds with the guest lock
+  held, stalling every guest thread.
+  - On the Switch, `host_select()` calls the service's `Select` (`bsdSelect`, answered at once) with
+    a zero timeout and sleeps between tries outside it.
+  - `data_thread` peeks with `MSG_DONTWAIT` and sleeps 20 ms.
+  - Still open: `sh_socket` and its kind hold the guest lock across service calls.
+- Against a remote server, two more. A server on 127.0.0.1 hides both: it answers within 70 ms and
+  connects at once.
+  - Ryubing ends a read under `SO_RCVTIMEO` after ~70 ms with `ETIMEDOUT` (asked for 15 s), so the
+    sign-in's TLS handshake failed (`-0x6800`). On the Switch, `lsb_login.c` sets no timeout and
+    `bio_recv` peeks with `MSG_DONTWAIT`, sleeping 20 ms, for up to 15 s.
+  - Ryubing's `Select` marks a socket still in a non-blocking connect as ready, so the lobby's first
+    read got `ENOTCONN` and it gave up the link. `ws2.c`'s `still_connecting()` (a peer and no
+    `SO_ERROR`) keeps such a socket out of the watcher's events and `select`'s sets.
 
 Found with Ryubing's GDB stub and `FFXI_NET_TRACE` / `FFXI_RECOMP_TRACE` set from `run.args`
 (`FFXI_NAME=value` lines).
 
 ## Saved passwords
 
-host/signin/keychain.c's Switch store. There is no keychain, so each remembered password is a file on the card:
-`data/keychain/<key>.bin`, holding a random counter, the password padded to 128 bytes and encrypted with
-AES-CTR, and an AES-CMAC of both. The keys come from the security engine, derived from the console's device
-key through spl:mig (`splCryptoGenerateAesKek` with the device-unique option, then `splCryptoLoadAesKey`
-into a locked keyslot). They never leave the engine, so the file is useless on a computer or another
-console. Where spl:mig won't answer (Ryubing), `keychain_available` is 0 and the sign-in says the password
-isn't remembered. Confirmed on a console (2026-11-16).
+host/signin/keychain.c's Switch store. There is no keychain, so each remembered password is a file
+on the card, `data/keychain/<key>.bin`. It holds a random counter, the password padded to 128 bytes
+and encrypted with AES-CTR, and an AES-CMAC of both.
+
+- The keys come from the security engine, derived from the console's device key through spl:mig
+  (`splCryptoGenerateAesKek` with the device-unique option, then `splCryptoLoadAesKey` into a locked
+  keyslot).
+- They never leave the engine, so the file is useless on a computer or another console.
+- Where spl:mig won't answer (Ryubing), `keychain_available` is 0 and the sign-in says the password
+  isn't remembered.
+- Confirmed on a console (2026-11-16).
 
 ## No shader cache: switch-mesa has no disk cache
 
-A GL program-binary cache was tried and dropped (2026-11-16). switch-mesa is built without Mesa's disk
-shader cache (`libEGL.a` has the `st_*_disk_cache` hooks but no `disk_cache_create`), so Mesa offers no
-program binary formats (`GL_NUM_PROGRAM_BINARY_FORMATS` 0 in Ryubing). On the desktop, NVIDIA's binaries
-loaded without error but drew some programs wrong (gfx_test's cull and depth checks). Each program
-compiles when first drawn. The way past it is deko3d's precompiled shaders, or a switch-mesa with its disk
-cache.
+A GL program-binary cache was tried and dropped (2026-11-16), so each program compiles when first
+drawn.
+
+- switch-mesa is built without Mesa's disk shader cache (`libEGL.a` has the `st_*_disk_cache` hooks
+  but no `disk_cache_create`), so Mesa offers no program binary formats
+  (`GL_NUM_PROGRAM_BINARY_FORMATS` 0 in Ryubing).
+- On the desktop, NVIDIA's binaries loaded without error but drew some programs wrong (gfx_test's
+  cull and depth checks).
+- The way past it is deko3d's precompiled shaders, or a switch-mesa with its disk cache.
 
 ## Mesa 26: mesa-switch, with the disk cache (branch switch/mesa-cache)
 
-[mesa-switch](https://github.com/danfromtico/mesa-switch) (Mesa 26.2.4; Cemu-nx, PPSSPP-nx and dolphin-nx
-use it) has a Horizon GPU backend over libnx, Gallium NVC0 for GL, no libdrm_nouveau, and Mesa's disk cache
-on the Switch (`MESA_SHADER_CACHE_DIR`, else `$HOME/.mesa`, else `sdmc:/.mesa`). Built from source, GL only
-(no Rust), with its `build-opengl.sh` in MSYS2's own shell (`MSYSTEM=MSYS`; `pacman -S meson bison flex
-python-mako python-packaging python-yaml switch-zlib switch-libexpat`) and its MSYS2 cross file with the
-programs as MSYS paths (`/d/msys64/...`: MSYS's Meson reads `D:/...` as relative) and `C:/msys64` changed
-to where MSYS2 is. `XI_SWITCH_MESA=<DESTDIR>/opt/devkitpro/portlibs/switch` builds against it
-(`build_switch.py`: gfx_gl.c with its headers, its libraries ahead of portlibs'); the `.nro` is 46.5 MB
-(34.5 with switch-mesa). `switch_main.c` puts the cache in `sdmc:/switch/xi-on-anything/shader-cache`.
-Published as our build, `mesa-switch-26.2.4-0ff5207.zip` (12 MB, reproducible, its SHA-256 in `build_switch.py`) on
-the fork's release `switch-mesa-26.2.4`: `build_switch.py mesa` downloads and checks it into `build/switch/mesa/`,
-the setup runs it before the build (devkitPro's Mesa when it can't), and the build links it when it is there.
-It needs devkitPro's `switch-zlib` and `switch-libexpat`.
+[mesa-switch](https://github.com/danfromtico/mesa-switch) (Mesa 26.2.4; Cemu-nx, PPSSPP-nx and
+dolphin-nx use it) has a Horizon GPU backend over libnx, Gallium NVC0 for GL, no libdrm_nouveau, and
+Mesa's disk cache on the Switch (`MESA_SHADER_CACHE_DIR`, else `$HOME/.mesa`, else `sdmc:/.mesa`).
+
+Building it from source, GL only (no Rust):
+
+- Run its `build-opengl.sh` in MSYS2's own shell (`MSYSTEM=MSYS`; `pacman -S meson bison flex
+  python-mako python-packaging python-yaml switch-zlib switch-libexpat`).
+- In its MSYS2 cross file, give the programs as MSYS paths (`/d/msys64/...`: MSYS's Meson reads
+  `D:/...` as relative) and change `C:/msys64` to where MSYS2 is.
+- `XI_SWITCH_MESA=<DESTDIR>/opt/devkitpro/portlibs/switch` builds against it (`build_switch.py`:
+  gfx_gl.c with its headers, its libraries ahead of portlibs'). The `.nro` is 46.5 MB (34.5 with
+  switch-mesa).
+- `switch_main.c` puts the cache in `sdmc:/switch/xi-on-anything/shader-cache`.
+
+Our build is published as `mesa-switch-26.2.4-0ff5207.zip` (12 MB, reproducible, its SHA-256 in
+`build_switch.py`) on the fork's release `switch-mesa-26.2.4`.
+
+- `build_switch.py mesa` downloads and checks it into `build/switch/mesa/`.
+- The setup runs it before the build, and falls back to devkitPro's Mesa when it can't.
+- The build links it when it is there. It needs devkitPro's `switch-zlib` and `switch-libexpat`.
 
 - Ryubing: no display (the backend's first GPU mapping fails, `VA bind ... 0x195c`).
 - On a console (2026-11-18, 512x448, a 512 background, uncapped): the sign-in and the world as before, 44-54
@@ -228,11 +262,14 @@ It needs devkitPro's `switch-zlib` and `switch-libexpat`.
 ## Found: the black screen at start was a miscompile
 
 The black screen at start (the main thread spinning in gfx_queue.c's `rec`, the log stopping after
-"render thread on") was not a race. devkitA64's GCC 16.1 compiled `batch_get` without its two stores after
-`calloc` (`cap`, and `p` from `malloc`), so the first batch had `cap` 0 and `rec` doubled 0 forever. Its
-points-to analysis is at fault: `-fno-tree-pta` keeps the stores; `-fno-builtin-malloc` does not. Any extra
-code there (a print, a probe) changed the compile and hid it, which looked like timing. `build_switch.py`
-now compiles our own sources with `-fno-tree-pta`; the translated code keeps it.
+"render thread on") was not a race.
+
+- devkitA64's GCC 16.1 compiled `batch_get` without its two stores after `calloc` (`cap`, and `p`
+  from `malloc`). So the first batch had `cap` 0 and `rec` doubled 0 forever.
+- Its points-to analysis is at fault: `-fno-tree-pta` keeps the stores; `-fno-builtin-malloc` does
+  not.
+- Any extra code there (a print, a probe) changed the compile and hid it, which looked like timing.
+- `build_switch.py` compiles our own sources with `-fno-tree-pta`; the translated code keeps it.
 
 Found with the object's disassembly and Ryubing's GDB stub: `enable_gdb_stub` in its Config.json, then
 `aarch64-none-elf-gdb` with `add-symbol-file <elf> -o <module base>` from `monitor get info`. If the default
@@ -269,46 +306,58 @@ thread line; the API time). What it showed, in the world (about 1,200 draws a fr
 
 ## The CRT filter
 
-`FFXI_CRT=1` (scanlines) or `2` (with an aperture grille), `FFXI_CRT_CURVE=1` (the glass's curve): the
-present (`gfx_gl.c`, `crt_present`) draws the back buffer through a shader of its own instead of the blit,
-compiled once at the first present (a blit again if it doesn't compile). A row's beam is a Gaussian, wider
-for a brighter row, mixed with the next row's; the grille is red, green and blue every 3 of the screen's
-columns. The lines' depth follows the screen's lines per row: none at one (a picture as tall as the
-screen), full at two, so they don't beat against the screen's rows; a picture of half the screen's height
-or less is shown at a whole multiple of its height (512x448 at 1024x896 docked), touches following
-(`nx_present_rect`). The settings app sets it. Checked in Ryubing on the sign-in screen, and on a console
-(2026-11-18, 512x448 with a 512 background, uncapped): about 47 fps in the world with CRT and the curve, 43
-without, two runs in different scenes - its cost is under the noise; the game's own thread sets the rate.
+`FFXI_CRT=1` (scanlines) or `2` (with an aperture grille), and `FFXI_CRT_CURVE=1` (the glass's
+curve). The settings app sets them.
+
+- The present (`gfx_gl.c`, `crt_present`) draws the back buffer through a shader of its own instead
+  of the blit. It compiles once at the first present, and falls back to a blit if it doesn't
+  compile.
+- A row's beam is a Gaussian, wider for a brighter row, mixed with the next row's. The grille is
+  red, green and blue every 3 of the screen's columns.
+- The lines' depth follows the screen's lines per row: none at one (a picture as tall as the
+  screen), full at two, so they don't beat against the screen's rows.
+- A picture of half the screen's height or less is shown at a whole multiple of its height (512x448
+  at 1024x896 docked), with touches following (`nx_present_rect`).
+
+Checked in Ryubing on the sign-in screen, and on a console (2026-11-18, 512x448 with a 512
+background, uncapped): about 47 fps in the world with CRT and the curve, 43 without, two runs in
+different scenes. Its cost is under the noise; the game's own thread sets the rate.
 
 ## Back to the sign-in screen
 
-When the game ends by itself (a lost connection, its logout), `switch_main.c` restarts the application
-(`appletRestartProgram`) if it is the forwarder (the running application's NACP name is the `.nro`'s):
-the forwarder's hbloader then loads the `.nro` at the sign-in screen again. Not by loading the `.nro` again
-in the same process (`envSetNextLoad`): the game's threads (plat_posix.c's pool, the render thread) outlive
-`GameStart` and only the process's end stops them. Not after a close from HOME (`nx_exit_requested`),
-nor when the sign-in screen is left without a game (`xi_host_game_started`, host64.c), nor over a game held
-with R (a restart there starts that game). `FFXI_SWITCH_RELOGIN=0` turns it off. Confirmed on a console
-(2026-11-18): a lost connection came back to the sign-in screen.
+When the game ends by itself (a lost connection, its logout), `switch_main.c` restarts the
+application (`appletRestartProgram`) if it is the forwarder (the running application's NACP name is
+the `.nro`'s). The forwarder's hbloader then loads the `.nro` at the sign-in screen again.
+
+- It restarts the process rather than loading the `.nro` again in it (`envSetNextLoad`). The game's
+  threads (plat_posix.c's pool, the render thread) outlive `GameStart`, and only the process's end
+  stops them.
+- No restart after a close from HOME (`nx_exit_requested`), when the sign-in screen is left without
+  a game (`xi_host_game_started`, host64.c), or over a game held with R (a restart there starts that
+  game).
+- `FFXI_SWITCH_RELOGIN=0` turns it off.
+- Confirmed on a console (2026-11-18): a lost connection came back to the sign-in screen.
 
 ## Not yet
 
 - **Physical mode** has not run: Ryubing gives a bare `.nro` no system resource, and loads neither an
   ExeFS folder nor a bare PFS0 from its command line. A proper NSP (hacbrewpack, with the player's keys) is
   the way to test it there; on a console, hbloader's NPDM should give it.
-- **Graphics**: `gfx-test.nro` in Ryubing still fails its read-back checks (reads
-  after a draw come back mostly zero there: the emulator's GPU-to-CPU sync, or ours - to be found); the scene
-  effects, the scene renderer, water and sun shadows on GL; no shader cache (above). deko3d after it.
-- **Audio**: the sign-in's effects play on the console (2026-11-15). In game, hit effects were missing:
-  the console's log showed no underruns and 94 buffers made but 73 played, the rest lost to CreateThread
-  failing. With the thread pool, confirmed on the console: 880 made, 880 played in ~9 minutes, 24 threads.
-- A forwarder NSP (a HOME menu icon) built on the PC: tried 2026-11-16 (nx-hbloader set to our `.nro`,
-  packed by hacBrewPack with the emulator's keys) and dropped: it failed to start on the console (no error
-  code seen), and every player would need their own keys and tools. The setup now puts Sphaira on the card
-  instead, which makes the forwarder on the console with its own keys (the player guide's *Home screen
-  icon*); confirmed on a console, 2026-11-18.
-- Addons (`addons_none.c`), HD rumble, sleep and resume (the
-  connections end).
+- **Graphics**:
+  - `gfx-test.nro` in Ryubing fails its read-back checks: reads after a draw come back mostly zero
+    there. The cause is unknown: the emulator's GPU-to-CPU sync, or ours.
+  - The scene effects, the scene renderer, water and sun shadows on GL.
+  - No GL shader cache (above).
+- **Audio**: the sign-in's effects play on the console (2026-11-15). In game, hit effects were
+  missing: the console's log showed no underruns and 94 buffers made but 73 played, the rest lost to
+  CreateThread failing. With the thread pool, confirmed on the console: 880 made, 880 played in ~9
+  minutes, 24 threads.
+- **A forwarder NSP built on the PC** (a HOME menu icon): tried 2026-11-16 (nx-hbloader set to our
+  `.nro`, packed by hacBrewPack with the emulator's keys) and dropped. It failed to start on the
+  console (no error code seen), and every player would need their own keys and tools. The setup puts
+  Sphaira on the card instead, which makes the forwarder on the console with its own keys (the player
+  guide's *Home screen icon*). Confirmed on a console, 2026-11-18.
+- Addons (`addons_none.c`), HD rumble, sleep and resume (the connections end).
 
 ## Testing in the emulator
 
@@ -322,11 +371,11 @@ are then in `<emulator>/portable/sdcard/switch/xi-on-anything/`, and the emulato
 `portable/Logs`. Turn off Ryubing's "expand DRAM" option so the memory matches a real 4 GB console, and
 turn on "Enable guest Internet access" (Settings > Network), without which no name resolves.
 
-The display defaults are `platforms/switch/switch.reg`, loaded after the desktop `ffxi.reg` and before what the
-game saves (`settings.reg`, the overlay): the desktop file's 3440x1440 window and 6880x2880 background
-drew the lobby 21:9 squeezed into 16:9, and the game saves its whole registry on the first run, so a bad
-default stays. Config > Advanced's Display page reads and writes `data/settings.reg` (loaded last), as on
-the desktop with the sign-in screen.
+The display defaults are `platforms/switch/switch.reg`, loaded after the desktop `ffxi.reg` and
+before what the game saves (`settings.reg`, the overlay). They exist because the desktop file's
+3440x1440 window and 6880x2880 background drew the lobby 21:9 squeezed into 16:9, and the game saves
+its whole registry on the first run, so a bad default stays. Config > Advanced's Display page reads
+and writes `data/settings.reg` (loaded last), as on the desktop with the sign-in screen.
 
 The back end's lines, and anything written with `svcOutputDebugString`, are in Ryubing's own log, as
 `KernelSvc OutputDebugString`. `build_switch.py gfx-test` builds the graphics test; run it as any `.nro`;

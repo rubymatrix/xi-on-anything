@@ -1,9 +1,11 @@
-/* Boot test for the stand-in FFXiMain.dll, outside the game.
+/*
+ * Boot test for the stand-in FFXiMain.dll, outside the game.
  *
- * Does what FFXi.dll does to bring the game module up: load it, DllGetClassObject for the
- * GameMain class, CreateInstance, Release. That runs the loader, the game's own CRT
- * initialisation (heap, locale, static constructors) and its class factory, all translated,
- * with real Win32 underneath - the first end-to-end use of both bridges.
+ * It does what FFXi.dll does to bring the game module up: load it, call
+ * DllGetClassObject for the GameMain class, CreateInstance, Release. That
+ * runs the loader, the game's own CRT start-up (heap, locale, static
+ * constructors) and its class factory, all translated, on real Win32. It
+ * exercises both bridges end to end.
  *
  * usage: boot.exe <path to stand-in FFXiMain.dll> <path to retail FFXiMain.dll>
  */

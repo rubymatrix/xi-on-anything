@@ -1,9 +1,13 @@
 #!/bin/sh
-# Regression test for the length of a line the game's command parser gets (host/addons/hooks.c,
-# xi_game_line_len): the parser copies a line into a 248-byte stack buffer with no bound, and a 300-byte
-# line the host ran crashed the game. Lines no addon handles reach the game cut to 247 bytes at a
-# whole character (a Shift-JIS pair is not split); an addon's command handler still sees the whole line;
-# a 4,000-byte line passes text_out's 1 KB buffer. The script is written here, its lines being long.
+# Regression test for the length of a line the game's command parser gets
+# (host/addons/hooks.c, xi_game_line_len). The parser copies a line into a
+# 248-byte stack buffer with no bound, so a 300-byte line from the host
+# crashes the game.
+# - Lines no addon handles reach the game cut to 247 bytes at a whole
+#   character (a Shift-JIS pair is not split).
+# - An addon's command handler still sees the whole line.
+# - A 4,000-byte line passes text_out's 1 KB buffer.
+# The script is written here because its lines are long.
 #
 #   tests/addons/game_line_test.sh --game <FFXI folder> [--update]
 set -e

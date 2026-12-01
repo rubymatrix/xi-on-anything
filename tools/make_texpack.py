@@ -1,34 +1,43 @@
-"""Texture pack entries for host64 --textures: a high-resolution replacement for one of the game's
-own textures, which the renderer swaps in whenever the game uploads that texture.
+"""Makes texture pack entries for host64 --textures.
+
+An entry is a high-resolution replacement for one of the game's textures.
+The renderer swaps it in whenever the game uploads that texture.
 
   FFXI_TEXLOG=1 FFXI_TEXDUMP=<folder> build/host64 ...     the hash and size of each texture the game
                                                             uploads, and its bytes in <folder>
   python3 tools/make_texpack.py --hash 7d9fc1e8a2b894d2 --size 1024x2048 --png <moji_4x.png> --additive --out <folder>
 
-The game does not upload its DAT images as they are stored (the font, font/moji in ROM/0/1.DAT, goes
-up with its alpha widened to 0-255 and its colours brightened), so an entry is keyed by what the
-renderer sees: the FNV-1a hash of the texture's first level as uploaded (d3d8.c texture_replacement),
-and its size. The entry is <folder>/<hash>_<w>x<h>.dds, DXT5 with a full chain of mipmaps.
+The game changes its DAT images on upload. The font (font/moji in
+ROM/0/1.DAT) goes up with its alpha widened to 0-255 and its colours
+brightened. So an entry is keyed by what the renderer sees: the FNV-1a hash
+of the texture's first level as uploaded (d3d8.c texture_replacement), and
+its size. The entry is <folder>/<hash>_<w>x<h>.dds, DXT5 with a full mipmap
+chain.
 
-The replacement keeps the original's layout at any whole scale - the game's texture coordinates are
-fractions of the texture, so they still land on the same art - and its colours and alpha are those of
-the upload (a dump from FFXI_TEXDUMP shows them).
+The replacement keeps the original's layout at any whole scale. The game's
+texture coordinates are fractions of the texture, so they still land on the
+same art. Its colours and alpha match the upload (an FFXI_TEXDUMP dump shows
+them).
 
---pad N [--pad-min M] names the entry <hash>_<w>x<h>_padN[minM].dds: the renderer draws each glyph quad (a single quad
-of transformed vertices) with it N texels wider on both sides. FFXI cuts its italic name font at
-upright boxes, so the lean and the outline are lost at the ends of a name; the replacement's ink
-must then stay within N texels of each glyph's box. With M, only quads at least M texels tall
-(the name font, not the small menu font packed beside it).
+--pad N [--pad-min M] names the entry <hash>_<w>x<h>_padN[minM].dds. The
+renderer then draws each glyph quad (a single quad of transformed vertices)
+N texels wider on both sides. FFXI cuts its italic name font at upright
+boxes, which loses the lean and outline at the ends of a name. The
+replacement's ink must stay within N texels of each glyph's box. With M,
+only quads at least M texels tall are widened (the name font, not the small
+menu font packed beside it).
 
---glyphs names a table of ink boxes (x0 x1 y0 y1 a line, in the original texture's texels), written
-beside the entry as <entry>.glyphs. FFXI draws each glyph of its name and small menu fonts as a
-fixed-width cell from where the glyph starts, which takes in the edge of the glyph beside it in the
-sheet and cuts the glyph's own lean; with a table the renderer draws each such quad over the ink box
-of the glyph that starts in its cell instead.
+--glyphs names a table of ink boxes (one "x0 x1 y0 y1" per line, in the
+original texture's texels), written beside the entry as <entry>.glyphs. FFXI
+draws each glyph of its name and small menu fonts as a fixed-width cell from
+where the glyph starts. That cell takes in the edge of the next glyph in the
+sheet and cuts the glyph's own lean. With a table, the renderer draws each
+such quad over the ink box of the glyph that starts in its cell instead.
 
---additive is for a texture the game draws with ONE/ONE blending (its text, FFXI_DRAWLOG shows the
-blend): only colour reaches the screen, so the colour is multiplied by alpha - a soft edge fades to
-black, not to a hard edge - and every texel's colour counts in the mipmaps and the compression.
+--additive is for a texture the game draws with ONE/ONE blending (its text;
+FFXI_DRAWLOG shows the blend). Only colour reaches the screen, so colour is
+multiplied by alpha. A soft edge then fades to black, not to a hard edge,
+and every texel's colour counts in the mipmaps and the compression.
 
 Needs numpy."""
 import argparse
@@ -121,9 +130,12 @@ def from565(v):
 
 
 def dxt5(rgba, additive=False):
-    """Blocks for one level: alpha from its block's extremes (8 steps), colour along the line between
-    the extremes of the block's opaque texels (the clear ones' colour is never seen - except additive,
-    where every texel's is)."""
+    """Encodes the blocks for one level.
+
+    Alpha comes from each block's extremes (8 steps). Colour lies on the line
+    between the extremes of the block's opaque texels, since clear texels'
+    colour is never seen. With additive, every texel's colour counts.
+    """
     h, w = rgba.shape[:2]
     H, W = (h + 3) // 4 * 4, (w + 3) // 4 * 4
     img = np.zeros((H, W, 4), np.float32)

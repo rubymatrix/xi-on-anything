@@ -1,13 +1,16 @@
-/* Differential test: original FFXiMain code vs its translation, same inputs, same process.
+/*
+ * Differential test: original FFXiMain code against its translation, with
+ * the same inputs, in the same process.
  *
- * The unpacked image (generated/FFXiMain.unpacked.dll) is mapped at its preferred base
- * 0x10000000 so the original functions can be called directly; imports are left unresolved, so
- * only functions that make no import calls can be tested this way. The translation runs on the
- * same memory (GUEST_BASE is 0 on x86), with its own guest stack and TEB.
+ * The unpacked image (generated/FFXiMain.unpacked.dll) is mapped at its
+ * preferred base 0x10000000, so the original functions can be called
+ * directly. Imports are left unresolved, so only functions that make no
+ * import calls can be tested. The translation runs on the same memory
+ * (GUEST_BASE is 0 on x86), with its own guest stack and TEB.
  *
- * For every call it checks: return value(s), output buffers, callee-saved registers
- * (ebx/esi/edi/ebp), the guest stack pointer after return (caller- vs callee-cleanup), and for
- * x87 functions the FPU stack depth.
+ * Each call checks the return value(s), output buffers, callee-saved
+ * registers (ebx/esi/edi/ebp), the guest stack pointer after return (caller-
+ * or callee-cleanup), and, for x87 functions, the FPU stack depth.
  */
 #include <windows.h>
 

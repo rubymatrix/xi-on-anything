@@ -1,11 +1,14 @@
-/* Win32 kernel objects for the guest (R3): one handle table for everything the guest holds a
- * HANDLE to, and the waitable objects - events, mutexes, semaphores, threads - with Win32 wait
- * semantics.
+/*
+ * Win32 kernel objects for the guest (R3): one handle table for everything the
+ * guest holds a HANDLE to, and the waitable objects (events, mutexes,
+ * semaphores, threads) with Win32 wait semantics.
  *
- * Object state is guarded by its own small lock, not the guest lock: host code signals objects
- * too (a socket's network event, a thread ending). A waiter releases the guest lock and sleeps
- * on a single epoch that every signal advances, then re-checks; the guest has a handful of
- * threads, so the broadcast costs nothing that matters. */
+ * Object state has its own small lock, not the guest lock, because host code
+ * signals objects too (a socket's network event, a thread ending). A waiter
+ * releases the guest lock, sleeps on a single epoch that every signal advances,
+ * then re-checks. The guest has a handful of threads, so the broadcast is
+ * cheap.
+ */
 #pragma once
 
 #include <stdint.h>

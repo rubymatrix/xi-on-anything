@@ -384,9 +384,10 @@ public final class GameActivity extends SDLActivity {
      * SDL's own load of libmain.so then finds it loaded. Without libgame.so, libmain.so has the game. */
     @Override
     public void loadLibraries() {
-        // the launcher's environment for the game (its sign-in: FFXI_PASSWORD, FFXI_LSB_SESSION, as
-        // host64 has them on a PC), set before the game's code runs. This activity's process is the
-        // game's alone (android:process), so it goes no further.
+        // The launcher's environment for the game (its sign-in: FFXI_PASSWORD,
+        // FFXI_LSB_SESSION, as host64 has them on a PC), set before the game's
+        // code runs. This activity runs in the game's own process
+        // (android:process), so the values go no further.
         String[] env = getIntent().getStringArrayExtra(EXTRA_ENV);
         for (String pair : env == null ? new String[0] : env) {
             int eq = pair.indexOf('=');
@@ -466,10 +467,12 @@ public final class GameActivity extends SDLActivity {
     /* And its environment for the game: a String[] of NAME=value. */
     public static final String EXTRA_ENV = "com.rubymatrix.xionanything.ENV";
 
-    // run.args (one argument per line) replaces the default command line below. The game is the
-    // "FINAL FANTASY XI" folder the launcher's phone page copies here (the PlayOnline viewer beside
-    // it), or into the folder it chose (game-dir.txt), else an older setup's "game"; the base registry
-    // is the APK's own. No --server: the sign-in screen's (or an account the launcher sent) is used.
+    // run.args (one argument per line) replaces the default command line
+    // below. The game is the "FINAL FANTASY XI" folder (with the PlayOnline
+    // viewer beside it) that the launcher's phone page copies here or into
+    // the folder it chose (game-dir.txt), else an older setup's "game". The
+    // base registry is the APK's own. No --server: the sign-in screen's
+    // server (or an account the launcher sent) is used.
     @Override
     protected String[] getArguments() {
         File base = getExternalFilesDir(null);

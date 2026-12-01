@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Build XI on Anything for the Nintendo Switch (homebrew, libnx) and put it on an SD card.
+"""Builds XI on Anything for the Nintendo Switch (homebrew, libnx).
+
+Also puts it on an SD card.
 
   python tools/build_switch.py plat-test
         the platform layer's self-test (platforms/switch/tests/switch_plat_test.c) as build/switch/plat-test.nro
@@ -34,9 +36,10 @@
   python tools/build_switch.py logs --sd <SD root>
         print the logs the app left on the card (host64.log, plat-test.log)
 
-Needs devkitPro with switch-dev (switch_toolchain.py says where it looks). Outputs go to build/switch
-(XI_SWITCH_BUILD_DIR). The game's own code is never in this repository: an .nro built from it is built
-from your FFXiMain.dll, on your machine, and is never shared (docs/platforms/README.md).
+Needs devkitPro with switch-dev (switch_toolchain.py says where it looks).
+Outputs go to build/switch (XI_SWITCH_BUILD_DIR). The game's code is never
+in this repository. An .nro is built from your FFXiMain.dll on your machine
+and is never shared (docs/platforms/README.md).
 """
 
 import argparse
@@ -87,10 +90,12 @@ def flags():
     ]
 
 
-# Ours, not the translation's: devkitA64's GCC 16.1 drops the stores into a calloc'd struct a function returns
-# beside another pointer (gfx_queue.c's batch_get: the first batch had cap 0 and p NULL, rec doubled 0 for
-# ever - the black screen at start, which any added code could hide). Its points-to analysis is the pass at
-# fault. The translated code works in guest memory, not on objects like these, and keeps it.
+# For our code, not the translation's. devkitA64's GCC 16.1 drops the stores
+# into a calloc'd struct that a function returns beside another pointer. Its
+# points-to analysis is the pass at fault. In gfx_queue.c's batch_get the
+# first batch got cap 0 and p NULL, so rec doubled 0 forever: a black screen
+# at start, which any added code could hide. The translated code works in
+# guest memory, not on objects like these, so it keeps the pass.
 OWN = ['-fno-tree-pta']
 
 # The translated code's own flags after flags()' (a later -O wins): XI_SWITCH_GEN_OPT, e.g. "-O3", to try others on it.
@@ -233,10 +238,14 @@ MBEDTLS_CONFIG = ['-I' + (ROOT / 'platforms' / 'switch').as_posix(), '-DTF_PSA_C
 
 
 def uam_archive(thirdparty):
-    """uam (third_party/uam, deko3d's shader compiler) for the Switch: thirdparty.py's archive with its calls to the C
-    library's output functions renamed to runtime/portable/gfx/dk_uam.c's (third_party/uam/xi_redefine.txt), which
-    keep what it prints instead (stdio from another thread than the main one breaks the main one's). The archive's
-    path: build/switch/third_party/uam-nx.a."""
+    """Builds uam (third_party/uam, deko3d's shader compiler) for the Switch.
+
+    Takes thirdparty.py's archive and renames its calls to the C library's
+    output functions to runtime/portable/gfx/dk_uam.c's
+    (third_party/uam/xi_redefine.txt). Those keep what it prints instead,
+    because stdio from a thread other than the main one breaks the main
+    one's. Returns the archive's path: build/switch/third_party/uam-nx.a.
+    """
     raw = Path(thirdparty.build('uam'))
     out = raw.with_name('uam-nx.a')
     redef = ROOT / 'third_party' / 'uam' / 'xi_redefine.txt'
@@ -266,17 +275,23 @@ def desktop_tools():
 GFX = ['runtime/portable/gfx/gfx_gl.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
        'runtime/portable/gfx/gfx_fx.c']
 GFX_LIBS = ['-lEGL', '-lglapi', '-ldrm_nouveau']
-# Mesa 26, mesa-switch's (github.com/danfromtico/mesa-switch: a Horizon backend over libnx, and Mesa's disk
-# shader cache, which switch-mesa 20.1 is built without; docs/switch.md, Mesa 26), when there is one:
-#   - XI_SWITCH_MESA=<prefix>: a build of it, build-opengl.sh's <DESTDIR>/opt/devkitpro/portlibs/switch
-#   - else the one `build_switch.py mesa` downloaded into build/switch/mesa/ (our build of it, on the fork's
-#     release MESA_RELEASE: static libraries and headers, Mesa's licenses, no game code)
+# Mesa 26 from mesa-switch (github.com/danfromtico/mesa-switch), when there
+# is one. It adds a Horizon backend over libnx and Mesa's disk shader cache,
+# which switch-mesa 20.1 lacks (docs/switch.md, Mesa 26). Picked in order:
+#   - XI_SWITCH_MESA=<prefix>: a build of it, build-opengl.sh's
+#     <DESTDIR>/opt/devkitpro/portlibs/switch
+#   - the one `build_switch.py mesa` downloaded into build/switch/mesa/ (our
+#     build on the fork's release MESA_RELEASE: static libraries and headers,
+#     Mesa's licenses, no game code)
 #   - XI_SWITCH_MESA=0, or neither: switch-mesa
-# Only gfx_gl.c includes EGL and GL, so only it is compiled again; the link takes its libraries (egl.pc's, with
-# no libdrm_nouveau) ahead of portlibs'.
-# The graphics on deko3d (gfx_deko3d.c, the default), with uam (third_party/uam) to compile the generator's shaders
-# on the console; no Mesa. XI_SWITCH_GFX=gl: on Mesa's OpenGL instead (gfx_gl.c), the fallback, as
-# xi-on-anything-gl.nro. XI_SWITCH_DK_DEBUG=1: deko3d's debug library (libdeko3dd.a), whose checks gfx_deko3d.c logs.
+# Only gfx_gl.c includes EGL and GL, so only it is recompiled. The link puts
+# its libraries (egl.pc's, without libdrm_nouveau) ahead of portlibs'.
+#
+# Graphics default to deko3d (gfx_deko3d.c), with uam (third_party/uam)
+# compiling the generator's shaders on the console. No Mesa.
+# XI_SWITCH_GFX=gl uses Mesa's OpenGL instead (gfx_gl.c), the fallback, as
+# xi-on-anything-gl.nro. XI_SWITCH_DK_DEBUG=1 links deko3d's debug library
+# (libdeko3dd.a), whose checks gfx_deko3d.c logs.
 DK_GFX = ['runtime/portable/gfx/gfx_deko3d.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
           'runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/dk_uam.c']
 
@@ -473,9 +488,12 @@ COPIED = '.xi-on-anything-copy'  # in a copied folder on the card: tree_signatur
 
 
 def tree_signature(src):
-    """Every file under src (its path, size and time), as one hash: on the PC's disk a second or two for the
-    game's 65k files, where comparing each with the card's takes minutes. The same as at the last complete
-    copy (its COPIED file): nothing to copy."""
+    """Hashes every file under src (path, size and time) into one value.
+
+    On the PC's disk this takes a second or two for the game's 65k files,
+    where comparing each with the card takes minutes. If it matches the last
+    complete copy (its COPIED file), there is nothing to copy.
+    """
     h = hashlib.sha256()
     for p in sorted(p for p in src.rglob('*') if p.is_file()):
         st = p.stat()
@@ -484,12 +502,16 @@ def tree_signature(src):
 
 
 def copy_tree(src, dst, workers=4):
-    """src into dst, only files whose size or modification time differ: a copy that stopped part way, or
-    a game update, sends only what is missing or changed. Returns (files copied, bytes copied).
+    """Copies src into dst, only files whose size or modification time differ.
 
-    Written in place, a few at a time: on an SD card's FAT32 the time goes on each file's directory
-    updates, not its bytes (the game is 65k small files), and a file cut short still differs in size or
-    time from its source, so the next run sends it again."""
+    A resumed copy or a game update sends only what changed. Returns (files
+    copied, bytes copied).
+
+    Files are written in place, a few at a time. On FAT32 the time goes into
+    each file's directory updates, not its bytes (the game is 65k small
+    files). A file cut short still differs in size or time from its source,
+    so the next run sends it again.
+    """
     files, todo, _ = pending(src, dst)
     made = set()
     for _, out, _ in todo:

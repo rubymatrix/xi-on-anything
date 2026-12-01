@@ -1,11 +1,14 @@
-/* Production gfx_worker.cpp against a deterministic CPU-only backend.
+/*
+ * The real gfx_worker.cpp against a deterministic CPU-only back end. It checks
+ * the wrapper's ordering, ownership and policy, not Vulkan or frame rate.
+ *
  * clang++ -std=c++17 -O1 -g -DFFXI_ANDROID_VULKAN -pthread \
  *   -fsanitize=address,undefined -fno-omit-frame-pointer \
  *   runtime/portable/gfx/gfx_worker.cpp tests/gfx/gfx_worker_mailbox_test.cpp -o /tmp/xi-worker-mailbox
- * Run fresh processes: off, worker-only, mailbox, mailbox-issue-failed,
- * mailbox-poll-failed, mailbox-exact-failed, const-fx-on, const-fx-off,
- * const-fx-unsupported, const-fx-worker-off
- * This fixture proves wrapper ordering/ownership/policy, not Vulkan or FPS.
+ *
+ * Run each mode in a fresh process: off, worker-only, mailbox,
+ * mailbox-issue-failed, mailbox-poll-failed, mailbox-exact-failed,
+ * const-fx-on, const-fx-off, const-fx-unsupported, const-fx-worker-off.
  */
 extern "C" {
 #include "../../runtime/portable/gfx.h"

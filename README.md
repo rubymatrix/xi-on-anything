@@ -1,4 +1,4 @@
-<a href="https://discord.gg/4vUKPgyvEp"><img src="docs/images/discord_banner.webp" alt="XI on Anything: join the community on Discord"></a>
+<a href="https://discord.gg/4vUKPgyvEp"><img src="docs/images/discord_banner_watercolor.webp" alt="XI on Anything: join the community on Discord"></a>
 
 # XI on Anything
 
@@ -18,13 +18,13 @@ here.
 ### Start playing
 
 **Windows PC:** download and run the
-[launcher installer](https://github.com/rubymatrix/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe)
-from the [latest release](https://github.com/rubymatrix/xi-on-anything/releases/latest).
+[launcher installer](https://github.com/ff-on-anything/xi-on-anything/releases/latest/download/XI-on-Anything-windows-x64-setup.exe)
+from the [latest release](https://github.com/ff-on-anything/xi-on-anything/releases/latest).
 
 **Mac (Apple silicon, M1 or later), Steam Deck or Linux PC (x86_64):** open Terminal and paste:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
 ```
 
 That installs the [launcher](docs/install.md#the-launcher-players), which does the rest. You don't
@@ -78,7 +78,7 @@ Max, or tune each row yourself.
 - **Widescreen and ultrawide:** the 3D view widens with the window instead of stretching, and
   nameplates keep their shape
 
-Some effects are not on every platform or game version yet (several need Metal or Vulkan).
+Some effects are not on every platform or game version (several need Metal or Vulkan).
 
 Every setting, in game and out, is in the [options catalog](docs/options.md).
 

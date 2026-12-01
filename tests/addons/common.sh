@@ -1,16 +1,21 @@
-# Sourced by tests/addons/*_test.sh once `here` is this folder: the arguments, host64 and the comparison
-# with the expected output.
+# Sourced by tests/addons/*_test.sh once `here` is this folder. It handles
+# the arguments, host64 and the comparison with the expected output.
 #
-#   args "$@"                  sets game and update from --game <FFXI folder> [--update]
-#   "$host64" ...              build/host64, or on Windows build/host64.exe (build/host64 is then build.py's
-#                              object folder), always with the test's own --data-dir <folder> and a USER folder
-#                              inside it (--user-dir <folder>/USER): without --user-dir the game writes the
-#                              install's USER folder, the player's settings; a call without --data-dir fails
-#   compare <test> <output>    with --update, the output becomes <test>.expected; otherwise diffs the two and
+#   args "$@"                  sets game and update from
+#                              --game <FFXI folder> [--update]
+#   "$host64" ...              build/host64, or build/host64.exe on Windows
+#                              (where build/host64 is build.py's object folder).
+#                              Always pass the test's own --data-dir <folder>
+#                              and --user-dir <folder>/USER. Without
+#                              --user-dir the game writes the player's settings
+#                              in the install's USER folder. A call without
+#                              --data-dir fails.
+#   compare <test> <output>    with --update, the output becomes
+#                              <test>.expected; otherwise diffs the two and
 #                              exits 1 when they differ
 #
-# A test's grep keeps going on no lines (`|| true`): no output at all, host64 not having run, is a failure the
-# diff shows, not a silent exit under set -e.
+# A test's grep keeps going on no lines (`|| true`). No output at all (host64
+# did not run) is then a failure the diff shows, not a silent exit under set -e.
 root=$(dirname "$(dirname "$here")")
 host64_exe="$root/build/host64"
 [ -f "$host64_exe.exe" ] && host64_exe="$host64_exe.exe"
@@ -43,9 +48,10 @@ args() {
     [ -n "$game" ] || { echo "usage: $0 --game <FFXI folder> [--update]"; exit 2; }
 }
 
-# a CR at the end of a line is not a difference: a CRLF checkout (core.autocrlf) gives the expected file one.
-# Both files are compared without it, as copies beside the output, by plain diff -u (macOS 12's diff has no
-# --strip-trailing-cr)
+# A CR at line end is not a difference: a CRLF checkout (core.autocrlf) adds
+# one to the expected file. Both files are compared without it, as copies
+# beside the output, by plain diff -u (macOS 12's diff has no
+# --strip-trailing-cr).
 compare() {
     if [ "$update" -eq 1 ]; then
         cp "$2" "$here/$1.expected"

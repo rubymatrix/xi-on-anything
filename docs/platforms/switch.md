@@ -8,28 +8,30 @@ Developer notes: [switch-dev.md](switch-dev.md).
 > [!IMPORTANT]
 > **Status**: experimental, playable on a console. The sign-in screen, the game in the world, battles
 > and menus run on a Switch (Atmosphère), drawn with the console's own graphics library (deko3d), with
-> sound (music not yet confirmed). Shaders are kept on the card, so each compiles once: the first time an
-> effect is ever seen it can be missing for a moment, not every session. Not yet: the scene effects
-> (Modern FX, water, sun shadows), addons, sleep and resume.
+> sound (music unconfirmed). Shaders are kept on the card and each compiles once, so an effect can be
+> missing for a moment only the first time it is ever seen. Missing: the scene effects (Modern FX,
+> water, sun shadows), addons, sleep and resume.
 
 ## What you need
 
-- A Windows, Linux or macOS PC. The [Quick start](#quick-start)'s setup installs what follows when it is
-  missing (on Windows: Python with winget, devkitPro with its own installer, then the packages; on Linux and
-  macOS the packages, once devkitPro's pacman is in). By hand: [devkitPro](https://devkitpro.org/wiki/Getting_Started) and these
-  packages: `pacman -S switch-dev switch-mesa switch-libdrm_nouveau switch-glad switch-zlib switch-libexpat`. On Windows, devkitPro's
-  msys2 or your own msys2 with devkitPro's pacman repositories both work; set `DEVKITPRO` (or `XI_MSYS2`)
-  if it is not in `C:\devkitPro`, `C:\msys64` or `D:\msys64`.
+- A Windows, Linux or macOS PC. The [Quick start](#quick-start)'s setup installs what is missing:
+  on Windows, Python with winget, devkitPro with its own installer, then the packages; on Linux and
+  macOS, the packages, once devkitPro's pacman is in.
+- By hand: [devkitPro](https://devkitpro.org/wiki/Getting_Started) and these packages:
+  `pacman -S switch-dev switch-mesa switch-libdrm_nouveau switch-glad switch-zlib switch-libexpat`.
+  On Windows, devkitPro's msys2 or your own msys2 with devkitPro's pacman repositories both work.
+  Set `DEVKITPRO` (or `XI_MSYS2`) if it is not in `C:\devkitPro`, `C:\msys64` or `D:\msys64`.
 - Python 3.12+ with `capstone` and `pefile`.
 - Your `FINAL FANTASY XI` folder and a LandSandBoat server ([README.md](README.md)).
 - To run on a console: a Switch that runs homebrew (Atmosphère), started with **full memory**: hold R
   while starting a game to open the homebrew menu over it. The album's homebrew menu has too little memory.
 - To run without a console: [Ryubing](https://git.ryujinx.app/projects/Ryubing/releases) with your
-  console's `prod.keys` (dumped with Lockpick_RCM) in its `system` folder. Portable mode (a `portable`
-  folder beside `Ryujinx.exe`) keeps its data and virtual SD card there. Turn on **Settings > Network >
-  Enable guest Internet access**, or no name resolves, not even `127.0.0.1`, and the host exits with
-  `--server: cannot resolve`. On macOS, `build_switch.py` finds `Ryujinx.app` in `/Applications` or
-  `~/Applications` and its card in `~/Library/Application Support/Ryujinx`.
+  console's `prod.keys` (dumped with Lockpick_RCM) in its `system` folder.
+  - Portable mode (a `portable` folder beside `Ryujinx.exe`) keeps its data and virtual SD card there.
+  - Turn on **Settings > Network > Enable guest Internet access**. Without it no name resolves, not
+    even `127.0.0.1`, and the host exits with `--server: cannot resolve`.
+  - On macOS, `build_switch.py` finds `Ryujinx.app` in `/Applications` or `~/Applications` and its
+    card in `~/Library/Application Support/Ryujinx`.
 
 ## Quick start
 
@@ -38,26 +40,39 @@ With the SD card in the PC:
 - **Windows**: double-click `setup-switch.bat` in the `platforms\switch` folder.
 - **Linux, macOS**: `./platforms/switch/setup-switch.sh`.
 
-A window opens: pick your game folder and the SD card with **Browse...** (a card with Atmosphère on it is
-listed by itself, and the server is filled in from your launcher), click **Install** beside *This PC* if it
-says something is missing, then **Build and install**. With options (below) or `--console`, or without a
-display or tkinter, it asks in the terminal instead.
+A window opens:
+
+1. Pick your game folder and the SD card with **Browse...**. A card with Atmosphère on it is listed
+   by itself, and the server is filled in from your launcher.
+2. If *This PC* says something is missing, click **Install** beside it.
+3. Click **Build and install**.
+
+With options (below) or `--console`, or without a display or tkinter, it asks in the terminal
+instead.
 
 <img src="../../screenshots/switch_setup.png" alt="The Switch setup window: the game folder, the SD card and the server filled in, building" width="560">
 
-What's missing it offers to install, a yes each: Python (Windows, with winget), its `capstone` and
-`pefile` (pip), devkitPro (Windows: it downloads devkitPro's installer and opens it: keep `C:\devkitPro`
-and tick **Switch Development**; on Linux and macOS install [devkitPro's pacman](https://devkitpro.org/wiki/devkitPro_pacman)
-first) and devkitPro's Switch packages (with its pacman; `sudo` asks for your password on Linux and macOS).
+It offers to install what's missing, asking before each:
 
-It asks for your `FINAL FANTASY XI` folder, the SD card (it finds a card with `atmosphere/` or `switch/`
-on it by itself) and the server's address: the name or IP your launcher signs in to, which it offers
-when it finds it near the game folder (an Ashita boot config's `--server`, VanaCore's `[server]`, a launch
-script's `--server`); for a CatsEyeXI server it adds `--cexi full` to `run.args` (its own items, gear, spells
-and abilities) unless `run.args` sets `--cexi` already. Then it does every step below in order: it checks the PC, identifies your game version, prepares its code,
-finds its frame delta sites if this repository doesn't have them yet, builds the `.nro`, and copies the
-`.nro`, the game and the settings to the card, and Sphaira for a
-[home screen icon](#home-screen-icon). Then [run it](#3-run).
+- Python (Windows, with winget), and its `capstone` and `pefile` (pip).
+- devkitPro. On Windows it downloads devkitPro's installer and opens it: keep `C:\devkitPro` and tick
+  **Switch Development**. On Linux and macOS, install
+  [devkitPro's pacman](https://devkitpro.org/wiki/devkitPro_pacman) first.
+- devkitPro's Switch packages, with its pacman (`sudo` asks for your password on Linux and macOS).
+
+It asks for:
+
+- Your `FINAL FANTASY XI` folder.
+- The SD card. It finds a card with `atmosphere/` or `switch/` on it by itself.
+- The server's address: the name or IP your launcher signs in to. It offers one when it finds it
+  near the game folder (an Ashita boot config's `--server`, VanaCore's `[server]`, a launch script's
+  `--server`). For a CatsEyeXI server it adds `--cexi full` to `run.args` (its own items, gear,
+  spells and abilities) unless `run.args` sets `--cexi` already.
+
+Then it does every step below in order: it checks the PC, identifies your game version, prepares
+its code, finds its frame delta sites if this repository lacks them, builds the `.nro`, and copies
+the `.nro`, the game, the settings and Sphaira (for a [home screen icon](#home-screen-icon)) to the
+card. Then [run it](#3-run).
 
 The options answer the questions instead, for a script or a second run:
 
@@ -65,10 +80,14 @@ The options answer the questions instead, for a script or a second run:
 python tools/setup_switch.py --game "<your FINAL FANTASY XI folder>" --sd E:\ --server <server name or IP>
 ```
 
-`--layout xbox`, `--dats <folder>` and `--arg "<host options>"` are as in [step 2](#2-put-it-on-the-sd-card);
-`--check` checks the PC and stops; `--no-copy-game` leaves the game on the card as it is; `--no-icon` (or
-unticking **Home screen icon**) leaves Sphaira off the card. The answers are
-remembered (`build/switch/setup.json`), and what each step printed is in `build/switch/setup.log`.
+- `--layout xbox`, `--dats <folder>` and `--arg "<host options>"` are as in
+  [step 2](#2-put-it-on-the-sd-card).
+- `--check` checks the PC and stops.
+- `--no-copy-game` leaves the game on the card as it is.
+- `--no-icon` (or unticking **Home screen icon**) leaves Sphaira off the card.
+
+The answers are remembered (`build/switch/setup.json`), and what each step printed is in
+`build/switch/setup.log`.
 
 **Updating**: after a game update, or a pull of this repository, run it again. Each step skips what is
 already done: the build compiles only what changed and the copy sends only files that differ. With only
@@ -89,22 +108,25 @@ python tools/version/frame_sites.py
 python tools/build_switch.py host
 ```
 
-`prepare.py` identifies your game version and unpacks its code into `generated/`. `frame_sites.py` is only
-needed when `recomp/meta/builds.json` has no frame delta sites for your version (no `frame_int_sites` in its entry;
-a build without them logs `has no frame delta sites` at the start): it finds them and adds them to
-`recomp/meta/builds.json`. With them the Switch runs uncapped with the world at its real speed; without them, at
-30 fps ([Performance](#performance)). If it can't find them it says so and changes nothing: skip it.
+- `prepare.py` identifies your game version and unpacks its code into `generated/`.
+- `frame_sites.py` is needed only when `recomp/meta/builds.json` has no frame delta sites for your
+  version (no `frame_int_sites` in its entry; such a build logs `has no frame delta sites` at the
+  start). It finds them and adds them to `recomp/meta/builds.json`. With them the Switch runs
+  uncapped with the world at its real speed; without them, at 30 fps ([Performance](#performance)).
+  If it can't find them it says so and changes nothing: skip it.
+- `host` translates the game into the Switch's own translation, `generated/switch-all`, with the
+  faster forms the PC builds leave out by default. It writes `build/switch/xi-on-anything.nro`. The
+  first build compiles about 6 million lines of generated C and takes a while; later builds compile
+  only what changed. `XI_SWITCH_JOBS` (default 6) is how many generated files compile at once; lower
+  it if the PC runs out of memory.
 
-`host` translates the game (the Switch's own translation, `generated/switch-all`, with the faster forms the PC
-builds leave out by default) and
-writes `build/switch/xi-on-anything.nro`. The first build compiles about 6 million lines of generated C
-and takes a while; later builds compile only what changed. `XI_SWITCH_JOBS` (default 6) is how many
-generated files compile at once; lower it if the PC runs out of memory.
+**The OpenGL version.** The game draws with deko3d, the console's own graphics library. The older
+version on Mesa's OpenGL is kept as a fallback:
 
-**The OpenGL version.** The game draws with deko3d, the console's own graphics library. The older version on Mesa's
-OpenGL is kept as a fallback: with `XI_SWITCH_GFX=gl` set, `host` builds it as `build/switch/xi-on-anything-gl.nro`. Put
-it in a folder of its own, `/switch/xi-on-anything-gl/`, on a card the game is already set up on; the settings app's
-Graphics option starts it. It is slower in busy towns, and shows no FPS counter.
+- With `XI_SWITCH_GFX=gl` set, `host` builds it as `build/switch/xi-on-anything-gl.nro`.
+- Put it in a folder of its own, `/switch/xi-on-anything-gl/`, on a card the game is already set up
+  on. The settings app's Graphics option starts it.
+- It is slower in busy towns and shows no FPS counter.
 
 ### 2. Put it on the SD card
 
@@ -126,10 +148,10 @@ python tools/build_switch.py setup --sd E:\ --game "<your FINAL FANTASY XI folde
 - `run.args` with the options you gave: an option given replaces its line there, and every other line
   (yours, added by hand) is kept
 
-After the first copy, a copy of the game is skipped when the game folder hasn't changed since (a file
-`.xi-on-anything-copy` on the card records what was copied); `--full-check` compares every file anyway.
-`build_switch.py install` takes the same options and does steps 1's `host` and 2 in one, as
-`build_android.py install` does for Android.
+After the first copy, the game is skipped when its folder hasn't changed (a file
+`.xi-on-anything-copy` on the card records what was copied). `--full-check` compares every file
+anyway. `build_switch.py install` takes the same options and does step 1's `host` and step 2 in
+one, as `build_android.py install` does for Android.
 
 All options but `--nro`, `--mtp`, `--storage` and `--extra` go in `run.args`, one host argument per line.
 Edit it on the card to change them later. `--layout` becomes `--switch-layout` there.
@@ -165,32 +187,36 @@ The log is `sdmc:/switch/xi-on-anything/host64.log`. `python tools/build_switch.
 
 ### Home screen icon
 
-A forwarder: an icon on the HOME menu that starts the `.nro` on the card with full memory, so you don't
-have to hold R over a game. It is an installed title, which only the console can install with its own
-keys, so it is made on the Switch, by [Sphaira](https://github.com/ITotalJustice/sphaira) (a homebrew
-menu). The setup puts Sphaira's latest release in `sdmc:/switch/sphaira/` unless the card has a Sphaira
-already; by hand, copy `switch/sphaira/sphaira.nro` from its release zip there. Then, on the Switch:
+A forwarder is an icon on the HOME menu that starts the `.nro` on the card with full memory, so you
+don't have to hold R over a game. It is an installed title, which only the console can install with
+its own keys, so [Sphaira](https://github.com/ITotalJustice/sphaira) (a homebrew menu) makes it on
+the Switch. The setup puts Sphaira's latest release in `sdmc:/switch/sphaira/` unless the card has
+one already. By hand, copy `switch/sphaira/sphaira.nro` from its release zip there. Then, on the
+Switch:
 
 1. Hold R while starting any game, and start **Sphaira** from the homebrew menu.
 2. Highlight **XI on Anything**, open its menu and pick **Install Forwarder**.
 3. Start XI on Anything from its new icon on the HOME menu.
 
-A forwarder is an unsigned title: the console starts it only with signature patches (sys-patch is the
-usual one), and the setup says when it finds none on the card. The icon starts whatever `.nro` is on the
-card, so updates need nothing more. Confirmed on a console (2026-11-18); holding R over a game works too.
+- A forwarder is an unsigned title. The console starts it only with signature patches (sys-patch
+  is the usual one), and the setup says when it finds none on the card.
+- The icon starts whatever `.nro` is on the card, so updates need nothing more.
+- Confirmed on a console (2026-11-18). Holding R over a game still works.
 
 Started from the icon, the game goes back to the sign-in screen when it ends by itself (a lost
-connection, its own logout): the app restarts, and **Remember password** signs you in again. Started
-with R held over a game it closes instead, as a restart there would start that game. Close it from the
-HOME menu, or with B on the sign-in screen. `FFXI_SWITCH_RELOGIN=0` in `run.args` turns the restart off.
-Confirmed on a console.
+connection, its own logout): the app restarts, and **Remember password** signs you in again.
+Started with R held over a game it closes instead, since a restart there would start that game.
+Close it from the HOME menu, or with B on the sign-in screen. `FFXI_SWITCH_RELOGIN=0` in `run.args`
+turns the restart off. Confirmed on a console.
 
 ### Settings
 
-**XI on Anything Settings** in the homebrew menu (`sdmc:/switch/xi-on-anything-settings/`, put there by
-the setup) changes what the game reads when it starts, on the console. The D-pad moves and changes, + saves
-and starts the game, B leaves, **Reset to defaults** puts every setting back to its first choice (saved
-when you save).
+**XI on Anything Settings** in the homebrew menu (`sdmc:/switch/xi-on-anything-settings/`, put there
+by the setup) changes what the game reads when it starts, on the console.
+
+- The D-pad moves and changes.
+- + saves and starts the game. B leaves.
+- **Reset to defaults** puts every setting back to its first choice (kept when you save).
 
 | Setting | Choices | Where it goes |
 | --- | --- | --- |
@@ -222,9 +248,9 @@ and the CPU runs at its top speed (1785 MHz) while a zone loads. The frame rate:
   around 35-40 frames a second in the world, and the world runs that much slower: its time is counted in
   frames, so animations look like slow motion.
 
-Leave `--fps-divisor` out of `run.args`. `--fps-divisor 2` holds 30 fps and saves some battery, but it turns the
-frame delta sites off: the world runs at the game's own pacing, slow when the console dips under 30. These lines in `run.args`
-change the rest:
+Leave `--fps-divisor` out of `run.args`. `--fps-divisor 2` holds 30 fps and saves some battery, but
+it turns the frame delta sites off: the world runs at the game's own pacing, slow when the console
+dips under 30. These lines in `run.args` change the rest:
 
 | Line | What it does |
 | --- | --- |
@@ -238,29 +264,41 @@ change the rest:
 | `FFXI_FRAMELOG=1` | The frame rate in the log every 5 seconds. |
 | `FFXI_PROFILE=1` | Where each frame's time goes, and the clocks, in the log. |
 
-With an overclocking tool (sys-clk, Horizon OC), let one thing set the clocks: drop `FFXI_SWITCH_CPU` and add
-`FFXI_SWITCH_LOADBOOST=0`. sys-clk puts its own clock back within a moment, so `FFXI_SWITCH_CPU` alongside it
-does nothing (the log says so: `the CPU keeps going back to ...`); set the speed in sys-clk's profile instead.
-The same goes for `FFXI_SWITCH_GPU`: Horizon OC at its defaults puts the handheld GPU back to 307 MHz within
-seconds, so set the GPU in its profile. In a busy town at 307 MHz the GPU is ~72% busy at 25 fps; at 614 MHz
-(memory left at 1331) about 1.5 times faster, and a ~600-draw scene that topped out at 52-54 fps holds 60.
-At 1785 MHz a busy town holds 30 fps (27-29 ms a frame in Windurst's crowds, against about 39 at 1224).
+With an overclocking tool (sys-clk, Horizon OC), let one thing set the clocks: drop
+`FFXI_SWITCH_CPU` and add `FFXI_SWITCH_LOADBOOST=0`.
+
+- sys-clk puts its own clock back within a moment, so `FFXI_SWITCH_CPU` alongside it does nothing
+  (the log says `the CPU keeps going back to ...`). Set the speed in sys-clk's profile instead.
+- Horizon OC at its defaults puts the handheld GPU back to 307 MHz within seconds, so
+  `FFXI_SWITCH_GPU` does nothing either. Set the GPU in its profile.
+
+Measured clocks:
+
+- At 307 MHz the GPU is ~72% busy at 25 fps in a busy town. At 614 MHz (memory left at 1331) it is
+  about 1.5 times faster, and a ~600-draw scene that topped out at 52-54 fps holds 60.
+- At 1785 MHz the CPU holds a busy town at 30 fps (27-29 ms a frame in Windurst's crowds, against
+  about 39 at 1224).
 
 ### The game's thread
 
-In a busy town the frame rate is the game's main thread's: one core runs the game's code, and on it two
-things took most of what wasn't the game's own logic. Both are moved off it by default:
+In a busy town the game's main thread sets the frame rate. One core runs the game's code, and two
+things took most of its time outside the game's own logic. Both are moved off it by default:
 
-- **The D3D calls run on a worker thread** (`FFXI_D3D_WORKER`, on core 2; `runtime/portable/d3d8_cmd.h`). The
-  game's thread records each call (a few repeated state calls are dropped there), and the worker builds the draws
-  for the render thread. What the game reads back comes from the game's thread's own view of the device's state;
-  the few calls that need the worker's results wait for it (`FFXI_PROFILE`: `[d3d8] worker: ... waits by call`).
-- **The characters are skinned and drawn on the GPU** (`FFXI_SCENE_CHARS`, `host/scene.c`'s characters with
-  `gfx_gl.c`'s `gfx_chars_draw`): each mesh's vertices go to the GPU once, and a frame's bones, lights and
-  materials are copied per draw, instead of the game skinning every vertex on the CPU and drawing the result.
-  The game still draws a few itself (environment-mapped armour, a fading character, the shine pass);
-  `FFXI_SCENELOG=1` counts them. Needs the game version's character addresses in `recomp/meta/builds.json`
-  (2025-12-26 has them); without them the game draws its characters.
+- **The D3D calls run on a worker thread** (`FFXI_D3D_WORKER`, on core 2;
+  `runtime/portable/d3d8_cmd.h`).
+  - The game's thread records each call (dropping a few repeated state calls), and the worker builds
+    the draws for the render thread.
+  - What the game reads back comes from the game thread's own view of the device's state. The few
+    calls that need the worker's results wait for it (`FFXI_PROFILE`:
+    `[d3d8] worker: ... waits by call`).
+- **The characters are skinned and drawn on the GPU** (`FFXI_SCENE_CHARS`, `host/scene.c`'s
+  characters with `gfx_gl.c`'s `gfx_chars_draw`).
+  - Each mesh's vertices go to the GPU once, and a frame's bones, lights and materials are copied
+    per draw. The game no longer skins every vertex on the CPU.
+  - The game still draws a few itself (environment-mapped armour, a fading character, the shine
+    pass). `FFXI_SCENELOG=1` counts them.
+  - Needs the game version's character addresses in `recomp/meta/builds.json` (2025-12-26 has them).
+    Without them the game draws its characters.
 
 A busy town at 1020 MHz handheld (1,400-1,600 draws), the GPU at 614 MHz:
 
@@ -271,9 +309,9 @@ A busy town at 1020 MHz handheld (1,400-1,600 draws), the GPU at 614 MHz:
 | The GPU's characters | 35 ms, 28-29 fps | its code 27-28 ms, the D3D calls 5 |
 | Both (the default) | 30 fps held (`Uncapped, 30 when slow`) or above it uncapped | 13-19 ms |
 
-With both, the GPU was ~41-53% busy at 614 MHz in that town, and the render thread's 17-23 ms of OpenGL calls a
-frame become what limits the rate above 30. At the stock
-handheld 307 MHz the GPU is the tighter: hold it at 614 (`FFXI_SWITCH_GPU`, or the overclocking tool's profile).
+With both, the GPU was ~41-53% busy at 614 MHz in that town. The render thread's 17-23 ms of
+OpenGL calls a frame then limit the rate above 30. At the stock handheld 307 MHz the GPU is the
+tighter limit: hold it at 614 (`FFXI_SWITCH_GPU`, or the overclocking tool's profile).
 
 ### The cores
 
@@ -286,13 +324,15 @@ priority takes the core at once. So each core holds:
 | 1 | The render thread alone (`plat_thread_start_render`). `FFXI_SWITCH_RENDER_CORE=0`: the pool's threads take cores 1 and 2 in turn again. |
 | 2 | The d3d8 worker, a step below the game's priority; the audio thread, a step above it (`FFXI_SWITCH_AUDIO_CORE`: another core, `-1` the pool's); the game's other threads and the pool's jobs, at its priority. |
 
-On core 1, the audio thread stopped the render thread inside its GL calls for 1-15 ms a few times a frame, and the
-game's other threads took the core whenever it waited for its next batch. `FFXI_PROFILE` logs each thread's job (its
-offset in the .nro), core and priority as they start.
+The render thread has core 1 to itself because, sharing it, the audio thread stopped it inside its
+GL calls for 1-15 ms a few times a frame, and the game's other threads took the core whenever it
+waited for its next batch. `FFXI_PROFILE` logs each thread's job (its offset in the .nro), core and
+priority as they start.
 
-Mesa's own threads (`pthread_create`: glthread's worker and its shader queue) are logged too, as made: libnx makes
-them at priority 0x3B, glthread's on core 1 with the render thread that made it. There it runs when the render thread
-waits, and that is the best of what was tried in a busy town at 1785/614 (52-54 fps at 900-1200 draws):
+Mesa's own threads (`pthread_create`: glthread's worker and its shader queue) are logged too. libnx
+makes them at priority 0x3B, and glthread's worker lands on core 1 with the render thread that made
+it, running when the render thread waits. That was the best of what was tried in a busy town at
+1785/614 (52-54 fps at 900-1200 draws):
 
 | Tried | fps there | The render thread busy a frame |
 | --- | --- | --- |
@@ -305,17 +345,26 @@ waits, and that is the best of what was tried in a busy town at 1785/614 (52-54 
 
 ### Where the render thread's time goes
 
-`FFXI_SAMPLE_THREAD=render` (with `FFXI_SAMPLE`) samples the render thread in the game thread's place. In a busy town
-it waits for its next batch (~40%), for glthread's worker at the swap (~32%) and for room in that worker's queue
-(~22%): the driver's own work per draw, on that worker, is what the frame waits for. With `FFXI_PROFILE` the GL back
-end's GPU timestamps (`the GPU, ms a frame`) follow it: a character draw cost ~7 us of them whatever it held (one
-triangle, every bind kept), and the game's draws ~5 us, none of them like the one before (nothing to merge). The
-characters' mirrored copies are drawn as a second instance and their continuing lists joined (`FFXI_GL_CHARS_MERGE=0`:
-an item a draw), half the draws: ~1.6 ms of those timestamps a frame in a crowd.
+`FFXI_SAMPLE_THREAD=render` (with `FFXI_SAMPLE`) samples the render thread in the game thread's
+place. In a busy town it waits:
 
-`FFXI_FILE_TRACE=1` (with `FFXI_PROFILE`) logs every open, read, write and close of the game's files. A town's
-hitches when players come into view are their model DATs read the first time: 1.7-1.9 MB each in 256 KB reads of
-~4 ms (the card's speed, past the block cache's reads under 256 KB), and in a session little was read twice.
+- for its next batch (~40%)
+- for glthread's worker at the swap (~32%)
+- for room in that worker's queue (~22%)
+
+So the frame waits on the driver's own work per draw, on that worker. With `FFXI_PROFILE`, the GL
+back end's GPU timestamps (`the GPU, ms a frame`) show the cost per draw:
+
+- A character draw costs ~7 us whatever it holds (one triangle, every bind kept).
+- The game's draws cost ~5 us, and none is like the one before (nothing to merge).
+- The characters' mirrored copies are drawn as a second instance and their continuing lists joined
+  (`FFXI_GL_CHARS_MERGE=0`: an item a draw). That halves the draws, saving ~1.6 ms a frame in a
+  crowd.
+
+`FFXI_FILE_TRACE=1` (with `FFXI_PROFILE`) logs every open, read, write and close of the game's
+files. A town's hitches when players come into view are their model DATs read the first time:
+1.7-1.9 MB each in 256 KB reads of ~4 ms (the card's speed, past the block cache's reads under
+256 KB). In a session little was read twice.
 
 ## Controls
 

@@ -1,13 +1,15 @@
 #!/bin/bash
-# Run tools/install-source.sh the way a player does (piped to bash, questions on the terminal) against this
-# checkout, uncommitted changes included, with everything it touches in a sandbox folder:
+# Runs tools/install-source.sh as a player does (piped to bash, questions on
+# the terminal) against this checkout, uncommitted changes included. Every
+# file it touches stays in a sandbox folder.
 #
 #   tools/test_install.sh [--full] [--saved] [--sandbox <folder>] [-- <setup.py options>]
 #
-# The working tree (tracked and untracked files, not ignored ones) becomes a commit in a bare repo
-# in the sandbox; install-source.sh clones it from there (FFXI_REPO, FFXI_BRANCH) into <sandbox>/source
-# (FFXI_SOURCE). The sign-in screen's saved files are <sandbox>/data (FFXI_DATA_DIR), the app goes
-# to <sandbox>/Applications, and it is not opened. Nothing in the player's own folders changes.
+# The working tree (tracked and untracked files, not ignored ones) becomes a
+# commit in a bare repo in the sandbox. install-source.sh clones it from there
+# (FFXI_REPO, FFXI_BRANCH) into <sandbox>/source (FFXI_SOURCE). The sign-in
+# screen's saved files go in <sandbox>/data (FFXI_DATA_DIR) and the app in
+# <sandbox>/Applications, unopened. The player's own folders are untouched.
 #
 #   (default)       --settings-only: the questions and what the build would get, in seconds
 #   --full          build and install the app into the sandbox (a whole build: several minutes)
@@ -15,8 +17,9 @@
 #                   FFXIRecompile/FFXI), as an update would
 #   --sandbox dir   use (or reuse) this folder: a second run there is an update of the first
 #
-# Without a --game option, the FINAL FANTASY XI folder next to this checkout is the game when there
-# is one (setup.py looks for it, or opens a Finder window, otherwise).
+# Without --game, the game is the FINAL FANTASY XI folder next to this
+# checkout, if there is one. Otherwise setup.py looks for it or opens a
+# Finder window.
 #
 # e.g. tools/test_install.sh -- --server play.example.net --dats none
 set -e

@@ -1,16 +1,27 @@
 --[[
-The `struct` library Ashita builds into its Lua (global `struct`, and require('struct')): binary
-packing in the manner of Roberto Ierusalimschy's struct module, written here in Lua over ffi.
+The `struct` library Ashita builds into its Lua (global `struct`, and
+require('struct')). It does binary packing like Roberto Ierusalimschy's struct
+module. This is our own version, in Lua over ffi.
 
     struct.pack(fmt, ...) -> string
     struct.unpack(fmt, s[, pos]) -> values..., next position
     struct.size(fmt) -> bytes
 
-Format: '<' little endian (the default), '>' big endian, '=' native (little), '!n' align to n
-(default: none), ' ' ignored, 'x' a pad byte, 'b'/'B' int8/uint8, 'h'/'H' 16 bits, 'l'/'L' and
-'T' 32 bits (Ashita is a 32-bit Windows program), 'i'/'I'[n] n-byte integers (default 4), 'f'
-float, 'd' double, 's' a zero-terminated string, 'c'[n] n characters (c0: as long as the string
-given / the previous number read).
+Format codes:
+  '<'          little endian (the default)
+  '>'          big endian
+  '='          native (little)
+  '!n'         align to n (default: no alignment)
+  ' '          ignored
+  'x'          a pad byte
+  'b', 'B'     int8, uint8
+  'h', 'H'     16 bits
+  'l', 'L', 'T'  32 bits, since Ashita is a 32-bit Windows program
+  'i', 'I'[n]  n-byte integers (default 4)
+  'f', 'd'     float, double
+  's'          a zero-terminated string
+  'c'[n]       n characters. c0 means as long as the string given, or the
+               previous number read.
 --]]
 
 local ffi = require('ffi')
@@ -66,7 +77,7 @@ local function align(pos, size, maxalign)
     return pos
 end
 
--- walks the format: fn(code, n, size) for each item
+-- Walks the format, calling fn(code, n, size) for each item.
 local function each(fmt, fn)
     local big, maxalign = false, 1
     local i = 1

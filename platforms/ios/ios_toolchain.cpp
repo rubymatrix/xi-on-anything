@@ -1,14 +1,19 @@
-// The phone's compiler and linker: LLVM 18's clang and lld (build/ios-llvm, tools/build_ios.py
-// toolchain), called in the app's own process. iOS lets an app start no program of its own, so where
-// Android's BuildActivity runs clang and ld.lld (build_android.py --split-game), the launcher's app
-// calls these. The game library they make is the player's own: the kit (tools/build_ios.py kit) holds
-// no game code, and the translation is made on the phone from the player's install (phone_kit.py).
+// The phone's compiler and linker: LLVM 18's clang and lld (build/ios-llvm,
+// tools/build_ios.py toolchain), called in the app's own process.
 //
-//   xi_cc(argc, argv, err, n): a clang command line (argv[0] "clang"), as the driver would run it: each
-//       job it makes (cc1) run here. 0 when it compiled; err gets the diagnostics.
-//   xi_ld(argc, argv, err, n): an ld64.lld command line (argv[0] "ld64.lld"). 0 when it linked.
+// iOS lets an app start no programs. So where Android's BuildActivity runs
+// clang and ld.lld (build_android.py --split-game), the launcher app calls
+// these. The game library is the player's own: the kit (tools/build_ios.py
+// kit) holds no game code, and the phone translates the player's install
+// (phone_kit.py).
 //
-// Both may run on several threads at once (a compile each); xi_ld runs alone.
+//   xi_cc(argc, argv, err, n): a clang command line (argv[0] "clang"). Each
+//       job the driver makes (cc1) runs here. 0 when it compiled. err gets
+//       the diagnostics.
+//   xi_ld(argc, argv, err, n): an ld64.lld command line (argv[0]
+//       "ld64.lld"). 0 when it linked.
+//
+// Several xi_cc calls may run at once on different threads. xi_ld runs alone.
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticOptions.h"

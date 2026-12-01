@@ -1,20 +1,23 @@
-/* The platform layer on POSIX hosts (R3.1): arm64 macOS first, Linux as a by-product. See plat.h.
+/*
+ * The platform layer on POSIX hosts (R3.1): arm64 macOS first, Linux too. See
+ * plat.h.
  *
- * Waiting on an address: macOS 14.4+ has os_sync_wait_on_address (the supported form of the
- * __ulock calls libc++ uses); Linux has futex. Address space: one PROT_NONE reservation; commit
- * is mprotect, decommit maps fresh zero pages over the range, as Win32's decommit + commit gives
- * zeroed memory back.
+ * macOS and Linux. Waiting on an address uses os_sync_wait_on_address on macOS
+ * 14.4+ (the supported form of libc++'s __ulock calls) and futex on Linux. The
+ * address space is one PROT_NONE reservation. Commit is mprotect. Decommit maps
+ * fresh zero pages over the range, since Win32 decommit then commit gives
+ * zeroed memory.
  *
- * The browser (Emscripten, wasm32): no address space to reserve. Guest addresses are linear-memory
- * addresses (guest.h without RT_GUEST_WINDOW; gwin.c keeps the host's region below the images), so
- * commit grows the memory to cover the range and decommit zeroes it (wasm memory never shrinks).
- * Waiting is Emscripten's futex (Atomics.wait).
+ * The browser (Emscripten, wasm32). There is no address space to reserve. Guest
+ * addresses are linear-memory addresses (guest.h without RT_GUEST_WINDOW;
+ * gwin.c keeps the host's region below the images). Commit grows memory to
+ * cover the range, and decommit zeroes it (wasm memory never shrinks). Waiting
+ * uses Emscripten's futex (Atomics.wait).
  *
- * Nintendo Switch (libnx, newlib): no mmap and no overcommit. The window is a stretch of the alias
- * region, which libnx leaves alone; commit backs its pages with physical memory there
- * (svcMapPhysicalMemory), decommit hands them back, and the next commit gets fresh zeroed pages.
- * That memory is whatever the C heap leaves, so the heap is capped (__nx_heap_size below). Waiting is
- * the kernel's address arbiter (svcWaitForAddress / svcSignalToAddress). */
+ * Nintendo Switch (libnx, newlib). No mmap and no overcommit. See the two
+ * window modes below. Waiting uses the kernel's address arbiter
+ * (svcWaitForAddress / svcSignalToAddress).
+ */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -97,22 +100,26 @@ void *__wrap_sbrk(intptr_t increment)
 	return __real_sbrk(increment);
 }
 #elif defined(__SWITCH__)
-/* Two ways to give the guest its window, chosen at start-up:
+/*
+ * Two ways to give the guest its window, chosen at start-up.
  *
- * Physical (the process has a system resource for its page tables, which svcMapPhysicalMemory needs: an
- * application whose NPDM asks for one, as hbloader's does): the C heap is capped at
- * FFXI_SWITCH_HEAP_MB (malloc, the host's buffers, the GPU driver's memory); the window is a stretch of
- * the alias region, which libnx leaves alone; commit maps physical memory there (only the pages not
- * mapped yet, so a partly committed range keeps its contents), decommit unmaps it, and the next commit
- * gets fresh zeroed pages. The guest has what it commits and no more.
+ * Physical: the process has a system resource for its page tables, which
+ * svcMapPhysicalMemory needs (an application whose NPDM asks for one, as
+ * hbloader's does). The C heap is capped at FFXI_SWITCH_HEAP_MB (malloc, the
+ * host's buffers, the GPU driver's memory). The window is a stretch of the
+ * alias region, which libnx leaves alone. Commit maps physical memory there,
+ * only for pages not yet mapped, so a partly committed range keeps its
+ * contents. Decommit unmaps it, and the next commit gets fresh zeroed pages.
+ * The guest has what it commits and no more.
  *
- * Heap (no system resource: an applet, or an emulator running a bare .nro): the heap takes all of memory,
- * as libnx's default does, and the window is a block of it, always backed: commit has nothing to do and
- * decommit zeroes the range.
+ * Heap: no system resource (an applet, or an emulator running a bare .nro). The
+ * heap takes all of memory, as libnx's default does, and the window is a block
+ * of it, always backed. Commit does nothing and decommit zeroes the range.
  *
- * libnx's __libnx_initheap is replaced to make that choice. hbloader hands its heap over already sized to
- * all of memory, which is shrunk to the cap here and grown back at exit, so the next homebrew it starts
- * finds the heap it was promised. */
+ * We replace libnx's __libnx_initheap to make that choice. hbloader hands over
+ * its heap sized to all of memory. We shrink it to the cap here and grow it
+ * back at exit, so the next homebrew it starts gets the heap it expects.
+ */
 #ifndef FFXI_SWITCH_HEAP_MB
 #define FFXI_SWITCH_HEAP_MB 1024
 #endif
@@ -308,11 +315,13 @@ static void *thread_entry(void *p)
 }
 
 #if defined(__SWITCH__)
-/* Threads that have finished their job wait here for the next one. FFXiMain starts a thread for every
- * sound it plays (a hit, a footstep), so a thread per start that ends and is dropped would run out: a
- * Horizon thread holds its 8 MB stack and its place in the process's thread limit until its handle is
- * closed and the thread joined, and nobody joins a detached one. On the console 73 sounds in, CreateThread
- * failed and every sound after it was lost. */
+/*
+ * Threads that finish their job wait here for the next one. FFXiMain starts a
+ * thread for every sound it plays (a hit, a footstep). A Horizon thread holds
+ * its 8 MB stack and its slot in the process thread limit until its handle is
+ * closed and it is joined, and nobody joins a detached thread. On the console,
+ * CreateThread failed 73 sounds in and every later sound was lost.
+ */
 typedef struct NxWorker {
 	Thread t;
 	struct NxWorker *next;
@@ -660,13 +669,19 @@ uint32_t plat_atomic_cas32(volatile uint32_t *p, uint32_t expected,
 uint64_t rt_monotonic_ns(void)
 {
 #if defined(__EMSCRIPTEN__)
-	/* performance.now() straight: Emscripten's clock_gettime goes through JS with 64-bit (BigInt)
-     * arguments and was most of the game thread's busy time (the guest lock's quantum, the game's
-     * timers, the profile's per-call timing all read this) */
+	/*
+	 * performance.now() directly. Emscripten's clock_gettime goes through
+	 * JS with 64-bit (BigInt) arguments and took most of the game thread's
+	 * busy time. The guest lock's quantum, the game's timers and the
+	 * profiler all read this.
+	 */
 	return (uint64_t)(emscripten_get_now() * 1e6);
 #elif defined(__SWITCH__)
-	/* the CPU's counter (19.2 MHz) straight: newlib's clock_gettime around it was 4% of the game thread's
-     * time, the game reading its timers through this thousands of times a frame (docs/switch.md) */
+	/*
+	 * The CPU's counter (19.2 MHz) directly. newlib's clock_gettime around
+	 * it cost 4% of the game thread's time, since the game reads its timers
+	 * through this thousands of times a frame (docs/switch.md).
+	 */
 	return armTicksToNs(armGetSystemTick());
 #endif
 	struct timespec t;
@@ -1013,7 +1028,10 @@ static int64_t bc_block(PlatFile *f, uint64_t block, uint8_t *out)
 	return r;
 }
 
-/* a cached file's read at its position: through the blocks, the position then moved past what was read */
+/*
+ * Read a cached file at its position through the blocks, then move the position
+ * past what was read.
+ */
 static int64_t bc_read(PlatFile *f, void *buf, uint32_t n)
 {
 	off_t pos = lseek(f->fd, 0, SEEK_CUR);
@@ -1404,7 +1422,10 @@ int32_t plat_utc_bias_minutes(void)
 	struct tm tm;
 	localtime_r(&now, &tm);
 #if defined(__SWITCH__)
-	/* newlib's struct tm has no tm_gmtoff: the UTC time read back as local time is now - offset */
+	/*
+	 * newlib's struct tm has no tm_gmtoff. UTC time read back as local time
+	 * is now - offset.
+	 */
 	struct tm utc;
 	gmtime_r(&now, &utc);
 	utc.tm_isdst = tm.tm_isdst;

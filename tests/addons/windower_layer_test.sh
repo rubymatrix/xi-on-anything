@@ -1,9 +1,11 @@
 #!/bin/sh
-# Regression test for the Windower layer (host/addons/lua/windower*.lua, windower_native.c):
-# runs tests/addons/windower_layer_test.txt in the addon harness with the test addon tests/addons/wlayer
-# (a Windower addon using the raw windower.* API) and compares the output with
-# tests/addons/windower_layer_test.expected. "@login" in the script stands for the login packets
-# tools/addons/windower_survey.py uses (a zone-in, stats and vitals for the player "Tester").
+# Regression test for the Windower layer (host/addons/lua/windower*.lua,
+# windower_native.c). Runs tests/addons/windower_layer_test.txt in the addon
+# harness with the test addon tests/addons/wlayer (a Windower addon using the
+# raw windower.* API) and compares the output with
+# tests/addons/windower_layer_test.expected. "@login" in the script stands for
+# the login packets tools/addons/windower_survey.py uses (a zone-in, stats and
+# vitals for the player "Tester").
 #
 #   tests/addons/windower_layer_test.sh --game <FFXI folder> [--update]
 set -e

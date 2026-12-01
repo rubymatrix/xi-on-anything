@@ -1,7 +1,9 @@
-/* Exact full-pixel visibility storage ownership. Included twice by the backend:
- * first with GFX_VISIBILITY_STORAGE_MODEL_ONLY for these Vulkan-free helpers,
- * later for the native implementation. Tests include the same model section.
- * Full pixels are stored; an image is never rebuilt from an occlusion count. */
+/*
+ * Ownership of exact full-pixel visibility storage. The back end includes this
+ * twice: first with GFX_VISIBILITY_STORAGE_MODEL_ONLY for the Vulkan-free
+ * helpers, then for the native code. Tests include the same model section. Full
+ * pixels are stored; an image is never rebuilt from an occlusion count.
+ */
 #ifndef GFX_VISIBILITY_STORAGE_MODEL_DEFINED
 #define GFX_VISIBILITY_STORAGE_MODEL_DEFINED
 #include <array>
@@ -73,9 +75,11 @@ template <class Payload, size_t Capacity> class Pool {
 	{
 		return Capacity;
 	}
-	/* Call only at a backend command preamble outside every render pass.
-     * The callback records exact zero initialization and required GPU barriers.
-     * Ownership and last use, not just producer completion, gate reuse. */
+	/*
+	 * Call only at a back end command preamble, outside every render pass.
+	 * The callback records the zero fill and needed GPU barriers. Reuse
+	 * waits on ownership and last use, not just on the producer finishing.
+	 */
 	template <class Prepare>
 	size_t prepare(uint64_t completedSerial, uint64_t commandSerial,
 		       Prepare &&callback)
@@ -86,8 +90,11 @@ template <class Payload, size_t Capacity> class Pool {
 		for (auto &slot : slots_)
 			if (slot.use_count() == 1 && !slot->readyZero_ &&
 			    slot->lastUse_ <= completedSerial) {
-				// A callback may fail after recording part of its prezero work.
-				// Preserve that GPU lifetime even on false/exception; never recycle early.
+				/*
+				 * A callback may fail after recording part of
+				 * its zero fill. Keep that GPU lifetime even on
+				 * false or an exception; never recycle early.
+				 */
 				slot->lastUse_ = commandSerial;
 				if (callback(slot->slot_, slot->payload_)) {
 					slot->readyZero_ = true;
@@ -96,9 +103,11 @@ template <class Payload, size_t Capacity> class Pool {
 			}
 		return count;
 	}
-	/* No allocation or GPU operations here. A zero-ready slot is consumed once.
-     * Rejected transactions release their Ref and wait for the next preamble;
-     * no claim is made that an abandoned slot still contains reusable zeros. */
+	/*
+	 * No allocation or GPU work here. A zero-ready slot is used once. A
+	 * rejected transaction releases its Ref and waits for the next
+	 * preamble. An abandoned slot is not assumed to still hold zeros.
+	 */
 	Ref acquire(uint64_t producerFrame, uint64_t issueSerial) noexcept
 	{
 		if (!issueSerial || producerFrame == UINT64_MAX || !epoch_)
@@ -164,9 +173,13 @@ bool history_eligible(const Ref &ref, uint64_t frame, uint64_t completedSerial,
 
 #ifndef GFX_VISIBILITY_STORAGE_MODEL_ONLY
 #if defined(FFXI_ANDROID_VULKAN)
-// Compiled from gfx_visibility_storage_{quad.vert,sample.vert,mask_mrt.frag,sample.frag} (glslang 16.5.0,
-// Vulkan 1.1); tools/visibility_storage_spv.py checks or rewrites them. Preserve EarlyFragmentTests and
-// literal full BGRA writes; no runtime compiler substitution.
+/*
+ * Compiled from gfx_visibility_storage_{quad.vert,sample.vert,mask_mrt.frag,
+ * sample.frag} with glslang 16.5.0 for Vulkan 1.1.
+ * tools/visibility_storage_spv.py checks or rewrites them. Keep
+ * EarlyFragmentTests and the literal full BGRA writes. Do not swap in a runtime
+ * compiler.
+ */
 static const uint32_t visibilityQuadSpv[] = {
 	0x7230203,  0x10300,	0x8000b,    0x76,	0x0,	    0x20011,
 	0x1,	    0x6000b,	0x1,	    0x4c534c47, 0x6474732e, 0x3035342e,
@@ -645,7 +658,7 @@ void visibility_materialize(GfxTex *t)
 	if (t->faces != 1 || t->levels != 1 || t->w != 16 || t->h != 16 ||
 	    t->fmt != 21 || t->gpuBpp != 4)
 		fail("visibility image changed allocation shape");
-	// Raw transition path: invoking transition() recursively would materialize twice.
+	/* Raw transition: calling transition() here would materialize twice. */
 	end_pass();
 	command();
 	image_barrier(t->image, t->aspect, 0, 0, t->layouts[0],
@@ -696,8 +709,11 @@ void visibility_mutation(GfxTex *t)
 	if (!t)
 		return;
 	t->visibility.reset();
-	// CPU uploads and destruction poison history admission but retain transfer
-	// lifetimes; an unfinished legacy destination cannot suddenly be reused.
+	/*
+	 * CPU uploads and destroys block history admission but keep transfer
+	 * lifetimes, so an unfinished legacy destination cannot be reused
+	 * early.
+	 */
 	if (visibility.versions)
 		for (auto &h : t->keyed)
 			for (auto &s : h->slots) {
@@ -711,7 +727,10 @@ void visibility_abort()
 	if (!j.state || visibility.replaying)
 		return;
 	visibility.replaying = true;
-	// Clear admission first: replay never recaptures itself, including exceptions.
+	/*
+	 * Clear admission first, so replay never captures itself, even on
+	 * exceptions.
+	 */
 	const unsigned count = j.count;
 	j.state = 0;
 	++visibility.replayed;
@@ -759,8 +778,10 @@ bool visibility_thread()
 		"[gfx-vulkan] visibility storage disabled after foreign graphics thread\n");
 	return false;
 }
-// Existing strict effective-state predicates are pure; adapt only their target
-// lookup while holding the renderer mutex. Never issue Vulkan within this scope.
+/*
+ * The strict effective-state checks are pure. Only their target lookup is
+ * adapted, under the renderer mutex. Never issue Vulkan calls in this scope.
+ */
 struct VisibilityGuardTarget {
 	gfxplan::Target saved;
 	explicit VisibilityGuardTarget(gfxplan::Target target)
@@ -789,11 +810,13 @@ bool visibility_quad(const GfxDraw *d, gfxplan::Target target, int rect[4],
 		return true;
 	if (!allowFarClip || !probe_diag_common(d, 1024, false))
 		return false;
-	// Only the white transaction may extend past the far clip plane. With
-	// guarded RHW1 and unchanged depthClampEnable=false, equal finite z>1
-	// vertices produce no fragments in either original or custom shaders.
-	// Reuse every strict predicate through an owned GUARD-ONLY z1 snapshot;
-	// original UP bytes and the z emitted by visibility_commit stay untouched.
+	/*
+	 * Only the white transaction may reach past the far clip plane. With
+	 * guarded RHW1 and depthClampEnable=false, equal finite z > 1 vertices
+	 * make no fragments in either the original or custom shaders. Every
+	 * strict check runs on an owned GUARD-ONLY z1 snapshot. The original UP
+	 * bytes and the z that visibility_commit emits stay untouched.
+	 */
 	std::array<uint8_t, 80> vertices{};
 	std::memcpy(vertices.data(), d->data[0], vertices.size());
 	float farZ = 0;
@@ -1066,7 +1089,7 @@ bool visibility_commit(GfxTex *t, uint32_t face, uint32_t level, uint32_t pitch,
 		}
 	if (history && history->lastReadFrame == g.frameNumber)
 		return false;
-	// All potentially allocating setup precedes committed candidate writes.
+	/* All setup that may allocate comes before candidate writes. */
 	if (!history) {
 		if (t->keyed.size() >= KEYED_HISTORIES)
 			return false;
@@ -1090,8 +1113,11 @@ bool visibility_commit(GfxTex *t, uint32_t face, uint32_t level, uint32_t pitch,
 	std::copy(j.rect, j.rect + 4, p.rect);
 	p.config[0] = 1024;
 	p.extra[0] = uint32_t(version->payload().offset / 4);
-	// Opening the compatible pass may still allocate cache keys; no candidate
-	// pixels have been written and exact replay remains valid through that step.
+	/*
+	 * Opening the compatible pass may still allocate cache keys. No
+	 * candidate pixels are written yet, so exact replay stays valid through
+	 * this step.
+	 */
 	if (g.visibilityMask != mask) {
 		end_pass();
 		transition(mask, 0, 0,
@@ -1100,7 +1126,10 @@ bool visibility_commit(GfxTex *t, uint32_t face, uint32_t level, uint32_t pitch,
 	}
 	if (!begin_pass())
 		fail("visibility commit lost scene target");
-	// No fallible setup remains. From here, never replay original probe geometry.
+	/*
+	 * No setup that can fail remains. From here on, never replay the
+	 * original probe geometry.
+	 */
 	j.state = 0;
 	VkViewport viewport{ 0, 1024, 1024, -1024, 0, 1 };
 	VkRect2D scissor{ { 0, 0 }, { 1024, 1024 } };

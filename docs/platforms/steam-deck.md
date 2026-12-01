@@ -18,7 +18,7 @@ controller. Works on the LCD and OLED Decks. SteamOS has what it needs (glibc 2.
 3. Paste (Ctrl+Shift+V) and press Enter:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
    ```
 
    It installs the launcher as `~/Applications/XI-on-Anything.AppImage` and adds **XI on Anything**

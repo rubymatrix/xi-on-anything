@@ -1,13 +1,17 @@
-/* The graphics back end without the game (R3.2): renders into an offscreen target through gfx.h,
- * reads the pixels back and checks them - clears, D3D's pixel-center rules for XYZRHW vertices,
- * texturing and the texture formats, fixed-function lighting, fog, alpha test, blending, the
- * vs.1.1 / ps.1.1 translation - then builds a sweep of fixed-function keys (every texture op,
- * argument modifier, fog mode, light type, texture coordinate source) so a generator change that
- * emits bad MSL fails here rather than in the game.
+/*
+ * The graphics back end without the game (R3.2). Renders offscreen through
+ * gfx.h, reads the pixels back and checks them: clears, D3D's pixel-center
+ * rules for XYZRHW vertices, texturing and texture formats, fixed-function
+ * lighting, fog, alpha test, blending, and the vs.1.1 / ps.1.1 translation.
+ * Then it builds a sweep of fixed-function keys (every texture op, argument
+ * modifier, fog mode, light type, texture coordinate source), so a generator
+ * change that emits bad MSL fails here, not in the game.
  *
- * usage: gfx_test            (exit status 0 when every check passes)
- *        gfx_test --window   the same on a device made for an SDL window, then two seconds of
- *                            frames presented to it (the CAMetalLayer path) */
+ * usage: gfx_test            exit status 0 when every check passes
+ *        gfx_test --window   the same on a device made for an SDL window,
+ *                            then two seconds of frames presented to it
+ *                            (the CAMetalLayer path)
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -865,13 +869,13 @@ static void test_scene_shadow(void)
 	gfx_fx_set("ao_quality", 0.0f);
 }
 
-/* The sun's shadow map: a post 10 ahead, 3 high, the sun beyond it and up at about 27 degrees - its
- * shadow reaches 6 along the floor toward the camera, far past what contact shadows see; beside it
- * the floor is lit, and with the sun behind the camera the floor before it is lit too. */
-/* No acne: a floor alone, under a low sun, casts no shadow on itself anywhere out to 20 units, with
- * nothing (sun_min 0) to ignore near-surface casters. A position rebuilt from depth without undoing
- * the half-pixel fixup sat below the floor by centimetres that grew with distance, and the floor past
- * a few units went black. */
+/*
+ * No acne: a floor alone, under a low sun, casts no shadow on itself out to
+ * 20 units, with nothing (sun_min 0) to ignore near-surface casters. A
+ * position rebuilt from depth without undoing the half-pixel fixup sits below
+ * the floor by centimetres that grow with distance, which turns the floor
+ * black past a few units.
+ */
 static void test_scene_no_acne(void)
 {
 	const float beyond[3] = { 0, 0.5f, 1 };
@@ -893,6 +897,12 @@ static void test_scene_no_acne(void)
 	gfx_fx_set("temporal", 0.85f);
 }
 
+/*
+ * The sun's shadow map: a post 10 ahead, 3 high, the sun beyond it and up at
+ * about 27 degrees. Its shadow reaches 6 along the floor toward the camera,
+ * far past what contact shadows see. Beside it the floor is lit, and with the
+ * sun behind the camera the floor before it is lit too.
+ */
 static void test_scene_sun_map(void)
 {
 	const float beyond[3] = { 0, 0.5f, 1 }, behind[3] = { 0, 0.5f, -1 };
@@ -1127,12 +1137,18 @@ static void test_scene_sun_cache(void)
 	gfx_buf_destroy(b);
 }
 
-/* A texture the game destroys: a card a unit behind the camera, drawn with it for its alpha test, out of
- * view and drawn from the cache (shaded the frame after). The texture destroyed between frames, the
- * cached card goes; destroyed partway through the scene that drew it, the card goes into no cache.
- * Either way no later frame draws it, which would read the texture that went (#83: on Vulkan, a
- * destroyed image view). gfx_metal.m's cache holds its own reference to the texture, so there the card
- * still casts until its entry goes. A card with no alpha test casts with no texture: it stays. */
+/*
+ * A texture the game destroys. A card a unit behind the camera is drawn with
+ * it for its alpha test, out of view, and drawn from the cache (shaded the
+ * frame after).
+ * - Texture destroyed between frames: the cached card goes.
+ * - Destroyed partway through the scene that drew it: the card goes into no
+ *   cache.
+ * Either way no later frame draws it, since that would read the destroyed
+ * texture (#83: on Vulkan, a destroyed image view). gfx_metal.m's cache holds
+ * its own reference to the texture, so there the card still casts until its
+ * entry goes. A card with no alpha test casts with no texture, so it stays.
+ */
 static void test_scene_sun_cache_tex(void)
 {
 	const float behind[3] = { 0, 0.5f, -1 };
@@ -1282,11 +1298,14 @@ static void test_scene_sun_sharp(void)
 	gfx_fx_set("temporal", 0.85f);
 }
 
-/* The scene filter: a 1024x1024 scene of 8-pixel stripes drawn at 32x32 onto a large target (512x512, as the
- * world onto the back buffer) is gray, where one bilinear sample per pixel (every pixel lands on a white row)
- * is white - the shimmer. Onto a small target (this test's 32x32, as the game's 256x256 ones) it is that one
- * sample, filter or not: the game never filtered those, and rebuilding the scene's mips for each was a crowd's
- * whole frame. */
+/*
+ * The scene filter. A 1024x1024 scene of 8-pixel stripes drawn at 32x32 onto
+ * a large target (512x512, as the world onto the back buffer) is gray. One
+ * bilinear sample per pixel would be white (every pixel lands on a white
+ * row): the shimmer. Onto a small target (this test's 32x32, as the game's
+ * 256x256 ones) it is that one sample, filter or not. The game never filtered
+ * those, and rebuilding the scene's mips for each costs a crowd's whole frame.
+ */
 static void test_scene_filter(void)
 {
 	enum { B = 1024, L = 512 };

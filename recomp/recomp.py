@@ -4,27 +4,34 @@
       [--functions 0x10317480,0x10312980,...] [--all] [--stats] [--hooks name=0x100863d6,...]
       [--wraps name=0x10080dc0,...] [--patches <patches.json>]
 
---functions translates those entries plus everything they reach by direct call or tail jump
-(the closure), which is what a differential test needs. --all translates every function in the
-metadata. Output: funcs.h (prototypes), funcs_NNN.c (translations), table.c (address -> function
-table for indirect calls), and with --stats a coverage report of unimplemented instructions.
+Options:
+  --functions  Translate those entries and everything they reach by direct
+               call or tail jump. A differential test needs this closure.
+  --all        Translate every function in the metadata.
+  --stats      Also print a coverage report of unimplemented instructions.
+  --hooks      Instructions where the host may step in (builds.json
+               "hooks"). Before each one, the translation stores the guest's
+               registers, calls rt_hook_<name> (a GuestFn in table.c, NULL
+               until the host sets it), and reloads them.
+  --wraps      Functions the host may replace (builds.json "wraps").
+               f_XXXXXXXX's translation becomes f_XXXXXXXX_body. f_XXXXXXXX
+               calls rt_wrap_<name> instead when the host sets it. The wrap
+               runs at the function's entry (esp at the return address) and
+               either calls rt_orig_<name> (the body) or returns for it
+               (runtime.h rt_return). Direct calls, tail jumps and rt_table
+               (indirect calls, vtables) all reach the wrap.
+  --patches    Code patches addons write over the game's code (builds.json
+               "patches", {"group": {"0xADDR": "hexbytes", ...}, ...}). The
+               recompiled C would never run those bytes otherwise. Each
+               function a group touches is translated again with the bytes
+               in place, as f_XXXXXXXX_p_<group>. It runs instead of the
+               original while the host sets rt_patch_<group>, which
+               host/addons/patch.c does while the bytes are in guest memory.
+               table.c lists the patches (rt_patches) for the host to check.
 
---hooks names instructions where the host may step in (recomp/meta/builds.json "hooks"): before each, the
-translation calls the host function pointer rt_hook_<name> (GuestFn, defined in table.c, NULL until
-the host sets it) with the guest's registers stored, and reloads them after.
-
---wraps names whole functions the host may replace (recomp/meta/builds.json "wraps"): the translation of
-f_XXXXXXXX becomes f_XXXXXXXX_body, and f_XXXXXXXX calls the host's rt_wrap_<name> (NULL until the
-host sets it) instead of it when set. The host runs at the function's entry (esp at the return
-address) and either calls rt_orig_<name> (the body) or returns for it (runtime.h rt_return).
-Every call reaches the wrap: direct calls, tail jumps and rt_table (indirect calls, vtables).
-
---patches names code patches addons make ({"group": {"0xADDR": "hexbytes", ...}, ...}, from
-recomp/meta/builds.json "patches"): the bytes an addon writes over the game's code, which the recompiled C
-would otherwise never run. Each function a group touches is translated a second time with the
-group's bytes in place (f_XXXXXXXX_p_<group>), and runs instead of the original while the host sets
-rt_patch_<group> (host/addons/patch.c: while those bytes are in guest memory). table.c lists the
-patches (rt_patches) for the host to check.
+Output: funcs.h (prototypes), funcs_NNN.c (translations) and table.c (the
+address-to-function table for indirect calls). builds.json is
+recomp/meta/builds.json.
 """
 import argparse
 import collections
@@ -38,18 +45,20 @@ import pefile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from x86c import FunctionTranslator  # noqa: E402
 
-# The MSVC CRT's _setjmp3, up to where it stores the return address: mov edx,[esp+4]; then ebp,
-# ebx, edi, esi, esp and [esp] into the jmp_buf. Found by its bytes, so every build has it without
-# an address in the metadata (FFXiMain 2026-09-03: 0x103161e4, 2026-10-05: 0x10316224, 2026-11-02:
-# 0x10317824). A call to it is followed by the host's setjmp (x86c.py call, runtime.c), which is
-# where the CRT's longjmp lands.
+# The MSVC CRT's _setjmp3, up to where it stores the return address:
+# mov edx,[esp+4], then ebp, ebx, edi, esi, esp and [esp] into the jmp_buf.
+# It is found by its bytes, so the metadata needs no address for it.
+# FFXiMain 2026-09-03 has it at 0x103161e4, 2026-10-05 at 0x10316224 and
+# 2026-11-02 at 0x10317824. Each call to it is followed by the host's setjmp
+# (x86c.py call, runtime.c), which is where the CRT's longjmp lands.
 SETJMP3 = bytes.fromhex('8b542404' '892a' '895a04' '897a08' '89720c' '896210' '8b0424' '894214')
 
 
 class Program:
     def __init__(self, meta, image_path):
         self.meta = meta
-        self.prefix = 'f_'  # translated function names: f_XXXXXXXX (FFXiMain), <module>_XXXXXXXX otherwise
+        # Translated names: f_XXXXXXXX for FFXiMain, <module>_XXXXXXXX else.
+        self.prefix = 'f_'
         pe = pefile.PE(image_path, fast_load=True)
         self.base = pe.OPTIONAL_HEADER.ImageBase
         if self.base != meta['image_base']:
@@ -73,14 +82,22 @@ class Program:
         self.setjmp_sites = []  # the return address of every call to _setjmp3 translated
 
     def add_data_entries(self, pe):
-        """Code the image's data points at (vtables, callbacks, exception handlers) is called
-        indirectly, so each such address must be an entry. The metadata misses some: Ghidra folds a
-        small function into the one that tail-jumps to it (FFXiMain 2026-09-03: 0x100542e0, slot 0
-        of the vtable at 0x1032b69c, a range of 0x10054460), and leaves a few out altogether
-        (0x1019d090). A folded one becomes an entry with its host's ranges (the translation starts
-        at the entry, and every branch back into the host stays inside it); one outside every
-        range, when it decodes as code up to a ret. Returns the entries that sit inside another
-        function's body (the Windows loader must not put a 5-byte jmp there)."""
+        """Adds entries for code that the image's data points at.
+
+        Vtables, callbacks and exception handlers are called indirectly, so
+        each address must be an entry. The metadata misses some:
+          * Ghidra folds a small function into the one that tail-jumps to
+            it. FFXiMain 2026-09-03: 0x100542e0, slot 0 of the vtable at
+            0x1032b69c, sits in a range of 0x10054460. It becomes an entry
+            with its host's ranges, so branches back into the host stay
+            inside the translation.
+          * Ghidra leaves a few out (0x1019d090). One outside every range
+            becomes an entry if it decodes as code up to a ret.
+
+        Returns:
+            The entries inside another function's body. The Windows loader
+            must not put a 5-byte jmp there.
+        """
         import bisect
         import struct
         pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_BASERELOC']])
@@ -110,12 +127,16 @@ class Program:
         return inner
 
     def add_code_pointer_entries(self, spans, starts):
-        """The same for code that takes a function's address as an immediate - a callback stored
-        into a structure, an exception handler pushed - when the function lies outside every range
-        (FFXiMain 2026-09-03: 0x100a30b4 stores 0x100a3130, called through [esi+0x54] when the
-        settings menu opens). Those addresses are in .text's own relocations. Only immediates
-        count: an address used as a displacement is a table read (switch tables, byte maps), and
-        tables decode as code."""
+        """Adds entries for functions whose address code uses as an immediate.
+
+        Examples are a callback stored in a struct or an exception handler
+        pushed, when the function is outside every range. FFXiMain
+        2026-09-03: 0x100a30b4 stores 0x100a3130, called through
+        [esi+0x54] when the settings menu opens. These addresses are in
+        .text's own relocations. Only immediates count. An address used as
+        a displacement is a table read (switch tables, byte maps), and
+        tables decode as code.
+        """
         import bisect
         import struct
         text_lo, text_hi = self.meta['text']
@@ -152,12 +173,19 @@ class Program:
                 self.functions[target] = [[target, end]]
 
     def add_branch_entries(self):
-        """The same for direct branches: a call to an address that is not an entry, or a jump
-        into another function's body (FFXiMain 2026-09-03: 0x101f320f calls 0x101f0260, a range
-        of 0x1007ad70). Each target on one of the host's instruction boundaries becomes an entry,
-        so the branch is a call or tail call into its own translation; one inside an instruction
-        comes from data decoded as code (0x10069500 "jumps" into the operand of a call) and is left. Returns the
-        entries inside another function's body."""
+        """Adds entries for direct branches that land outside an entry.
+
+        This covers a call to an address that is not an entry, or a jump
+        into another function's body. FFXiMain 2026-09-03: 0x101f320f calls
+        0x101f0260, inside a range of 0x1007ad70. A target on one of the
+        host's instruction boundaries becomes an entry, so the branch is a
+        call or tail call into its own translation. A target inside an
+        instruction is data decoded as code and is skipped (0x10069500
+        "jumps" into a call's operand).
+
+        Returns:
+            The entries inside another function's body.
+        """
         import bisect
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)  # no detail: fast
         text_lo, text_hi = self.meta['text']
@@ -208,8 +236,11 @@ class Program:
         return a in self._boundaries[host]
 
     def code_until_ret(self, va, limit=0x1000):
-        """The end of straight-line code from va to its first ret, or 0 if it does not look like
-        code (it runs out, or reads ports: data tables inside .text decode as in/ins)."""
+        """Returns the end of straight-line code from va to its first ret.
+
+        Returns 0 if it does not look like code: it runs out, or uses ports
+        (data tables inside .text decode as in/ins).
+        """
         for ins in self.md.disasm(self.read(va, limit), va):
             if ins.mnemonic in ('in', 'out', 'insb', 'insd', 'outsb', 'outsd', 'hlt', 'cli', 'sti'):
                 return 0
@@ -220,9 +251,10 @@ class Program:
     def text_relocations(self, pe):
         """Every location in .text that holds an absolute image address.
 
-        They are not in the PE relocation directory (which covers .rdata/.data only): the packer's
-        stub applies them itself from a private table at the start of .reloc, in the ordinary
-        base-relocation block format, ending at the first block past .text or of size 0.
+        The PE relocation directory covers only .rdata and .data. The
+        packer's stub applies these itself, from a private table at the
+        start of .reloc. It uses the normal base-relocation block format and
+        ends at the first block past .text or of size 0.
         """
         import struct
         reloc = next(s for s in pe.sections if s.Name.rstrip(b'\0') == b'.reloc')
@@ -262,7 +294,7 @@ class Program:
 
 
 def write_if_changed(path, text):
-    """Leave unchanged files alone so an incremental C build only recompiles what moved."""
+    """Writes path only if it changed, so incremental builds stay small."""
     try:
         with open(path) as f:
             if f.read() == text:
@@ -274,7 +306,10 @@ def write_if_changed(path, text):
 
 
 def patch_kinds(prog, entries):
-    """0 if a 5-byte jmp fits at the entry without touching another entry or live bytes, else 1."""
+    """Returns 0 per entry if a 5-byte jmp fits there safely, else 1.
+
+    Safe means it touches no other entry and no live bytes.
+    """
     all_entries = sorted(prog.entries)
     nxt = {a: b for a, b in zip(all_entries, all_entries[1:])}
     kinds = []
@@ -301,7 +336,7 @@ def retail_dll():
 
 
 def image_constants(prog, image_path):
-    """What the loader needs to rebuild .text from the retail DLL and check it is the right build."""
+    """Returns what the loader needs to rebuild and verify .text."""
     sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools')))
     import unpack  # the static unpacker (tools/unpack.py)
     pe = pefile.PE(image_path, fast_load=True)
@@ -323,9 +358,12 @@ def image_constants(prog, image_path):
 
 
 def gate(prog, e, lines, variants):
-    """--wraps and --patches: the translation renamed to <fn>_body; each patched variant as
-    <fn>_p_<group>; <fn>_sel picks a variant whose patch is in place, else the body; and the entry
-    <fn> itself defers to the host's wrap when there is one, else to the selection."""
+    """Emits the entry glue for --wraps and --patches.
+
+    The translation is renamed <fn>_body and each patched variant
+    <fn>_p_<group>. <fn>_sel picks a variant whose patch is in place, else
+    the body. <fn> calls the host's wrap if set, else <fn>_sel.
+    """
     fn = '%s%08x' % (prog.prefix, e)
     head = 'void %s(Guest* g)' % fn
     if lines[0] != head:
@@ -354,8 +392,11 @@ def gate(prog, e, lines, variants):
 
 
 def report_setjmp(prog):
-    """_setjmp3 and the calls to it (x86c.py call). A resume address that is also an entry would be
-    found by rt_lookup_any before runtime.c's longjmp records, and run as a call: refuse it."""
+    """Reports _setjmp3 and its call sites (x86c.py call).
+
+    Refuses a resume address that is also an entry. rt_lookup_any would
+    find it before runtime.c's longjmp records and run it as a call.
+    """
     if not prog.setjmp:
         return
     sites = sorted(set(prog.setjmp_sites))
@@ -453,10 +494,12 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     entries = sorted(done)
-    # A second module relocates independently of FFXiMain: its translation reads its own delta.
+    # A second module relocates apart from FFXiMain, so it reads its own
+    # delta.
     delta = ('\n#undef RD\n#define RD rt_delta_%s\nextern uint32_t rt_delta_%s;\n' % (args.module, args.module)
              if args.module else '')
-    # every translated file includes funcs.h: rewritten unchanged, it would make every object out of date
+    # Every translated file includes funcs.h. Rewriting it unchanged would
+    # make every object out of date.
     h = ['/* generated by recomp.py - do not edit, do not commit */\n#pragma once\n#include "guest.h"\n%s\n' % delta]
     for e in entries:
         h.append('void %s%08x(Guest* g);\n' % (prog.prefix, e))
@@ -496,7 +539,8 @@ def main():
     with open(os.path.join(args.out, 'table.c'), 'w') as f:
         f.write('/* generated by recomp.py - do not edit, do not commit */\n#include "runtime.h"\n#include "funcs.h"\n\n')
         if args.module:
-            # A second module: one descriptor the runtime registers (rt_add_module), and its delta.
+            # A second module gets one descriptor, which the runtime
+            # registers with rt_add_module, and its delta.
             m = args.module
             f.write('uint32_t rt_delta_%s;\n\nstatic const RtEntry table[] = {\n' % m)
             for e in entries:
@@ -521,7 +565,8 @@ def main():
             f.write('GuestFn rt_wrap_%s; /* recomp.py --wraps */\nconst GuestFn rt_orig_%s = %s;\n' % (name, name, orig))
         for group in sorted(prog.patches):
             f.write('volatile int rt_patch_%s; /* recomp.py --patches */\n' % group)
-        # the patches, one entry per run of consecutive bytes, for the host to compare with memory
+        # One entry per run of patched bytes, for the host to compare with
+        # memory.
         f.write('static const unsigned char rt_patch_bytes[] = {')
         patch_runs, off = [], 0
         blob = []

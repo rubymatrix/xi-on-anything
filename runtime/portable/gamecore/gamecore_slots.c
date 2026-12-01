@@ -1,14 +1,19 @@
-/* Our own gamecore's function-table slots (R3). Every slot here follows its specification in
- * runtime/specs/gamecore-slots.*.txt (read from the retail gamecore and
- * checked against the live R3.0 call log); the comment on each names the retail function.
+/*
+ * Our own gamecore's function-table slots (R3). Each slot follows its spec in
+ * runtime/specs/gamecore-slots.*.txt (read from the retail gamecore and checked
+ * against the live R3.0 call log). The comment on each names the retail
+ * function.
  *
- * Every slot FFXI uses is cdecl: the caller pops the arguments, so slots return with RETC.
+ * Every slot FFXI uses is cdecl: the caller pops the arguments, so slots return
+ * with RETC.
  *
- * Session and lobby (gamecore-slots.session.txt). FFXiMain's lobby bring-up (0x100ed7f0) calls,
- * in order: 818 pump, 221/222 resolve the lobby's host name, 195/196 the presence status request,
- * 936 the authCode block, 1003 the session value V. On retail, V comes back with the status
- * request's reply; here the host supplies it (gamecore_set_session),
- * byte-identical to the session value in LSB's account table, which LSB's lobby checks. */
+ * Session and lobby (gamecore-slots.session.txt). FFXiMain's lobby bring-up
+ * (0x100ed7f0) calls, in order: 818 pump, 221/222 resolve the lobby's host
+ * name, 195/196 the presence status request, 936 the authCode block, 1003 the
+ * session value V. On retail, V comes back with the status request's reply.
+ * Here the host supplies it (gamecore_set_session), byte-identical to the
+ * session value in LSB's account table, which LSB's lobby checks.
+ */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -122,7 +127,7 @@ static void s195_status_begin(Guest *g)
 		RETC(0xFFFFE3EFu); /* -7185 */
 	if (openstat != -2 && (openstat < 0 || openstat > 4))
 		RETC(0xFFFFE3EFu);
-	/* what 189/190/204/206/207 report from now on (gamecore_presence.c) */
+	/* what 189/190/204/206/207 report from here on (gamecore_presence.c) */
 	presence_update(handle, chr, mode, openstat, (int32_t)ARG(5));
 	const GamecoreRequestHost *host = gamecore_request_host();
 	if (host) {
@@ -181,21 +186,30 @@ static void s196_status_poll(Guest *g)
 	RETC(1);
 }
 
-/* 936 (0x10020020): the 0x34-byte authCode block, which FFXiMain puts into RequestLobbyLogin
- * (0x26) and hashes into RequestSelectChr (0x07): whatever the host was given
- * (gamecore_set_auth_block: a launcher that signed in made it), zeros otherwise. LSB reads none of it; the call succeeding is what matters
- * there, since it switches FFXiMain to hashing V as a fixed 16 bytes. */
-/* Where retail's FFXiMain was loaded in a captured retail session: it is moved off its preferred base
- * there, while ours sits at it. */
+/*
+ * 936 (0x10020020): the 0x34-byte authCode block. FFXiMain puts it into
+ * RequestLobbyLogin (0x26) and hashes it into RequestSelectChr (0x07). It holds
+ * what the host was given (gamecore_set_auth_block, made by a launcher that
+ * signed in), or zeros. LSB reads none of it. What matters there is that the
+ * call succeeds, since that switches FFXiMain to hashing V as a fixed 16 bytes.
+ */
+/*
+ * Where retail's FFXiMain was loaded in a captured retail session. Retail moved
+ * it off its preferred base; ours sits at it.
+ */
 #define kRetailMainBase 0x0dc00000u
 
 static void s936_auth_block(Guest *g)
 {
 	uint8_t *out = ARGP(0);
 	memcpy(out, g_auth_block, sizeof g_auth_block);
-	/* FFXiMain copies 0x40 bytes from this buffer into 0x26 and 0x07 (0x100d0c00, 0x100f63f0), but the
-     * block is 0x34: the last 12 bytes are its own stack, left there by earlier calls, and they hold
-     * addresses in its image. Retail's image sits elsewhere, so they are moved to where it was. */
+	/*
+	 * FFXiMain copies 0x40 bytes from this buffer into 0x26 and 0x07
+	 * (0x100d0c00, 0x100f63f0), but the block is 0x34. The last 12 bytes
+	 * are its own stack, left by earlier calls, and hold addresses in its
+	 * image. Retail's image sits elsewhere, so they are moved to where it
+	 * was.
+	 */
 	for (unsigned i = sizeof g_auth_block; i + 4 <= 0x40; i += 4) {
 		uint32_t v;
 		memcpy(&v, out + i, 4);

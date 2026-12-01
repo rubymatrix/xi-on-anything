@@ -35,7 +35,7 @@ read by hand with newbuild.py dis in both builds:
                        mov [cexi_player],esi`: same body, +0x150 (neighbours +0x140) -> 0x100fa2d0;
                        tools/version/frame_sites.py later found the same address on its own
   page_ctor            `push esi ; mov esi,ecx ; lea ecx,[esi+4] ; call ...` -> 0x10197f50 (+0x15d0)
-  patches (bytes unchanged; the address is where the same instruction now sits):
+  patches (bytes unchanged; the address is where the same instruction sits in this build):
     ahcolors           the imm32 of `mov ebp,0x80808080` after `mov eax,[esi+0x14d0]`
                        0x101f5517 -> 0x101f6acd (+0x15b6, as its two neighbours)
     quicksets_101a7af0 `jne` after `call ; test al,al` 0x101a7b62 -> 0x101a9132 (+0x15d0)

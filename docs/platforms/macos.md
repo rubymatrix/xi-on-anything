@@ -15,7 +15,7 @@ The main platform: the game recompiled to arm64 and drawn with Metal. No Wine, n
 1. Open Terminal and paste:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/install.sh | bash
    ```
 
    It downloads the latest launcher, checks it against the release's checksums, installs
@@ -30,7 +30,7 @@ Install with the line above. Run it again to reinstall.
 ## Option 2: build from source, one line
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubymatrix/xi-on-anything/main/tools/install-source.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ff-on-anything/xi-on-anything/main/tools/install-source.sh | bash
 ```
 
 1. It installs Apple's command line tools if missing (a dialog: click **Install**).
@@ -54,7 +54,7 @@ is `~/Library/Application Support/FFXIRecompile/source/build/setup.log`. From a 
 ## Option 3: build by hand
 
 ```bash
-git clone https://github.com/rubymatrix/xi-on-anything.git && cd xi-on-anything
+git clone https://github.com/ff-on-anything/xi-on-anything.git && cd xi-on-anything
 pip3 install capstone pefile        # SDL3 and mbedtls are vendored and built with clang
 python3 tools/build_posix.py prepare --game ~/SquareEnix/"FINAL FANTASY XI"
 python3 tools/build_posix.py host64  --game ~/SquareEnix/"FINAL FANTASY XI"   # build/host64

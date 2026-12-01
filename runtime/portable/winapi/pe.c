@@ -85,9 +85,13 @@ static unsigned apply_relocs(uint32_t base, uint32_t at, uint32_t limit,
 	return n;
 }
 
-/* Maps a pinned build at load_base: sections, the packed section into .text, relocations (when load_base is not
- * the preferred base: the PE directory, which covers .rdata/.data, and the unpacking stub's private
- * .text table at the start of .reloc - unless the directory is that table), imports to thunks. */
+/*
+ * Maps a pinned build at load_base: sections, the packed section into .text,
+ * relocations, and imports to thunks. Relocations apply when load_base is not
+ * the preferred base: the PE directory (covering .rdata/.data), and the
+ * unpacking stub's private .text table at the start of .reloc, unless the
+ * directory is that table.
+ */
 static int map_build(const char *path, const Build *b, uint32_t load_base)
 {
 	size_t size = 0;

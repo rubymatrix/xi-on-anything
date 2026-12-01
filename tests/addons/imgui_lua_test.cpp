@@ -1,22 +1,29 @@
-/* Headless test of the IGuiManager Lua binding (host/addons/gui_lua.cpp).
+/*
+ * Headless test of the IGuiManager Lua binding (host/addons/gui_lua.cpp).
  *
- * Build and run (from the repo root; needs build/third_party/{imgui,luajit}.a from tools/thirdparty.py):
+ * Build and run from the repo root. Needs build/third_party/{imgui,luajit}.a
+ * from tools/thirdparty.py:
  *
  *   clang++ -std=c++17 -O1 -g -Ithird_party/imgui -Ithird_party/luajit/src -Ihost/addons \
  *     '-DIMGUI_USER_CONFIG="../../host/addons/imconfig_xi.h"' \
  *     tests/addons/imgui_lua_test.cpp host/addons/gui_lua.cpp build/third_party/imgui.a build/third_party/luajit.a \
  *     -framework ApplicationServices -o build/imgui_lua_test && build/imgui_lua_test [ASHITA_DIR]
  *
- * ASHITA_DIR defaults to ../addon-deps/Ashita-v4beta (next to the repo). The test:
- *   1. semantics: conventions checked from Lua (tables at [1], multiple returns, live objects, overloads,
- *      the frame guard, a simulated click on a Checkbox and typing into an InputText);
- *   2. every manager function: each IGuiManager function from Ashita's annotations called once inside a
- *      frame with default-ish arguments derived from its annotated parameter types (Begin/End and
- *      Push/Pop pairs kept balanced), under pcall;
- *   3. real addons: several of Ashita's own addons loaded unmodified (their d3d_present handlers run for a
- *      few frames with every is_open flag forced on), with Ashita's real libs/imgui.lua and minimal stubs
- *      for the other AshitaCore managers.
- * It fails on any Lua error. ImGui assertions are counted and printed (the host logs and continues). */
+ * ASHITA_DIR defaults to ../addon-deps/Ashita-v4beta, next to the repo.
+ * It tests:
+ *   1. semantics, checked from Lua: tables at [1], multiple returns, live
+ *      objects, overloads, the frame guard, a simulated Checkbox click and
+ *      typing into an InputText;
+ *   2. every IGuiManager function from Ashita's annotations, called once in a
+ *      frame under pcall, with arguments built from the annotated parameter
+ *      types (Begin/End and Push/Pop pairs kept balanced);
+ *   3. several of Ashita's own addons, loaded unmodified with Ashita's real
+ *      libs/imgui.lua and small stubs for the other AshitaCore managers. Their
+ *      d3d_present handlers run for a few frames with every is_open flag on.
+ *
+ * Any Lua error fails the test. ImGui assertions are counted and printed (the
+ * host logs them and carries on).
+ */
 #include "gui_lua.h"
 
 extern "C" {

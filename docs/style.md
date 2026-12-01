@@ -9,6 +9,22 @@ matters most here and where we differ.
 [kernel]: https://www.kernel.org/doc/html/latest/process/coding-style.html
 [google]: https://google.github.io/styleguide/pyguide.html
 
+## Writing
+
+These rules cover every piece of text in the project: comments,
+docstrings, docs, READMEs, agent skills, commit messages, pull requests,
+and log and UI messages. People read it, so write for people.
+
+- Plain English. Short sentences, simple words, one idea per sentence.
+- Say it once. Do not over-explain, repeat a point in other words, or
+  explain what the reader can already see.
+- No walls of text. Keep paragraphs to a few lines. When a block grows
+  long, cut it, or split it into a list or a section with a heading.
+- Lead with what the reader needs. Background comes after, if at all.
+- No filler ("note that", "basically", "in order to", "it is worth
+  noting"), no hedging, no jargon chains.
+- Cut until removing more would lose a fact.
+
 ## Comments
 
 Comments are for people reading the code later. Write them so a new
@@ -156,9 +172,25 @@ reports only problems on lines you added or changed.
 
 CI runs the same check on every pull request.
 
+## Commit messages
+
+Short and to the point. A commit message is not a book.
+
+- Subject: one line, under about 60 characters, in plain words. Say what
+  the change does: "Fix sun shadows flickering on Metal".
+- Body: only when the reason is not obvious. A few lines at most.
+- Do not list the files you touched or restate the diff.
+
 ## Pull requests
 
 GitHub fills new pull requests from
 [.github/pull_request_template.md](../.github/pull_request_template.md):
 why, what changed, risk, testing. The comment rules above apply to the
 description too. Keep it short, and report only what you checked.
+
+- **Title:** say in plain words what the PR fixes or adds, as a user
+  would see it. Write "Fix OpenGL linker error on Windows", not
+  "fix(build): link plat_win.c into gfxtest-gl". No type prefixes.
+- **Captures:** a fix shows the problem before and after. Use
+  screenshots or video for anything visible, and log or terminal output
+  for the rest. Put them in the Testing section.

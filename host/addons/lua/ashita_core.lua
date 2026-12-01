@@ -3,12 +3,21 @@ AshitaCore (IAshitaCore) and its managers, over the host's xi.* API.
 
     local core = require('xi.ashita_core')   -- { AshitaCore, LogManager, AddonManager }
 
-Managers: Chat, Configuration (INI files; 'boot' is the boot config), Font / Primitive
-(ashita_fonts.lua), Gui (xi.ui.imgui()), Input (keyboard binds through the host's bind table),
-Memory (ashita_memory.lua), Offset / Pointer (<install>/config/ashita/ashita.offsets.ini,
-ashita.pointers.ini and their custom.* overrides; patterns scanned in FFXiMain.dll's code),
-Packet, Plugin (only the addons plugin exists here), PolPlugin (none), Properties, Resource
-(xi.res, from the game's DATs).
+Managers:
+  Chat
+  Configuration   INI files. 'boot' is the boot config.
+  Font, Primitive ashita_fonts.lua
+  Gui             xi.ui.imgui()
+  Input           keyboard binds, through the host's bind table
+  Memory          ashita_memory.lua
+  Offset, Pointer <install>/config/ashita/ashita.offsets.ini and
+                  ashita.pointers.ini, plus their custom.* overrides.
+                  Patterns are scanned in FFXiMain.dll's code.
+  Packet
+  Plugin          only the addons plugin exists here
+  PolPlugin       none
+  Properties
+  Resource        xi.res, from the game's DATs
 --]]
 
 local ffi = require('ffi')
@@ -24,11 +33,13 @@ local M = {}
 local ROOT = xi.info.root -- host path, trailing '/'
 local function config_path(rel) return ROOT .. 'config/' .. rel end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- INI files
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
--- { sections = { name(lower) -> { name=, keys = { key(lower) -> { key=, value= } }, order = {} } }, order = {} }
+-- An INI file:
+--   { sections = { name(lower) -> section }, order = {} }
+--   section = { name=, keys = { key(lower) -> { key=, value= } }, order = {} }
 local function ini_new() return { sections = {}, order = {} } end
 
 local function ini_section(ini, name, create)
@@ -104,9 +115,9 @@ local function ini_text(ini)
     return table.concat(out, '\n')
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IConfigurationManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local configs = {} -- alias(lower) -> ini
 
@@ -132,7 +143,8 @@ local function config(alias)
     return c
 end
 
--- the game's real window size stands in for the boot config's registry resolution
+-- the game's real window size stands in for the boot config's registry
+-- resolution
 local function live_value(alias, section, key)
     if tostring(alias):lower() ~= 'boot' or tostring(section):lower() ~= 'ffxi.registry' then return nil end
     local w, h = xi.ui.screen()
@@ -236,9 +248,9 @@ CFG.GetDouble = number_getter(false)
 
 local ConfigurationManager = object(class('IConfigurationManager', CFG))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IOffsetManager / IPointerManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local function load_pair(base, custom)
     local ini = ini_new()
@@ -316,9 +328,9 @@ end
 function PTR:Delete(name) pointers[tostring(name):lower()] = nil end
 local PointerManager = object(class('IPointerManager', PTR))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IChatManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local CHAT = {}
 local silent_aliases = false
@@ -342,9 +354,10 @@ CHAT.AddChatMessage = CHAT.Write
 function CHAT:ParseAutoTranslate(msg, use_brackets)
     msg = tostring(msg or '')
     return (msg:gsub('\xFD(.)(.)(.)(.)\xFD', function(k, l, b2, b3)
-        -- in the reader's language (0, the default), not the sender's (the token's own byte), as
-        -- the game shows it. One we cannot read as a ?, not its raw bytes: addons that split lines
-        -- on control bytes (timestamp, on 07 and 0A) would cut the code in two
+        -- Use the reader's language (0, the default), not the sender's
+        -- (the token's own byte), as the game does. A phrase we cannot
+        -- read becomes '?', not its raw bytes. Addons that split lines on
+        -- control bytes (timestamp, on 07 and 0A) would cut the code in two.
         local s = xi.res.auto_translate(k:byte(), 0, b2:byte(), b3:byte()) or '?'
         if use_brackets then return '\xEF\x27' .. s .. '\xEF\x28' end
         return s
@@ -383,9 +396,9 @@ function CHAT:SetSilentAliases(v) silent_aliases = v and true or false end
 
 local ChatManager = object(class('IChatManager', CHAT))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IPacketManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local function packet_bytes(id, packet)
     local s = util.bytes(packet)
@@ -417,9 +430,9 @@ function PKT:QueuePacket(id, len, align, p1, p2, callback)
 end
 local PacketManager = object(class('IPacketManager', PKT))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IPluginManager / IPolPluginManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local ADDONS_PLUGIN = {}
 function ADDONS_PLUGIN:GetName() return 'Addons' end
@@ -455,9 +468,9 @@ function POL:Count() return 0 end
 function POL:RaiseEvent() end
 local PolPluginManager = object(class('IPolPluginManager', POL))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IProperties
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local GAME_HWND = 0x00010010 -- a stand-in: there is one window and no Win32 behind it
 local props = { ambient_enabled = false, ambient_color = 0xFFFFFFFF, fill_mode = 3, style = 0x16CF0000, style_ex = 0 }
@@ -482,9 +495,9 @@ function PROP:SetD3DAmbientColor(v) props.ambient_color = u32(v) end
 function PROP:SetD3DFillMode(v) props.fill_mode = tonumber(v) or 3 end
 local Properties = object(class('IProperties', PROP))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IInputManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local binds = {} -- key text -> command (binds made through IKeyboard)
 local kb = { windows_key = false, block = false, block_binds_during_input = true, silent = false }
@@ -498,9 +511,11 @@ local function bind_text(key, down, alt, apps, ctrl, shift, win, closed, open)
         (shift and '+' or '') .. (closed and '%' or '') .. (open and '$' or '') .. name, down
 end
 
--- With block_binds_during_input a bind that names neither chat state runs only with the chat line
--- closed, as Ashita's do; the host gets it with '%'.
-local open_any = {} -- key text -> { text with '%', command, up }: such binds, to redo when it changes
+-- With block_binds_during_input, a bind that names neither chat state runs
+-- only while the chat line is closed, as in Ashita. The host gets it with '%'.
+-- open_any holds such binds, to redo when the setting changes:
+-- key text -> { text with '%', command, up }.
+local open_any = {}
 local function host_bind(text, command, up, any)
     local host = text
     if any then
@@ -599,9 +614,9 @@ function INP:GetDisableGamepad() return pads.disable end
 function INP:SetDisableGamepad(v) pads.disable = v and true or false end
 local InputManager = object(class('IInputManager', INP))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- ILogManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local log_level = 5
 local LOG = {}
@@ -616,20 +631,22 @@ function LOG:SetLogLevel(v) log_level = tonumber(v) or log_level end
 function LOG:GetPointer() return 0 end
 local LogManager = object(class('ILogManager', LOG))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IResourceManager
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local res = xi.res
 
--- Ashita's per-language text: [1] the default language, [2] Japanese, [3] English
+-- Ashita's per-language text: [1] the default language, [2] Japanese, [3]
+-- English
 local function names(t)
     t = t or {}
     local en, ja = t.en or '', t.ja or ''
     return { [0] = en, [1] = en, [2] = ja, [3] = en }
 end
 
--- a BMP file (what D3DX's *FromFileInMemory wants) around a DIB (BITMAPINFOHEADER onward)
+-- Wraps a DIB (BITMAPINFOHEADER onward) in a BMP file, which D3DX's
+-- *FromFileInMemory wants.
 local function bmp_file(dib)
     if not dib or #dib < 40 then return nil end
     local function u32le(s, o) local a, b2, c, d = s:byte(o, o + 3) return a + b2 * 256 + c * 65536 + d * 16777216 end
@@ -645,7 +662,7 @@ local function bmp_file(dib)
 end
 
 local function icon_fields(t, fn, id)
-    -- lazily: decoding the icon costs
+    -- Lazy, because decoding the icon is slow.
     return setmetatable(t, {
         __index = function(tt, k)
             if k ~= 'Bitmap' and k ~= 'ImageSize' and k ~= 'ImageType' and k ~= 'ImageName' then return nil end
@@ -796,15 +813,16 @@ function RES:GetSpellRange(id, area)
 end
 local ResourceManager = object(class('IResourceManager', RES))
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IMemoryManager (ashita_memory.lua), IGuiManager (xi.ui.imgui())
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local memory_src = xi.embedded('ashita_memory')
 local MemoryManager = assert(loadstring(memory_src, '=[xi ashita_memory]'))(xi.game)
--- a manager call on a missing member: loud like the rest
+-- A call to a missing manager member fails loudly, like the rest.
 setmetatable(MemoryManager, class('IMemoryManager', {}))
--- members addons test for that Ashita doesn't have (its usertypes answer nil): nil here too
+-- Members addons test for that Ashita lacks. Its usertypes answer nil, so
+-- these do too.
 local memory_nils = { IPlayer = { isZoning = true } }
 for name, iface in pairs(MemoryManager.interfaces) do
     if getmetatable(iface) == nil then
@@ -816,9 +834,9 @@ for name, iface in pairs(MemoryManager.interfaces) do
     end
 end
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- IAshitaCore
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local CORE = {}
 function CORE:GetHandle() return 0 end
@@ -849,7 +867,7 @@ function CORE:GetSystemMetrics(index)
     if index == 1 or index == 17 or index == 79 then return h or 0 end
     return 0
 end
--- window management on the host's single window: nothing to do
+-- The host has a single window, so window management does nothing.
 function CORE:SendMessageA() return 0 end
 function CORE:SetCursorPos() return true end
 function CORE:SetFocus() return GAME_HWND end
@@ -860,9 +878,9 @@ M.AshitaCore = object(class('IAshitaCore', CORE))
 M.LogManager = LogManager
 M.MemoryManager = MemoryManager
 
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 -- AddonManager (the addons plugin's own table)
-------------------------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
 
 local meta_cache = {}
 local function addon_meta(name)

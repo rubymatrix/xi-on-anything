@@ -1,15 +1,21 @@
-/* drawcost: the CPU cost of a draw call on the Switch, on OpenGL (Mesa 26, nouveau) and on deko3d.
+/*
+ * drawcost: measures the CPU cost of a draw call on the Switch, on OpenGL
+ * (Mesa 26, nouveau) and on deko3d.
  *
- * Both paths draw the same scene: N small indexed draws a frame (default 1,500), each one rebinding
- *   - a uniform block range: a 256-byte slice of one big uniform buffer, a different one per draw;
- *   - the texture on unit 0: one of 16 small textures, a different one per draw;
- *   - the vertex buffer: one of 8, a different one per draw;
- *   - the program (vertex + fragment): one of 4, every prog_every draws (default 4).
- * A mode chooses which of these are rebound (all, none, or one at a time), to split the cost.
- * The mesh is a 2x2 grid of quads (9 vertices, 8 triangles, 24 u16 indices), about 12 pixels on screen.
+ * Both paths draw the same scene: N small indexed draws a frame (default
+ * 1,500). Each draw rebinds:
+ * - a uniform block range: a different 256-byte slice of one big buffer
+ * - the texture on unit 0: a different one of 16 small textures
+ * - the vertex buffer: a different one of 8
+ * - the program (vertex + fragment): one of 4, every prog_every draws
+ *   (default 4)
+ * A mode picks which of these are rebound (all, none, or one at a time) to
+ * split the cost. The mesh is a 2x2 grid of quads (9 vertices, 8 triangles,
+ * 24 u16 indices), about 12 pixels on screen.
  *
- * Everything here runs on the main thread, and only the main thread writes the log (another thread's
- * stdio breaks the main thread's on the Switch). */
+ * Everything runs on the main thread, and only the main thread writes the
+ * log. On the Switch, stdio from another thread breaks the main thread's.
+ */
 #pragma once
 
 #include <stdint.h>
@@ -38,21 +44,37 @@ enum {
 		-1, /* the "game" mode: dc_game's frame, not the N-draw loop */
 };
 
-/* --- the "game" mode: a frame shaped like gfx_gl.c's in a busy town (gfx_draw and gfx_chars_draw) -------------
- * DC_G_DRAWS game draws, then DC_CH_CHARS characters of DC_CH_ITEMS items each. Each game draw:
- *   - writes a fresh DC_G_UWRITE-byte uniform block into the frame's ring (256-aligned) and binds its range
- *     (DC_G_URANGE bytes, read by both stages);
- *   - reads its vertices from a texture buffer (R32UI words, texelFetch by gl_VertexID): one of DC_G_NSTATIC static
- *     buffers, or the ring (with the vertices written into it this frame), the word offset in the uniform block;
- *   - samples two stage textures (unit 0 changes every 2 draws, unit 1 every 8) with a sampler from DC_G_NSAMP;
- *   - draws non-indexed (DrawArrays, 24 vertices), or indexed with its indices in the ring (1 in 4), or with a
- *     static index buffer (1 in 80);
- * with a program switch every 8 draws (of DC_G_NPROG), a fixed-function toggle every 3 (blend, depth write, depth
- * function, cull in turn), and render-target visits: 40 a frame of 3 draws each away from the main 1280x720 target
- * (with depth): 25 to a 1280x720 target without depth, 10 to a 16x16 probe (cleared), 5 to a 256x256 one.
- * Each character: a fresh 2 KB state block (bound once), its index buffer and sampler; each item: a fresh 32-byte
- * item block and 512-byte palette (bound), two texture buffers (vertices, UVs), a texture, DrawElements (every
- * other item 2 instances). Then the main target is blitted to the screen. */
+/*
+ * --- the "game" mode ---
+ *
+ * A frame shaped like gfx_gl.c's in a busy town (gfx_draw and
+ * gfx_chars_draw): DC_G_DRAWS game draws, then DC_CH_CHARS characters of
+ * DC_CH_ITEMS items each.
+ *
+ * Each game draw:
+ * - writes a fresh DC_G_UWRITE-byte uniform block into the frame's ring
+ *   (256-aligned) and binds its range (DC_G_URANGE bytes, read by both
+ *   stages)
+ * - reads its vertices from a texture buffer (R32UI words, texelFetch by
+ *   gl_VertexID): one of DC_G_NSTATIC static buffers, or the ring with this
+ *   frame's vertices. The word offset is in the uniform block.
+ * - samples two stage textures (unit 0 changes every 2 draws, unit 1 every
+ *   8) with a sampler from DC_G_NSAMP
+ * - draws non-indexed (DrawArrays, 24 vertices), indexed from the ring
+ *   (1 in 4), or from a static index buffer (1 in 80)
+ *
+ * Across draws: a program switch every 8 draws (of DC_G_NPROG), and a
+ * fixed-function toggle every 3 (blend, depth write, depth function, cull in
+ * turn). 40 render-target visits a frame, 3 draws each, away from the main
+ * 1280x720 target with depth: 25 to a 1280x720 target without depth, 10 to a
+ * cleared 16x16 probe, 5 to a 256x256 one.
+ *
+ * Each character: a fresh 2 KB state block (bound once), its index buffer
+ * and sampler. Each item: a fresh 32-byte item block and 512-byte palette
+ * (bound), two texture buffers (vertices, UVs), a texture, and DrawElements
+ * (every other item has 2 instances). Then the main target is blitted to the
+ * screen.
+ */
 #define DC_G_DRAWS 1100
 #define DC_G_NPROG 8
 #define DC_G_PROG_EVERY 8
@@ -99,8 +121,10 @@ void dc_game_words(int mesh, int indexed, uint32_t *out);
 void dc_game_uniforms(int draw, int base_words,
 		      float *block /* DC_G_URANGE bytes */);
 
-/* what a frame bound, counted by the path as it calls the API (both paths skip a bind of what is bound already,
- * as gfx_gl.c's st_* do) */
+/*
+ * What a frame bound, counted by the path as it calls the API. Both paths
+ * skip binding what is already bound, as gfx_gl.c's st_* do.
+ */
 typedef struct {
 	uint32_t draws, progs, stage_tex, samplers, stream_tex, ubo, state, ebo,
 		rt, ring_bytes;
@@ -153,8 +177,11 @@ static inline int dc_prog_of(int draw)
 	       DC_NPROG;
 }
 
-/* start: the config file beside the .nro (<dir>/drawcost.cfg; unknown keys become environment variables,
- * e.g. mesa_glthread=false), the log (<dir>/<log_name>), the clocks */
+/*
+ * Start-up: reads the config file beside the .nro (<dir>/drawcost.cfg;
+ * unknown keys become environment variables, e.g. mesa_glthread=false),
+ * opens the log (<dir>/<log_name>), and sets the clocks.
+ */
 void dc_init(int argc, char **argv, const char *path_name,
 	     const char *log_name);
 const char *dc_dir(void); /* the folder the log is in, ending in '/' */

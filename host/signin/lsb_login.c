@@ -1,35 +1,48 @@
-/* Signing in to a LandSandBoat server.
+/*
+ * Signs in to a LandSandBoat server.
  *
- * gamecore is our own and Winsock is our shim, so each piece of the sign-in has a direct home:
+ * gamecore is our own and Winsock is our shim, so each piece of the
+ * sign-in has a direct home:
  *
- *   1. Auth (TLS 1.3 on current servers, port 54231, xi_connect): one JSON request - username,
- *      password, OTP, the loader version, command 0x10 (login), the saved trust token and whether
- *      to trust this computer - and one JSON reply: result 1 with account_id, the 16-byte
- *      session_hash and perhaps a new trust_token, another result, or error_message (xiloader
- *      src/login/auth_connection.cpp, LandSandBoat src/login/auth_session.cpp). A refusal names the
- *      version the server wants, and we sign in again with that. The hash is random now: it is also
- *      the account's credential on the server's profile service (src/profile), which xiloader
- *      connects the game's friend list, presence and messages to. We do not connect there; the game
- *      and the lobby do not need it.
- *      A launcher that has signed in already hands its account id and hash over in FFXI_LSB_SESSION
- *      instead, and this step is skipped: a second sign-in would replace the hash.
- *      The version signed in with picks the lobby's protocol: from loader 3 on (LandSandBoat's
- *      SupportedXiloaderVersion 3.0, 2026-11), the data and view ports speak TLS as well; before,
- *      plain TCP.
- *   2. The login data connection (54230, TLS from loader 3): we send 0xFE + the hash, then answer
- *      the server for the rest of the run - 0x01 with 0xA1 (account id, server address, hash),
- *      0x02 / 0x15 with 0xA2 and the server's fixed key, 0x03 (the character list) with nothing:
- *      our gamecore builds its character records from FFXiMain's own table. The requests carry no
- *      length and are framed by their fixed sizes (xiloader src/lobby/data_connection.cpp).
- *   3. The lobby (54001, the view port): every lobby command FFXiMain sends carries the session
- *      hash at +12, where the server looks for it (ws2_set_lobby_session). From loader 3 on, ws2
- *      sends FFXiMain's connect to a relay on 127.0.0.1 that carries it to the server over TLS
- *      (ws2_set_lobby_relay; xiloader src/client/polrelay.cpp).
- *   4. gamecore: the session value is what the profile service would have answered the game's
- *      status change with, md5(session hash); the game starts its zone key with it, and since LSB
- *      #11736 (2026-10-10) the map server does too. Servers before that key the zone with the
- *      loader's 0xA2 key, so that sends the same 16 bytes. Its command line carries the view port.
- *   5. The game's lobby host name resolves to the server (host64's --server). */
+ *   1. Auth (port 54231, TLS 1.3 on current servers, xi_connect). One
+ *      JSON request carries username, password, OTP, loader version,
+ *      command 0x10 (login), the saved trust token and whether to trust
+ *      this computer. One JSON reply gives result 1 with account_id, the
+ *      16-byte session_hash and maybe a new trust_token, or another
+ *      result, or error_message (xiloader src/login/auth_connection.cpp,
+ *      LandSandBoat src/login/auth_session.cpp). A refusal names the
+ *      version the server wants, and we sign in again with that.
+ *      The hash is random. It is also the account's credential on the
+ *      server's profile service (src/profile), where xiloader connects
+ *      the game's friend list, presence and messages. We do not connect
+ *      there, since the game and lobby do not need it.
+ *      A launcher that already signed in passes its account id and hash
+ *      in FFXI_LSB_SESSION, and this step is skipped, since a second
+ *      sign-in would replace the hash.
+ *      The loader version picks the lobby protocol. From loader 3 on
+ *      (LandSandBoat's SupportedXiloaderVersion 3.0, 2026-11) the data
+ *      and view ports speak TLS too. Before that, plain TCP.
+ *   2. Login data connection (54230, TLS from loader 3). We send 0xFE +
+ *      the hash, then answer the server for the rest of the run: 0x01
+ *      with 0xA1 (account id, server address, hash), 0x02 / 0x15 with
+ *      0xA2 and the server's fixed key, 0x03 (the character list) with
+ *      nothing, since our gamecore builds its character records from
+ *      FFXiMain's own table. Requests have no length field and are
+ *      framed by fixed sizes (xiloader src/lobby/data_connection.cpp).
+ *   3. Lobby (54001, the view port). Every lobby command FFXiMain sends
+ *      carries the session hash at +12, where the server looks for it
+ *      (ws2_set_lobby_session). From loader 3 on, ws2 sends FFXiMain's
+ *      connect to a relay on 127.0.0.1 that carries it to the server
+ *      over TLS (ws2_set_lobby_relay; xiloader src/client/polrelay.cpp).
+ *   4. gamecore. The session value is md5(session hash), what the
+ *      profile service would answer the game's status change with. The
+ *      game starts its zone key with it, and since LSB #11736
+ *      (2026-10-10) so does the map server. Older servers key the zone
+ *      with the loader's 0xA2 key, so that sends the same 16 bytes.
+ *      gamecore's command line carries the view port.
+ *   5. The game's lobby host name resolves to the server (host64's
+ *      --server).
+ */
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -45,7 +58,7 @@
 #if !defined( \
 	FFXI_UWP) /* UWP apps have no SChannel and no console: uwp_bridge.h */
 #include <security.h>
-/* SCH_CREDENTIALS (TLS 1.3) is declared only with this, and it needs UNICODE_STRING */
+/* SCH_CREDENTIALS (TLS 1.3) needs this define, and UNICODE_STRING */
 #define SCHANNEL_USE_BLACKLISTS
 #include <subauth.h>
 #include <schannel.h>
@@ -96,8 +109,11 @@ typedef int sock_t;
 #include "keychain.h"
 #include "../../runtime/portable/winapi/ws2.h"
 
-/* The loader 3 lobby needs TLS streams and a listening socket on 127.0.0.1: not in the UWP app (its
- * TLS is the app's one-shot exchange) or in the browser (its sockets go over a WebSocket) */
+/*
+ * The loader 3 lobby needs TLS streams and a listening socket on
+ * 127.0.0.1. Not in the UWP app (its TLS is the app's one-shot exchange)
+ * or the browser (its sockets go over a WebSocket).
+ */
 #if !defined(FFXI_UWP) && !defined(__EMSCRIPTEN__)
 #define LSB_LOBBY_TLS 1
 #endif
@@ -130,7 +146,7 @@ static sock_t tcp_connect(uint32_t server, uint16_t port, int timeout_ms,
 		return SOCK_BAD;
 	}
 #if !defined( \
-	__SWITCH__) /* the Switch: bio_recv waits by itself (an emulator's, Ryubing's, cut the read at ~70 ms) */
+	__SWITCH__) /* Switch: bio_recv waits (Ryubing cuts reads at ~70 ms) */
 	if (timeout_ms) {
 #if defined(_WIN32)
 		DWORD tv = (DWORD)timeout_ms;
@@ -161,15 +177,19 @@ static sock_t tcp_connect(uint32_t server, uint16_t port, int timeout_ms,
 	return s;
 }
 
-/* --- TLS over our own socket -----------------------------------------------------------------------
- * A LandSandBoat server speaks TLS on its auth port, and since xiloader 3 on its data and view ports
- * too. One connection type serves all three: tls_open connects and shakes hands (blocking, within
- * TIMEOUT_MS), tls_write sends all it is given, and tls_read returns the bytes there are (> 0), 0
- * when there are none yet (a read timeout, or a non-blocking socket with nothing to read), or -1
- * once the link is closed or broken. The certificate is not checked: private servers present
- * self-signed ones. */
+/*
+ * --- TLS over our own socket ---
+ * A LandSandBoat server speaks TLS on its auth port, and since xiloader 3
+ * on its data and view ports too. One connection type serves all three.
+ * tls_open connects and handshakes (blocking, within TIMEOUT_MS).
+ * tls_write sends everything it is given. tls_read returns the bytes
+ * available (> 0), 0 when there are none yet (a read timeout, or a
+ * non-blocking socket with nothing to read), or -1 once the link is
+ * closed or broken. The certificate is not checked, because private
+ * servers use self-signed ones.
+ */
 #if defined(FFXI_UWP)
-/* the app's (Windows.Networking.Sockets): the auth exchange only */
+/* the app's TLS (Windows.Networking.Sockets): auth exchange only */
 static int tls_exchange(uint32_t server, uint16_t port, const char *request,
 			char *reply, size_t replyn, char *err, size_t errn)
 {
@@ -193,7 +213,7 @@ static int would_block(void)
 #define SEND_FLAGS 0
 #endif
 
-/* all of it, waiting out a full non-blocking socket for up to TIMEOUT_MS */
+/* Sends all of it, waiting up to TIMEOUT_MS on a full non-blocking socket. */
 static int send_all(sock_t s, const void *p, size_t n)
 {
 	int waited = 0;
@@ -221,7 +241,7 @@ typedef struct TlsConn {
 	sock_t s;
 	int nonblocking; /* the caller made s non-blocking after the handshake */
 #if defined(_WIN32)
-	/* SChannel: the handshake by hand over the socket, records encrypted and decrypted in place */
+	/* SChannel: manual handshake; records en/decrypted in place */
 	CredHandle cred;
 	CtxtHandle ctx;
 	int have_cred, have_ctx;
@@ -243,10 +263,14 @@ typedef struct TlsConn {
 } TlsConn;
 
 #if defined(_WIN32)
-/* Drives InitializeSecurityContext until it is done: the handshake (no context yet), or, on a
- * context, a TLS 1.3 post-handshake message DecryptMessage hands back with SEC_I_RENEGOTIATE: the
- * two session tickets a LandSandBoat server's OpenSSL sends right after the handshake each come
- * back that way. in[0..got] is what was received and not yet used; what is left over stays there. */
+/*
+ * Drives InitializeSecurityContext until done. Without a context this is
+ * the handshake. With one, it handles a TLS 1.3 post-handshake message
+ * that DecryptMessage returns with SEC_I_RENEGOTIATE: a LandSandBoat
+ * server's OpenSSL sends two session tickets right after the handshake,
+ * and each comes back that way. in[0..got] holds received bytes not yet
+ * used, and leftovers stay there.
+ */
 static int tls_drive(TlsConn *t, char *err, size_t errn)
 {
 	uint64_t until = plat_wall_ms() + TIMEOUT_MS;
@@ -309,11 +333,15 @@ static int tls_drive(TlsConn *t, char *err, size_t errn)
 	}
 }
 
-/* The credentials for one try. Current LandSandBoat servers speak TLS 1.3 only (src/login/handler.h:
- * asio::ssl::context::tlsv13_server; xiloader src/network.cpp sets the same minimum), which
- * SChannel offers only through SCH_CREDENTIALS (SCHANNEL_CRED stops at TLS 1.2; TLS 1.3 itself
- * needs Windows 11 or Server 2022). Try 0 asks for TLS 1.2 or 1.3 that way; try 1 is the older
- * SCHANNEL_CRED with the system's protocols, for Windows without SCH_CREDENTIALS. */
+/*
+ * Credentials for one try. Current LandSandBoat servers speak only TLS
+ * 1.3 (src/login/handler.h: asio::ssl::context::tlsv13_server; xiloader
+ * src/network.cpp sets the same minimum). SChannel offers TLS 1.3 only
+ * through SCH_CREDENTIALS (SCHANNEL_CRED stops at 1.2), and only on
+ * Windows 11 or Server 2022. Try 0 asks for TLS 1.2 or 1.3 that way.
+ * Try 1 uses the older SCHANNEL_CRED with the system's protocols, for
+ * Windows without SCH_CREDENTIALS.
+ */
 static int tls_credentials(int attempt, CredHandle *cred)
 {
 	const DWORD flags = SCH_CRED_MANUAL_CRED_VALIDATION |
@@ -366,8 +394,10 @@ static int tls_open(TlsConn *t, uint32_t server, uint16_t port, char *err,
 {
 	memset(t, 0, sizeof *t);
 	t->s = SOCK_BAD;
-	/* a handshake that fails is tried again, on a new connection, with the next credentials;
-     * nothing has been sent yet */
+	/*
+	 * A failed handshake is retried on a new connection with the next
+	 * credentials. Nothing has been sent yet.
+	 */
 	for (int attempt = 0; attempt < 2; ++attempt) {
 		tls_close(t);
 		if (!tls_credentials(attempt, &t->cred)) {
@@ -466,16 +496,24 @@ static long tls_read(TlsConn *t, void *p, size_t n)
 						t->got = extra->cbBuffer;
 				else
 					t->got = 0;
-				/* a TLS 1.3 post-handshake message (a session ticket), which SChannel wants
-                 * InitializeSecurityContext to take: what follows it is in the extra buffer */
+				/*
+				 * A TLS 1.3 post-handshake message (a session
+				 * ticket) that SChannel wants
+				 * InitializeSecurityContext to take. What
+				 * follows it is in the extra buffer.
+				 */
 				char e[96];
 				if (st == SEC_I_RENEGOTIATE &&
 				    !tls_drive(t, e, sizeof e))
 					return -1;
 				continue;
 			}
+			/*
+			 * The server's close_notify (SEC_I_CONTEXT_EXPIRED),
+			 * or a broken record.
+			 */
 			if (st != SEC_E_INCOMPLETE_MESSAGE)
-				return -1; /* the server's close_notify (SEC_I_CONTEXT_EXPIRED), or a broken record */
+				return -1;
 		}
 		if (t->got == sizeof t->in)
 			return -1;
@@ -500,9 +538,13 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
 	TlsConn *t = (TlsConn *)ctx;
 #if defined(__SWITCH__)
-	/* TIMEOUT_MS by looking without taking, slept between: an emulator's sockets (Ryubing's) end a
-     * read under SO_RCVTIMEO after ~70 ms with ETIMEDOUT, too soon for a server across the internet,
-     * and a blocking recv parked in its one-thread service holds up every other socket call */
+	/*
+	 * Waits up to TIMEOUT_MS by peeking and sleeping in between. An
+	 * emulator's sockets (Ryubing) end a read under SO_RCVTIMEO after
+	 * ~70 ms with ETIMEDOUT, too soon for a server across the internet.
+	 * A blocking recv parked in its one-thread service also holds up
+	 * every other socket call.
+	 */
 	for (int waited = 0; !t->nonblocking; waited += 20) {
 		char peek;
 		long k = (long)recv(t->s, &peek, 1, MSG_PEEK | MSG_DONTWAIT);
@@ -518,7 +560,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 		return (int)n;
 	if (n == 0)
 		return MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
-	if (!would_block()) /* broken: the data thread stops instead of reading it again */
+	if (!would_block()) /* broken: the data thread stops */
 		return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 	return t->nonblocking ? MBEDTLS_ERR_SSL_WANT_READ :
 				MBEDTLS_ERR_SSL_TIMEOUT;
@@ -530,10 +572,14 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 #define TLS_TICKET MBEDTLS_ERR_SSL_WANT_READ
 #endif
 
-/* mbedtls is built without MBEDTLS_THREADING_C, and its PSA key store and random generator serve every
- * connection (the lobby's data and relay threads each have one): one thread at a time is inside it. Only
- * a handshake, and the sign-in's exchange, wait on the network in there; the lobby's connections are
- * non-blocking after their handshake, and their threads sleep outside it. */
+/*
+ * mbedtls is built without MBEDTLS_THREADING_C. Its PSA key store and
+ * random generator serve every connection (the lobby's data and relay
+ * threads each have one), so only one thread at a time may be inside it.
+ * Only a handshake and the sign-in exchange wait on the network in
+ * there. The lobby's connections are non-blocking after their handshake,
+ * and their threads sleep outside it.
+ */
 static pthread_mutex_t g_tls_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void tls_close(TlsConn *t)
@@ -580,8 +626,10 @@ static int tls_open(TlsConn *t, uint32_t server, uint16_t port, char *err,
 		snprintf(err, errn, "TLS setup failed");
 		goto fail;
 	}
-	/* TLS 1.2 or 1.3: current servers speak only 1.3 (xiloader src/network.cpp asks for nothing
-     * less), older ones 1.2 as well */
+	/*
+	 * TLS 1.2 or 1.3. Current servers speak only 1.3 (xiloader
+	 * src/network.cpp asks for nothing less). Older ones also speak 1.2.
+	 */
 	mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_NONE);
 #if MBEDTLS_VERSION_MAJOR < 4
 	mbedtls_ssl_conf_rng(&t->conf, mbedtls_ctr_drbg_random, &t->drbg);
@@ -644,7 +692,10 @@ static long tls_read(TlsConn *t, void *p, size_t n)
 }
 #endif
 
-/* one request, one reply (the first record with data in it, NUL-terminated); 0 with a message on failure */
+/*
+ * One request, one reply: the first record with data, NUL-terminated.
+ * Returns 0 with a message on failure.
+ */
 static int tls_exchange(uint32_t server, uint16_t port, const char *request,
 			char *reply, size_t replyn, char *err, size_t errn)
 {
@@ -751,9 +802,13 @@ static int json_str(const char *j, const char *key, char *out, size_t n)
 }
 
 /* --- the session key value ------------------------------------------------------------------------ */
-/* MD5 (RFC 1321), for the key value: LSB's profile service hands the game md5(session hash) as its
- * status answer's random value, and the zone key starts with those 16 bytes (src/profile/data/accounts.cpp
- * keyValue). Here, not mbedtls: the Windows build signs in over SChannel. */
+/*
+ * MD5 (RFC 1321) for the key value. LSB's profile service gives the game
+ * md5(session hash) as its status answer's random value, and the zone key
+ * starts with those 16 bytes (src/profile/data/accounts.cpp keyValue).
+ * Done here, not with mbedtls, because the Windows build signs in over
+ * SChannel.
+ */
 static void md5(const uint8_t *msg, size_t len, uint8_t out[16])
 {
 	static const uint32_t K[64] = {
@@ -812,9 +867,13 @@ static void md5(const uint8_t *msg, size_t len, uint8_t out[16])
 		out[i] = (uint8_t)(h[i / 4] >> (8 * (i % 4)));
 }
 
-/* --- the login data connection ---------------------------------------------------------------------
- * The server's requests carry no length: 0x01, 0x02 and 0x15 are 5 bytes, the character list (0x03)
- * 0x148 (xiloader src/lobby/data_connection.cpp). A read can end inside one or hold several. */
+/*
+ * --- Login data connection ---
+ * The server's requests have no length field. 0x01, 0x02 and 0x15 are 5
+ * bytes, the character list (0x03) 0x148 (xiloader
+ * src/lobby/data_connection.cpp). A read can end inside one request or
+ * hold several.
+ */
 typedef struct DataConn {
 	sock_t s; /* loader 2: plain TCP */
 #if defined(LSB_LOBBY_TLS)
@@ -841,7 +900,7 @@ static size_t data_request_size(uint8_t type)
 	}
 }
 
-/* > 0 bytes, 0 none yet (TLS: nothing to read on the non-blocking socket), -1 closed */
+/* > 0 bytes, 0 none yet (TLS: nothing on the socket), -1 closed */
 static long data_recv(DataConn *d, uint8_t *p, size_t n)
 {
 #if defined(LSB_LOBBY_TLS)
@@ -849,9 +908,13 @@ static long data_recv(DataConn *d, uint8_t *p, size_t n)
 		return tls_read(d->tls, p, n);
 #endif
 #if defined(__SWITCH__)
-	/* looks without taking or waiting, and sleeps between: an emulator's sockets service (Ryubing's)
-     * answers one request at a time, a recv parked in it held up every other socket call (the lobby's,
-     * with the guest lock held: the game froze), and its poll sleeps 50 ms in it when nothing is there */
+	/*
+	 * Peeks without waiting and sleeps between tries. An emulator's
+	 * sockets service (Ryubing) answers one request at a time. A recv
+	 * parked in it holds up every other socket call, including the
+	 * lobby's with the guest lock held, which freezes the game. Its poll
+	 * also sleeps 50 ms when nothing is there.
+	 */
 	for (;;) {
 		char peek;
 		long k = (long)recv(d->s, &peek, 1, MSG_PEEK | MSG_DONTWAIT);
@@ -903,7 +966,7 @@ static void data_thread(void *arg)
 			at += size;
 			memset(out, 0, sizeof out);
 			switch (type) {
-			case 0x01: /* who is this: the account, the server as the client sees it, the hash */
+			case 0x01: /* who: account, server address, hash */
 				out[0] = 0xA1;
 				for (int i = 0; i < 4; ++i)
 					out[1 + i] = (uint8_t)(d->account >>
@@ -915,14 +978,23 @@ static void data_thread(void *arg)
 				memcpy(out + 12, d->hash, 16);
 				break;
 			case 0x02:
-			case 0x15: /* the key: the session value (servers before LSB #11736 key the zone with it), and the
-                        * counter's constant; newer servers take both from the profile hash and the lobby */
+			case 0x15:
+				/*
+				 * The key: the session value, which servers
+				 * before LSB #11736 key the zone with, and the
+				 * counter's constant. Newer servers take both
+				 * from the profile hash and the lobby.
+				 */
 				out[0] = 0xA2;
 				memcpy(out + 1, d->key_value, 16);
 				out[17] = 0x58, out[18] = 0xE0, out[19] = 0x5D,
 				out[20] = 0xAD;
 				break;
-			default: /* 0x03 the character list: our gamecore builds its records from FFXiMain's table */
+			default:
+				/*
+				 * 0x03, the character list. Our gamecore builds
+				 * its records from FFXiMain's table.
+				 */
 				continue;
 			}
 			if (!data_send(d, out, sizeof out)) {
@@ -930,8 +1002,10 @@ static void data_thread(void *arg)
 					"[lsb] login data connection lost\n");
 				return;
 			}
-			/* the server takes one reply per read: two that arrive together lose the second
-             * (xiloader waits as long between them) */
+			/*
+			 * The server takes one reply per read. Two that arrive
+			 * together lose the second, so wait as xiloader does.
+			 */
 			plat_sleep_ms(100);
 		}
 		memmove(in, in + at, have - at);
@@ -940,14 +1014,17 @@ static void data_thread(void *arg)
 }
 
 #if defined(LSB_LOBBY_TLS)
-/* --- the lobby relay (loader 3) --------------------------------------------------------------------
- * Since xiloader 3 the view port speaks TLS too. FFXiMain dials it in the clear, so ws2 sends that
- * connect to a listener here on 127.0.0.1 (ws2_set_lobby_relay), and each connection it takes is
- * carried to the server over TLS, its bytes as they are, both ways (xiloader
- * src/client/polrelay.cpp, the view listener). ws2 has stamped the session hash into the game's
- * lobby commands before they get here. A thread per connection moves bytes whenever either side has
- * some and sleeps 2 ms when neither has: no select, which the Switch's sockets do not share with the
- * host's. */
+/*
+ * --- Lobby relay (loader 3) ---
+ * Since xiloader 3 the view port speaks TLS too, but FFXiMain dials it in
+ * the clear. ws2 sends that connect to a listener here on 127.0.0.1
+ * (ws2_set_lobby_relay). Each connection is carried to the server over
+ * TLS, bytes unchanged, both ways (xiloader src/client/polrelay.cpp, the
+ * view listener). ws2 has already stamped the session hash into the
+ * game's lobby commands. A thread per connection moves bytes whenever
+ * either side has some, and sleeps 2 ms when neither does. There is no
+ * select, because the Switch's sockets do not share it with the host's.
+ */
 typedef struct RelayConn {
 	sock_t local;
 	TlsConn tls;
@@ -998,7 +1075,7 @@ static void relay_conn(void *arg)
 				moved = 1;
 			}
 			if (k <
-			    0) /* the server closed it: what it sent is with the game now */
+			    0) /* server closed; the game has its data */
 				break;
 			if (!moved)
 				plat_sleep_ms(2);
@@ -1015,7 +1092,7 @@ static void relay_accept(void *arg)
 	for (;;) {
 		sock_t c = accept(g_relay, NULL, NULL);
 		if (c ==
-		    SOCK_BAD) /* nothing yet, or a connection gone before it was taken: the listener stays */
+		    SOCK_BAD) /* none yet, or gone: keep listening */
 		{
 			plat_sleep_ms(20);
 			continue;
@@ -1030,10 +1107,13 @@ static void relay_accept(void *arg)
 	}
 }
 
-/* The listener, made once (a later sign-in keeps it), carrying to this server's view port. It is
- * non-blocking, and relay_accept sleeps between tries: a blocking accept parked in the Switch's
- * sockets service (an emulator's, Ryubing's, serves one call at a time) holds up every other socket
- * call (docs/platforms/switch-dev.md). */
+/*
+ * The listener, made once (a later sign-in keeps it), relaying to this
+ * server's view port. It is non-blocking and relay_accept sleeps between
+ * tries. A blocking accept parked in the Switch's sockets service (an
+ * emulator's, Ryubing's, serves one call at a time) holds up every other
+ * socket call (docs/platforms/switch-dev.md).
+ */
 static int relay_start(uint32_t server, uint16_t view_port, char *err,
 		       size_t errn)
 {
@@ -1127,10 +1207,14 @@ int read_secret(const char *prompt, char *out, size_t n)
 #endif
 }
 
-/* The version a refusal names, an x (or *, or a missing patch) as 0. Servers word it differently -
- * "Unsupported ... version 1.0.0.\nThis server requires version 2.2.x.", "Please update to version
- * '2.0.x'", "Needs 2.2.x" - so every major.minor[.patch] in the message is a candidate and
- * the last one other than the version we sent wins (the requirement follows the echo of ours). */
+/*
+ * The version a refusal names, with x, * or a missing patch as 0.
+ * Servers word it differently ("Unsupported ... version 1.0.0.\nThis
+ * server requires version 2.2.x.", "Please update to version '2.0.x'",
+ * "Needs 2.2.x"). So every major.minor[.patch] in the message is a
+ * candidate, and the last one other than the version we sent wins, since
+ * the requirement follows the echo of ours.
+ */
 static int server_version(const char *message, const int sent[3], int out[3])
 {
 	int found = 0;
@@ -1171,17 +1255,23 @@ static int server_version(const char *message, const int sent[3], int out[3])
 	return found == 2;
 }
 
-/* --- trust tokens ----------------------------------------------------------------------------------
- * xiloader keeps them per server and user with their expiry, in a DPAPI-sealed file
- * (src/trust_token.cpp); ours go in the credential store as "<expires> <token>" under
- * "lsbtrust:<server>:<user>". Where there is no store (keychain.h) none is kept, and an account
- * with an OTP asks for the code every time, as before. */
+/*
+ * --- Trust tokens ---
+ * xiloader keeps them per server and user with their expiry, in a
+ * DPAPI-sealed file (src/trust_token.cpp). Ours go in the credential
+ * store as "<expires> <token>" under "lsbtrust:<server>:<user>". Without
+ * a store (keychain.h) none is kept, and an account with an OTP asks for
+ * the code every time.
+ */
 static void trust_key(const LsbLogin *l, char *out, size_t n)
 {
 	snprintf(out, n, "lsbtrust:%s:%s", l->trust_name, l->user);
 }
 
-/* the saved token, "" for none; an expired one is forgotten (xiloader loadTrustToken) */
+/*
+ * The saved token, or "" for none. An expired one is forgotten (xiloader
+ * loadTrustToken).
+ */
 static void trust_load(const LsbLogin *l, char *out, size_t n)
 {
 	out[0] = 0;
@@ -1209,9 +1299,12 @@ static void trust_forget(const LsbLogin *l)
 	keychain_delete(key);
 }
 
-/* the token a sign-in handed out: trust_expires (seconds since 1970) when the server says, else
- * 30 days, LandSandBoat's lifetime (src/login/otp_helpers.h saveTrustToken; xiloader
- * src/command_handler.h does the same) */
+/*
+ * Saves the token a sign-in handed out. It expires at trust_expires
+ * (seconds since 1970) if the server gives one, else in 30 days,
+ * LandSandBoat's lifetime (src/login/otp_helpers.h saveTrustToken;
+ * xiloader src/command_handler.h does the same).
+ */
 static void trust_save(const LsbLogin *l, const char *reply)
 {
 	char token[200], key[400], v[256];
@@ -1234,9 +1327,12 @@ static void trust_save(const LsbLogin *l, const char *reply)
 	memset(token, 0, sizeof token), memset(v, 0, sizeof v);
 }
 
-/* FFXI_LSB_SESSION, "<account id>:<the session hash in 32 hex digits>": a sign-in the launcher has
- * made already. Signing in again would replace the hash, which is also the account's credential on
- * the server's profile server, where the launcher keeps its friends session with it. */
+/*
+ * FFXI_LSB_SESSION, "<account id>:<session hash as 32 hex digits>": a
+ * sign-in the launcher already made. Signing in again would replace the
+ * hash, which is also the account's credential on the server's profile
+ * server, where the launcher keeps its friends session.
+ */
 static int session_from_env(long long *account, uint8_t hash[16])
 {
 	const char *v = getenv("FFXI_LSB_SESSION");
@@ -1258,8 +1354,11 @@ static int session_from_env(long long *account, uint8_t hash[16])
 	return 1;
 }
 
-/* The auth exchange: the account id and its new session hash. version is the loader version sent;
- * when the server names another one, it is the one signed in with afterwards. */
+/*
+ * The auth exchange: gets the account id and its new session hash.
+ * version is the loader version sent. If the server names another, it
+ * becomes the one signed in with.
+ */
 static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 		    uint8_t hash_out[16], char *err, size_t errn)
 {
@@ -1267,16 +1366,21 @@ static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 	json_string(user, sizeof user, l->user);
 	json_string(pass, sizeof pass, l->password ? l->password : "");
 	json_string(otp, sizeof otp, l->otp ? l->otp : "");
-	/* the trust token saved for this server and user, sent with every login (xiloader
-     * src/network.cpp: trust_token and trust_this_computer go with command 0x10 only) */
+	/*
+	 * The trust token saved for this server and user, sent with every
+	 * login (xiloader src/network.cpp sends trust_token and
+	 * trust_this_computer with command 0x10 only).
+	 */
 	{
 		char t[160];
 		trust_load(l, t, sizeof t);
 		json_string(trust, sizeof trust, t);
 		memset(t, 0, sizeof t);
 	}
-	/* login_token, which some servers add: their launcher's single-use token
-     * stands in for the password and the OTP */
+	/*
+	 * login_token, which some servers add: their launcher's single-use
+	 * token stands in for the password and OTP.
+	 */
 	token[0] = 0;
 	if (l->login_token && *l->login_token) {
 		char t[560];
@@ -1300,9 +1404,12 @@ static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 				memset(trust, 0, sizeof trust);
 			return 0;
 		}
-		/* A version the server refuses names the one it wants ("This server requires version
-         * 2.2.x."). Sign in again with that (x as 0) and report it for next time; a second refusal
-         * naming yet another version is followed too, up to a few tries. */
+		/*
+		 * A refused version names the one the server wants ("This
+		 * server requires version 2.2.x."). Sign in again with that
+		 * (x as 0) and report it for next time. A second refusal naming
+		 * yet another version is followed too, up to a few tries.
+		 */
 		int want[3];
 		if (attempt < 3 &&
 		    json_str(reply, "error_message", message, sizeof message) &&
@@ -1321,8 +1428,10 @@ static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 
 	if (json_str(reply, "error_message", message, sizeof message) &&
 	    message[0]) {
-		/* its lines (\r\n) and other control characters as single spaces: the message is shown on
-         * one line, in the log and on the sign-in screen */
+		/*
+		 * Line breaks and other control characters become spaces, so
+		 * the message shows on one line in the log and sign-in screen.
+		 */
 		size_t o = 0;
 		for (const char *p = message; *p; ++p)
 			if ((unsigned char)*p < 0x20 || *p == ' ') {
@@ -1341,17 +1450,19 @@ static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 		snprintf(err, errn, "the login server's reply has no result");
 		return 0;
 	}
-	/* the results a login can get (LandSandBoat src/login/auth_session.h login_result, xiloader
-     * src/command_handler.h handleLoginCommand) */
+	/*
+	 * The results a login can get (LandSandBoat src/login/auth_session.h
+	 * login_result, xiloader src/command_handler.h handleLoginCommand).
+	 */
 	switch (result) {
 	case 1: /* LOGIN_SUCCESS */
 		break;
-	case 0: /* LOGIN_FAIL: an account whose status is not normal (auth_session.cpp, LOGIN_ATTEMPT) */
+	case 0: /* LOGIN_FAIL: account status not normal (LOGIN_ATTEMPT) */
 		snprintf(
 			err, errn,
 			"this account may not sign in (it is suspended or banned)");
 		return 0;
-	case 2: /* LOGIN_ERROR: the password, or the OTP of an account that has one */
+	case 2: /* LOGIN_ERROR: wrong password, or wrong OTP */
 		snprintf(err, errn,
 			 (l->otp && *l->otp) ?
 				 "invalid username, password or one-time code" :
@@ -1365,7 +1476,7 @@ static int lsb_auth(const LsbLogin *l, int version[3], long long *account_out,
 			err, errn,
 			"the server does not accept this loader version: check with the server which one it expects");
 		return 0;
-	case 0x13: /* LOGIN_ERROR_TRUST_TOKEN_INVALID: the saved token, sent without a code, was refused */
+	case 0x13: /* LOGIN_ERROR_TRUST_TOKEN_INVALID: saved token refused */
 		trust_forget(l);
 		snprintf(
 			err, errn,
@@ -1437,7 +1548,7 @@ int lsb_login(const LsbLogin *l, char *err, size_t errn)
 			account);
 	else if (!lsb_auth(l, version, &account, hash, err, errn))
 		return 0;
-	/* The lobby's protocol follows the loader version: from 3 on, the data and view ports speak TLS */
+	/* From loader 3 on, the data and view ports speak TLS. */
 	int lobby_tls = version[0] >= 3;
 #if defined(LSB_LOBBY_TLS)
 	if (lobby_tls && !relay_start(l->server, l->view_port, err, errn))
@@ -1465,7 +1576,10 @@ int lsb_login(const LsbLogin *l, char *err, size_t errn)
 			free(g_data.tls);
 			return 0;
 		}
-		/* non-blocking, as the relay's: data_thread sleeps between reads, outside the TLS lock */
+		/*
+		 * Non-blocking, like the relay's. data_thread sleeps between
+		 * reads, outside the TLS lock.
+		 */
 		if (!set_nonblocking(g_data.tls->s)) {
 			snprintf(
 				err, errn,

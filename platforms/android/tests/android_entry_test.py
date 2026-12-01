@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""platforms/android/android_main.c's argument handling, compiled with the host compiler against stub host and
-SDL functions (platforms/android/tests/android_entry_test.c), in the four render-worker/geometry build variants.
+"""Tests android_main.c's argument handling on the host.
+
+Compiles platforms/android/android_main.c with the host compiler against stub
+host and SDL functions (android_entry_test.c), in the four
+render-worker/geometry build variants.
 
   python3 platforms/android/tests/android_entry_test.py
 """

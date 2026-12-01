@@ -1,6 +1,10 @@
-/* The scene effects' CPU side, shared by the back ends that have them (gfx_metal.m, gfx_vulkan.c):
- * matrices, a draw's first vertex through its vertex function (where a copy of a zone mesh stands),
- * the sun's cascades, and the effects' uniforms (FxU, mirrored in each back end's effect shaders). */
+/*
+ * CPU side of the scene effects, shared by the back ends that have them
+ * (gfx_metal.m, gfx_vulkan.c). Holds matrix helpers, a draw's first vertex
+ * through its vertex function (to find where a zone mesh copy stands), the sun
+ * cascades, and the effect uniforms (FxU, mirrored in each back end's effect
+ * shaders).
+ */
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -10,12 +14,17 @@
 #include "gfx_fx.h"
 #include "gfx_scene.h"
 
-/* --- a draw's first vertex through its vertex function, on the CPU (gfx_clip0) ---
- * FFXI draws every copy of a zone mesh (all the trees of one kind) from the same buffers, each placed
- * by its vertex shader's constants: the buffers say nothing of where a copy stands. Its first
- * vertex's clip position, through the frame's camera back into the world, does. A small vs.1.x
- * interpreter over the draw's constants and vertex bytes, the same arithmetic gfx_msl_shaders.c
- * writes out as MSL; fixed function is P * WVP. */
+/*
+ * --- a draw's first vertex through its vertex function, on the CPU (gfx_clip0)
+ * ---
+ *
+ * FFXI draws every copy of a zone mesh (say, all trees of one kind) from the
+ * same buffers, and each copy's vertex shader constants place it. So the
+ * buffers do not say where a copy stands, but its first vertex's clip position,
+ * taken back into the world through the frame's camera, does. This is a small
+ * vs.1.x interpreter over the draw's constants and vertex bytes, doing the same
+ * math gfx_msl_shaders.c writes out as MSL. Fixed function is P * WVP.
+ */
 static void vs_src(float out[4], uint32_t t, const float (*r)[4],
 		   const float (*v)[4], const float (*c)[4], const float *a0)
 {
@@ -64,8 +73,11 @@ static void vs_src(float out[4], uint32_t t, const float (*r)[4],
 	}
 }
 
-/* the input registers of vertex vi as the declaration maps them; base[s] and have[s]: stream s's bytes
- * where the draw binds it, and how many there are (NULL: none) */
+/*
+ * Input registers of vertex vi, as the declaration maps them. base[s] and
+ * have[s] are stream s's bytes where the draw binds it, and their count (NULL
+ * for none).
+ */
 static int vs_fetch(const GfxDraw *d, const uint8_t *const *base_s,
 		    const size_t *have_s, int vi, float v[GFX_NREGS][4])
 {
@@ -297,7 +309,10 @@ int gfx_clip0(const GfxDraw *d, const uint8_t *const *base, const size_t *have,
 				res[k] = s0[k] - floorf(s0[k]);
 			break;
 		default: {
-			/* m4x4, m4x3, m3x4, m3x3, m3x2: dot products against consecutive constant rows */
+			/*
+			 * m4x4, m4x3, m3x4, m3x3, m3x2: dot products with
+			 * consecutive constant rows
+			 */
 			int rows = op == 20 ? 4 :
 				   op == 21 ? 3 :
 				   op == 22 ? 4 :
@@ -340,7 +355,7 @@ int gfx_clip0(const GfxDraw *d, const uint8_t *const *base, const size_t *have,
 	       isfinite(out[3]);
 }
 
-/* the inverse of a 4x4 matrix (row-major); 0 when it has none */
+/* Inverse of a 4x4 row-major matrix. Returns 0 when it has none. */
 int gfx_mat_inverse(float *out, const float *m)
 {
 	float inv[16];
@@ -430,9 +445,11 @@ void gfx_normalize3(float *v)
 		v[0] /= l, v[1] /= l, v[2] /= l;
 }
 
-/* One cascade of the sun's map: an orthographic view along the sun over a sphere around the slice
- * [t0, t1] of what the camera sees, its center snapped to whole texels (the shadows' edges hold still
- * as the camera moves). */
+/*
+ * One cascade of the sun's map: an orthographic view along the sun, over a
+ * sphere around the slice [t0, t1] of the camera's view. The center snaps to
+ * whole texels so shadow edges hold still as the camera moves.
+ */
 void gfx_sun_fit(const GfxScene *s, const float *invV, const float *L, float t0,
 		 float t1, int size, SunCascade *k)
 {
@@ -455,8 +472,8 @@ void gfx_sun_fit(const GfxScene *s, const float *invV, const float *L, float t0,
 		      dz = p[i][2] - c[2];
 		R = fmaxf(R, sqrtf(dx * dx + dy * dy + dz * dz));
 	}
-	R = ceilf(R); /* whole units: the texel's size holds still */
-	/* the sun's axes: f the way its light goes, r and u across */
+	R = ceilf(R); /* whole units, so the texel size holds still */
+	/* sun axes: f is the light's direction, r and u span the map */
 	float f[3] = { -L[0], -L[1], -L[2] }, up[3] = { 0, 1, 0 };
 	if (fabsf(f[1]) > 0.9f)
 		up[0] = 1, up[1] = 0;
@@ -470,7 +487,10 @@ void gfx_sun_fit(const GfxScene *s, const float *invV, const float *L, float t0,
 	float cx = floorf((c[0] * r[0] + c[1] * r[1] + c[2] * r[2]) / tx) * tx;
 	float cy = floorf((c[0] * u[0] + c[1] * u[1] + c[2] * u[2]) / tx) * tx;
 	float cz = c[0] * f[0] + c[1] * f[1] + c[2] * f[2];
-	/* casters stand up to 200 units sunward of the sphere (a cliff over the camera) */
+	/*
+	 * Casters can stand up to 200 units sunward of the sphere (a cliff over
+	 * the camera).
+	 */
 	float back = 200.0f, range = 2.0f * R + back, z0 = cz - R - back;
 	float S[16] = {
 		r[0] / R, u[0] / R, f[0] / range, 0,
@@ -482,10 +502,13 @@ void gfx_sun_fit(const GfxScene *s, const float *invV, const float *L, float t0,
 	gfx_mat_mul(k->lmat, invV, S);
 	k->texel = tx, k->bias = 0.03f / range, k->range = range,
 	k->across = 2.0f * R;
-	/* the penumbra's radius grows by sun_soft for each unit from the caster: in the map's width
-     * (2R across) per unit of its depth (range deep). Never less than the sun's own half-degree disc
-     * (0.0047 a unit), even for hard edges: a character's shadow stays hard, a cliff's 30 units off
-     * no longer ends in its low-polygon outline */
+	/*
+	 * Penumbra radius grows by sun_soft per unit of distance from the
+	 * caster, expressed in map widths (2R across) per unit of map depth
+	 * (range). It is never less than the sun's half-degree disc (0.0047 per
+	 * unit), even for hard edges. So a character's shadow stays hard, and a
+	 * cliff's shadow 30 units away does not end in its low-polygon outline.
+	 */
 	k->soft = fmaxf(g_fxs.sun_soft, 0.0047f) * range / (2.0f * R);
 	k->slope = 2.0f * R / range;
 }
@@ -500,8 +523,10 @@ int gfx_contact_steps(void)
 	return n > 16.0f ? 16 : (int)(n + 0.5f);
 }
 
-/* the near map's texels across: sun_detail, a power of two from 512 to 8192; 0 and 1 are the old
- * switch (4096, 8192) */
+/*
+ * Near map texels across: sun_detail, a power of two from 512 to 8192. 0 and 1
+ * mean 4096 and 8192, the values of an older on/off switch.
+ */
 int gfx_sun_near_size(void)
 {
 	float d = g_fxs.sun_detail;

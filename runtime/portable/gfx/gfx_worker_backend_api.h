@@ -28,8 +28,10 @@ void gfx_backend_draw(const GfxDraw *);
 void gfx_backend_scene_done(GfxTex *, const GfxScene *);
 void gfx_backend_fx_set(const char *, float);
 float gfx_backend_fx_get(const char *);
-// True only if every key always returns this immutable value, unaffected by set.
-// Pure capability query, called once at init; false preserves ordered getters.
+/*
+ * True only if every key always returns this fixed value, whatever set does.
+ * Called once at init. False keeps getters ordered with the queue.
+ */
 int gfx_backend_fx_constant(float *value);
 void gfx_backend_trace_dump(const char *);
 void gfx_backend_set_focus(const float *);

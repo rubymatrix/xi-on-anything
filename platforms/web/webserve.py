@@ -1,10 +1,13 @@
-"""The local web server for the browser build (docs/web.md): serves the build to the
-player's own browser and bridges its network. Standard library only.
+"""Local web server for the browser build (docs/web.md).
+
+Serves the build to the player's own browser and bridges its network.
+Standard library only.
 
   python3 platforms/web/webserve.py --server <game server IP> [--root build/web] [--port 8417]
 
-It prints the address to open: http://127.0.0.1:<port>/#t=<token>. The token is new each run; every
-request and the WebSocket need it, so other pages the browser has open can't use this server.
+It prints the address to open: http://127.0.0.1:<port>/#t=<token>. The
+token is new each run. Every request and the WebSocket need it, so other
+pages open in the browser cannot use this server.
 
   /            the build (--root): host64.js/.wasm and the page, with the headers that let the page
                share memory between threads (COOP/COEP)
@@ -16,32 +19,45 @@ request and the WebSocket need it, so other pages the browser has open can't use
   /app/...     what host64 brings with it: ffxi.reg and the texture packs (assets/textures)
   /sign        with --bucket: a signed link (6 hours) to a /dat or /dats file's copy in the bucket
 
-A private S3-compatible bucket holding a copy of the install and overlays (DigitalOcean Spaces,
-Cloudflare R2, ...) takes the file reads off this machine's upload: --bucket is its address with the bucket
-in the host name (https://<bucket>.<region>.digitaloceanspaces.com, or the CDN one), --bucket-game the folder
-the install is in, --bucket-dats each overlay's folder (in --dats order), and XI_BUCKET_KEY /
-XI_BUCKET_SECRET an access key (in the environment, or in ~/.config/xi-web.env or --env <file> as KEY=VALUE
-lines). The page's file cache (platforms/web/dlcache.js) then reads blocks straight from
-the bucket with links signed here, so only this server's sign-in can read it. Keep the bucket private, and
-let the page's address read it cross-origin (platforms/web/bucket.py cors sets that up).
+Bucket:
+  A private S3-compatible bucket (DigitalOcean Spaces, Cloudflare R2, ...)
+  with a copy of the install and overlays takes file reads off this
+  machine's upload.
+  --bucket        its address, bucket in the host name
+                  (https://<bucket>.<region>.digitaloceanspaces.com, or the
+                  CDN one)
+  --bucket-game   the folder holding the install
+  --bucket-dats   each overlay's folder, in --dats order
+  XI_BUCKET_KEY / XI_BUCKET_SECRET  an access key, from the environment,
+                  ~/.config/xi-web.env or --env <file> (KEY=VALUE lines)
+  The page's file cache (platforms/web/dlcache.js) reads blocks straight
+  from the bucket with links signed here, so only this server's sign-in can
+  read it. Keep the bucket private, and let the page's address read it
+  cross-origin (platforms/web/bucket.py cors sets that up).
 
---bucket-blocks names a folder of the same files cut in 1 MB blocks, each gzipped (about 40% of the DATs'
-size), that platforms/web/bucket.py blocks uploads with a manifest of what it holds: a file the manifest has in
-its current version (size and date) is read as those blocks, and unpacked in the page. Files under 256 KB
-(84% of them) are also in packs of about 8 MB (<folder>/packs.txt lists them): a page missing one fetches
-its pack, and the background download takes packs, a few thousand requests rather than 65,000.
+  --bucket-blocks names a folder of the same files cut into gzipped 1 MB
+  blocks (about 40% of the DATs' size), uploaded by bucket.py blocks with a
+  manifest. A file whose size and date match the manifest is read as those
+  blocks and unpacked in the page. Files under 256 KB (84% of them) are also
+  in packs of about 8 MB (<folder>/packs.txt lists them). A page missing one
+  fetches its pack, and the background download takes packs: a few thousand
+  requests instead of 65,000.
 
-The page also reports each burst of files the game opens (a zone's, a cutscene's: /learn), and this server
-keeps, for the burst's first files, the files that followed (~/.cache/xi-web/follow-<server>.json). When
-one of those opens again, the page asks /follow and fetches the rest at once.
+Learned bursts:
+  The page reports each burst of files the game opens (a zone's, a
+  cutscene's) to /learn. For the burst's first files, this server keeps the
+  files that followed (~/.cache/xi-web/follow-<server>.json). When one opens
+  again, the page asks /follow and fetches the rest at once.
 
-Behind a reverse proxy or tunnel of your own (your devices only, with its own sign-in in front: Cloudflare
-Access, Caddy with forward_auth, and the like), give the address it serves under with --origin
-https://xi.example.com, and a fixed --token so a bookmark keeps working. The proxy must pass WebSocket
-upgrades through (/net) and serve HTTPS: the page needs a secure context for shared memory.
+Reverse proxy:
+  Behind your own reverse proxy or tunnel (your devices only, with its own
+  sign-in, such as Cloudflare Access or Caddy with forward_auth), pass the
+  address with --origin https://xi.example.com and a fixed --token so a
+  bookmark keeps working. The proxy must pass WebSocket upgrades (/net) and
+  serve HTTPS, since the page needs a secure context for shared memory.
 
-Binds 127.0.0.1 only: the build is translated from the player's own FFXiMain.dll and is never served
-to anyone else.
+Binds 127.0.0.1 only. The build is translated from the player's own
+FFXiMain.dll and is never served to anyone else.
 """
 import argparse
 import asyncio

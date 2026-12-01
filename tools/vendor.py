@@ -43,9 +43,10 @@ LIBS = {
                        'AudioToolbox', 'AVFoundation', 'Foundation', 'GameController', 'Metal', 'QuartzCore'],
         'weak_frameworks': ['UniformTypeIdentifiers', 'CoreHaptics'],
     },
-    # the same release for iPhone (tools/build_ios.py): UIKit + Metal view, CoreAudio, GameController, and
-    # virtual joysticks (the touch controls' gamepad, host/touch.c).
-    # One tree serves the device and the simulator; TARGET_OS_SIMULATOR picks at compile time.
+    # The same release for iPhone (tools/build_ios.py): UIKit + Metal view,
+    # CoreAudio, GameController, and virtual joysticks (the touch controls'
+    # gamepad, host/touch.c). One tree serves the device and the simulator.
+    # TARGET_OS_SIMULATOR picks at compile time.
     'sdl3-ios': {
         'version': '3.4.16',
         'url': 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz',

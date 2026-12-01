@@ -1,16 +1,22 @@
-/* R2 loader: bring the retail FFXiMain.dll up as a real module whose code is our translation.
+/*
+ * R2 loader: bring the retail FFXiMain.dll up as a real module whose code is
+ * our translation.
  *
- *  1. LoadLibraryEx(DONT_RESOLVE_DLL_REFERENCES) maps the retail DLL as a genuine module
- *     (GetModuleFileName, FindResource and the module handle all work) without running its unpacking
- *     stub or resolving its imports. Inside the retail launcher the viewer's DLLs hold 0x10000000, so Windows
- *     relocates it (retail FFXiMain always runs relocated there); the translation follows via RD.
- *  2. The build is checked against the one the translation was made from.
- *  3. The packed section is decompressed into .text and the private .text relocations applied, as the stub would
- *     have done, so data the code reads from .text (jump tables, constants) is present and correct.
- *     The original instructions never run.
- *  4. Imports are resolved, with bridge_overrides taking precedence.
- *  5. Every translated function's entry is patched to reach its translation: a 5-byte jmp to an
- *     entry stub, or an int3 (caught by a vectored handler) where 5 bytes do not fit.
+ *   1. LoadLibraryEx(DONT_RESOLVE_DLL_REFERENCES) maps the retail DLL as a
+ *      genuine module (GetModuleFileName, FindResource and the module handle
+ *      all work) without running its unpacking stub or resolving its
+ *      imports. Inside the retail launcher the viewer's DLLs hold
+ *      0x10000000, so Windows relocates it (retail FFXiMain always runs
+ *      relocated there). The translation follows via RD.
+ *   2. The build is checked against the one the translation was made from.
+ *   3. The packed section is decompressed into .text and the private .text
+ *      relocations applied, as the stub would, so data the code reads from
+ *      .text (jump tables, constants) is correct. The original instructions
+ *      never run.
+ *   4. Imports are resolved, with bridge_overrides taking precedence.
+ *   5. Every translated function's entry is patched to reach its
+ *      translation: a 5-byte jmp to an entry stub, or an int3 (caught by a
+ *      vectored handler) where 5 bytes do not fit.
  */
 #include <windows.h>
 

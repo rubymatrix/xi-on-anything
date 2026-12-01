@@ -1,25 +1,31 @@
 --[=[
-The `utf8` library Ashita's Lua has (global `utf8`, and require('utf8')): Lua 5.3's, which LuaJIT
-lacks, written here in Lua. fancychat builds its icons with utf8.char, balloon counts a message's
-characters with utf8.len.
+The `utf8` library Ashita's Lua has (global `utf8`, and require('utf8')).
+It is Lua 5.3's, which LuaJIT lacks, written here in Lua. fancychat builds its
+icons with utf8.char. balloon counts a message's characters with utf8.len.
 
-    utf8.char(...) -> string                 utf8.charpattern
-    utf8.codepoint(s[, i[, j]]) -> codes...  utf8.len(s[, i[, j]]) -> n, or nil and the bad byte's position
-    utf8.offset(s, n[, i]) -> position       utf8.codes(s) -> for p, c in utf8.codes(s)
+    utf8.char(...) -> string
+    utf8.charpattern
+    utf8.codepoint(s[, i[, j]]) -> codes...
+    utf8.len(s[, i[, j]]) -> n, or nil and the bad byte's position
+    utf8.offset(s, n[, i]) -> position
+    utf8.codes(s) -> for p, c in utf8.codes(s)
 
-As Lua 5.3: code points up to 0x10FFFF, no overlong forms; surrogates pass.
+As in Lua 5.3, code points go up to 0x10FFFF and overlong forms are rejected.
+Surrogates pass.
 --]=]
 
 local bit = require('bit')
 local band, bor, lshift, rshift = bit.band, bit.bor, bit.lshift, bit.rshift
 
--- (%z: a pattern can't hold a zero byte in Lua 5.1, which 5.3's '[\0-\x7F...' does)
+-- %z because a Lua 5.1 pattern can't hold a zero byte. Lua 5.3's uses
+-- '[\0-\x7F...'.
 local utf8 = { charpattern = '[%z\1-\x7F\xC2-\xF4][\x80-\xBF]*' }
 
 local MAX = 0x10FFFF
 local LIMITS = { [1] = 0x80, [2] = 0x800, [3] = 0x10000 } -- the least code point of 2, 3, 4 bytes
 
--- the code point at byte i of s, and the byte after it; nil if it isn't valid UTF-8
+-- The code point at byte i of s, and the byte after it. nil if it isn't valid
+-- UTF-8.
 local function decode(s, i)
     local c = s:byte(i)
     if not c then return nil end
@@ -37,7 +43,7 @@ local function decode(s, i)
     return code, i + n + 1
 end
 
--- a position argument as Lua 5.3 takes it: negative from the end
+-- A position argument as Lua 5.3 takes it. Negative counts from the end.
 local function at(i, len)
     if i >= 0 then return i end
     if -i > len then return 0 end

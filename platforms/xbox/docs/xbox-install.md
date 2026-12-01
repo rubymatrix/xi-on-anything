@@ -1,8 +1,9 @@
 # Installing on the Xbox, and getting the game onto it
 
-What works, what doesn't, and why, from an Xbox One X in Developer Mode (September 2026, console OS
-26100 `xb_flt_2608ge`). The commands are `platforms/xbox/tools/xbox.py`, which runs on any computer on the
-console's network and talks to Device Portal.
+What works, what doesn't, and why. Tested on an Xbox One X in Developer Mode
+(September 2026, console OS 26100 `xb_flt_2608ge`). The commands are
+`platforms/xbox/tools/xbox.py`, which runs on any computer on the console's
+network and talks to Device Portal.
 
 ## The setup that works
 
@@ -15,8 +16,9 @@ D:\DevelopmentFiles\LooseApps\XIonXbox\
     SquareEnix\FINAL FANTASY XI\            <- the player's install, 65k files, about 15 GB
 ```
 
-The app finds the game beside itself (`FindGameFolder()` in `platforms/xbox/app/GameFolder.cpp`), so no setting
-is needed. The game goes up once. An update replaces the exe and its catalog (about 45 MB) and never
+The app finds the game beside itself (`FindGameFolder()` in
+`platforms/xbox/app/GameFolder.cpp`), so no setting is needed. The game goes
+up once. An update replaces the exe and its catalog (about 45 MB) and never
 touches the game.
 
 ```
@@ -36,9 +38,10 @@ python3 platforms/xbox/tools/xbox.py status                                 # wh
 | `U:` | user data: every app's `LocalState` (`U:\Users\UserMgr1\AppData\Local\Packages\XIonXbox_...`) | **about 3.2 GB free** |
 | `D:\DevelopmentFiles` | dev-mode apps: installed packages (`WindowsApps\`) and loose apps (`LooseApps\`) | large; holds the game |
 
-**The game does not fit in LocalState.** The first XI on Xbox could copy the game there from a
-computer. On this console that had about 2.9 GB free and couldn't finish, so the app dropped it. A
-finished copy there is still used.
+**The game does not fit in LocalState.** The first XI on Xbox could copy the
+game there from a computer. On this console, with about 2.9 GB free, the copy
+could not finish. The app does not make that copy, but it still uses a
+finished one.
 
 ## What didn't work
 
@@ -89,11 +92,16 @@ finished copy there is still used.
   ("No such file"). Run it again from the new place to resume.
 - `game` doesn't send `FINAL FANTASY XI\TEMP` (logs the game writes on the computer).
 
-**Which game folder the app uses** (`platforms/xbox/app/GameFolder.cpp`): `LocalState\game.txt` if present, else the
-game beside the app, else a LocalState copy. **A leftover `game.txt` wins over the game beside the app**,
-even if unreadable. `status` flags it; `platforms/xbox/tools/xbox.py rm 'local:\LocalState' game.txt` removes it.
-A `LocalState\SquareEnix` can only be a copy left by the first XI on Xbox, and it fills the small drive.
-Remove it with `platforms/xbox/tools/xbox.py rmdir 'local:\LocalState' SquareEnix`.
+**Which game folder the app uses** (`platforms/xbox/app/GameFolder.cpp`):
+`LocalState\game.txt` if present, else the game beside the app, else a
+LocalState copy.
+
+- **A leftover `game.txt` wins over the game beside the app**, even if
+  unreadable. `status` flags it.
+  `platforms/xbox/tools/xbox.py rm 'local:\LocalState' game.txt` removes it.
+- A `LocalState\SquareEnix` can only be a copy left by the first XI on Xbox,
+  and it fills the small drive. Remove it with
+  `platforms/xbox/tools/xbox.py rmdir 'local:\LocalState' SquareEnix`.
 
 **Space**
 - Updating an installed package left the old version's folder (with its 14 GB) under
@@ -114,8 +122,14 @@ Remove it with `platforms/xbox/tools/xbox.py rmdir 'local:\LocalState' SquareEni
 
 ## Logs
 
-The app writes to its LocalState: `host64.log` (every `[app]`, `[signin]`, `[lsb]`, `[recomp]` and `[gfx]`
-line), `host64.out.log` (standard output), `app.log` (the app's errors before the game's log opens), and,
-with `Profile=1` in `xbox.cfg`, `samples.bin`. `platforms/xbox/tools/xbox.py logs <folder>` copies them.
-Read `samples.bin` against the linker map of **the same build** of `XIonXbox.exe`, on the machine that
-built it: `tools/debug/sample_report.py samples.bin <exe.map>`.
+The app writes these to its LocalState:
+
+- `host64.log`: every `[app]`, `[signin]`, `[lsb]`, `[recomp]` and `[gfx]`
+  line
+- `host64.out.log`: standard output
+- `app.log`: the app's errors before the game's log opens
+- `samples.bin`: with `Profile=1` in `xbox.cfg`
+
+`platforms/xbox/tools/xbox.py logs <folder>` copies them. Read `samples.bin`
+against the linker map of **the same build** of `XIonXbox.exe`, on the
+machine that built it: `tools/debug/sample_report.py samples.bin <exe.map>`.

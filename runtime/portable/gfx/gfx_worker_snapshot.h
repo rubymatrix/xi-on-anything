@@ -32,8 +32,10 @@ inline bool draw_plan(const GfxDraw &d, uint32_t vsWords, uint32_t psWords,
 		      DrawPlan &plan)
 {
 	plan = DrawPlan{};
-	// Explicit owned lengths only. Unknown programmed arrays drain/direct;
-	// never scan caller memory looking for an END sentinel.
+	/*
+	 * Use explicit owned lengths only. Unknown programmed arrays drain or
+	 * go direct. Never scan caller memory for an END marker.
+	 */
 	if ((d.vs.prog &&
 	     (!d.vs_tokens || !vsWords || vsWords > MAX_SHADER_WORDS)) ||
 	    (d.fs.prog &&
@@ -114,7 +116,10 @@ inline void fill_draw(void *destination, const GfxDraw &d, const DrawPlan &plan)
 	copy->vs_tokens = nullptr;
 	copy->ps_tokens = nullptr;
 	if (plan.indices) {
-		// Padding is not source data. Recalculate exact original index count.
+		/*
+		 * Padding is not source data. Recompute the exact original
+		 * index count.
+		 */
 		uint64_t n = d.prim == GFX_POINTLIST ? d.count :
 			     d.prim == GFX_LINELIST  ? uint64_t(d.count) * 2 :
 			     d.prim == GFX_LINESTRIP ? uint64_t(d.count) + 1 :

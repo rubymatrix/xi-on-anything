@@ -11,7 +11,10 @@
 
 #define SERVICE "FINAL FANTASY XI sign-in"
 
-/* A query for key's item: class, service and account; the caller adds the rest and releases it. */
+/*
+ * A query for key's item: class, service and account. The caller adds the
+ * rest and releases it.
+ */
 static CFMutableDictionaryRef query(const char *key)
 {
 	CFMutableDictionaryRef q = CFDictionaryCreateMutable(
@@ -67,7 +70,7 @@ int keychain_set(const char *key, const char *password)
 	CFRelease(q);
 	CFRelease(data);
 	if (st !=
-	    errSecSuccess) /* -34018 errSecMissingEntitlement: the app has no application-identifier */
+	    errSecSuccess) /* -34018: errSecMissingEntitlement */
 		fprintf(stderr, "[keychain] not saved: OSStatus %d\n", (int)st);
 	return st == errSecSuccess;
 }
@@ -90,7 +93,7 @@ int keychain_available(void)
 #include <windows.h>
 #include <wincred.h>
 
-/* Generic credentials named "<SERVICE>:<key>", the password as the blob */
+/* Generic credentials named "<SERVICE>:<key>", the password as the blob. */
 #define SERVICE "FINAL FANTASY XI sign-in"
 
 static void target(const char *key, char *out, size_t n)
@@ -146,9 +149,13 @@ int keychain_available(void)
 #include <dlfcn.h>
 #include <pthread.h>
 
-/* libsecret's password calls, loaded at run time: the items carry the attributes service and
- * account (secret-tool search service "FINAL FANTASY XI sign-in" finds them). The layouts below are
- * libsecret's public ABI (secret-schema.h); gchar is char, gboolean int. */
+/*
+ * libsecret's password calls, loaded at run time. Items carry the
+ * attributes service and account, so
+ * `secret-tool search service "FINAL FANTASY XI sign-in"` finds them.
+ * The layouts below are libsecret's public ABI (secret-schema.h). gchar
+ * is char and gboolean is int.
+ */
 #define SERVICE "FINAL FANTASY XI sign-in"
 
 typedef struct {
@@ -212,8 +219,10 @@ static int ss(void)
 	return g_ss_loaded;
 }
 
-/* 1 if the call worked; a failure (no Secret Service, the keyring locked and not unlocked) is
- * logged */
+/*
+ * 1 if the call worked. Failures (no Secret Service, keyring locked and
+ * not unlocked) are logged.
+ */
 static int ss_ok(GError *e, const char *what)
 {
 	if (!e)
@@ -272,10 +281,13 @@ int keychain_available(void)
 #include <jni.h>
 #include <SDL3/SDL.h>
 
-/* The activity's keychainGet/Set/Delete (GameActivity.java): an AES key the Android Keystore keeps,
- * the passwords only ever stored encrypted with it, in the app's private preferences. Any thread:
- * SDL attaches it to the VM, and the activity's own class is used (an attached thread's FindClass
- * can't see the app's classes). */
+/*
+ * The activity's keychainGet/Set/Delete (GameActivity.java). Passwords
+ * are stored in the app's private preferences, only ever encrypted with
+ * an AES key the Android Keystore keeps. Safe from any thread, since SDL
+ * attaches it to the VM. Uses the activity's own class, because FindClass
+ * on an attached thread cannot see the app's classes.
+ */
 static JNIEnv *activity(jobject *out, jclass *cls)
 {
 	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
@@ -376,7 +388,7 @@ void keychain_delete(const char *key)
 	done(env, act, cls);
 }
 
-/* the activity is there to ask (not in the offscreen tests) */
+/* 1 if the activity is there to ask (not in offscreen tests). */
 int keychain_available(void)
 {
 	jobject act;
@@ -397,18 +409,24 @@ int keychain_available(void)
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* The Switch has no keychain, but its security engine has keys. Each password is a file on the SD card
- * (data/keychain/), encrypted (AES-CTR) and signed (AES-CMAC) with keys the console derives from its own
- * device key through spl:mig: the keys never leave the security engine, so a file copied to a computer
- * or to another console can't be read or changed unseen. Where spl:mig isn't there to use (an emulator),
- * there is no store and the player types the password, as before. The sign-in calls these from its own
- * threads: no stdio here (on the Switch it is the main thread's). */
+/*
+ * The Switch has no keychain, but its security engine has keys. Each
+ * password is a file on the SD card (data/keychain/), encrypted with
+ * AES-CTR and signed with AES-CMAC. The keys are derived from the
+ * console's device key through spl:mig and never leave the security
+ * engine, so a file copied to a computer or another console cannot be
+ * read or changed unnoticed. Without spl:mig (an emulator) there is no
+ * store and the player types the password.
+ *
+ * The sign-in calls these from its own threads, so no stdio here. On the
+ * Switch, stdio belongs to the main thread.
+ */
 #define KC_DIR "sdmc:/switch/xi-on-anything/data/keychain"
 #define KC_PLAIN \
-	128 /* a length byte, the password and zeros: every file the same size */
+	128 /* length byte, password, zeros: all files the same size */
 #define KC_MAGIC 0x314B4958u /* "XIK1" */
 
-/* the sources the engine's keys are derived from: fixed, so the same console derives the same keys */
+/* Fixed key sources, so a console always derives the same keys. */
 static const u8 KC_KEK[16] = { 'x', 'i', '-', 'o', 'n', '-', 'a', 'n',
 			       'y', 't', 'h', 'i', 'n', 'g', ':', 'k' };
 static const u8 KC_ENC[16] = { 'k', 'e', 'y', 'c', 'h', 'a', 'i', 'n',
@@ -425,14 +443,17 @@ typedef struct KcFile {
 
 static Mutex g_kc;
 
-/* out = CTR(in) under the console's encryption key; mac = CMAC(ctr || ct) under its signing key, ct
- * being out when encrypting and in when decrypting */
+/*
+ * out = CTR(in) under the console's encryption key. mac = CMAC(ctr || ct)
+ * under its signing key, where ct is out when encrypting and in when
+ * decrypting.
+ */
 static int kc_engine(int encrypt, const u8 ctr[16], const u8 *in, u8 *out,
 		     u8 mac[16])
 {
 	if (R_FAILED(splCryptoInitialize()))
 		return 0;
-	/* the engine's buffers in pages of their own */
+	/* the engine needs buffers on pages of their own */
 	u8 *buf = (u8 *)aligned_alloc(0x1000, 0x1000);
 	u8 sealed[16];
 	u32 slot = 0;
@@ -469,7 +490,10 @@ out:
 	return ok;
 }
 
-/* KC_DIR/<key>, the key's characters other than letters, digits and . - _ @ as '_' */
+/*
+ * KC_DIR/<key>, with any character other than letters, digits and
+ * . - _ @ replaced by '_'.
+ */
 static void kc_path(const char *key, char *out, size_t n)
 {
 	size_t i = 0;
@@ -501,7 +525,7 @@ int keychain_get(const char *key, char *out, size_t n)
 	mutexLock(&g_kc);
 	int ok = kc_engine(0, f.ctr, f.ct, plain, mac);
 	mutexUnlock(&g_kc);
-	/* the signature compared in full, whatever differs first */
+	/* Compare the full signature, not stopping at the first difference. */
 	u8 diff = 0;
 	for (int i = 0; i < 16; ++i)
 		diff |= (u8)(mac[i] ^ f.mac[i]);
@@ -554,7 +578,7 @@ void keychain_delete(const char *key)
 	unlink(path);
 }
 
-/* the engine derives the console's key: asked once */
+/* the engine derives the console's key once */
 int keychain_available(void)
 {
 	static int known = -1;

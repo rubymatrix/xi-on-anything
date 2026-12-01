@@ -1,9 +1,12 @@
-/* Images and pixel formats for the addons' Direct3D (d3d_ffi.c): what D3DX reads (BMP files and
- * bare DIBs such as FFXI's item icons, DDS with DXT1-5, and PNG, JPEG, TGA, GIF... through
- * stb_image), and the D3D8 formats a texture can be locked in.
+/*
+ * Images and pixel formats for the addons' Direct3D (d3d_ffi.c). Covers
+ * what D3DX reads (BMP files, bare DIBs such as FFXI's item icons, DDS
+ * with DXT1-5, and PNG, JPEG, TGA, GIF... through stb_image), and the D3D8
+ * formats a texture can be locked in.
  *
- * Pixels move around as B, G, R, A bytes (D3DFMT_A8R8G8B8 in memory, what the overlay's textures
- * are), rows top-down. */
+ * Pixels move around as B, G, R, A bytes, rows top-down. That is
+ * D3DFMT_A8R8G8B8 in memory, the format of the overlay's textures.
+ */
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +34,7 @@ static uint32_t rd32(const uint8_t *p)
 	       (uint32_t)p[3] << 24;
 }
 
-/* --- formats ---------------------------------------------------------------------------------- */
+/* --- formats -------------------------------------------------------------- */
 
 static int is_dxt(uint32_t f)
 {
@@ -313,7 +316,7 @@ void xi_bgra_resize(const uint8_t *s, int sw, int sh, int spitch, uint8_t *d,
 	}
 }
 
-/* --- DIB (BMP files, and bare DIBs: FFXI's icons) --------------------------------------------- */
+/* --- DIB (BMP files, and bare DIBs such as FFXI's icons) ------------------ */
 
 static int mask_shift(uint32_t m)
 {
@@ -334,7 +337,10 @@ static uint8_t mask_get(uint32_t v, uint32_t m)
 	return (uint8_t)(bits == 255 ? x : x * 255 / bits);
 }
 
-/* A DIB from its BITMAPINFOHEADER; pixels at `bits` (NULL: right after the palette). */
+/*
+ * A DIB from its BITMAPINFOHEADER. Pixels are at `bits`, or right after
+ * the palette when bits is NULL.
+ */
 static uint8_t *dib_decode(const uint8_t *p, size_t n, const uint8_t *bits,
 			   int *ow, int *oh)
 {
@@ -376,8 +382,11 @@ static uint8_t *dib_decode(const uint8_t *p, size_t n, const uint8_t *bits,
 	uint8_t *out = (uint8_t *)malloc((size_t)w * h * 4);
 	if (!out)
 		return NULL;
-	/* FFXI keeps alpha (0..0x80) in the palette's spare byte and a 32 bpp DIB's fourth byte: 0x80
-     * is opaque. All zero means no alpha at all. */
+	/*
+	 * FFXI keeps alpha (0..0x80) in the palette's spare byte and in a
+	 * 32 bpp DIB's fourth byte. 0x80 is opaque. All zero means no alpha
+	 * at all.
+	 */
 	int has_alpha = 0, half = 1;
 	for (int y = 0; y < h; ++y) {
 		const uint8_t *row =
@@ -439,7 +448,7 @@ static uint8_t *dib_decode(const uint8_t *p, size_t n, const uint8_t *bits,
 	return out;
 }
 
-/* --- DDS ------------------------------------------------------------------------------------ */
+/* --- DDS ------------------------------------------------------------------ */
 
 static uint8_t *dds_decode(const uint8_t *p, size_t n, int *ow, int *oh,
 			   uint32_t *fmt, uint32_t *mips)
@@ -493,7 +502,7 @@ static uint8_t *dds_decode(const uint8_t *p, size_t n, int *ow, int *oh,
 	return out;
 }
 
-/* --- any image ------------------------------------------------------------------------------ */
+/* --- any image ------------------------------------------------------------ */
 
 uint8_t *xi_image_decode(const uint8_t *p, size_t n, XiImageInfo *info)
 {

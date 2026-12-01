@@ -1,11 +1,12 @@
-/* API 29 ELF TLS in a dlopen'ed Android library, without the game.
- * Built by tools/build_android.py tls-test [--native-tls]. The same source is
- * compiled as an executable and a shared library; TLS objects never cross the ABI.
+/*
+ * Tests API 29 ELF TLS in a dlopen'ed Android library, without the game.
+ * Built by tools/build_android.py tls-test [--native-tls]. The same source
+ * builds an executable and a shared library. TLS objects never cross the ABI.
  *
  * Existing pthreads first touch the module after dlopen. Three load/unload
- * cycles also exercise thread teardown and reused pthread identities. Nested
- * module -> executable -> module callbacks must retain each side's TLS.
- * This checks ABI/lifecycle behavior, not game fidelity or performance.
+ * cycles test thread teardown and reused pthread identities. Nested
+ * module -> executable -> module callbacks must keep each side's TLS.
+ * This checks ABI and lifecycle behavior, not game fidelity or speed.
  */
 #include <stdint.h>
 #include <stdio.h>

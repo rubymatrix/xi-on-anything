@@ -1,10 +1,14 @@
 #!/bin/sh
-# Regression test for the pack of D3DX's surface loads (host/texcache.c): runs tests/addons/texcache_test.txt in the
-# addon harness again and again on one data folder and compares the loads' hashes, the cache's log lines and the
-# pack's size with tests/addons/texcache_test.expected. Without the pack, filling it, from it and checked against
-# D3DX the surfaces are the same; a damaged payload, a batch cut short, another build's pack and a pack an earlier
-# encoder wrote each fall back to D3DX and are written again; FFXI_TEXCACHE_MB bounds the pack. Needs a build with
-# the d3dx_load_surface wrap (2026-11-02).
+# Regression test for the pack of D3DX's surface loads (host/texcache.c).
+# Runs tests/addons/texcache_test.txt in the addon harness many times on one
+# data folder, and compares the loads' hashes, the cache's log lines and the
+# pack's size with tests/addons/texcache_test.expected. It checks that:
+# - the surfaces are the same without the pack, filling it, from it, and
+#   checked against D3DX;
+# - a damaged payload, a batch cut short, another build's pack, and a pack an
+#   earlier encoder wrote each fall back to D3DX and are written again;
+# - FFXI_TEXCACHE_MB bounds the pack.
+# Needs a build with the d3dx_load_surface wrap (2026-11-02).
 #
 #   tests/addons/texcache_test.sh --game <FFXI folder> [--update]
 set -e

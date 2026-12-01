@@ -1,7 +1,12 @@
-"""compile_stale in tools/build.py (cl) and tools/build_posix.py (clang or GCC): an object is compiled again when a
-header its source includes changed, as well as when its source did. An incremental build once kept an object compiled
-against gfx.h's older GfxDraw (51d7a99): the overlay's draws reached the back end with the fields moved, and no addon
-drew. Compiles in a temporary folder: cl on Windows with Visual Studio, the host's compiler elsewhere.
+"""Tests compile_stale in tools/build.py (cl) and tools/build_posix.py.
+
+An object must be compiled again when a header its source includes changes,
+not only when its source does. Without that, an incremental build kept an
+object compiled against gfx.h's older GfxDraw (51d7a99): the overlay's draws
+reached the back end with the fields moved, and no addon drew.
+
+Compiles in a temporary folder: cl on Windows with Visual Studio, the host's
+compiler (clang or GCC) elsewhere.
 
   python tests/tools/build_stale_test.py [-v]
 """

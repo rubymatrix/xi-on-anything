@@ -16,12 +16,12 @@ Discover (38, then 2 created) -> Discover2 (41 created: 29 pointer targets, 8 al
 0 rolled back) -> Switches -> SwitchAudit -> Conflicts -> BogusCheck -> BogusCheck APPLY -> fixpoint again
 -> Classify / Diagnose / RecompStats -> Export.
 
-Per-module manual verdicts are now selected by the imported image's name ('ffximain' / 'ffxi');
-FFXiMain's lists are unchanged. FFXi.dll needed one:
+This run made manual verdicts per module, picked by the imported image's name ('ffximain' /
+'ffxi'). FFXiMain's lists are unchanged. FFXi.dll needed one:
   NOT_CODE 0x100067d0, REDECODE 0x100067c8. An aligned-start false start inside the 11-byte stub at
   0x100067c8 (`jmp [eax+0xe90]`: the displacement byte 0x90 looked like nop padding), the same
   class as FFXiMain's 0x10310f40. Recorded in BogusCheck.py and Discover2.py. Switches.py needs no
-  OVERRIDES for FFXi.dll. Export.py now takes the module name from the image name (or a 4th argument).
+  OVERRIDES for FFXi.dll. Export.py takes the module name from the image name (or a 4th argument).
 
 Results
 -------
@@ -101,6 +101,6 @@ Notes
 - No x87 instructions and no MMX/SSE.
 - Statically linked VC6 CRT: 0x10007480-0x10011998 (256 of 373 functions). All 63 call sites of
   CRT-only imports are in that block. The only CRT->game call is _DllMainCRTStartup (0x10007f1b)
-  -> DllMain (0x100031c0). Game code calls 14 CRT functions from 90 sites. 0x10007480/0x1000748b are
-  probably operator delete/new (24 and 3 sites; the same 11-byte spacing as FFXiMain), not confirmed.
+  -> DllMain (0x100031c0). Game code calls 14 CRT functions from 90 sites. 0x10007480/0x1000748b look
+  like operator delete/new (24 and 3 sites; the same 11-byte spacing as FFXiMain), unconfirmed.
   Layout: game/COM code 0x10001000-0x100057a0 (107 functions), stubs 0x100057a0-0x10007480, CRT.

@@ -1,14 +1,20 @@
-// The page's view of the game: its size following the window's, and the fps gauge.
-//  - resolution: the window in device pixels, at most MAX_PIXELS of them (about 4K; #maxpx=<millions>
-//    changes it), so a large high-density window doesn't render 15 million pixels a frame.
-//  - the interface (the game's menu size, which its windows are laid out in): one interface pixel a CSS
-//    pixel, times the player's interface size (#ui=1.25 is a quarter bigger), as the native game is at
-//    100%. Never under MIN_UI (the game's layouts need 512 x 448; a smaller window gets a smaller interface,
-//    not a cut-off one) and never over MAX_UI_H lines (a very tall window doesn't make it tiny). A wide
-//    window's interface keeps the shape Config > Modern > Interface Shape gives it (host/modern.c).
-//  - a resize reaches the game once the window has stopped moving for a moment (web_resize); meanwhile the
-//    last frame is letterboxed in the window (the canvas's object-fit), not stretched.
-//  - the gauge: frames the render thread presented, the worst gap between two, twice a second.
+// The page's view of the game: the game's size follows the window's, plus the
+// fps gauge.
+//  - Resolution: the window in device pixels, capped at MAX_PIXELS (about 4K;
+//    #maxpx=<millions> changes it). A large high-density window would
+//    otherwise render 15 million pixels a frame.
+//  - Interface (the game's menu size): one interface pixel per CSS pixel,
+//    times the player's interface size (#ui=1.25 is a quarter bigger), like
+//    the native game at 100%. Never under MIN_UI (the layouts need 512 x 448,
+//    so a small window gets a smaller interface, not a cut-off one). Never
+//    over MAX_UI_H lines, so a very tall window does not make it tiny. A wide
+//    window keeps the shape from Config > Modern > Interface Shape
+//    (host/modern.c).
+//  - A resize reaches the game once the window stops moving (web_resize).
+//    Until then the last frame is letterboxed (the canvas's object-fit), not
+//    stretched.
+//  - Gauge: frames the render thread presented and the worst gap between
+//    two, twice a second.
 (function () {
   const MIN_UI_W = 640, MIN_UI_H = 480, MAX_UI_H = 1200;
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -69,10 +75,12 @@
     }, 500);
   }
 
-  // the downloads overlay: the file reads in flight (dlcache.js, or httpfs_web.c without the cache, announces
-  // each on the 'xi-dl' channel; » a read ahead), the last few finished with their time and where from, the
-  // rate over the last two seconds, the reads the cache answered, and the background download's button and
-  // progress.
+  // The downloads overlay shows:
+  //  - file reads in flight, announced on the 'xi-dl' channel by dlcache.js
+  //    (or httpfs_web.c without the cache). » marks a read-ahead.
+  //  - the last few finished, with their time and source
+  //  - the rate over the last two seconds and the reads the cache answered
+  //  - the background download's button and progress
   function downloads(worker) {
     const el = document.createElement('div');
     el.id = 'dl';
@@ -158,11 +166,13 @@
     return bar;
   }
 
-  // --- what the page shows over the game ----------------------------------------------------------------------
-  // The fps gauge, the file downloads, the log and the status line, each on or off: a gear at the top right
-  // opens the switches (and the game data download), remembered in this browser. By default the fps gauge and
-  // the status line are on, the log and the file downloads off (the log comes back on its own for an error:
-  // index.html). The address's options win: #fps, #dl, #log, #status =0 or =1 (#nolog=1 too).
+  // --- what the page shows over the game ---
+  // The fps gauge, file downloads, log and status line can each be on or off.
+  // A gear at the top right opens the switches (and the game data download).
+  // This browser remembers them. By default the gauge and status line are on,
+  // the log and downloads off. The log turns on by itself for an error
+  // (index.html). Address options win: #fps, #dl, #log, #status =0 or =1
+  // (#nolog=1 too).
   const OVERLAYS = [['fps', 'FPS counter'], ['dl', 'File downloads'], ['log', 'Log'], ['status', 'Status line']];
   const DEFAULTS = { fps: true, dl: false, log: false, status: true };
   const shown = (() => {
