@@ -3142,6 +3142,11 @@ int gfx_rt_supported(void)
 	return 0;
 }
 /* Only Metal has the scene renderer, so the game's own draws stay. */
+int gfx_sdf_supported(void)
+{
+	return 0; /* no distance-field glyphs: texture packs' _sdf entries are not used */
+}
+
 int gfx_world_supported(void)
 {
 	return 0;

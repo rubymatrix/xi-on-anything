@@ -40,6 +40,7 @@
 #define gfx_sun_shadows_shown GFX_RENAME(GFX_BACKEND, sun_shadows_shown)
 #define gfx_sun_prime GFX_RENAME(GFX_BACKEND, sun_prime)
 #define gfx_world_supported GFX_RENAME(GFX_BACKEND, world_supported)
+#define gfx_sdf_supported GFX_RENAME(GFX_BACKEND, sdf_supported)
 #define gfx_world_draw GFX_RENAME(GFX_BACKEND, world_draw)
 #define gfx_world_time GFX_RENAME(GFX_BACKEND, world_time)
 #define gfx_chars_draw GFX_RENAME(GFX_BACKEND, chars_draw)
@@ -109,6 +110,7 @@ struct gfx_backend {
 	int (*sun_shadows_shown)(void);
 	float (*sun_prime)(float *center);
 	int (*world_supported)(void);
+	int (*sdf_supported)(void);
 	int (*world_draw)(const GfxWorldFrame *f);
 	void (*world_time)(int pass);
 	int (*chars_draw)(const GfxCharFrame *f);

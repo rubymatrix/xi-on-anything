@@ -7401,6 +7401,11 @@ static void world_state(GfxTex *depth)
 	vkCmdSetDepthBiasEnable(cb, VK_TRUE);
 }
 
+int gfx_sdf_supported(void)
+{
+	return 0; /* no distance-field glyphs: texture packs' _sdf entries are not used */
+}
+
 int gfx_world_supported(void)
 {
 	return g_dev != VK_NULL_HANDLE;

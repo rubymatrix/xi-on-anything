@@ -625,6 +625,8 @@ static float get(const Row *r)
 		return g_addon_px;
 	if (!strcmp(r->key, "@cmd_ctrl"))
 		return (float)user32_cmd_as_ctrl();
+	if (!strcmp(r->key, "@hires_glyphs"))
+		return (float)d3d8_hires_glyphs();
 	if (!strcmp(r->key, "@addon"))
 		return g_addons && g_addon_top + (r - ADDON_ROWS) < g_addon_n ?
 			       (float)g_addons->get(g_addon_top +
@@ -712,6 +714,9 @@ static void set(const Row *r, float v)
 		g_host_touched = 1;
 	} else if (!strcmp(r->key, "@cmd_ctrl")) {
 		user32_set_cmd_as_ctrl(v != 0.0f);
+		g_host_touched = 1;
+	} else if (!strcmp(r->key, "@hires_glyphs")) {
+		d3d8_set_hires_glyphs(v != 0.0f);
 		g_host_touched = 1;
 	} else if (!strcmp(r->key, "@addon")) {
 		int i = g_addon_top + (int)(r - ADDON_ROWS);
@@ -1566,6 +1571,16 @@ static const Row INTERFACE_ROWS[] = {
 	  0,
 	  0,
 	  "Alter Ego Points in the main menu's Status." },
+	HEADER_ROW("Text"),
+	{ "High Res Glyphs",
+	  "@hires_glyphs",
+	  CHOICE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "The menus' and nameplates' letters redrawn to stay sharp at any UI Scale. Off: the game's own." },
 	HEADER_ROW("Addons"),
 	{ "Addon Scale",
 	  "@addon_scale",
@@ -1749,6 +1764,7 @@ static void save(void)
 			if (g_own_shadows >= 0)
 				fprintf(f, "game_shadows=%d\n", g_own_shadows);
 			fprintf(f, "cmd_ctrl=%d\n", user32_cmd_as_ctrl());
+			fprintf(f, "hires_glyphs=%d\n", d3d8_hires_glyphs());
 			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
 			if (g_ui_scale > 0.0f)
 				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
@@ -5563,6 +5579,10 @@ void modern_init(const ModernSetup *setup)
 		*setup->nameplate_sx = sx, *setup->nameplate_sy = sy;
 	if (cfg_value(path, "cmd_ctrl", buf, sizeof buf))
 		user32_set_cmd_as_ctrl(atoi(buf) != 0);
+	/* FFXI_HIRES_GLYPHS=0 wins over the file, for a run */
+	if (cfg_value(path, "hires_glyphs", buf, sizeof buf) &&
+	    !getenv("FFXI_HIRES_GLYPHS"))
+		d3d8_set_hires_glyphs(atoi(buf) != 0);
 	if (cfg_value(path, "addon_scale", buf, sizeof buf)) {
 		float v = strtof(buf, NULL);
 		if (v >= 0.5f && v <= 4.0f)

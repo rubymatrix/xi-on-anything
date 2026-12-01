@@ -1249,7 +1249,7 @@ static void emit_fs_signature(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 			pix ? "vin" : "in");
 		for (int i = 0; i < 8; ++i) {
 			int t = k->prog || i < k->nstages ? k->st[i].tex : 0;
-			if (t == 1)
+			if (t == 1 || t == 3 || t == 4)
 				sb_printf(
 					b,
 					", texture2d<float> tx%d [[texture(%d)]], sampler sp%d [[sampler(%d)]]",
@@ -1315,6 +1315,30 @@ static void emit_fs_tail(Sb *b, const GfxFsKey *k, const char *col)
 	sb_printf(b, GLSL(b) ? "  oc = %s;\n}\n" : "  return %s;\n}\n", col);
 }
 
+/*
+ * A texture pack's distance-field glyphs (make_menu2fon.py --sdf): r is the
+ * letters' distance, g their dark rim's (0.5 on the edge, inside above), b the
+ * letters' grey, a the rim's opacity. Each edge is cut where the distance
+ * crosses 0.5, as wide as one screen pixel (the distance's screen gradient), so the letters stay sharp
+ * at any size. The result is the image the pack's ordinary entry would hold:
+ * grey letters over a translucent black rim, alpha on the game's 0-128 scale.
+ * tex 4 (a font the game draws adding, drawn over by d3d8.c) has its colour
+ * premultiplied by its coverage (0-1, before the 0-128 scale), as make_texpack
+ * --additive makes the ordinary entry.
+ */
+static void emit_sdf_sample(Sb *b, const char *smp, int premultiplied)
+{
+	sb_printf(
+		b,
+		"  {\n  float4 sd = %s;\n"
+		"  float fa = saturate((sd.r - 0.5) / max(length(float2(dfdx(sd.r), dfdy(sd.r))), 1e-4) + 0.5);\n"
+		"  float ga = saturate((sd.g - 0.5) / max(length(float2(dfdx(sd.g), dfdy(sd.g))), 1e-4) + 0.5) * sd.a;\n"
+		"  float a = fa + ga * (1.0 - fa);\n"
+		"  float c = a > 0.0 ? fa * sd.b / a : 0.0;\n"
+		"  tex = float4(float3(c%s), a * (128.0 / 255.0));\n  }\n",
+		smp, premultiplied ? " * a" : "");
+}
+
 static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 {
 	emit_fs_signature(b, k, vk);
@@ -1323,7 +1347,7 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 	for (int i = 0; i < k->nstages; ++i) {
 		const GfxStage *s = &k->st[i];
 		char coord[64], smp[128];
-		if (s->tex == 1) {
+		if (s->tex == 1 || s->tex >= 3) {
 			if (s->projected)
 				snprintf(coord, sizeof coord,
 					 "in.t%d.xy / in.t%d.%s", i, i,
@@ -1335,7 +1359,9 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 		} else
 			snprintf(coord, sizeof coord, "in.t%d.xyz", i);
 		gfx_msl_sample(smp, sizeof smp, b, (unsigned)i, coord);
-		if (s->tex)
+		if (s->tex >= 3 && !GLSL(b)) /* distance-field glyphs (MSL only: gfx_sdf_supported) */
+			emit_sdf_sample(b, smp, s->tex == 4);
+		else if (s->tex)
 			sb_printf(b, "  tex = %s;\n", smp);
 		else
 			sb_printf(b, "  tex = float4(1);\n");

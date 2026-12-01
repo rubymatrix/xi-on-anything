@@ -5271,6 +5271,11 @@ int gfx_rt_supported(void)
 }
 
 /* Only Metal has the scene renderer, so the game's own draws stay. */
+int gfx_sdf_supported(void)
+{
+	return 0; /* no distance-field glyphs: texture packs' _sdf entries are not used */
+}
+
 int gfx_world_supported(void)
 {
 	return 0;
@@ -7480,6 +7485,7 @@ const struct gfx_backend gfx_backend_d3d12 = {
 	.sun_shadows_shown = gfx_sun_shadows_shown,
 	.sun_prime = gfx_sun_prime,
 	.world_supported = gfx_world_supported,
+	.sdf_supported = gfx_sdf_supported,
 	.world_draw = gfx_world_draw,
 	.world_time = gfx_world_time,
 	.chars_draw = gfx_chars_draw,
