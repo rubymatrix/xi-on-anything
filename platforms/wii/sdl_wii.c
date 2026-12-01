@@ -162,6 +162,36 @@ bool SDL_SetAppMetadata(const char *name, const char *version, const char *id)
 	(void)id;
 	return true;
 }
+/* The files host64 checks and removes: the SD card through the C library. */
+bool SDL_GetPathInfo(const char *path, SDL_PathInfo *info)
+{
+	struct stat st;
+
+	if (info)
+		memset(info, 0, sizeof(*info));
+	if (!path || stat(path, &st) != 0)
+		return false;
+	if (info) {
+		info->type = S_ISDIR(st.st_mode) ? SDL_PATHTYPE_DIRECTORY :
+			     S_ISREG(st.st_mode) ? SDL_PATHTYPE_FILE :
+						   SDL_PATHTYPE_OTHER;
+		info->size = (Uint64)st.st_size;
+		info->modify_time = (SDL_Time)st.st_mtime * 1000000000;
+		info->access_time = (SDL_Time)st.st_atime * 1000000000;
+		info->create_time = (SDL_Time)st.st_ctime * 1000000000;
+	}
+	return true;
+}
+
+bool SDL_RemovePath(const char *path)
+{
+	struct stat st;
+
+	if (!path || stat(path, &st) != 0)
+		return errno == ENOENT;
+	return (S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path)) == 0;
+}
+
 bool SDL_Init(SDL_InitFlags flags)
 {
 	(void)flags;
