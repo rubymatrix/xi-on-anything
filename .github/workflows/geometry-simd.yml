@@ -4,11 +4,20 @@
 # the sanitizers on macOS and Linux.
 name: Shared geometry
 
-# Runs only on a published release, which the launcher's release workflow
-# makes. Not on pull requests, pushes to main, or by hand.
+# Runs on a published release, which the launcher's release workflow makes,
+# and on pull requests that touch the geometry code or the build.h writer.
 on:
   release:
     types: [published]
+  pull_request:
+    paths:
+      - 'runtime/portable/geometry/**'
+      - 'tests/geometry/**'
+      - 'tools/build.py'
+      - 'tools/buildinfo.py'
+      - 'recomp/meta/builds.json'
+      - 'recomp/meta/features.json'
+      - '.github/workflows/geometry-simd.yml'
 
 permissions:
   contents: read
