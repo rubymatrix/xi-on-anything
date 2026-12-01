@@ -13,7 +13,7 @@ The addon host (LuaJIT) is not built: host/addons_none.c stands in for it.
 --node builds for Node.js instead of a page, to run the game headless while
 the web pieces are built. Game files are read straight from disk through
 NODERAWFS. Output: build/web-node/host64.js.
-The Node build also runs the browser SDL window-focus test.
+The Node build also tests SDL focus, nanosecond ticks and event delivery.
 
 Output goes to build/web/ (or build/web-node/), never anywhere served
 publicly. The wasm is translated from the player's own FFXiMain.dll (Square

@@ -1,3 +1,7 @@
+/*
+ * Checks web SDL focus, ticks and event delivery under Node.
+ * tools/build_web.py --node runs it without a browser or game window.
+ */
 #include <assert.h>
 #include <stdio.h>
 

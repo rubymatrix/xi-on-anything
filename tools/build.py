@@ -640,7 +640,7 @@ def gfxtest_gl(env):
 
 
 def sdltest(env):
-    """Tests the Xbox SDL window focus without starting the app."""
+    """Tests Xbox SDL focus, ticks and events without starting the app."""
     sdl_inc, _ = sdl3()
     objs = compile_stale(env, ['platforms\\xbox\\sdl_uwp.c',
                                'tests\\runtime\\sdl_uwp_test.c'],
@@ -660,6 +660,7 @@ def main():
         raise SystemExit('targets: ' + ', '.join(targets))
     env = msvc_env('x64' if what in ('boot64', 'host64', 'host64-gl', 'host64-headless', 'uwp-lib', 'gfxtest',
                                      'gfxtest-gl', 'sdltest') else 'x86')
+    # the others translate the game: they need the build prepare.py chose
     if what not in ('gfxtest', 'gfxtest-gl', 'sdltest'):
         if BUILD is None:
             buildinfo.current()  # exits: run tools/prepare.py first

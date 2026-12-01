@@ -1,3 +1,7 @@
+/*
+ * Checks Xbox SDL focus, ticks and event delivery without the UWP app.
+ * tools/build.py sdltest builds and runs it on Windows.
+ */
 #include <assert.h>
 #include <stdio.h>
 
