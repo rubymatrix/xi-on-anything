@@ -217,6 +217,7 @@ struct SDL_Window {
 static SDL_Window g_window;
 static volatile LONG g_view_w = 1920, g_view_h = 1080;
 static int g_have_window;
+static LONG g_keyboard_focus;
 
 SDL_Window *SDL_CreateWindow(const char *title, int w, int h,
 			     SDL_WindowFlags flags)
@@ -230,6 +231,13 @@ void SDL_DestroyWindow(SDL_Window *w)
 {
 	(void)w;
 	g_have_window = 0;
+}
+SDL_Window *SDL_GetKeyboardFocus(void)
+{
+	if (!g_have_window ||
+	    !InterlockedCompareExchange(&g_keyboard_focus, 0, 0))
+		return NULL;
+	return &g_window;
 }
 SDL_WindowID SDL_GetWindowID(SDL_Window *w)
 {
@@ -667,6 +675,8 @@ void uwp_mouse_wheel(float dy)
 void uwp_focus(int on)
 {
 	SDL_Event e;
+
+	InterlockedExchange(&g_keyboard_focus, on != 0);
 	memset(&e, 0, sizeof e);
 	e.type = on ? SDL_EVENT_WINDOW_FOCUS_GAINED :
 		      SDL_EVENT_WINDOW_FOCUS_LOST;

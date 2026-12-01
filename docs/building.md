@@ -126,6 +126,9 @@ python tools\build_mingw.py host64 [--out <folder>]   # the same with llvm-mingw
 library). The Windows SDK's `dxc` is optional; without it, no ray tracing. `host64` downloads AMD's
 FSR DLLs (about 57 MB); offline, it uses FSR 1.
 
+`python tools/build.py sdltest` checks the Xbox SDL window-focus state on
+Windows without starting the app. `build_web.py --node` runs the web test.
+
 ## Android (experimental)
 
 See [platforms/android-dev.md](platforms/android-dev.md).

@@ -175,6 +175,7 @@ struct SDL_Window {
 static SDL_Window g_window;
 static volatile int g_view_w = 1920, g_view_h = 1080;
 static int g_have_window;
+static int g_keyboard_focus = 1;
 
 SDL_Window *SDL_CreateWindow(const char *title, int w, int h,
 			     SDL_WindowFlags flags)
@@ -245,6 +246,13 @@ bool SDL_ShowWindow(SDL_Window *w)
 SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *w)
 {
 	return w ? w->flags : 0;
+}
+SDL_Window *SDL_GetKeyboardFocus(void)
+{
+	if (!g_have_window ||
+	    !__atomic_load_n(&g_keyboard_focus, __ATOMIC_SEQ_CST))
+		return NULL;
+	return &g_window;
 }
 bool SDL_SetWindowTitle(SDL_Window *w, const char *title)
 {
@@ -468,6 +476,8 @@ EMSCRIPTEN_KEEPALIVE void web_mouse_wheel(float dy)
 EMSCRIPTEN_KEEPALIVE void web_focus(int on)
 {
 	SDL_Event e;
+
+	__atomic_store_n(&g_keyboard_focus, on != 0, __ATOMIC_SEQ_CST);
 	memset(&e, 0, sizeof e);
 	e.type = on ? SDL_EVENT_WINDOW_FOCUS_GAINED :
 		      SDL_EVENT_WINDOW_FOCUS_LOST;
