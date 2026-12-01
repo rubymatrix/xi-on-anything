@@ -155,6 +155,33 @@ int k_event_set(uint32_t h, int state)
 	return 1;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * k_event_set that never waits for the objects' lock: 0 when another
+ * thread holds it (try again later), 1 set, -1 no such event. For the Wii's
+ * audio thread, above the game's priority: lock() spins with plat_yield,
+ * which there only lets threads of the same priority run, so it would never
+ * get a lock a lower thread holds.
+ */
+int k_event_try_set(uint32_t h)
+{
+	KObject *o;
+	int ok;
+
+	if (plat_atomic_cas32(&g_lock, 0, 1) != 0)
+		return 0;
+	o = get(h);
+	ok = o && o->kind == K_EVENT;
+	if (ok)
+		o->signaled = 1;
+	unlock();
+	if (!ok)
+		return -1;
+	k_poke();
+	return 1;
+}
+
+#endif
 uint32_t k_mutex(int owned)
 {
 	uint32_t h = k_new(K_MUTEX, NULL, NULL);
@@ -311,10 +338,20 @@ typedef struct ThreadCtx {
 
 static RT_TLS ThreadCtx *t_ctx;
 
+#ifdef FFXI_WII
+/* heap_watch.c. Weak: the tests link no heap watch. */
+extern void xi_stack_tag(uint32_t tag) __attribute__((weak));
+
+#endif
 static void thread_main(void *p)
 {
 	ThreadCtx *c = (ThreadCtx *)p;
 	t_ctx = c;
+#ifdef FFXI_WII
+	/* Tags the thread's stack record with its guest start. */
+	if (xi_stack_tag)
+		xi_stack_tag(c->start);
+#endif
 	c->tid = plat_thread_id();
 	plat_wake_all32(&c->tid);
 	for (uint32_t s = c->suspend; s; s = c->suspend)

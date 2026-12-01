@@ -211,12 +211,19 @@ static void s936_auth_block(Guest *g)
 	 * was.
 	 */
 	for (unsigned i = sizeof g_auth_block; i + 4 <= 0x40; i += 4) {
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+		uint32_t v = rd32(ARG(0) + i);
+
+		if (v >= rt_image_lo && v < rt_image_hi)
+			wr32(ARG(0) + i, v - rt_image_lo + kRetailMainBase);
+#else
 		uint32_t v;
 		memcpy(&v, out + i, 4);
 		if (v >= rt_image_lo && v < rt_image_hi) {
 			v = v - rt_image_lo + kRetailMainBase;
 			memcpy(out + i, &v, 4);
 		}
+#endif
 	}
 	RETC(0);
 }

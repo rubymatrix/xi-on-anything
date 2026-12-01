@@ -1,0 +1,6 @@
+# The Wii port's benchmark: GM Home to wait in, the Markets with 30 players
+# (the busiest scene the port is measured in), and the Mines. Serve it with
+#   python3 tools/replay/replay.py run tools/replay/wii-busy.txt
+scenes/home-1.jsonl --home --label home
+scenes/markets-1.jsonl --label markets --group city --players 30
+scenes/mines-1.jsonl --label mines --group city

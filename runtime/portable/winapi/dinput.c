@@ -128,6 +128,14 @@ typedef struct Dev {
 	uint32_t last[256 / 4 +
 		      64]; /* the gamepad's last formatted state, for buffered data */
 	uint32_t pad_seq;
+#ifdef FFXI_WII
+	/*
+	 * DIPROP_AXISMODE absolute: the mouse reports its position, the sum
+	 * of its motion. The game on the Wii moves its cursor by the change.
+	 */
+	int mouse_abs;
+	int32_t mouse_pos[3];
+#endif
 } Dev;
 
 #define MAX_DEVS 16
@@ -467,6 +475,10 @@ static void DD_SetProperty(Guest *g)
 		d->buffer_size = rd32(ph + 16);
 		RET(DI_OK, 3);
 	case 2: /* DIPROP_AXISMODE: absolute (0) is all there is */
+#ifdef FFXI_WII
+		if (d->kind == D_MOUSE)
+			d->mouse_abs = rd32(ph + 16) == 0;
+#endif
 		RET(DI_OK, 3);
 	case 4: /* DIPROP_RANGE */
 	case 5: /* DIPROP_DEADZONE */
@@ -549,6 +561,22 @@ static void DD_Unacquire(Guest *g)
 }
 
 /* the gamepad's state, laid out by the data format; also used to diff for buffered data */
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+/* The device states are the guest's little-endian structs. The Wii is not. */
+static void put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+static uint32_t get32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+	       (uint32_t)p[3] << 24;
+}
+
+#endif
 static void pad_format(Dev *d, uint8_t *out)
 {
 	PadState s;
@@ -571,12 +599,22 @@ static void pad_format(Dev *d, uint8_t *out)
 			int64_t lo = d->min[m->index], hi = d->max[m->index];
 			int32_t r = (int32_t)(lo + ((int64_t)v + 32768) *
 							   (hi - lo) / 65535);
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+			put32(out + m->ofs, (uint32_t)r);
+#else
 			memcpy(out + m->ofs, &r, 4);
+#endif
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+		} else if (m->src == SRC_POV)
+			put32(out + m->ofs,
+			      m->index == 0 ? s.pov : 0xFFFFFFFFu);
+#else
 		} else if (m->src == SRC_POV)
 			memcpy(out + m->ofs,
 			       m->index == 0 ? &s.pov :
 					       &(uint32_t){ 0xFFFFFFFFu },
 			       4);
+#endif
 		else
 			out[m->ofs] = g_xorder	    ? (m->index < PAD_XBUTTONS ?
 							       xb[m->index] :
@@ -606,7 +644,17 @@ static void DD_GetDeviceState(Guest *g)
 		uint8_t b[8];
 		input_mouse(&v[0], &v[1], &v[2], b, 1);
 		memset(out, 0, n);
+#ifdef FFXI_WII
+		for (int i = 0; i < 3 && d->mouse_abs; ++i) {
+			d->mouse_pos[i] += v[i];
+			v[i] = d->mouse_pos[i];
+		}
+		for (int i = 0; i < 3; ++i)
+			v[i] = (int32_t)__builtin_bswap32((uint32_t)v[i]);
 		memcpy(out, v, n < 12 ? n : 12);
+#else
+		memcpy(out, v, n < 12 ? n : 12);
+#endif
 		if (n > 12)
 			memcpy(out + 12, b,
 			       n - 12 < 8 ?
@@ -649,7 +697,11 @@ static void DD_GetDeviceData(Guest *g)
 				    !memcmp(now + m->ofs, last + m->ofs, w))
 					continue;
 				uint32_t v = 0;
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+				v = w == 4 ? get32(now + m->ofs) : now[m->ofs];
+#else
 				memcpy(&v, now + m->ofs, w);
+#endif
 				if (out) {
 					uint32_t e = out + got * cb;
 					memset(GUEST_PTR(e), 0, cb);

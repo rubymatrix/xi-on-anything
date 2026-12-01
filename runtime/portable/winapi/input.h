@@ -27,6 +27,13 @@ void input_keyboard(uint8_t state[256]);
 /* Mouse: motion since the last call with reset set, and button states (0x80 = down). */
 void input_mouse(int32_t *dx, int32_t *dy, int32_t *dz, uint8_t buttons[8],
 		 int reset);
+#ifdef FFXI_WII
+/*
+ * Replaces the mouse motion the game has not read yet. The Wii's pointer is
+ * measured against the game's own cursor (platforms/wii/sdl_wii.c).
+ */
+void input_mouse_set(int32_t dx, int32_t dy);
+#endif
 
 /*
  * Buffered events of a kind, from *cursor on (0 = only what arrives after this

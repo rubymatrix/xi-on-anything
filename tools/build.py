@@ -55,6 +55,40 @@ CFLAGS64 = ['/nologo', '/O2', '/MT', '/W3', '/std:c11',
 # recomp/meta/builds.json overrides them (2010-03-16's character list sits 0x970 earlier).
 OFFSETS = {'chars_table': 0x13820}
 
+# The Wii's own addresses, hooks and wraps, for its translation alone.
+WII_META = os.path.join(ROOT, 'recomp', 'meta', 'wii.json')
+
+
+def section(name):
+    """BUILD[name], with recomp/meta/wii.json's entries when translating
+    for the Wii (XI_TRANSLATE_WII=1). Other ports never see them."""
+    items = BUILD.get(name, {})
+    if os.environ.get('XI_TRANSLATE_WII', '0') != '1':
+        return items
+    with open(WII_META) as f:
+        wii = json.load(f)['builds'].get(BUILD['build'], {})
+    return dict(items, **wii.get(name, {}))
+
+
+def wii_cut_defines():
+    """The Wii translation's cuts that change its results, as build.h
+    defines. host/levers.inc reports them, and the Wii's tests run a
+    24-bit x87 control word at 53 bits under FFXI_FRCW, as that
+    translation never rounds to single precision. Empty for other ports."""
+    if os.environ.get('XI_TRANSLATE_WII', '0') != '1':
+        return []
+    sys.path.insert(0, os.path.join(ROOT, 'recomp'))
+    import wii_cuts  # pylint: disable=import-outside-toplevel
+    cuts = (('X87CMP', wii_cuts.X87CMP, 'x87 compare chains fused'),
+            ('FRCW', wii_cuts.FRCW, 'no x87 result rounded by the precision '
+             'control: a 24-bit control word stops it (RT_FCW_GUARD)'),
+            ('RDATA', wii_cuts.RDATA, 'x87 operands in read-only data as '
+             'literals'),
+            ('FTOLSUM', wii_cuts.FTOL, 'a call of _ftol moves only what it '
+             'reads and changes'))
+    return [f'#define FFXI_{name} 1 /* {why} */'
+            for name, on, why in cuts if on]
+
 
 def write_build_h():
     """generated/build.h: the addresses of this build that the runtime and tests name directly."""
@@ -63,13 +97,13 @@ def write_build_h():
              '#define FFXI_VERSION "%s" /* the version string patch.ver carries */' % BUILD['version']]
     if BUILD.get('ffximain_sha'):
         lines.append('#define FFXI_SHA256 "%s" /* the FFXiMain.dll this client is recompiled from */' % BUILD['ffximain_sha'])
-    for k, v in BUILD['addresses'].items():
+    for k, v in section('addresses').items():
         lines.append('#define FFXI_%s 0x%08xu' % (k.upper(), int(v, 16)))
     for k, v in dict(OFFSETS, **{k: int(v, 16) for k, v in BUILD.get('offsets', {}).items()}).items():
         lines.append('#define FFXI_OFFSET_%s 0x%xu' % (k.upper(), v))
-    for k, v in BUILD['hooks'].items():
+    for k, v in section('hooks').items():
         lines.append('#define FFXI_HOOK_%s 0x%08xu /* rt_hook_%s runs here */' % (k.upper(), int(v, 16), k))
-    for k, v in BUILD['wraps'].items():
+    for k, v in section('wraps').items():
         lines.append('#define FFXI_WRAP_%s 0x%08xu /* rt_wrap_%s may replace this function */' % (k.upper(), int(v, 16), k))
     # host/frame.c: the frame delta's callers that truncate it (tools/version/frame_sites.py)
     sites = BUILD.get('frame_int_sites', [])
@@ -108,6 +142,7 @@ def write_build_h():
     lines.append('#define FFXI_FEATURE_COUNT %d' % len(feats))
     lines.append('#define FFXI_FEATURE_TABLE ' + ', '.join(
         '{ %s, %s, %d, %s }' % (json.dumps(f['id']), json.dumps(f['title']), f['on'], json.dumps(f['why'])) for f in feats))
+    lines += wii_cut_defines()
     text = '\n'.join(lines) + '\n'
     try:
         with open(BUILD_H) as f:
@@ -228,8 +263,9 @@ def gcc_out_of_date(root, obj, deps):
 
 
 def recomp(out, extra):
-    hooks = ','.join('%s=%s' % kv for kv in BUILD['hooks'].items())  # host hook points (recomp.py --hooks)
-    wraps = ','.join('%s=%s' % kv for kv in BUILD['wraps'].items())  # host-replaceable functions (--wraps)
+    # host hook points (recomp.py --hooks), host-replaceable functions (--wraps)
+    hooks = ','.join(f'{k}={v}' for k, v in section('hooks').items())
+    wraps = ','.join(f'{k}={v}' for k, v in section('wraps').items())
     # addons' code patches, translated as variants (--patches): generated/patches.json
     patches = os.path.join(ROOT, 'generated', 'patches.json')
     text = json.dumps(BUILD['patches'], indent=1, sort_keys=True)

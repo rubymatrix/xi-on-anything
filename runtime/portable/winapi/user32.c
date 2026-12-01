@@ -20,6 +20,9 @@
 #include "../gfx.h"
 #include "../gthread.h"
 #include "../gwin.h"
+#ifdef FFXI_WII
+#include "../memsites.h"
+#endif
 #include "input.h"
 #include "k32.h"
 #include "kobj.h"
@@ -287,7 +290,15 @@ typedef struct Msg {
 	int32_t x, y;
 } Msg;
 
+#if defined(FFXI_WII) && !defined(FFXI_WII_BSS_OLD)
+/*
+ * The Wii: 256 a thread, for MEM1's room (448 KB of .bss down to 112). The
+ * messages a full queue refuses are counted and logged.
+ */
+#define QUEUE_LEN 256
+#else
 #define QUEUE_LEN 1024
+#endif
 typedef struct Queue {
 	uint32_t tid;
 	Msg m[QUEUE_LEN];
@@ -295,6 +306,38 @@ typedef struct Queue {
 } Queue;
 static Queue g_queues[16];
 static volatile uint32_t g_qlock;
+#ifdef FFXI_WII
+/* Messages a full queue refused, and the most a queue has held. */
+static uint32_t g_queue_full, g_queue_deepest;
+/* Mouse moves a full queue dropped to make room. */
+static uint32_t g_queue_moves;
+
+/*
+ * A full queue drops its oldest mouse move, the later messages moving up,
+ * so the next message still gets in: a key's or a button's release, or
+ * WM_QUIT. The next move carries the position anyway. Returns 0 when the
+ * queue holds none. Under the lock.
+ */
+static int drop_a_move(Queue *q)
+{
+	for (unsigned int i = 0; i < q->count; ++i) {
+		if (q->m[(q->head + i) % QUEUE_LEN].message != WM_MOUSEMOVE)
+			continue;
+		for (unsigned int j = i; j + 1 < q->count; ++j)
+			q->m[(q->head + j) % QUEUE_LEN] =
+				q->m[(q->head + j + 1) % QUEUE_LEN];
+		--q->count;
+		return 1;
+	}
+	return 0;
+}
+
+/* The queue's lines are logged the first time, then at powers of two. */
+static int pow2(uint32_t n)
+{
+	return n && !(n & (n - 1));
+}
+#endif
 
 static void qlock(void)
 {
@@ -324,11 +367,36 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 {
 	qlock();
 	Queue *q = queue_of(tid);
+#ifdef FFXI_WII
+	uint32_t moves = 0, deeper = 0;
+
+	if (q && q->count == QUEUE_LEN && drop_a_move(q))
+		moves = ++g_queue_moves;
+	if (!q || q->count == QUEUE_LEN) {
+		uint32_t full = q ? ++g_queue_full : 0;
+
+		qunlock();
+		if (pow2(full))
+			rt_log("[recomp] user32: a message queue is full (%u messages): %u refused so far (message %04x)\n",
+			       (unsigned int)QUEUE_LEN, (unsigned int)full,
+			       (unsigned int)msg);
+		return 0;
+	}
+#else
 	if (!q || q->count == QUEUE_LEN) {
 		qunlock();
 		return 0;
 	}
+#endif
 	Msg *m = &q->m[(q->head + q->count++) % QUEUE_LEN];
+#ifdef FFXI_WII
+	/* A new deepest is logged from a quarter full, at powers of two. */
+	if (q->count > g_queue_deepest) {
+		g_queue_deepest = q->count;
+		if (g_queue_deepest >= QUEUE_LEN / 4 && pow2(g_queue_deepest))
+			deeper = g_queue_deepest;
+	}
+#endif
 	m->hwnd = hwnd;
 	m->message = msg;
 	m->wparam = wp;
@@ -336,6 +404,15 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 	m->time = (uint32_t)(rt_monotonic_ns() / 1000000u);
 	m->x = m->y = 0;
 	qunlock();
+#ifdef FFXI_WII
+	if (pow2(moves))
+		rt_log("[recomp] user32: a message queue is full (%u messages): %u mouse moves dropped so far to make room (message %04x)\n",
+		       (unsigned int)QUEUE_LEN, (unsigned int)moves,
+		       (unsigned int)msg);
+	if (deeper)
+		rt_log("[recomp] user32: a message queue has held %u of its %u\n",
+		       (unsigned int)deeper, (unsigned int)QUEUE_LEN);
+#endif
 	k_poke(); /* wakes MsgWaitForMultipleObjects */
 	return 1;
 }
@@ -2285,7 +2362,13 @@ static void sh_CreateDIBSection(Guest *g)
 	b->width = (uint32_t)w, b->height = (uint32_t)(h < 0 ? -h : h),
 	b->bpp = bpp;
 	b->stride = (((uint32_t)w * bpp + 31) / 32) * 4;
+#ifdef FFXI_WII
+	memsites_label("GDI bitmaps (CreateDIBSection)");
+#endif
 	b->bits = gheap_alloc(b->stride * b->height, 1);
+#ifdef FFXI_WII
+	memsites_label(NULL);
+#endif
 	if (ARG(3))
 		wr32(ARG(3), b->bits);
 	RET(hb, 6);

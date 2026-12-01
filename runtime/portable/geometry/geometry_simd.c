@@ -15,6 +15,13 @@
 #pragma fp_contract(off)
 #endif
 
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST) || defined(XI_WII_HOST_TEST)
+/*
+ * The kernels read guest floats natively, wrong on the big-endian Wii and
+ * its builds under qemu-ppc.
+ */
+#define GEOMETRY_NONE 1
+#else
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #define GEOMETRY_NEON 1
@@ -27,6 +34,7 @@
 	1 /* the browser: geometry_guest.c keeps the kernels off */
 #else
 #error geometry_simd requires ARM64 NEON or x86 SSE2
+#endif
 #endif
 
 #if defined(GEOMETRY_NONE)

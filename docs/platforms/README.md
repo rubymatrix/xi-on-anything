@@ -21,6 +21,7 @@ from you:
 | PS4 | Experimental | Jailbroken console, fake PKG | [ps4.md](ps4.md) |
 | Android (ARM64) | Experimental | Debug APK | [android.md](android.md) |
 | Nintendo Switch | Experimental | Homebrew `.nro`, built on your PC | [switch.md](switch.md) |
+| Nintendo Wii | Experimental | Homebrew Channel app, built on your PC | [wii.md](wii.md) |
 
 ## Where each port's code is
 

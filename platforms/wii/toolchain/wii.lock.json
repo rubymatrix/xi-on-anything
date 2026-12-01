@@ -1,0 +1,567 @@
+{
+  "comment": "The Wii port's toolchain, pinned. tools/setup_wii_toolchain.py installs it; python3 tools/build_wii.py toolchain-check compares an install against it. The devkitpro part and platforms/wii/toolchain/devkitpro-wii.*.files are written by setup_wii_toolchain.py --relock; the rest is kept by hand.",
+  "schema": 1,
+  "measured": "The Wii port's sizes and speeds were measured with this devkitPro (GCC 16.1.0, libogc 3.1.0) and reproduce to the byte with it",
+  "devkitpro": {
+    "image": {
+      "repository": "devkitpro/devkitppc",
+      "tag": "20260503",
+      "index_digest": "sha256:44cb1a920e1ec3ec7c06767493c3b85f8d643d6137cc4661f0201895ac6e4967"
+    },
+    "release": "devkitPPC r50-1, GCC 16.1.0, libogc 3.1.0",
+    "versions": {
+      "devkitPPC": "r50-1",
+      "gcc": "16.1.0",
+      "libogc": "3.1.0"
+    },
+    "platforms": {
+      "x86_64": {
+        "manifest_digest": "sha256:4c919aa26151dd43d88ca28c922d1fe2409579a8ba60ef56517baf1abdfb1a48",
+        "config_digest": "sha256:0025a9f42f8b7259beeccf2a33fe2e06f7b79c5895f68e118656fb4531418a52",
+        "layers": [
+          {
+            "digest": "sha256:59e22667830bf04fb35e15ed9c70023e9d121719bb87f0db7f3159ee7c7e0b8d",
+            "size": 28230270,
+            "needed": false
+          },
+          {
+            "digest": "sha256:74701f26999d7854982cfa51dafd83beeaf644031b943c4cbd0a245139a742a4",
+            "size": 265076006,
+            "needed": false
+          },
+          {
+            "digest": "sha256:ea5d3216df1fb580c54c016ee13ff58eb965c0a0b0ef08afd8dfd5a1c03e95a8",
+            "size": 28381973,
+            "needed": false
+          },
+          {
+            "digest": "sha256:3727f0a7f966b9fae8b3cdbe70e976d2bd28a4c1409c525278ebd104577bc15a",
+            "size": 336235051,
+            "needed": true
+          }
+        ],
+        "files": "platforms/wii/toolchain/devkitpro-wii.x86_64.files",
+        "files_sha256": "d1d6058537545221ba06c31d7adae536a89c3c3ce6358742d2d3f1babfa407a3",
+        "file_count": 2294
+      },
+      "aarch64": {
+        "manifest_digest": "sha256:01fb170c2c3f32d54606a4c37b720f4f731f85a829340c5768a992d29e201512",
+        "config_digest": "sha256:ee6f6cbdd177c7f2cb342d90b6a62e70095c20fd70ae8cd8d321e4ddf605c46f",
+        "layers": [
+          {
+            "digest": "sha256:b3407f3b5b5beb45007b2980ccef71785b08dae5a2dcbdd91272f35c4c5e784f",
+            "size": 28082000,
+            "needed": false
+          },
+          {
+            "digest": "sha256:821153548aef3505d23a28277f856f08c08e6232f925189f470252bb7a2a6bc9",
+            "size": 254975698,
+            "needed": false
+          },
+          {
+            "digest": "sha256:0135d32bed34d8c041fb726b74b7a28445bf88713a4172a3080081a2e555e0d8",
+            "size": 25724387,
+            "needed": false
+          },
+          {
+            "digest": "sha256:d94d3abfbbafc83e44996ba689de6a9dc29ae98fa8d66a5c5c827942d13fb49b",
+            "size": 327841865,
+            "needed": true
+          }
+        ],
+        "files": "platforms/wii/toolchain/devkitpro-wii.aarch64.files",
+        "files_sha256": "3e5b43cf1daad652269917d453ebee32fdcacbd84a389904cf668eb7857628c7",
+        "file_count": 2294
+      }
+    },
+    "packages": [
+      {
+        "name": "devkitppc-gcc",
+        "required": true,
+        "needed_for": "the compiler of every Wii object (build_wii.py; its full version is in the object key)",
+        "versions": {
+          "x86_64": "16.1.0-1",
+          "aarch64": "16.1.0-1"
+        },
+        "archives": {
+          "x86_64": {
+            "filename": "devkitppc-gcc-16.1.0-1-x86_64.pkg.tar.zst",
+            "sha256": "656f0cabcd99a1c0d1510d0fccf5556abac26c3c813113175476d315c5b3da7a",
+            "size": 79243416,
+            "url": "https://pkg.devkitpro.org/packages/linux/x86_64/devkitppc-gcc-16.1.0-1-x86_64.pkg.tar.zst"
+          },
+          "aarch64": {
+            "filename": "devkitppc-gcc-16.1.0-1-aarch64.pkg.tar.zst",
+            "sha256": "92f093ee8581252398aaf152ed88ee00d277cb6d7c4e482bd71c9677a21bbb46",
+            "size": 76998391,
+            "url": "https://pkg.devkitpro.org/packages/linux/aarch64/devkitppc-gcc-16.1.0-1-aarch64.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "devkitppc-binutils",
+        "required": true,
+        "needed_for": "as, ld, ar, objcopy, nm, readelf, size: the links, codesize, the paged code region",
+        "versions": {
+          "x86_64": "2.46.0-1",
+          "aarch64": "2.46.0-1"
+        },
+        "archives": {
+          "x86_64": {
+            "filename": "devkitppc-binutils-2.46.0-1-x86_64.pkg.tar.zst",
+            "sha256": "ec39352d27f668d235de9fa69caeee2d753994b695245075a37c4bfc700547d6",
+            "size": 6371485,
+            "url": "https://pkg.devkitpro.org/packages/linux/x86_64/devkitppc-binutils-2.46.0-1-x86_64.pkg.tar.zst"
+          },
+          "aarch64": {
+            "filename": "devkitppc-binutils-2.46.0-1-aarch64.pkg.tar.zst",
+            "sha256": "31ed8484de79d9e6215b696a93e2a6157ccdbff06a5925b8bff6ba3accb9d8c0",
+            "size": 6285917,
+            "url": "https://pkg.devkitpro.org/packages/linux/aarch64/devkitppc-binutils-2.46.0-1-aarch64.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "devkitppc-newlib",
+        "required": true,
+        "needed_for": "the C library (libc, libm) of every DOL",
+        "versions": {
+          "x86_64": "4.6.0.20260123-4",
+          "aarch64": "4.6.0.20260123-4"
+        },
+        "archives": {
+          "any": {
+            "filename": "devkitppc-newlib-4.6.0.20260123-4-any.pkg.tar.zst",
+            "sha256": "2c5277c6b07a5558c9fd8e631d958c6d7784860aa55f5c320cb51371bc07e21b",
+            "size": 583754,
+            "url": "https://pkg.devkitpro.org/packages/devkitppc-newlib-4.6.0.20260123-4-any.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "devkitppc-crtls",
+        "required": true,
+        "needed_for": "crt0 and rvl.ld / libogc_common.ld, the link scripts build_wii.py's tls_scripts() rewrites",
+        "versions": {
+          "x86_64": "2.0.0-1",
+          "aarch64": "2.0.0-1"
+        },
+        "archives": {
+          "any": {
+            "filename": "devkitppc-crtls-2.0.0-1-any.pkg.tar.zst",
+            "sha256": "876f6e04fc4daee57b41d19ae4f7bd16c511275ff10f0aa9a5d81d8622095d24",
+            "size": 9521,
+            "url": "https://pkg.devkitpro.org/packages/devkitppc-crtls-2.0.0-1-any.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "devkitppc-rules",
+        "required": false,
+        "needed_for": "devkitPPC's make rules (wii_rules): not used by build_wii.py",
+        "versions": {
+          "x86_64": "1.2.1-1",
+          "aarch64": "1.2.1-1"
+        },
+        "archives": {
+          "any": {
+            "filename": "devkitppc-rules-1.2.1-1-any.pkg.tar.zst",
+            "sha256": "0c3394da451c9dfb3b428d9d61b044eb1eafb947b2b5090ff88525f55c785278",
+            "size": 6421,
+            "url": "https://pkg.devkitpro.org/packages/devkitppc-rules-1.2.1-1-any.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "libogc",
+        "required": true,
+        "needed_for": "libogc, libwiiuse, libbte, libwiikeyboard, libaesnd, libasnd and their headers",
+        "versions": {
+          "x86_64": "3.1.0-1",
+          "aarch64": "3.1.0-1"
+        },
+        "archives": {
+          "any": {
+            "filename": "libogc-3.1.0-1-any.pkg.tar.zst",
+            "sha256": "7c2dba9f4ef8cc496e424cd6208e0eddc893c08fff080016321d777d84c5c083",
+            "size": 3923290,
+            "url": "https://pkg.devkitpro.org/packages/libogc-3.1.0-1-any.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "libfat-ogc",
+        "required": true,
+        "needed_for": "-lfat (libdvm 2.1.0): platforms/wii/dvm_cache_fix.c patches its disc cache; dvm-test reads its dvm_cache.o",
+        "versions": {
+          "x86_64": "2.1.0-4",
+          "aarch64": "2.1.0-4"
+        },
+        "archives": {
+          "any": {
+            "filename": "libfat-ogc-2.1.0-4-any.pkg.tar.zst",
+            "sha256": "9fb965672aaa3a82586715aab15ee4a16d3fc8850cbd2bd8cc4868e1c091d1b9",
+            "size": 177443,
+            "url": "https://pkg.devkitpro.org/packages/libfat-ogc-2.1.0-4-any.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "gamecube-tools",
+        "required": true,
+        "needed_for": "elf2dol, which makes every DOL",
+        "versions": {
+          "x86_64": "1.0.7-1",
+          "aarch64": "1.0.7-1"
+        },
+        "archives": {
+          "x86_64": {
+            "filename": "gamecube-tools-1.0.7-1-x86_64.pkg.tar.zst",
+            "sha256": "e7dea3d441f3951be336a5b52849bdabf191d7157b765b5b3a603ecf6ba233b4",
+            "size": 2795718,
+            "url": "https://pkg.devkitpro.org/packages/linux/x86_64/gamecube-tools-1.0.7-1-x86_64.pkg.tar.zst"
+          },
+          "aarch64": {
+            "filename": "gamecube-tools-1.0.7-1-aarch64.pkg.tar.zst",
+            "sha256": "1717b00e385d3de9a8fe0065c6711452ad702e480b6c6b7e9702bf6ee25dd47e",
+            "size": 2839215,
+            "url": "https://pkg.devkitpro.org/packages/linux/aarch64/gamecube-tools-1.0.7-1-aarch64.pkg.tar.zst"
+          }
+        },
+        "files_needed": [
+          "tools/bin/elf2dol"
+        ]
+      },
+      {
+        "name": "wiiload",
+        "required": false,
+        "needed_for": "net-run (tools/wii_net_run.py): sends a DOL to the Homebrew Channel",
+        "versions": {
+          "x86_64": "0.5.3-1",
+          "aarch64": "0.5.3-1"
+        },
+        "archives": {
+          "x86_64": {
+            "filename": "wiiload-0.5.3-1-x86_64.pkg.tar.zst",
+            "sha256": "09145999e0b49837ffe19e075f9feb3f4490c1a8662f20739a799864e74cb91e",
+            "size": 51026,
+            "url": "https://pkg.devkitpro.org/packages/linux/x86_64/wiiload-0.5.3-1-x86_64.pkg.tar.zst"
+          },
+          "aarch64": {
+            "filename": "wiiload-0.5.3-1-aarch64.pkg.tar.zst",
+            "sha256": "d8bbadd90a29300566f8aff7fd697b0d66203bcef1a9b58336e15143f7195475",
+            "size": 55922,
+            "url": "https://pkg.devkitpro.org/packages/linux/aarch64/wiiload-0.5.3-1-aarch64.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "devkitPPC-gdb",
+        "required": false,
+        "needed_for": "dolphin_run.py's --gdb: gdb against Dolphin's stub",
+        "versions": {
+          "x86_64": "14.1-2",
+          "aarch64": "14.1-1"
+        },
+        "archives": {
+          "x86_64": {
+            "filename": "devkitPPC-gdb-14.1-2-x86_64.pkg.tar.zst",
+            "sha256": "b7434309e0492495879cca96d5ce3469a3a0f4ebda7b7d4b740e2109bb78a648",
+            "size": 4316305,
+            "url": "https://pkg.devkitpro.org/packages/linux/x86_64/devkitPPC-gdb-14.1-2-x86_64.pkg.tar.zst"
+          },
+          "aarch64": {
+            "filename": "devkitPPC-gdb-14.1-1-aarch64.pkg.tar.zst",
+            "sha256": "d55971fb060bab34a9b120082a61372c0c9479e8de22ff89649e6220a6713c3c",
+            "size": 3986718,
+            "url": "https://pkg.devkitpro.org/packages/linux/aarch64/devkitPPC-gdb-14.1-1-aarch64.pkg.tar.zst"
+          }
+        }
+      },
+      {
+        "name": "ppc-zlib",
+        "required": false,
+        "needed_for": "zlib for PowerPC: not linked by build_wii.py (the include path it adds is portlibs/ppc)",
+        "versions": {
+          "x86_64": "1.3.1-1",
+          "aarch64": "1.3.1-1"
+        },
+        "archives": {
+          "any": {
+            "filename": "ppc-zlib-1.3.1-1-any.pkg.tar.zst",
+            "sha256": "e71d5bb0a61ab99c4b270e0c65bc80ed7d0c4bf1eb45b9c97022824689290e91",
+            "size": 95740,
+            "url": "https://pkg.devkitpro.org/packages/ppc-zlib-1.3.1-1-any.pkg.tar.zst"
+          }
+        }
+      }
+    ]
+  },
+  "apt": {
+    "ubuntu": "26.04",
+    "snapshot": "20261122T000000Z",
+    "snapshot_note": "apt-get update --snapshot <snapshot> gives the archive as it was then (snapshot.ubuntu.com): every version below installs from it. platforms/wii/toolchain/Dockerfile uses it",
+    "packages": [
+      {
+        "name": "python3",
+        "version": "3.14.3-0ubuntu2",
+        "group": "wii",
+        "required": true,
+        "needed_for": "every tool (3.14: tarfile reads zstd; 3.10 or later works with the zstd command)"
+      },
+      {
+        "name": "git",
+        "version": "1:2.53.0-1ubuntu1.1",
+        "group": "wii",
+        "required": true,
+        "needed_for": "build_wii.py's SOURCE_DATE_EPOCH (git log -1)"
+      },
+      {
+        "name": "gcc",
+        "version": "4:15.2.0-5ubuntu1",
+        "group": "wii",
+        "required": true,
+        "needed_for": "cc for the host-side tests (slots-test, levers-test, d3d8ui-test, dvm-test, datfree-test, ps2eng-test, xiwl-test, gxchars-test, be-test)"
+      },
+      {
+        "name": "libc6-dev",
+        "version": "2.43-2ubuntu2.7",
+        "group": "wii",
+        "required": true,
+        "needed_for": "the host C library's headers for those tests (gcc only recommends it)"
+      },
+      {
+        "name": "ca-certificates",
+        "version": "20260816ubuntu0.26.04.2",
+        "group": "wii",
+        "required": true,
+        "needed_for": "setup_wii_toolchain.py's HTTPS downloads"
+      },
+      {
+        "name": "python3-pefile",
+        "version": "2024.8.26-2.1",
+        "group": "wii",
+        "required": true,
+        "needed_for": "build_posix.py prepare (tools/unpack.py, newbuild.py): generated/ from the player's game"
+      },
+      {
+        "name": "python3-capstone",
+        "version": "5.0.7-2",
+        "group": "wii",
+        "required": true,
+        "needed_for": "build_posix.py prepare and the translation"
+      },
+      {
+        "name": "qemu-user",
+        "version": "1:10.2.1+ds-1ubuntu3.3",
+        "group": "be",
+        "required": false,
+        "needed_for": "qemu-ppc: be-test, dvm-test's PowerPC half, the --be variants of the tests"
+      },
+      {
+        "name": "gcc-powerpc-linux-gnu",
+        "version": "4:15.2.0-5ubuntu1",
+        "group": "be",
+        "required": false,
+        "needed_for": "powerpc-linux-gnu-gcc and -ar for the big-endian tests"
+      },
+      {
+        "name": "libc6-dev-powerpc-cross",
+        "version": "2.43-2ubuntu2cross1",
+        "group": "be",
+        "required": false,
+        "needed_for": "the PowerPC C library for the static big-endian test programs"
+      },
+      {
+        "name": "clang",
+        "version": "1:21.1.6-71",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the Linux desktop build (build_posix.py), which the Wii's tests are compared with"
+      },
+      {
+        "name": "lld",
+        "version": "1:21.1.6-71",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the Linux desktop build"
+      },
+      {
+        "name": "pkgconf",
+        "version": "2.5.1-4",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "finds SDL3 for the Linux desktop build"
+      },
+      {
+        "name": "libsdl3-dev",
+        "version": "3.4.2+ds-1ubuntu1",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the Linux desktop host64"
+      },
+      {
+        "name": "libvulkan-dev",
+        "version": "1.4.341.0-1",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the Linux desktop host64"
+      },
+      {
+        "name": "glslang-dev",
+        "version": "16.2.0-2",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the shaders' link libraries (Android pins glslang 16.5.0: tools/android_deps.py)"
+      },
+      {
+        "name": "glslang-tools",
+        "version": "16.2.0-2",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the shaders"
+      },
+      {
+        "name": "spirv-tools",
+        "version": "2026.1-1",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "-lSPIRV-Tools, -lSPIRV-Tools-opt"
+      },
+      {
+        "name": "mesa-vulkan-drivers",
+        "version": "26.0.8-1ubuntu0.3",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "lavapipe: the desktop replay and gfxtest without a GPU"
+      },
+      {
+        "name": "xvfb",
+        "version": "2:21.1.22-1ubuntu1.3",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "the desktop replay and screenshot tests; dolphin_run.py with a Linux Dolphin"
+      },
+      {
+        "name": "python3-pil",
+        "version": "12.1.1-2ubuntu1.6",
+        "group": "desktop",
+        "required": false,
+        "needed_for": "tools/make_ui_art.py"
+      },
+      {
+        "name": "openjdk-25-jdk-headless",
+        "version": "25.0.5.1+2-1~26.04.1",
+        "group": "ghidra",
+        "required": false,
+        "needed_for": "Ghidra 12.2 (Java 25 or newer), for tools/discover.py"
+      }
+    ]
+  },
+  "python": {
+    "version": "3.14",
+    "modules": [
+      {
+        "module": "pefile",
+        "dist": "pefile",
+        "version": "2024.8.26",
+        "pip": "pefile==2024.8.26",
+        "apt": "python3-pefile",
+        "required": true,
+        "needed_for": "prepare (unpack.py, newbuild.py), cexi_sites.py, frame_sites.py, trace_report.py"
+      },
+      {
+        "module": "capstone",
+        "dist": "capstone",
+        "version": "5.0.7",
+        "pip": "capstone==5.0.7",
+        "apt": "python3-capstone",
+        "required": true,
+        "needed_for": "prepare and the translation (unpack.py, newbuild.py), frame_sites.py, trace_report.py"
+      },
+      {
+        "module": "elftools",
+        "dist": "pyelftools",
+        "version": "0.33",
+        "pip": "pyelftools==0.33",
+        "apt": null,
+        "required": false,
+        "needed_for": "third_party/xiwl/tools/wl_profile.py (the console's profile); Ubuntu's python3-pyelftools is 0.32"
+      },
+      {
+        "module": "PIL",
+        "dist": "pillow",
+        "version": "12.1.1",
+        "pip": "Pillow==12.1.1",
+        "apt": "python3-pil",
+        "required": false,
+        "needed_for": "tools/make_ui_art.py"
+      },
+      {
+        "module": "unicorn",
+        "dist": "unicorn",
+        "version": null,
+        "pip": null,
+        "apt": "python3-unicorn",
+        "required": false,
+        "needed_for": "tests/geometry_replay_test.py (with the game's own files); not pinned: not used for the Wii"
+      },
+      {
+        "module": "numpy",
+        "dist": "numpy",
+        "version": null,
+        "pip": null,
+        "apt": "python3-numpy",
+        "required": false,
+        "needed_for": "tools/make_texpack.py; not pinned: not used for the Wii"
+      }
+    ]
+  },
+  "ghidra": {
+    "version": "12.2",
+    "needed_for": "tools/discover.py only: metadata for a new game build (the game-version-analyze step). Not needed to build or run the Wii port",
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip",
+    "sha256": "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67",
+    "size": 569712708,
+    "folder": "ghidra_12.2_PUBLIC",
+    "jython": {
+      "zip": "Extensions/Ghidra/ghidra_12.2_PUBLIC_20261016_Jython.zip",
+      "sha256": "b3921f456c71d91f9ecf73462472525a83a405492f5a6e33f8534ea3084fcbce",
+      "note": "unpacked into Ghidra/Extensions: discovery/*.py declare '# @runtime Jython'"
+    },
+    "jdk": "25 or newer",
+    "jdk_apt": "openjdk-25-jdk-headless"
+  },
+  "windows": {
+    "dolphin": {
+      "build": "2609",
+      "pin": "weak: Dolphin.exe has no version resource; the string 'Dolphin 2609' in it, dated 2026-09-23",
+      "sha256": "1ed5e3f63f08b672133dade2c570e87ea4fa7fac2f6a65a118cc300a18dc0dac",
+      "file": "Dolphin.exe (x64 Windows build)",
+      "url": null,
+      "where": "C:\\Users\\<you>\\Documents\\Emulators\\Dolphin-x64\\Dolphin.exe (tools/dolphin_run.py's default; XI_DOLPHIN or --dolphin otherwise)",
+      "needs": "Microsoft Visual C++ Redistributable x64 14.51 or newer; Windows 10 1903 (build 18362) or newer"
+    },
+    "python": {
+      "version": "3.14.5",
+      "launcher": "py -3",
+      "needed_for": "tools/replayserver.py for the console and Windows Dolphin (WSL forwards TCP but not the zone's UDP); standard library only"
+    },
+    "homebrew_channel": {
+      "version": null,
+      "wiiload_port": 4299,
+      "note": "not recorded; any Homebrew Channel that takes wiiload over the network"
+    },
+    "resident_loader": {
+      "port": 7779,
+      "built_by": "python3 tools/build_wii.py loader"
+    }
+  },
+  "not_pinned": [
+    "devkitPro's package server (pkg.devkitpro.org) refuses scripted downloads (HTTP 403); the archives' sha256 come from the image's own signed pacman database, but setup_wii_toolchain.py takes them from the image, or from archives you fetch yourself (--packages)",
+    "The Dolphin build is known only by the 'Dolphin 2609' string and Dolphin.exe's sha256; no download URL is pinned",
+    "The Homebrew Channel, IOS and the console's firmware versions are not recorded",
+    "apt versions are pinned by Ubuntu's snapshot service (apt.snapshot); a live 'apt-get install' takes the archive's current ones",
+    "The tree the port was measured with matches the lock in every devkitPPC, libogc and libfat file; its elf2dol was a local rebuild of gamecube-tools 1.0.x (its DOLs are byte-identical to the locked elf2dol's) and its ppc-zlib (unused) a hand-built 1.3.1"
+  ]
+}

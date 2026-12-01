@@ -178,6 +178,136 @@ typedef struct GfxSampler {
 	uint32_t border;
 } GfxSampler;
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * Draws whose vertices are the host's own arrays (the Wii's GX back end only;
+ * NULL in every other packet). The packet's state is the game's as ever.
+ */
+enum {
+	GFX_ZONE_WORDS = 9 /* a zone vertex: x y z nx ny nz rgba u v */
+};
+
+/*
+ * A character mesh skinned by GX's matrix palette instead of the CPU. pos and
+ * nrm are the bind columns. The back end asks the owner for each segment's
+ * display list in a shape (0 lit, 1 unlit with texture coordinates, 2
+ * position only), for the palette blocks of the draw's position and normal
+ * matrices, and for CPU-skinned arrays of both halves when the palette cannot
+ * draw a group. Lists and blocks are 32-byte aligned and written back.
+ */
+struct GfxNative;
+struct GfxPalStats {
+	uint64_t groups, halves, calls, refs;
+	uint64_t fell[8]; /* groups left to the CPU path, by GFX_PAL_FELL_* */
+	uint64_t nothing, skin_failed;
+};
+
+enum {
+	GFX_PAL_FELL_POINT = 0, /* a point light */
+	GFX_PAL_FELL_DECL, /* no declaration */
+	GFX_PAL_FELL_ORDER, /* a blended group drawn op by op */
+	GFX_PAL_FELL_BEGIN, /* the device refused the draw */
+	GFX_PAL_FELL_LIST, /* no list in that shape */
+	GFX_PAL_FELL_BLOCK, /* no palette block */
+	GFX_PAL_FELL_CALL, /* the list call refused */
+	GFX_PAL_FELL_COUNT
+};
+
+struct GfxPalSkin {
+	const uint32_t *pos; /* 12-byte rows */
+	const uint32_t *nrm;
+	void *owner;
+	const void *(*list)(void *owner, uint32_t seg, uint32_t shape,
+			    uint32_t *bytes, uint32_t *prims, uint32_t *refs);
+	int (*blocks)(void *owner, const float P[12], const float N[9], int lit,
+		      const float *out[2]);
+	int (*skin)(void *owner, struct GfxNative *h0, struct GfxNative *h1);
+	struct GfxPalStats *st;
+};
+
+/* One mesh of an actor's ground shadow. */
+struct GfxShadowRec {
+	float world[16], wv[16];
+	uint32_t cull, first, tris;
+};
+
+/* One primitive of a group: idx[first .. first + count), D3DPT 4 or 5. */
+struct GfxNativeOp {
+	uint32_t prim, first, count, lo, hi;
+};
+
+/*
+ * The packet's indices index these arrays, not its streams. Arrays are three
+ * floats a vertex (two for tex), 32-byte aligned. *committed is 0 until the
+ * back end writes pos and nrm back from the CPU cache.
+ */
+struct GfxNative {
+	const uint32_t *pos;
+	const uint32_t *nrm;
+	const uint32_t *tex;
+	uint32_t nverts;
+	const float *box; /* lo[3], hi[3] */
+	void **list; /* where the back end keeps this draw's display list */
+	uint8_t *committed;
+	/*
+	 * zone 1: a static zone vertex buffer (FVF 0x152, 36 bytes a vertex)
+	 * the back end records once as a display list per layout. The
+	 * callbacks ask the owner whether the frame's budget allows a
+	 * recording, for the vertices as GFX_ZONE_WORDS host words, to give
+	 * up on lists, and report bytes held. crange is colour 0's least and
+	 * most r, g, b (0..1).
+	 */
+	uint8_t zone;
+	const float *crange;
+	int (*can_record)(void *owner);
+	const uint32_t *(*words)(void *owner, uint32_t list_bytes);
+	void (*never)(void *owner);
+	void (*held)(void *owner, int32_t bytes);
+	/* normals and colour 0 as four words each; make: build them now */
+	const uint32_t *(*vtx)(void *owner, uint32_t *n, int make);
+	uint32_t vtx_key; /* a hash of the vertices; the device caches by it */
+	void *owner;
+	/*
+	 * A group: nops primitives of the host's own indices, each drawn from
+	 * these arrays and then from half's (a mirrored copy), or op by op
+	 * from both when interleave is set (a blended draw keeps the game's
+	 * order). nops 0: the packet's own indices.
+	 */
+	uint32_t nops;
+	const struct GfxNativeOp *ops;
+	const uint32_t *idx;
+	const struct GfxNative *half;
+	uint8_t interleave;
+	/* the group's state is new: the back end may send all of it */
+	uint8_t resend;
+	/*
+	 * shadow 1: an actor's ground shadow as one packet of nsrec records
+	 * over sverts (six GX words a vertex: x y z rgba u v). result[0] is
+	 * set to 1 when drawn; otherwise the caller draws each record.
+	 * result[1] the device's begin refusal + 1, [2] draws begun again,
+	 * [3] records dropped.
+	 */
+	uint8_t shadow;
+	const struct GfxShadowRec *srec;
+	uint32_t nsrec;
+	const uint32_t *sverts;
+	uint32_t *result;
+	/* a group skinned by GX's matrix palette, and its segment */
+	const struct GfxPalSkin *pal;
+	uint32_t pal_seg;
+};
+
+/* What the game is drawing, from its stack (GfxDraw.kind). */
+enum {
+	GFX_KIND_NONE = 0,
+	GFX_KIND_ZONE,
+	GFX_KIND_NAMES,
+	GFX_KIND_EFFECTS,
+	GFX_KIND_SKY,
+	GFX_KIND_UI
+};
+
+#endif
 typedef struct GfxDraw {
 	GfxVsKey vs;
 	GfxFsKey fs;
@@ -199,6 +329,14 @@ typedef struct GfxDraw {
 	uint8_t caster; /* an opaque draw of the frame's 3D scene: it casts the sun's shadow */
 	uint8_t water; /* a draw of the game's water: its vertices came from a water model (d3d8.c) */
 	uint8_t fill; /* D3DFILLMODE */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	/*
+	 * Drawn inside a character mesh (d3d8_chars_scope): the back end may
+	 * send its whole state. 2: a group to be sent whole.
+	 */
+	uint8_t chars;
+	uint8_t kind; /* GFX_KIND_*, with FFXI_GX_DRAWKINDS; 0 not known */
+#endif
 	int32_t zbias; /* D3DRS_ZBIAS */
 	uint32_t stencil_ref;
 	uint32_t vp[6]; /* D3DVIEWPORT8 (MinZ, MaxZ as float bits) */
@@ -219,6 +357,14 @@ typedef struct GfxDraw {
 	uint32_t ibuf_off;
 	uint32_t vertex_start;
 	uint64_t site; /* the game's return addresses, the innermost two (FFXI_GPU_TIMES only; 0 otherwise) */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	/*
+	 * D3DTS_PROJECTION as the game set it. The GX back end gives its
+	 * device the transforms apart (u.wvp has it multiplied in).
+	 */
+	float proj[16];
+	const struct GfxNative *native; /* the host's arrays; NULL: streams */
+#endif
 } GfxDraw;
 
 /* The SDL_WindowFlags a window the back end draws into must be created with (SDL_WINDOW_VULKAN for

@@ -38,6 +38,14 @@ extern const unsigned rt_patch_count;
 
 /* The image is at runtime_base: sets the relocation delta and the image range. */
 void rt_set_image(uint32_t runtime_base);
+#if defined(XI_WII_TRANSLATION)
+/*
+ * table.c of a translation made with XI_TRANSLATE_WII=1: 1 when the image's
+ * read-only words it has as literals are the mapped image's, else 0, logged.
+ * The loader calls it once the image is in place.
+ */
+int rt_rdata_check(void);
+#endif
 
 /* A second translated module (recomp.py --module, e.g. FFXi.dll): its table and pinned build in
  * one descriptor, and the variable its translation reads as RD. */
@@ -55,6 +63,21 @@ typedef struct RtModule {
 void rt_add_module(const RtModule *m, uint32_t runtime_base);
 /* The translation at a runtime guest address, in FFXiMain or any added module. */
 GuestFn rt_lookup_any(uint32_t runtime_addr);
+#ifdef FFXI_WII
+/*
+ * 1: rt_lookup_any also caches targets in no image or module (the imports'
+ * thunks), so rt_call_indirect sends them to the native handler without the
+ * range checks and the longjmp scan. 0, the default: only translations are
+ * cached. Set at the start or between frames (the lookupneg lever).
+ */
+extern int rt_lookup_neg;
+/*
+ * The Wii's per-thread lookup cache: the entries this thread wants, asked
+ * before its first lookup (0: LOOKUP_CACHE), and freed at the thread's end.
+ */
+void rt_lookup_thread_entries(uint32_t n);
+void rt_lookup_thread_exit(void);
+#endif
 
 #include <stdio.h>
 

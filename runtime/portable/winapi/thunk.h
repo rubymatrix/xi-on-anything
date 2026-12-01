@@ -37,6 +37,14 @@ const char *thunk_name_at(uint32_t thunk);
 
 /* Adds a NULL-terminated table of shims (k32.c and friends call this from their init). */
 void thunk_register(const ShimDef *defs);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * Every shim of a table registered before (found by its address) calls pre
+ * first, at each call; NULL for none. d3d8.c's hook closes the packet
+ * runtime's segment before any of its entries runs.
+ */
+void thunk_register_pre(const ShimDef *defs, void (*pre)(void));
+#endif
 /* The guest address for dll!name, created on first request. */
 uint32_t thunk_for(const char *dll, const char *name);
 /* rt_call_indirect's native handler. */

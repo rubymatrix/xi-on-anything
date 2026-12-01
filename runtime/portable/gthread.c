@@ -5,6 +5,9 @@
 
 #include "gthread.h"
 #include "gwin.h"
+#ifdef FFXI_WII
+#include "memsites.h"
+#endif
 #include "plat.h"
 
 static RT_TLS GThread *t_self;
@@ -100,6 +103,32 @@ int gt_holds(void)
 	return t_held;
 }
 
+#ifdef FFXI_WII
+int gt_is_game(void)
+{
+	return t_quantum_ns == GAME_QUANTUM_NS;
+}
+
+/* Only the game thread writes these. 32-bit, so a reader sees whole values. */
+static uint32_t g_game_sleeps, g_game_slept_us, g_game_lock_us;
+
+void gt_game_sleep_note(uint64_t slept_ns, uint64_t lock_ns)
+{
+	__atomic_add_fetch(&g_game_sleeps, 1, __ATOMIC_RELAXED);
+	__atomic_add_fetch(&g_game_slept_us, (uint32_t)(slept_ns / 1000u),
+			   __ATOMIC_RELAXED);
+	__atomic_add_fetch(&g_game_lock_us, (uint32_t)(lock_ns / 1000u),
+			   __ATOMIC_RELAXED);
+}
+
+void gt_game_sleep_stats(uint32_t *calls, uint32_t *slept_us, uint32_t *lock_us)
+{
+	*calls = __atomic_load_n(&g_game_sleeps, __ATOMIC_RELAXED);
+	*slept_us = __atomic_load_n(&g_game_slept_us, __ATOMIC_RELAXED);
+	*lock_us = __atomic_load_n(&g_game_lock_us, __ATOMIC_RELAXED);
+}
+
+#endif
 void gt_noyield(int on)
 {
 	t_noyield += on ? 1 : -1;
@@ -156,8 +185,14 @@ GThread *gt_self(void)
 	if (t_self)
 		return t_self;
 	GThread *t = (GThread *)calloc(1, sizeof *t);
+#ifdef FFXI_WII
+	memsites_label("guest thread stacks and TEBs");
+#endif
 	uint32_t stack = gwin_alloc(GT_STACK_SIZE);
 	uint32_t teb = gheap_alloc(0x1000, 1);
+#ifdef FFXI_WII
+	memsites_label(NULL);
+#endif
 	if (!t || !stack || !teb) {
 		rt_log("[recomp] out of memory creating a guest thread\n");
 		fflush(NULL);

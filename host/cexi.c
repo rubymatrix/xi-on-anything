@@ -454,6 +454,84 @@ static void cmd_list(Guest *g)
  * ours. Our custom ids keep their order, after it. The bitmap follows the
  * ids, because the game's reconcile expects bit set == listed.
  */
+#ifdef FFXI_WII
+/* The lists' ids and counts are the guest's little-endian values. */
+static uint16_t ld16(const uint8_t *p)
+{
+	return (uint16_t)(p[0] | p[1] << 8);
+}
+static void st16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+}
+
+static void take_order(const List *l, const uint8_t *r, uint8_t *n)
+{
+	uint8_t *ids = n + OURS_IDS;
+	uint32_t count = rd32(l->ours + OURS_COUNT), k = 0;
+
+	static uint16_t custom[CEILING];
+	uint32_t ncustom = 0;
+
+	for (uint32_t i = 0; i < count && i < CEILING; ++i)
+		if (ld16(ids + 2 * i) >= l->retail_count)
+			custom[ncustom++] = ld16(ids + 2 * i);
+	const uint8_t *sp = r + l->retail_ids_at + l->retail_count * 2;
+	uint32_t saved = (uint32_t)ld16(sp) | (uint32_t)ld16(sp + 2) << 16;
+
+	if (saved > l->retail_count)
+		saved = 0;
+	memset(n, 0, l->retail_ids_at);
+	for (uint32_t i = 0; i < saved; ++i) {
+		uint16_t id = ld16(r + l->retail_ids_at + 2 * i);
+
+		if (!id || id >= l->retail_count || n[id >> 3] & 1u << (id & 7))
+			continue;
+		n[id >> 3] |= (uint8_t)(1u << (id & 7));
+		st16(ids + 2 * k++, id);
+	}
+	for (uint32_t i = 0; i < ncustom && k < CEILING; ++i)
+		st16(ids + 2 * k++, custom[i]);
+	memset(ids + 2 * k, 0, (CEILING - k) * 2);
+	wr32(l->ours + OURS_COUNT, k);
+}
+
+static void sync_order(List *l, uint32_t global)
+{
+	if (!l->ours || rd32(global) != l->ours)
+		return;
+	uint32_t size = retail_size(l);
+	uint8_t *r = GUEST_PTR(l->retail);
+	uint8_t *n = GUEST_PTR(l->ours);
+
+	if (l->have_written && memcmp(r, l->written, size))
+		take_order(l, r, n);
+	static uint8_t out[0x1764];
+
+	memset(out, 0, size);
+	const uint8_t *ids = n + OURS_IDS;
+	uint32_t count = rd32(l->ours + OURS_COUNT), k = 0;
+
+	for (uint32_t i = 0; i < count && i < CEILING; ++i) {
+		uint16_t id = ld16(ids + 2 * i);
+
+		if (!id || id >= l->retail_count ||
+		    out[id >> 3] & 1u << (id & 7))
+			continue;
+		out[id >> 3] |= (uint8_t)(1u << (id & 7));
+		st16(out + l->retail_ids_at + 2 * k++, id);
+	}
+	uint8_t *kp = out + l->retail_ids_at + l->retail_count * 2;
+
+	st16(kp, (uint16_t)k);
+	st16(kp + 2, (uint16_t)(k >> 16));
+	if (memcmp(r, out, size))
+		memcpy(r, out, size);
+	memcpy(l->written, out, size);
+	l->have_written = 1;
+}
+#else
 static void take_order(const List *l, const uint8_t *r, uint8_t *n)
 {
 	uint16_t *ids = (uint16_t *)(n + OURS_IDS);
@@ -509,6 +587,7 @@ static void sync_order(List *l, uint32_t global)
 	memcpy(l->written, out, size);
 	l->have_written = 1;
 }
+#endif
 
 /* ---- the known bits ---- */
 static void cmd_fill(Guest *g)

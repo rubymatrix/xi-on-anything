@@ -16,6 +16,21 @@
  * a locked-and-written buffer. Buffer state is shared with that thread under
  * one mutex.
  */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * The Wii's direct output (sdl_wii.c xi_audio_direct_open) has no SDL
+ * stream. The output's thread calls ds_mix_direct for each block: an
+ * integer mixer (dsound_mix.h) into its stereo int32 accumulator at the
+ * output's rate. That thread runs above the game's, so it never waits:
+ * g_mix is only tried, and a miss is owed (the cursors walk those frames
+ * first next time); notification events are set only when their lock is
+ * free (the rest next block, or from the game's pump); and it reads only
+ * buffers whose pages are pinned, so the pager never takes them back.
+ * Play pins them on the game's thread before taking g_mix, under g_pin;
+ * the pump lets them go once nothing plays them. Any other buffer plays
+ * silence while its cursor walks.
+ */
+#endif
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +40,10 @@
 #include "dsound.h"
 #include "../gthread.h"
 #include "../gwin.h"
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+#include "dsound_mix.h"
+#include "../memsites.h"
+#endif
 #include "k32.h"
 #include "kobj.h"
 #include "../plat.h"
@@ -61,6 +80,10 @@ typedef struct Data /* the sample memory, shared by DuplicateSoundBuffer */
 {
 	uint32_t mem, size;
 	int refs;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	/* Its pages are pinned and the mixer may read it; the sweep's mark. */
+	int pinned, mark;
+#endif
 } Data;
 
 typedef struct Buf {
@@ -71,6 +94,13 @@ typedef struct Buf {
 	uint32_t flags;
 	Data *data;
 	uint16_t channels, bits, block;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	/*
+	 * Notifications the mixer could not set yet, marked by bit 0 of
+	 * their notify_ev (a handle's bit 0 is 0).
+	 */
+	uint16_t pend_n;
+#endif
 	uint32_t rate, freq;
 	int32_t volume, pan;
 	float gain_l, gain_r;
@@ -88,6 +118,38 @@ static int32_t g_ds_refs;
 static uint32_t g_vtbl_ds, g_vtbl_buf, g_vtbl_notify;
 static float g_master = 1.0f;
 static DsStats g_st;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * The output is dropped (FFXI_WII_AUDIO=0, or the direct output did not
+ * start): the mixer moves the cursors, stops, loops and signals as before,
+ * but reads no samples, so the playing buffers' pages are not paged in and
+ * the mix holds g_mix for no card waits. FFXI_WII_MIXREAD=1 reads and
+ * mixes them anyway.
+ */
+static int g_mix_skip;
+/*
+ * sdl_wii.c; weak, since the tests link none. xi_audio_direct_open starts
+ * the output with mix as its mixer and returns its rate, 0 for none (mix
+ * NULL only asks the rate). xi_audio_pin keeps [ea, ea + size) resident:
+ * 1, or 0 when not all of it is. xi_audio_unpin lets the pager have it.
+ */
+uint32_t xi_audio_direct_open(void (*mix)(int32_t *acc, uint32_t frames))
+	__attribute__((weak));
+int xi_audio_pin(uint32_t ea, uint32_t size) __attribute__((weak));
+void xi_audio_unpin(uint32_t ea, uint32_t size) __attribute__((weak));
+/* The direct output runs: the integer mixer at g_out_rate. */
+static int g_direct;
+static uint32_t g_out_rate = OUT_RATE;
+/* A Play's pin and the unpins: game threads only, taken before g_mix. */
+static SDL_Mutex *g_pin;
+/* Under g_mix: a buffer stopped (an unpin is due); notifications pend. */
+static int g_sweep, g_pend_any;
+/* Under g_mix: the direct mixer runs, so notifications never wait. */
+static int g_try_signals;
+static uint32_t g_pinned_bytes, g_pin_cap;
+/* The output's thread: blocks g_mix was busy for. */
+static uint32_t g_missed;
+#endif
 
 static const uint8_t IID_IUnknown[16] = { 0,	0, 0, 0, 0, 0, 0, 0,
 					  0xC0, 0, 0, 0, 0, 0, 0, 0x46 };
@@ -129,20 +191,104 @@ static Buf *buf(uint32_t p)
 		       NULL;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * The buffer of a COM pointer and the index read from it. buf_index runs
+ * before g_mix is taken, so no guest page is touched with it held: the
+ * output's thread would miss blocks while a fault waits for the card.
+ */
+static uint32_t buf_index(uint32_t p)
+{
+	return p ? rd32(p + 4) : ~0u;
+}
+
+static Buf *buf_at(uint32_t p, uint32_t i)
+{
+	return p && i < MAX_BUFS && g_bufs[i].used &&
+			       (g_bufs[i].guest == p ||
+				g_bufs[i].notify_guest == p) ?
+		       &g_bufs[i] :
+		       NULL;
+}
+
+#endif
 /* --- the mixer (SDL's audio thread) ------------------------------------------------------------------ */
 static uint32_t cursor_bytes(const Buf *b)
 {
 	return (uint32_t)(b->pos >> 32) * b->block;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * Under g_mix: sets notification i's event. The direct mixer sets it only
+ * when the objects' lock is free, else leaves it pending (pend_flush).
+ */
+static void notify_signal(Buf *b, uint32_t i)
+{
+	uint32_t h = b->notify_ev[i];
+
+	if (!g_try_signals) {
+		k_event_set(h & ~1u, 1);
+	} else if (k_event_try_set(h & ~1u) == 0) {
+		if (!(h & 1u)) {
+			b->notify_ev[i] = h | 1u;
+			b->pend_n++;
+		}
+		g_pend_any = 1;
+		g_st.deferred++;
+		return;
+	}
+	if (h & 1u) {
+		b->notify_ev[i] = h & ~1u;
+		b->pend_n--;
+	}
+	g_st.notifies++;
+}
+
+/*
+ * Under g_mix: sets the pending notifications. try_only: the mixer's, only
+ * those whose lock is free; else a game thread's, all of them.
+ */
+static void pend_flush(int try_only)
+{
+	int left = 0;
+
+	for (int i = 0; i < MAX_BUFS; ++i) {
+		Buf *b = &g_bufs[i];
+
+		if (!b->used || !b->pend_n)
+			continue;
+		for (uint32_t k = 0; k < b->nnotify; ++k) {
+			uint32_t h = b->notify_ev[k];
+
+			if (!(h & 1u))
+				continue;
+			if (try_only && k_event_try_set(h & ~1u) == 0)
+				continue;
+			if (!try_only)
+				k_event_set(h & ~1u, 1);
+			b->notify_ev[k] = h & ~1u;
+			b->pend_n--;
+			g_st.notifies++;
+		}
+		left |= b->pend_n != 0;
+	}
+	g_pend_any = left;
+}
+
+#endif
 static void notify_crossed(Buf *b, uint32_t from, uint32_t to, int wrapped)
 {
 	for (uint32_t i = 0; i < b->nnotify; ++i) {
 		uint32_t o = b->notify_off[i];
 		if (o != DSBPN_OFFSETSTOP &&
 		    (wrapped ? (o >= from || o < to) : (o >= from && o < to))) {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+			notify_signal(b, i);
+#else
 			k_event_set(b->notify_ev[i], 1);
 			g_st.notifies++;
+#endif
 		}
 	}
 }
@@ -151,8 +297,12 @@ static void notify_stop(Buf *b)
 {
 	for (uint32_t i = 0; i < b->nnotify; ++i)
 		if (b->notify_off[i] == DSBPN_OFFSETSTOP) {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+			notify_signal(b, i);
+#else
 			k_event_set(b->notify_ev[i], 1);
 			g_st.notifies++;
+#endif
 		}
 }
 
@@ -183,6 +333,11 @@ static void mix(float *out, int frames)
 		uint32_t start = cursor_bytes(b);
 		int wrapped = 0;
 		for (int f = 0; f < frames; ++f) {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+			/* Skipped: only the cursor's walk below. */
+			if (g_mix_skip)
+				goto walk;
+#endif
 			uint32_t fr = (uint32_t)(b->pos >> 32),
 				 nx = fr + 1 < nframes ? fr + 1 :
 							 (b->looping ? 0 : fr);
@@ -195,6 +350,9 @@ static void mix(float *out, int frames)
 					  l;
 			out[2 * f] += l * b->gain_l;
 			out[2 * f + 1] += r * b->gain_r;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+walk:
+#endif
 			b->pos += step;
 			if (b->pos >= end) {
 				if (!b->looping) {
@@ -215,6 +373,11 @@ static void mix(float *out, int frames)
 	}
 	if (playing > g_st.peak_playing)
 		g_st.peak_playing = playing;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	/* Silence, as cleared above. */
+	if (g_mix_skip)
+		return;
+#endif
 	for (int f = 0; f < 2 * frames; ++f) {
 		float v = out[f] * g_master;
 		out[f] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
@@ -239,8 +402,223 @@ static void SDLCALL audio_callback(void *user, SDL_AudioStream *stream,
 	}
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/* --- the direct output: its thread is above the game's and never waits --- */
+
+/* The output's thread: frames it could not take g_mix for. */
+static uint32_t g_owed;
+
+static void ds_crossed(void *u, uint32_t from, uint32_t to, int wrapped)
+{
+	notify_crossed((Buf *)u, from, to, wrapped);
+}
+
+static void ds_stopped(void *u)
+{
+	Buf *b = (Buf *)u;
+
+	b->playing = 0;
+	notify_stop(b);
+	/* Its pages are let go from the game's pump. */
+	g_sweep = 1;
+}
+
+/*
+ * Under g_mix: every playing buffer's block, mixed into acc if its pages
+ * are pinned. Otherwise, or with acc NULL, only its cursor walks, with the
+ * float mixer's notifications and stops.
+ */
+DSM_HOT static void mix_direct(int32_t *acc, uint32_t frames)
+{
+	unsigned int playing = 0;
+	const float master = g_master;
+
+	for (int i = 0; i < MAX_BUFS; ++i) {
+		Buf *b = &g_bufs[i];
+		struct DsmBuf d;
+
+		if (!b->used || b->primary || !b->playing || !b->data ||
+		    !b->data->mem || !b->block)
+			continue;
+		playing++;
+		d.size = b->data->size;
+		d.block = b->block;
+		d.nframes = d.size / b->block;
+		d.chans = b->channels;
+		d.bits = b->bits;
+		d.looping = b->looping;
+		d.step = ((uint64_t)b->freq << 32) / g_out_rate;
+		d.gl = dsm_q15(b->gain_l * master);
+		d.gr = dsm_q15(b->gain_r * master);
+		d.mem = acc && b->data->pinned ?
+				(const uint8_t *)GUEST_PTR(b->data->mem) :
+				NULL;
+		if (acc && !b->data->pinned)
+			g_st.silent++;
+		dsm_block(acc, frames, &d, &b->pos, ds_crossed, ds_stopped, b);
+	}
+	if (playing > g_st.peak_playing)
+		g_st.peak_playing = playing;
+	g_st.playing_now = playing;
+}
+
+/* The output's mixer: a block of stereo frames added into acc. */
+static void ds_mix_direct(int32_t *acc, uint32_t frames)
+{
+	if (!SDL_TryLockMutex(g_mix)) {
+		g_owed += frames;
+		__atomic_add_fetch(&g_missed, 1, __ATOMIC_RELAXED);
+		return;
+	}
+	g_try_signals = 1;
+	if (g_pend_any)
+		pend_flush(1);
+	if (g_owed) {
+		uint32_t o = g_owed;
+
+		g_owed = 0;
+		g_st.owed += o;
+		mix_direct(NULL, o);
+	}
+	mix_direct(acc, frames);
+	g_try_signals = 0;
+	SDL_UnlockMutex(g_mix);
+}
+
+void dsound_direct_walk(uint32_t frames)
+{
+	if (!g_direct || !frames)
+		return;
+	SDL_LockMutex(g_mix);
+	mix_direct(NULL, frames);
+	SDL_UnlockMutex(g_mix);
+}
+
+/* Under g_mix: whether another pinned buffer has bytes on this page. */
+static int pin_covered(void *self, uint32_t page)
+{
+	for (int i = 0; i < MAX_BUFS; ++i) {
+		const Data *d = g_bufs[i].used ? g_bufs[i].data : NULL;
+
+		if (d && d != self && d->pinned && d->size &&
+		    d->mem / 4096u <= page &&
+		    (d->mem + d->size - 1u) / 4096u >= page)
+			return 1;
+	}
+	return 0;
+}
+
+static void pin_unpin(void *self, uint32_t page, uint32_t pages)
+{
+	(void)self;
+	if (xi_audio_unpin)
+		xi_audio_unpin(page * 4096u, pages * 4096u);
+}
+
+/*
+ * Under g_pin and g_mix, with d->pinned already 0: lets d's pages go, but
+ * those it shares with a buffer still pinned.
+ */
+static void data_unpin(Data *d)
+{
+	if (d->size)
+		dsm_unpin_pages(d->mem / 4096u, (d->mem + d->size - 1u) / 4096u,
+				pin_covered, pin_unpin, d);
+}
+
+/* A game thread, under g_pin but not g_mix: it may wait for the card. */
+static int pin_range(uint32_t ea, uint32_t size)
+{
+	return xi_audio_pin ? xi_audio_pin(ea, size) : 1;
+}
+
+/*
+ * From the game's pump: sets the notifications the mixer could not, and
+ * lets go of the pages of buffers that stopped.
+ */
+static void direct_sweep(void)
+{
+	/* A hint, checked again under g_mix. */
+	if (!g_direct || (!__atomic_load_n(&g_sweep, __ATOMIC_RELAXED) &&
+			  !__atomic_load_n(&g_pend_any, __ATOMIC_RELAXED)))
+		return;
+	SDL_LockMutex(g_pin);
+	SDL_LockMutex(g_mix);
+	if (g_pend_any)
+		pend_flush(0);
+	if (g_sweep) {
+		g_sweep = 0;
+		for (int i = 0; i < MAX_BUFS; ++i)
+			if (g_bufs[i].used && g_bufs[i].data)
+				g_bufs[i].data->mark = 0;
+		for (int i = 0; i < MAX_BUFS; ++i)
+			if (g_bufs[i].used && g_bufs[i].data &&
+			    g_bufs[i].playing)
+				g_bufs[i].data->mark = 1;
+		for (int i = 0; i < MAX_BUFS; ++i) {
+			Data *d = g_bufs[i].used ? g_bufs[i].data : NULL;
+
+			if (d && d->pinned && !d->mark) {
+				d->pinned = 0;
+				g_pinned_bytes -= d->size;
+				data_unpin(d);
+				g_st.unpins++;
+			}
+		}
+	}
+	g_st.pinned_bytes = g_pinned_bytes;
+	SDL_UnlockMutex(g_mix);
+	SDL_UnlockMutex(g_pin);
+}
+
+/*
+ * The direct output, when sdl_wii.c has one: 1 when it started. Else the
+ * SDL path, whose output may be dropped: then the mixer reads no samples.
+ */
+static int audio_open_direct(void)
+{
+	const char *e;
+	uint32_t rate = 0;
+
+	if (xi_audio_direct_open) {
+		e = getenv("FFXI_WII_AUDIO_PIN_KB");
+		g_pin_cap = (e && *e ? (uint32_t)strtoul(e, NULL, 10) : 2048u)
+			    << 10;
+		if (!g_pin)
+			g_pin = SDL_CreateMutex();
+		/* NULL: only the rate it would run at. */
+		rate = g_pin ? xi_audio_direct_open(NULL) : 0;
+	}
+	if (rate) {
+		g_out_rate = rate;
+		g_direct = 1;
+		if (xi_audio_direct_open(ds_mix_direct)) {
+			rt_log("[recomp] dsound: the direct output at %u Hz: an integer mix of the buffers whose pages are pinned (at most %u KB pinned: FFXI_WII_AUDIO_PIN_KB)\n",
+			       rate, g_pin_cap >> 10);
+			return 1;
+		}
+		g_direct = 0;
+		g_out_rate = OUT_RATE;
+		rt_log("[recomp] dsound: the direct output did not start\n");
+	}
+	e = getenv("FFXI_WII_MIXREAD");
+	g_mix_skip = xi_audio_output_dropped() && !(e && e[0] == '1');
+	rt_log("[recomp] dsound: %s\n",
+	       g_mix_skip ?
+		       "the output is dropped: the mixer moves the cursors and reads no samples (FFXI_WII_MIXREAD=1 reads them)" :
+		       "the mixer reads the samples");
+	return 0;
+}
+
+#endif
 static int audio_open(void)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (g_direct)
+		return 1;
+	if (!g_stream && audio_open_direct())
+		return 1;
+#endif
 	if (g_stream)
 		return 1;
 	if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -273,6 +651,17 @@ static uint32_t com_new(uint32_t vtbl, uint32_t index)
 static void buf_free(Buf *b)
 {
 	if (b->data && --b->data->refs == 0) {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		/* Released while playing or before the sweep, under g_pin. */
+		if (b->data->pinned) {
+			b->data->pinned = 0;
+			g_pinned_bytes -= b->data->size;
+			g_st.pinned_bytes = g_pinned_bytes;
+			data_unpin(b->data);
+			g_st.unpins++;
+		}
+		g_st.live_bytes -= b->data->size;
+#endif
 		if (b->data->mem)
 			gheap_free(b->data->mem);
 		free(b->data);
@@ -330,6 +719,110 @@ static void DS_Release(Guest *g)
 	RET((uint32_t)(g_ds_refs > 0 ? --g_ds_refs : 0), 1);
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/* Each format the game makes, logged once: the mixer is tuned by them. */
+static void format_seen(const Buf *f, const Data *data)
+{
+	static uint32_t seen[12];
+	static unsigned int nseen;
+	uint32_t key = f->rate << 8 | (uint32_t)f->channels << 6 | f->bits;
+	unsigned int i = 0;
+
+	while (i < nseen && seen[i] != key)
+		++i;
+	if (i < nseen || nseen == 12)
+		return;
+	seen[nseen++] = key;
+	rt_log("[recomp] dsound: a buffer of %u Hz, %u channel(s), %u bits (%u KB) first made\n",
+	       f->rate, (unsigned int)f->channels, (unsigned int)f->bits,
+	       data->size >> 10);
+}
+
+/*
+ * The format and the sample memory are read and made before g_mix, so no
+ * guest page is touched with it held.
+ */
+static void DS_CreateSoundBuffer(Guest *g)
+{
+	uint32_t d = ARG(1);
+
+	wr32(ARG(2), 0);
+	if (ARG(3))
+		RET(DSERR_NOAGGREGATION, 4);
+	if (!d || rd32(d) < 20)
+		RET(DSERR_INVALIDPARAM, 4);
+	uint32_t flags = rd32(d + 4), bytes = rd32(d + 8), wfx = rd32(d + 16);
+	const int primary = (flags & DSBCAPS_PRIMARYBUFFER) != 0;
+	uint32_t fail_tag = 0, fail_ch = 0, fail_bits = 0, fail_rate = 0;
+	Data *data = NULL;
+	Buf f;
+	int good;
+
+	memset(&f, 0, sizeof(f));
+	good = primary ||
+	       (read_format(wfx, &f) && bytes >= 4 && bytes <= 0x0FFFFFFFu);
+
+	if (!good) {
+		fail_tag = wfx ? rd16(wfx) : 0xFFFFu;
+		fail_ch = wfx ? rd16(wfx + 2) : 0;
+		fail_bits = wfx ? rd16(wfx + 14) : 0;
+		fail_rate = wfx ? rd32(wfx + 4) : bytes;
+	} else if (!primary) {
+		data = (Data *)calloc(1, sizeof(Data));
+		data->refs = 1;
+		data->size = bytes - bytes % f.block;
+		memsites_label("DirectSound buffers");
+		data->mem = gheap_alloc(data->size, 1);
+		memsites_label(NULL);
+		if (f.bits == 8)
+			memset(GUEST_PTR(data->mem), 0x80, data->size);
+	}
+	SDL_LockMutex(g_mix);
+	Buf *b = buf_new();
+
+	if (!b) {
+		g_st.failed++;
+		SDL_UnlockMutex(g_mix);
+		if (data) {
+			gheap_free(data->mem);
+			free(data);
+		}
+		RET(DSERR_OUTOFMEMORY, 4);
+	}
+	b->flags = flags | DSBCAPS_LOCSOFTWARE;
+	b->primary = primary;
+	if (b->primary) {
+		b->channels = 2, b->bits = 16, b->rate = b->freq = 22050,
+		b->block = 4;
+	} else if (!good) {
+		g_st.failed++;
+		g_st.fail_flags = flags;
+		g_st.fail_tag = fail_tag;
+		g_st.fail_ch = fail_ch;
+		g_st.fail_bits = fail_bits;
+		g_st.fail_rate = fail_rate;
+		buf_free(b);
+		SDL_UnlockMutex(g_mix);
+		RET(bytes < 4 ? DSERR_INVALIDPARAM : DSERR_BADFORMAT, 4);
+	} else {
+		b->channels = f.channels, b->bits = f.bits,
+		b->rate = b->freq = f.rate, b->block = f.block;
+		b->data = data;
+		g_st.live_bytes += data->size;
+		if (data->size > g_st.largest)
+			g_st.largest = data->size;
+	}
+	update_gain(b);
+	uint32_t com = b->guest;
+
+	g_st.made++;
+	SDL_UnlockMutex(g_mix);
+	wr32(ARG(2), com);
+	if (g_direct && data)
+		format_seen(&f, data);
+	RET(DS_OK, 4);
+}
+#else
 /* CreateSoundBuffer(pcDSBufferDesc, ppDSBuffer, pUnkOuter) */
 static void DS_CreateSoundBuffer(Guest *g)
 {
@@ -376,6 +869,7 @@ static void DS_CreateSoundBuffer(Guest *g)
 	SDL_UnlockMutex(g_mix);
 	RET(DS_OK, 4);
 }
+#endif
 
 static void DS_GetCaps(Guest *g)
 {
@@ -393,14 +887,25 @@ static void DS_GetCaps(Guest *g)
 static void DS_DuplicateSoundBuffer(Guest *g)
 {
 	wr32(ARG(2), 0);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t op = ARG(1), oi = buf_index(op);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *o = buf_at(op, oi);
+#else
 	Buf *o = buf(ARG(1));
+#endif
 	Buf *b = o && !o->primary ? buf_new() : NULL;
 	if (!b) {
 		SDL_UnlockMutex(g_mix);
 		RET(DSERR_INVALIDPARAM, 3);
 	}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *src = o; /* the table does not move */
+#else
 	Buf *src = buf(ARG(1)); /* o is unchanged: the table does not move */
+#endif
 	b->flags = src->flags, b->data = src->data, b->data->refs++;
 	b->channels = src->channels, b->bits = src->bits, b->block = src->block,
 	b->rate = src->rate, b->freq = src->freq;
@@ -475,12 +980,26 @@ static void DSB_AddRef(Guest *g)
 
 static void DSB_Release(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+
+	if (g_direct)
+		SDL_LockMutex(g_pin);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	uint32_t n = 0;
 	if (b && (n = (uint32_t)--b->refs) == 0)
 		buf_free(b);
 	SDL_UnlockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (g_direct)
+		SDL_UnlockMutex(g_pin);
+#endif
 	RET(n, 1);
 }
 
@@ -499,8 +1018,15 @@ static void DSB_GetCaps(Guest *g)
 /* GetCurrentPosition(pdwCurrentPlayCursor, pdwCurrentWriteCursor) */
 static void DSB_GetCurrentPosition(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	uint32_t play = 0, write = 0;
 	if (b && b->data && b->data->size) {
 		play = cursor_bytes(b);
@@ -564,8 +1090,15 @@ static void DSB_GetFrequency(Guest *g)
 
 static void DSB_GetStatus(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	uint32_t s = b && b->playing ?
 			     DSBSTATUS_PLAYING |
 				     (b->looping ? DSBSTATUS_LOOPING : 0) :
@@ -610,10 +1143,71 @@ static void DSB_Lock(Guest *g)
 }
 
 /* Play(dwReserved1, dwPriority, dwFlags) */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/*
+ * The direct output pins the buffer's pages before it plays, on this
+ * thread and without g_mix, since the pin may wait for the card. g_pin
+ * keeps any unpin or release out meanwhile.
+ */
+static void play_direct(Guest *g, uint32_t self, uint32_t idx, uint32_t flags)
+{
+	SDL_LockMutex(g_pin);
+	SDL_LockMutex(g_mix);
+	Buf *b = buf_at(self, idx);
+	Data *d = b && !b->primary && b->data && b->data->mem &&
+				  !b->data->pinned ?
+			  b->data :
+			  NULL;
+
+	if (d && g_pinned_bytes + d->size > g_pin_cap) {
+		g_st.pin_refused++;
+		d = NULL;
+	}
+	uint32_t mem = d ? d->mem : 0, size = d ? d->size : 0;
+
+	SDL_UnlockMutex(g_mix);
+	int ok = d ? pin_range(mem, size) : 0;
+
+	SDL_LockMutex(g_mix);
+	if (d && ok) {
+		d->pinned = 1;
+		g_pinned_bytes += size;
+		g_st.pinned_bytes = g_pinned_bytes;
+		if (g_pinned_bytes > g_st.pinned_peak)
+			g_st.pinned_peak = g_pinned_bytes;
+		g_st.pins++;
+	} else if (d) {
+		g_st.pin_refused++;
+		/* The pages pinned before the one that failed. */
+		data_unpin(d);
+	}
+	if (b) {
+		b->playing = 1;
+		b->looping = (flags & DSBPLAY_LOOPING) != 0;
+		g_st.plays++;
+	}
+	SDL_UnlockMutex(g_mix);
+	SDL_UnlockMutex(g_pin);
+	RET(b ? DS_OK : DSERR_INVALIDPARAM, 4);
+}
+
+#endif
 static void DSB_Play(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+
+	if (g_direct) {
+		play_direct(g, self, idx, ARG(3));
+		return;
+	}
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b) {
 		b->playing = 1;
 		b->looping = (ARG(3) & DSBPLAY_LOOPING) != 0;
@@ -625,8 +1219,15 @@ static void DSB_Play(Guest *g)
 
 static void DSB_SetCurrentPosition(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b && b->data && ARG(1) < b->data->size)
 		b->pos = (uint64_t)(ARG(1) / b->block) << 32;
 	SDL_UnlockMutex(g_mix);
@@ -652,8 +1253,15 @@ static void DSB_SetVolume(Guest *g)
 	int32_t v = (int32_t)ARG(1);
 	if (v > 0 || v < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b) {
 		b->volume = v;
 		update_gain(b);
@@ -669,8 +1277,15 @@ static void DSB_SetPan(Guest *g)
 	int32_t p = (int32_t)ARG(1);
 	if (p > 10000 || p < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b) {
 		b->pan = p;
 		update_gain(b);
@@ -684,8 +1299,15 @@ static void DSB_SetFrequency(Guest *g)
 	uint32_t f = ARG(1);
 	if (f && (f < 100 || f > 200000))
 		RET(DSERR_INVALIDPARAM, 2);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b && !b->primary)
 		b->freq = f ? f : b->rate; /* DSBFREQUENCY_ORIGINAL */
 	SDL_UnlockMutex(g_mix);
@@ -694,11 +1316,22 @@ static void DSB_SetFrequency(Guest *g)
 
 static void DSB_Stop(Guest *g)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (b && b->playing) {
 		b->playing = 0;
 		notify_stop(b);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		/* Its pages are let go from the pump. */
+		g_sweep = 1;
+#endif
 	}
 	SDL_UnlockMutex(g_mix);
 	RET(b ? DS_OK : DSERR_INVALIDPARAM, 1);
@@ -718,8 +1351,22 @@ static void DSB_Restore(Guest *g)
 static void DSN_SetNotificationPositions(Guest *g)
 {
 	uint32_t n = ARG(1), p = ARG(2);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self);
+	/* Read before g_mix. */
+	uint32_t off[MAX_NOTIFY], ev[MAX_NOTIFY];
+
+	for (uint32_t i = 0; p && i < n && i < MAX_NOTIFY; ++i) {
+		off[i] = rd32(p + 8 * i);
+		ev[i] = rd32(p + 8 * i + 4);
+	}
+#endif
 	SDL_LockMutex(g_mix);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	Buf *b = buf_at(self, idx);
+#else
 	Buf *b = buf(ARG(0));
+#endif
 	if (!b || b->playing || n > MAX_NOTIFY) {
 		g_st.notify_refused++;
 		SDL_UnlockMutex(g_mix);
@@ -727,10 +1374,19 @@ static void DSN_SetNotificationPositions(Guest *g)
 		    3);
 	}
 	b->nnotify = n;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	b->pend_n = 0;
+	/* A handle's bit 0 is 0 (kobj.c's are 0x100 + 4n): it marks pending. */
+	for (uint32_t i = 0; i < n; ++i) {
+		b->notify_off[i] = off[i];
+		b->notify_ev[i] = ev[i] & ~1u;
+	}
+#else
 	for (uint32_t i = 0; i < n; ++i) {
 		b->notify_off[i] = rd32(p + 8 * i);
 		b->notify_ev[i] = rd32(p + 8 * i + 4);
 	}
+#endif
 	SDL_UnlockMutex(g_mix);
 	RET(DS_OK, 3);
 }
@@ -851,6 +1507,13 @@ static uint32_t make_vtbl(const char *iface, const char *const *names)
 	return v;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+unsigned int dsound_missed(void)
+{
+	return __atomic_load_n(&g_missed, __ATOMIC_RELAXED);
+}
+
+#endif
 void dsound_stats(DsStats *out)
 {
 	SDL_LockMutex(g_mix);
@@ -860,6 +1523,9 @@ void dsound_stats(DsStats *out)
 
 void dsound_report(void)
 {
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	direct_sweep();
+#endif
 #if !defined(__SWITCH__)
 	static int on = -1;
 	if (on < 0) {

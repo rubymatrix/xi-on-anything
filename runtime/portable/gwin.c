@@ -5,11 +5,29 @@
 #include "gwin.h"
 #include "plat.h"
 #include "runtime.h"
+#ifdef FFXI_WII
+#include "gthread.h"
+#include "memsites.h"
+#include "mmu_wii.h"
+/* Some builds link the allocator without guest threads or a pager. */
+#pragma weak gt_holds
+#pragma weak xi_mmu_freed
+static int g_discard_runs;
+#endif
 
 unsigned char *rt_guest_base;
 
 #define GRANULE 0x10000u
+#if defined(FFXI_WII) && !defined(FFXI_WII_BSS_OLD)
+/*
+ * The Wii's window is 512 MB, so its tables cover only that: 56 KB of
+ * MEM1's .bss instead of 448. FFXI_WII_BSS_OLD (the build's XI_WII_BSS_OLD=1)
+ * keeps the 4 GB tables.
+ */
+#define GRANULES ((uint32_t)(WINDOW / GRANULE))
+#else
 #define GRANULES 0x10000u /* 4 GB / 64 KB */
+#endif
 #define PAGE 0x1000u
 #define LOW_RESERVED 0x00100000u /* never handed out: null pointer region */
 #define HIGH_RESERVED \
@@ -18,14 +36,35 @@ unsigned char *rt_guest_base;
  * 0x7FFEFFFF, k32_misc.c), as an app may reserve without the Extended Virtual Addressing entitlement;
  * nothing is handed out above it. The thunks above (thunk.h) are call targets, never memory.
  * FFXI_GUEST_2GB: the same window elsewhere (the Switch, where every committed page is physical memory). */
-#if defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+/* The Wii: the MMU's addresses 0 to 512 MB (mmu_wii.h). Guest addresses are
+ * host addresses there, and FFXiMain sits at its own base, 0x10000000.
+ * FFXI_FLAT_GUEST: the same window on a 32-bit Linux host (plat_posix.c).
+ */
+#define WINDOW 0x20000000ull
+#elif defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
 #define WINDOW 0x80000000ull
 #else
 #define WINDOW 0x100000000ull
 #endif
+#ifdef FFXI_WII
+/* Whether a range ending at end (exclusive) reaches past the tables. */
+static inline int past_tables(uint64_t end)
+{
+#ifdef FFXI_WII_BSS_OLD
+	(void)end;
+	return 0;
+#else
+	return end > (uint64_t)GRANULES * GRANULE;
+#endif
+}
+#endif
 
 static uint32_t
 	g_res[GRANULES]; /* granules in the reservation starting here, else 0 */
+#ifdef FFXI_WII
+/* On the Wii a used granule holds 1 + its XI_GWKIND_* (region_map.h). */
+#endif
 static uint8_t g_used[GRANULES]; /* granule belongs to a reservation */
 static uint8_t g_committed[GRANULES * (GRANULE / PAGE) / 8];
 static volatile uint32_t g_lock;
@@ -53,6 +92,11 @@ int gwin_init(void)
 		return 0;
 	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)
 		g_used[g] = 1;
+#elif defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+	if (!plat_window((uint32_t)WINDOW))
+		return 0;
+	for (uint32_t g = 0; g < LOW_RESERVED / GRANULE; ++g)
+		g_used[g] = 1;
 #else
 	/* Flat (the browser): guest addresses are host addresses, and the host's own memory is everything
      * below PLAT_HOST_TOP. The guest gets what is above it, first fit from the bottom, so the memory
@@ -66,6 +110,12 @@ int gwin_init(void)
 			  GRANULE;
 	     g < GRANULES; ++g)
 		g_used[g] = 1;
+#ifdef FFXI_WII
+	const char *discard = getenv("FFXI_WII_GHEAP_DISCARD");
+
+	g_discard_runs = gt_holds && xi_mmu_freed && discard &&
+			 !strcmp(discard, "1");
+#endif
 	return 1;
 }
 
@@ -74,6 +124,13 @@ static uint32_t granules_for(uint32_t size)
 	return (uint32_t)(((uint64_t)size + GRANULE - 1) / GRANULE);
 }
 
+#ifdef FFXI_WII
+/* Set while the heap reserves for itself: memsites.c counts by block. */
+static RT_TLS int t_in_heap;
+/* What the heap reserves for (XI_GWKIND_*: the pager's faults by region). */
+static RT_TLS int t_heap_kind;
+
+#endif
 uint32_t gwin_reserve(uint32_t addr, uint32_t size)
 {
 	uint32_t n = granules_for(size);
@@ -111,19 +168,77 @@ uint32_t gwin_reserve(uint32_t addr, uint32_t size)
 #endif
 	}
 	for (uint32_t g = start; g < start + n; ++g)
+#ifdef FFXI_WII
+		g_used[g] = (uint8_t)(1 + (t_in_heap ? t_heap_kind : 0));
+#else
 		g_used[g] = 1;
+#endif
 	g_res[start] = n;
 	if ((start + n) * GRANULE > g_top)
 		g_top = (start + n) * GRANULE;
 	unlock();
+#ifdef FFXI_WII
+	memsites_reserved(start * GRANULE, n * GRANULE, t_in_heap);
+#endif
 	return start * GRANULE;
 }
 
+#ifdef FFXI_WII
+/*
+ * The most pages the guest may have committed at once: FFXI_GUEST_CAP_MB
+ * (0 or unset: no cap). A commit past it fails as VirtualAlloc would, and
+ * the first such failure is logged.
+ */
+static uint32_t cap_pages(void)
+{
+	static uint32_t cap = ~0u;
+
+	if (cap == ~0u) {
+		const char *e = getenv("FFXI_GUEST_CAP_MB");
+		uint32_t mb = e ? (uint32_t)strtoul(e, NULL, 10) : 0;
+
+		cap = mb ? mb * (0x100000u / PAGE) : 0;
+	}
+	return cap;
+}
+
+/* Whether committing [lo, hi) would pass the cap. */
+static int over_cap(uint32_t lo, uint32_t hi)
+{
+	static int said;
+	uint32_t cap = cap_pages(), fresh = 0;
+	int over;
+
+	if (!cap)
+		return 0;
+	lock();
+	for (uint32_t p = lo / PAGE; p < hi / PAGE; ++p)
+		fresh += !(g_committed[p >> 3] & (1u << (p & 7)));
+	over = g_pages + fresh > cap;
+	unlock();
+	if (over && !said) {
+		said = 1;
+		rt_log("[gwin] commit of %u KB at %08x refused: the cap (FFXI_GUEST_CAP_MB) is %u MB, %u MB committed\n",
+		       (hi - lo) >> 10, lo, cap / (0x100000u / PAGE),
+		       g_pages / (0x100000u / PAGE));
+	}
+	return over;
+}
+
+#endif
 int gwin_commit(uint32_t addr, uint32_t size)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + size))
+		return 0;
+#endif
 	uint32_t lo = addr & ~(PAGE - 1),
 		 hi = (uint32_t)(((uint64_t)addr + size + PAGE - 1) &
 				 ~(uint64_t)(PAGE - 1));
+#ifdef FFXI_WII
+	if (over_cap(lo, hi))
+		return 0;
+#endif
 	if (!plat_commit(GUEST_PTR(lo), (size_t)hi - lo))
 		return 0;
 	lock();
@@ -139,6 +254,12 @@ int gwin_commit(uint32_t addr, uint32_t size)
 
 void gwin_decommit(uint32_t addr, uint32_t size)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return;
+	if (past_tables((uint64_t)addr + size))
+		size = (uint32_t)((uint64_t)GRANULES * GRANULE - addr);
+#endif
 	uint32_t lo = addr & ~(PAGE - 1),
 		 hi = (uint32_t)(((uint64_t)addr + size + PAGE - 1) &
 				 ~(uint64_t)(PAGE - 1));
@@ -153,9 +274,16 @@ void gwin_decommit(uint32_t addr, uint32_t size)
 
 void gwin_release(uint32_t addr)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return;
+#endif
 	uint32_t start = addr / GRANULE, n = g_res[start];
 	if (!n)
 		return;
+#ifdef FFXI_WII
+	memsites_released(start * GRANULE);
+#endif
 	gwin_decommit(start * GRANULE, n * GRANULE);
 	lock();
 	for (uint32_t g = start; g < start + n; ++g)
@@ -185,8 +313,29 @@ void gwin_stats(GwinStats *s)
 	unlock();
 }
 
+#ifdef FFXI_WII
+/*
+ * The kind of the reservation holding addr (XI_GWKIND_*): 0 the guest's own
+ * or none, 1 a large heap block's, 2 a size class's run. Read without the
+ * lock: it is a byte.
+ */
+uint8_t gwin_kind(uint32_t addr)
+{
+	uint8_t u;
+
+	if (past_tables((uint64_t)addr + 1u))
+		return 0;
+	u = __atomic_load_n(&g_used[addr / GRANULE], __ATOMIC_RELAXED);
+	return u > 1 ? (uint8_t)(u - 1) : 0;
+}
+
+#endif
 int gwin_is_committed(uint32_t addr)
 {
+#ifdef FFXI_WII
+	if (past_tables((uint64_t)addr + 1u))
+		return 0;
+#endif
 	uint32_t p = addr / PAGE;
 	return (g_committed[p >> 3] >> (p & 7)) & 1;
 }
@@ -209,6 +358,51 @@ static const uint32_t CLASS_SIZE[] = {
 #define CLASSES (sizeof CLASS_SIZE / sizeof CLASS_SIZE[0])
 
 static uint32_t g_free[CLASSES], g_bump[CLASSES], g_bump_end[CLASSES];
+#ifdef FFXI_WII
+/* The class's run was fresh memory (zero); a bump block is handed out once. */
+static uint8_t g_bump_fresh[CLASSES];
+
+/*
+ * Fresh guest memory reads zero, so a zeroed block cut from it needs no
+ * clearing: a large block's own reservation, or a bump block of a run taken
+ * fresh. Clearing wrote every page of the block, which the pager then took
+ * for changed and wrote to the swap file. Fresh means no page of it was
+ * committed when reserved; on the Wii a decommitted page loses its frame
+ * and its swap copy. FFXI_WII_HEAPZEROOLD=1 clears them anyway. A recycled
+ * block is always cleared.
+ */
+static int fresh_is_zero(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_HEAPZEROOLD");
+
+		on = !(e && e[0] == '1');
+	}
+	return on;
+}
+
+/* gwin_alloc, and whether none of its pages was committed before. */
+static uint32_t alloc_fresh(uint32_t size, int *fresh)
+{
+	uint32_t a = gwin_reserve(0, size), none = 1;
+
+	if (!a)
+		return 0;
+	lock();
+	for (uint32_t p = a / PAGE; p < (a + size + PAGE - 1) / PAGE && none;
+	     ++p)
+		none = !(g_committed[p >> 3] & (1u << (p & 7)));
+	unlock();
+	if (!gwin_commit(a, size)) {
+		gwin_release(a);
+		return 0;
+	}
+	*fresh = (int)none;
+	return a;
+}
+#endif
 
 /*
  * The heap's lock. It is off until a host thread allocates beside the
@@ -257,15 +451,43 @@ static unsigned class_for(uint32_t total)
 	return CLASS_LARGE;
 }
 
+#ifdef FFXI_WII
+static uint32_t heap_alloc(uint32_t size, int zero);
+
 uint32_t gheap_alloc(uint32_t size, int zero)
+{
+	uint32_t p;
+
+	t_in_heap = 1;
+	p = heap_alloc(size, zero);
+	t_in_heap = 0;
+	if (memsites_on)
+		memsites_block(p, size);
+	return p;
+}
+
+static uint32_t heap_alloc(uint32_t size, int zero)
+#else
+uint32_t gheap_alloc(uint32_t size, int zero)
+#endif
 {
 	uint64_t total = (uint64_t)size + 8;
 	if (total > 0xFFF00000u)
 		return 0;
 	unsigned c = class_for((uint32_t)total);
 	uint32_t h;
+#ifdef FFXI_WII
+	int fresh = 0;
+#endif
 	if (c == CLASS_LARGE) {
+#ifdef FFXI_WII
+		t_heap_kind = 1;
+		h = zero && fresh_is_zero() ?
+			    alloc_fresh((uint32_t)total, &fresh) :
+			    gwin_alloc((uint32_t)total);
+#else
 		h = gwin_alloc((uint32_t)total);
+#endif
 		if (!h)
 			return 0;
 		wr32(h, size);
@@ -284,7 +506,17 @@ uint32_t gheap_alloc(uint32_t size, int zero)
 			zero = 1;
 		} else {
 			if (g_bump[c] + CLASS_SIZE[c] > g_bump_end[c]) {
+#ifdef FFXI_WII
+				int run_fresh = 0;
+
+				t_heap_kind = 2;
+				uint32_t run =
+					fresh_is_zero() ?
+						alloc_fresh(RUN, &run_fresh) :
+						gwin_alloc(RUN);
+#else
 				uint32_t run = gwin_alloc(RUN);
+#endif
 
 				if (!run) {
 					hunlock();
@@ -292,16 +524,26 @@ uint32_t gheap_alloc(uint32_t size, int zero)
 				}
 				g_bump[c] = run;
 				g_bump_end[c] = run + RUN;
+#ifdef FFXI_WII
+				g_bump_fresh[c] = (uint8_t)run_fresh;
+#endif
 			}
 			h = g_bump[c];
 			g_bump[c] += CLASS_SIZE[c];
+#ifdef FFXI_WII
+			fresh = g_bump_fresh[c];
+#endif
 		}
 		/* The header too: freeing this block reads it. */
 		wr32(h, size);
 		wr32(h + 4, TAG | c);
 		hunlock();
 	}
+#ifdef FFXI_WII
+	if (zero && !fresh)
+#else
 	if (zero)
+#endif
 		memset(GUEST_PTR(h + 8), 0, size);
 	return h + 8;
 }
@@ -325,7 +567,27 @@ void gheap_free(uint32_t p)
 	}
 	unsigned c = rd32(h + 4) & 0xFFFFu;
 	wr32(h + 4, 0); /* no longer live: a double free is ignored */
+#ifdef FFXI_WII
+	if (memsites_on)
+		memsites_unblock(p);
+#endif
 	if (c != CLASS_LARGE) {
+#ifdef FFXI_WII
+		/*
+		 * FFXI_WII_GHEAP_DISCARD=1: a freed block's whole pages go to
+		 * the pager to drop. The smallest request in this class is
+		 * CLASS_SIZE[c - 1] + 1 with the 8-byte header, and reuse
+		 * clears only the bytes asked for, so a later grow in place
+		 * that does not zero could show the tail: only that much is
+		 * given, past the list link. The pager rounds inward.
+		 */
+		if (g_discard_runs && c && c < CLASSES &&
+		    CLASS_SIZE[c - 1] > PAGE && gt_holds()) {
+			uint32_t end = h + CLASS_SIZE[c - 1] + 1;
+
+			xi_mmu_freed(p + 4, end, p + 4, end);
+		}
+#endif
 		wr32(h + 8, g_free[c]);
 		g_free[c] = h;
 	}
@@ -349,7 +611,13 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 	unsigned c = rd32(p - 4) & 0xFFFFu;
 	uint64_t capacity =
 		c == CLASS_LARGE ?
+#ifdef FFXI_WII
+			(past_tables((uint64_t)p - 7u) ?
+				 0 :
+				 (uint64_t)g_res[(p - 8) / GRANULE] * GRANULE) :
+#else
 			(uint64_t)g_res[(p - 8) / GRANULE] * GRANULE :
+#endif
 			CLASS_SIZE[c];
 	if ((uint64_t)size + 8 <= capacity) {
 		if (c == CLASS_LARGE &&
@@ -360,6 +628,10 @@ uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only)
 		if (zero && size > old)
 			memset(GUEST_PTR(p + old), 0, size - old);
 		wr32(p - 8, size);
+#ifdef FFXI_WII
+		if (memsites_on)
+			memsites_block(p, size);
+#endif
 		return p;
 	}
 	if (in_place_only)

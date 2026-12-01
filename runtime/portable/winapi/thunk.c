@@ -23,6 +23,9 @@ typedef struct Thunk {
 		prof_calls; /* the game thread's time in it since the last report */
 	uint64_t frame_ns; /* ... in this frame (thunk_frame_end), when frame_tag is the frame's */
 	uint32_t frame_calls, frame_tag;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	void (*table_pre)(void); /* thunk_register_pre's */
+#endif
 } Thunk;
 
 static uint32_t g_frame_tag = 1;
@@ -33,6 +36,9 @@ static Thunk *g_thunks;
 static unsigned g_count, g_cap;
 static const ShimDef *g_tables[32];
 static unsigned g_ntables;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+static void (*g_table_pres[32])(void);
+#endif
 static struct {
 	const char *dll;
 	ThunkPre pre;
@@ -77,6 +83,34 @@ void thunk_register(const ShimDef *defs)
 		g_tables[g_ntables++] = defs;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+/* The pre of the table that holds this thunk's shim, or NULL. */
+static void (*table_pre_for(const char *full, Shim shim))(void)
+{
+	const char *bang = strchr(full, '!');
+
+	if (!bang || !shim)
+		return NULL;
+	for (unsigned int t = 0; t < g_ntables; ++t)
+		for (const ShimDef *d = g_tables[t]; d->name && g_table_pres[t];
+		     ++d)
+			if (d->fn == shim && !strcmp(d->name, bang + 1))
+				return g_table_pres[t];
+	return NULL;
+}
+
+void thunk_register_pre(const ShimDef *defs, void (*pre)(void))
+{
+	for (unsigned int t = 0; t < g_ntables; ++t)
+		if (g_tables[t] == defs)
+			g_table_pres[t] = pre;
+	/* Thunks made before this call get it too. */
+	for (unsigned int i = 0; i < g_count; ++i)
+		g_thunks[i].table_pre =
+			table_pre_for(g_thunks[i].name, g_thunks[i].shim);
+}
+
+#endif
 static Shim find_shim(const char *dll, const char *name)
 {
 	for (unsigned t = 0; t < g_ntables; ++t)
@@ -105,6 +139,9 @@ uint32_t thunk_for(const char *dll, const char *name)
 	strcpy(t->name, full);
 	t->shim = find_shim(dll, name);
 	t->pre = pre_for(full);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	t->table_pre = table_pre_for(full, t->shim);
+#endif
 	return THUNK_BASE + g_count++ * THUNK_STRIDE;
 }
 
@@ -234,6 +271,13 @@ int thunk_dispatch(Guest *g, uint32_t target)
 		return 0;
 	Shim s = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].shim;
 	ThunkPre pre = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].pre;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	void (*table_pre)(void) =
+		g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].table_pre;
+
+	if (table_pre)
+		table_pre();
+#endif
 	if (pre && s)
 		pre((target - THUNK_BASE) / THUNK_STRIDE);
 	if (!s) {

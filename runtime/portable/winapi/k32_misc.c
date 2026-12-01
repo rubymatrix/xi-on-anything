@@ -7,6 +7,9 @@
 
 #include "../gthread.h"
 #include "../gwin.h"
+#ifdef FFXI_WII
+#include "../memsites.h"
+#endif
 #include "k32.h"
 #include "pe.h"
 #include "thunk.h"
@@ -130,7 +133,16 @@ static void sh_IsBadCodePtr(Guest *g)
 /* --- global memory: fixed blocks, the handle is the pointer ----------------------------------------- */
 static void sh_GlobalAlloc(Guest *g)
 {
+#ifdef FFXI_WII
+	uint32_t p;
+
+	memsites_enter(g);
+	p = gheap_alloc(ARG(1) ? ARG(1) : 1, (ARG(0) & 0x40) != 0);
+	memsites_leave();
+	RET(p, 2);
+#else
 	RET(gheap_alloc(ARG(1) ? ARG(1) : 1, (ARG(0) & 0x40) != 0), 2);
+#endif
 } /* GMEM_ZEROINIT */
 static void sh_GlobalLock(Guest *g)
 {

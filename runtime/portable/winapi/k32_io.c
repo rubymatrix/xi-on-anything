@@ -7,6 +7,9 @@
 
 #include "../gthread.h"
 #include "../gwin.h"
+#ifdef FFXI_WII
+#include "../memsites.h"
+#endif
 #include "k32.h"
 #include "kobj.h"
 #include "../plat.h"
@@ -184,6 +187,21 @@ static void sh_GlobalMemoryStatus(Guest *g)
 {
 	uint64_t total, avail;
 	plat_memory(&total, &avail);
+#ifdef FFXI_WII
+	/*
+	 * FFXI_MEM_REPORT_MB: the machine the game is told of. Available is
+	 * that less what the guest has committed.
+	 */
+	const char *report = getenv("FFXI_MEM_REPORT_MB");
+
+	if (report && strtoul(report, NULL, 10)) {
+		GwinStats gs;
+
+		gwin_stats(&gs);
+		total = (uint64_t)strtoul(report, NULL, 10) << 20;
+		avail = total > gs.committed ? total - gs.committed : 0;
+	}
+#endif
 	uint32_t p = ARG(0);
 	uint32_t t = total > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)total,
 		 a = avail > t ? t : (uint32_t)avail;
@@ -1109,7 +1127,16 @@ static void sh_CreateFileMappingA(Guest *g)
 		}
 		if (!m->size)
 			m->size = (uint32_t)plat_file_size(m->file);
+#ifdef FFXI_WII
+	} else if (m->size) {
+		memsites_label("file mappings (CreateFileMapping)");
+		m->shared = gwin_alloc(m->size);
+		memsites_label(NULL);
+	}
+	if (ARG(0) == INVALID_HANDLE && !m->shared) {
+#else
 	} else if (!m->size || !(m->shared = gwin_alloc(m->size))) {
+#endif
 		gt_set_error(m->size ? ERROR_NOT_ENOUGH_MEMORY :
 				       ERROR_INVALID_PARAMETER);
 		free(m);
@@ -1142,7 +1169,13 @@ static void sh_MapViewOfFile(Guest *g)
 		n = m->size - off;
 	if (m->shared)
 		RET(m->shared + off, 5);
+#ifdef FFXI_WII
+	memsites_label("file views (MapViewOfFile)");
+#endif
 	uint32_t v = gwin_alloc(n ? n : 1);
+#ifdef FFXI_WII
+	memsites_label(NULL);
+#endif
 	if (!v) {
 		gt_set_error(ERROR_NOT_ENOUGH_MEMORY);
 		RET(0, 5);

@@ -59,6 +59,9 @@
 #include "gwin.h"
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
+#ifdef FFXI_WII
+#include "addons/host.h"
+#endif
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
@@ -2034,6 +2037,63 @@ enum {
 	M_GAUGE = 0x00000201u,
 };
 
+#ifdef FFXI_WII
+/*
+ * The sheet being built, then copied to the guest. On the Wii it lives in a
+ * block of the guest's heap only while the sheets are built, so its pages
+ * are touched only as far as written. XI_WII_BSS_OLD keeps it static.
+ */
+#define SHEET_BYTES (512u * 1024u)
+#if !defined(FFXI_WII_BSS_OLD)
+#define SHEET_IN_GUEST 1
+static uint32_t g_sheet_scratch;
+#else
+#define SHEET_IN_GUEST 0
+static uint8_t g_sheet_static[SHEET_BYTES];
+#endif
+static struct {
+	uint8_t *p;
+	size_t cap, n, count_at;
+	int sprites, overflow;
+} S;
+
+static void sheet_start(void)
+{
+	S.n = 0;
+	S.sprites = 0;
+	S.overflow = 0;
+#if SHEET_IN_GUEST
+	if (!g_sheet_scratch) {
+		g_sheet_scratch = gheap_alloc(SHEET_BYTES, 0);
+		if (g_sheet_scratch) {
+			S.p = GUEST_PTR(g_sheet_scratch);
+			S.cap = SHEET_BYTES;
+		}
+	}
+#else
+	S.p = g_sheet_static;
+	S.cap = sizeof(g_sheet_static);
+#endif
+	if (!S.p)
+		S.overflow = 1;
+}
+
+/* The sheets are built (or not): the scratch goes back to the heap. */
+static void sheet_done(void)
+{
+#if SHEET_IN_GUEST
+	if (g_sheet_scratch)
+		gheap_free(g_sheet_scratch);
+	g_sheet_scratch = 0;
+	S.p = NULL;
+	S.cap = 0;
+#endif
+}
+
+static void put(const void *b, size_t n)
+{
+	if (S.overflow || S.n + n > S.cap) {
+#else
 static struct {
 	uint8_t p[512 * 1024];
 	size_t n, count_at;
@@ -2043,6 +2103,7 @@ static struct {
 static void put(const void *b, size_t n)
 {
 	if (S.n + n > sizeof S.p) {
+#endif
 		S.overflow = 1;
 		return;
 	}
@@ -2569,9 +2630,15 @@ static void list_sprites(List *l)
 	}
 }
 
+#ifdef FFXI_WII
+static int build_sheet(void)
+{
+	sheet_start();
+#else
 static int build_sheet(void)
 {
 	S.n = 0, S.sprites = 0, S.overflow = 0;
+#endif
 	put(SHEET_NAME, 16);
 	put("\x06", 1);
 	put(NEWTEX, 16), put(GAUGE, 16), put(BUTTONTO, 16), put(FONT, 16),
@@ -2637,9 +2704,17 @@ static int build_sheet(void)
 	      "Press a button...", 0);
 	g_spr_main = button_sprite("Advanced", 88);
 	g_spr_adv_title =
+#ifdef FFXI_WII
+		title_sprite("Advanced", ADV_W, &g_adv_tab_x, &g_adv_tab_w);
+	if (!S.overflow) {
+		S.p[count] = (uint8_t)S.sprites;
+		S.p[count + 1] = (uint8_t)(S.sprites >> 8);
+	}
+#else
 		title_sprite("Advanced", ADV_W, &g_adv_tab_x, &g_adv_tab_w);
 	S.p[count] = (uint8_t)S.sprites,
 	S.p[count + 1] = (uint8_t)(S.sprites >> 8);
+#endif
 	return !S.overflow;
 }
 
@@ -4196,8 +4271,13 @@ static int lobby_sheet(void)
 		free(win);
 		return 0;
 	}
+#ifdef FFXI_WII
+	sheet_start();
+	put(LOBBY_SHEET, 16);
+#else
 	S.n = 0, S.sprites = 0, S.overflow = 0;
 	put(LOBBY_SHEET, 16);
+#endif
 	put("\x05", 1);
 	put(NEWTEX, 16), put(GAUGE, 16), put(BUTTONTO, 16), put(FONT_LOBBY, 16),
 		put(FONT, 16);
@@ -4215,21 +4295,39 @@ static int lobby_sheet(void)
 			int h = 248 + LOBBY_ROW;
 			w16(b + 10, h), w16(b + 14, h), w16(b + 18, h);
 		}
+#ifdef FFXI_WII
+		put(b, 61);
+		if (!S.overflow)
+			S.p[S.count_at]++;
+	}
+	free(win);
+#else
 		put(b, 61);
 		S.p[S.count_at]++;
 	}
 	free(win);
+#endif
 	int y = 177 + LOBBY_ROW; /* the Gamepad row's words' top, a row down */
 	g_font = FONT_LOBBY;
 	part(20, y + 2, 28, y + 10, 8, 8, 0, 8, WHITE, M_GAUGE, GAUGE);
 	words(32, y, "Display Settings", 0);
 	pill(64, 191 + LOBBY_ROW + 2, 88, PILL_SHADOW, M_PANEL);
 	button_sprite("Display", 88);
+#ifdef FFXI_WII
+	g_font = FONT;
+	if (!S.overflow) {
+		S.p[count] = (uint8_t)S.sprites;
+		S.p[count + 1] = (uint8_t)(S.sprites >> 8);
+	}
+	return !S.overflow;
+}
+#else
 	g_font = FONT;
 	S.p[count] = (uint8_t)S.sprites,
 	S.p[count + 1] = (uint8_t)(S.sprites >> 8);
 	return !S.overflow;
 }
+#endif
 
 /*
  * The window's layout from the DAT with ours after Gamepad. The window is a row
@@ -4517,9 +4615,15 @@ static int setup(void)
 	lists_fill();
 	size_t csize;
 	if (!build_sheet()) {
+#ifdef FFXI_WII
+		fprintf(stderr,
+			"[modern] the menus' sprite sheet is over %u bytes (or has no room): no Config > Modern\n",
+			SHEET_BYTES);
+#else
 		fprintf(stderr,
 			"[modern] the menus' sprite sheet is over %zu bytes: no Config > Modern\n",
 			sizeof S.p);
+#endif
 		return 0;
 	}
 	uint8_t *c = config_layout(&csize);
@@ -4947,6 +5051,339 @@ static void game_shadows_follow(void)
 	}
 }
 
+#ifdef FFXI_WII
+/*
+ * The PS2 client's limits (FFXI_PS2, on by default on the Wii): host64.c's
+ * Data heap at the PS2's size, and the Config profile below.
+ */
+int xi_ps2_limits(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_PS2");
+
+		on = !e || !*e || strcmp(e, "0") != 0;
+	}
+	return on;
+}
+
+int xi_chars_cap_mode(void)
+{
+	static int mode = -1;
+
+	if (mode < 0) {
+#if defined(FFXI_HOOK_CHARS_CAP) && defined(FFXI_CHARS_DRAWN)
+		const char *e = getenv("FFXI_WII_CHARCAP");
+
+		mode = e && *e ? atoi(e) : xi_ps2_limits();
+		if (mode < 0 || mode > 2)
+			mode = 0;
+#else
+		mode = 0;
+#endif
+	}
+	return mode;
+}
+
+/*
+ * The Config profile: the PS2 client's settings, or the nearest this client
+ * has, set as the Config menu would after each zone-in and held for
+ * FFXI_PS2_HOLD_SECS (120). The character's cnf.dat is read after the
+ * defaults, so a value set in the lobby would not last. With FFXI_PS2 on:
+ *   60 = 25   characters drawn, only with the character cap off
+ *             (FFXI_WII_CHARCAP=0); with it on, host64.c's chars_cap sets
+ *             the cap every frame and the profile leaves 60 alone
+ *   62 = 10   draw distance
+ *   63 = 1    footstep effects off
+ *   200 = 0   the blur effect off (a full-screen pass)
+ * FFXI_PS2_<id>=<v> sets another value, FFXI_PS2_<id>=- leaves one alone.
+ * The game saves its values into cnf.dat at logout, so the character's own
+ * values are kept in <data dir>/ps2-<character id>.cfg the first time one is
+ * changed, and put back once the profile no longer sets that id.
+ */
+enum {
+	PS2_IDS = 300,
+};
+static short g_ps2_want[PS2_IDS], g_ps2_own[PS2_IDS]; /* -1 none */
+static unsigned char g_ps2_tries[PS2_IDS];
+static int g_ps2_ready, g_ps2_wants;
+static uint32_t g_ps2_player; /* whose g_ps2_own is (the zone-in's id) */
+
+static void ps2_own_path(uint32_t player, char *path, size_t n)
+{
+	char name[32];
+
+	snprintf(name, sizeof(name), "ps2-%08x.cfg", (unsigned int)player);
+	join(g_data_dir, name, path, n);
+}
+
+static void ps2_own_save(void)
+{
+	char path[1100];
+	int any = 0;
+	FILE *f;
+
+	ps2_own_path(g_ps2_player, path, sizeof(path));
+	for (int i = 0; i < PS2_IDS; ++i)
+		any |= g_ps2_own[i] >= 0;
+	if (!any) {
+		remove(path);
+		return;
+	}
+	f = fopen(path, "w");
+	if (!f) {
+		fprintf(stderr, "[ps2] cannot write %s\n", path);
+		return;
+	}
+	fprintf(f,
+		"# the character's own Config values while the PS2 profile holds them\n");
+	for (int i = 0; i < PS2_IDS; ++i)
+		if (g_ps2_own[i] >= 0)
+			fprintf(f, "%d=%d\n", i, g_ps2_own[i]);
+	fclose(f);
+}
+
+static void ps2_own_load(uint32_t player)
+{
+	char path[1100], line[64];
+	int id, v, any = 0;
+	FILE *f;
+
+	g_ps2_player = player;
+	for (int i = 0; i < PS2_IDS; ++i)
+		g_ps2_own[i] = -1;
+	ps2_own_path(player, path, sizeof(path));
+	f = fopen(path, "r");
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f))
+		if (sscanf(line, "%d=%d", &id, &v) == 2 && id >= 0 &&
+		    id < PS2_IDS && v >= 0 && v < 0x8000) {
+			g_ps2_own[id] = (short)v;
+			any = 1;
+		}
+	fclose(f);
+	if (any)
+		fprintf(stderr,
+			"[ps2] the character's own Config values are kept in %s\n",
+			path);
+}
+
+static void ps2_setup(void)
+{
+	char list[256];
+	int o = 0;
+
+	g_ps2_ready = 1;
+	for (int i = 0; i < PS2_IDS; ++i)
+		g_ps2_want[i] = g_ps2_own[i] = -1;
+	if (xi_ps2_limits()) {
+		g_ps2_want[60] = xi_chars_cap_mode() ? -1 : 25;
+		g_ps2_want[62] = 10;
+		g_ps2_want[63] = 1;
+		g_ps2_want[200] = 0;
+	}
+	for (int i = 0; i < PS2_IDS; ++i) {
+		char name[32];
+		const char *v;
+
+		snprintf(name, sizeof(name), "FFXI_PS2_%d", i);
+		v = getenv(name);
+		if (v)
+			g_ps2_want[i] = (short)(*v && *v != '-' ? atoi(v) : -1);
+	}
+	for (int i = 0; i < PS2_IDS; ++i)
+		if (g_ps2_want[i] >= 0 && o < (int)sizeof(list) - 16)
+			o += snprintf(list + o, sizeof(list) - (size_t)o,
+				      " %d=%d", i, g_ps2_want[i]);
+	g_ps2_wants = o > 0;
+	if (o)
+		fprintf(stderr, "[ps2] the Config profile:%s\n", list);
+}
+
+static int config_get(int id)
+{
+	return (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ (uint32_t)id });
+}
+
+/* Whether the game has its Config yet (setting 60 is in its range). */
+static int config_there(void)
+{
+	int v = config_get(60);
+
+	return v >= 25 && v <= 51;
+}
+
+/* A zone-in: whose it is, and whether anything is to set or put back. */
+static int ps2_zone_in(const uint8_t *b)
+{
+	static int loaded;
+	uint32_t player = (uint32_t)b[4] | (uint32_t)b[5] << 8 |
+			  (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
+	int any = 0;
+
+	memset(g_ps2_tries, 0, sizeof(g_ps2_tries));
+	if (!loaded || player != g_ps2_player) {
+		ps2_own_load(player);
+		loaded = 1;
+	}
+	for (int i = 0; i < PS2_IDS; ++i)
+		any |= g_ps2_own[i] >= 0;
+	return g_ps2_wants || any;
+}
+
+/* One Config id brought to the profile's value; 1 when g_ps2_own changed. */
+static int ps2_config_one(int id)
+{
+	int want = g_ps2_want[id], own = g_ps2_own[id], changed = 0;
+	int target = want >= 0 ? want : own;
+	int cur, got;
+
+	if (want < 0 && own < 0)
+		return 0;
+	cur = config_get(id);
+	if (cur == target) {
+		if (want >= 0)
+			return 0;
+		g_ps2_own[id] = -1;
+		return 1;
+	}
+	/* The game does not take it, or the player keeps changing it. */
+	if (g_ps2_tries[id] >= 3)
+		return 0;
+	g_ps2_tries[id]++;
+	if (want >= 0 && own < 0 && cur >= 0 && cur < 0x8000) {
+		g_ps2_own[id] = (short)cur;
+		changed = 1;
+	}
+	guest_call(CONFIG_SET, 2,
+		   (uint32_t[]){ (uint32_t)id, (uint32_t)target });
+	got = config_get(id);
+	fprintf(stderr, "[ps2] config %d: %d -> %d%s\n", id, cur, got,
+		got != target ? " (not taken: out of its range?)" :
+		want < 0      ? " (the character's own again)" :
+				"");
+	if (want < 0 && got == target) {
+		g_ps2_own[id] = -1;
+		changed = 1;
+	}
+	return changed;
+}
+
+static void ps2_config_follow(void)
+{
+	static uint64_t zone_when, seen_ms;
+	static int open;
+	const char *h = getenv("FFXI_PS2_HOLD_SECS");
+	uint64_t hold = (uint64_t)(h && *h ? atoi(h) : 120) * 1000u;
+	uint64_t when = 0, now = SDL_GetTicks();
+	uint8_t b[8];
+	int own_changed = 0;
+
+	if (!g_ps2_ready)
+		ps2_setup();
+	if (xi_packet_last(0, 0x00A, b, sizeof(b), &when) < 8)
+		return;
+	if (when != zone_when) {
+		zone_when = when;
+		seen_ms = now;
+		open = ps2_zone_in(b);
+	}
+	if (!open || now - seen_ms < 2000)
+		return;
+	if (now - seen_ms > hold) {
+		open = 0;
+		return;
+	}
+	if (!config_there())
+		return;
+	for (int id = 0; id < PS2_IDS; ++id)
+		own_changed |= ps2_config_one(id);
+	if (own_changed)
+		ps2_own_save();
+}
+
+/*
+ * levers.inc's Config levers. A lever's value becomes the profile's, so it
+ * is held after each zone-in too.
+ */
+static int config_ready(void)
+{
+	return config_there() && g_ps2_player;
+}
+
+int xi_config_get(int id)
+{
+	if (!FFXI_MODERN || id < 0 || id >= PS2_IDS || !config_ready())
+		return -1;
+	return config_get(id);
+}
+
+int xi_config_want(int id)
+{
+	if (!FFXI_MODERN || id < 0 || id >= PS2_IDS)
+		return -1;
+	if (!g_ps2_ready)
+		ps2_setup();
+	return g_ps2_want[id];
+}
+
+int xi_config_lever(int id, int v)
+{
+	int cur, own, target, got;
+
+	if (!FFXI_MODERN || id < 0 || id >= PS2_IDS || v >= 0x8000)
+		return -2;
+	/*
+	 * game_shadows_follow holds 58 at Off while the host draws the sun's
+	 * shadows, and would take the lever's value for the player's own.
+	 */
+	if (id == 58 && v >= 0) {
+		float mode = gfx_fx_get("gameshadows");
+
+		if (mode == 2.0f || (mode != 1.0f && gfx_sun_shadows_on())) {
+			fprintf(stderr,
+				"[ps2] config 58: not a lever while the sun's shadows are drawn\n");
+			return -2;
+		}
+	}
+	if (!g_ps2_ready)
+		ps2_setup();
+	g_ps2_want[id] = (short)(v < 0 ? -1 : v);
+	if (v >= 0)
+		g_ps2_wants = 1;
+	if (!config_ready())
+		return -1;
+	cur = config_get(id);
+	own = g_ps2_own[id];
+	target = v >= 0 ? v : own;
+	if (target < 0 || cur == target) {
+		if (v < 0 && own >= 0) {
+			g_ps2_own[id] = -1;
+			ps2_own_save();
+		}
+		return 0;
+	}
+	if (v >= 0 && own < 0 && cur >= 0 && cur < 0x8000) {
+		g_ps2_own[id] = (short)cur;
+		ps2_own_save();
+	}
+	guest_call(CONFIG_SET, 2,
+		   (uint32_t[]){ (uint32_t)id, (uint32_t)target });
+	got = config_get(id);
+	fprintf(stderr, "[ps2] config %d: %d -> %d (a lever%s)%s\n", id, cur,
+		got, v < 0 ? ": the character's own again" : "",
+		got != target ? " (not taken: out of its range?)" : "");
+	if (got != target)
+		return -2;
+	if (v < 0) {
+		g_ps2_own[id] = -1;
+		ps2_own_save();
+	}
+	return 0;
+}
+#endif
 void modern_frame(void)
 {
 	static int state; /* 0 waiting for the menus, 1 in, -1 not this build */
@@ -4958,10 +5395,19 @@ void modern_frame(void)
 		if (!g_gp_open)
 			open_page(PAGE_GAMEPAD);
 	}
+#ifdef FFXI_WII
+	if (state < 0 || ++frames % 30)
+		return;
+	if (FFXI_MODERN)
+		ps2_config_follow();
+	if (!g_scratch)
+		g_scratch = gheap_alloc(64, 1);
+#else
 	if (state < 0 || ++frames % 30)
 		return;
 	if (!g_scratch)
 		g_scratch = gheap_alloc(64, 1);
+#endif
 	if (state == 0) {
 		/*
 		 * Without this build's addresses there is nothing to call. A
@@ -4981,9 +5427,18 @@ void modern_frame(void)
 		 */
 		if (!find_layout(CONFIG_NAME) && !find_layout(LOBBY_NAME))
 			return;
+#ifdef FFXI_WII
+		int ok = setup();
+
+		sheet_done();
+		if (!ok) {
+			fprintf(stderr,
+				"[modern] this build's menus are not the ones known: no Config > Modern\n");
+#else
 		if (!setup()) {
 			fprintf(stderr,
 				"[modern] this build's menus are not the ones known: no Config > Modern\n");
+#endif
 			state = -1;
 			return;
 		}

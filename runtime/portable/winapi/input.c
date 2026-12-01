@@ -336,6 +336,16 @@ void input_mouse(int32_t *dx, int32_t *dy, int32_t *dz, uint8_t buttons[8],
 		g_dx = g_dy = g_dz = 0;
 	unlock();
 }
+#ifdef FFXI_WII
+
+void input_mouse_set(int32_t dx, int32_t dy)
+{
+	lock();
+	g_dx = dx;
+	g_dy = dy;
+	unlock();
+}
+#endif
 
 uint32_t input_cursor_now(int kind)
 {

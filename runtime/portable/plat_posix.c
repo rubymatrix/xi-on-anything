@@ -31,7 +31,9 @@
 #include <stdlib.h>
 #include <string.h>
 #if !defined(__SWITCH__)
+#ifndef FFXI_WII
 #include <sys/mman.h>
+#endif
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -48,6 +50,23 @@
 #include "httpfs_web.h"
 #elif defined(__SWITCH__)
 #include <switch.h>
+#elif defined(FFXI_WII)
+#include <gccore.h>
+#include <malloc.h>
+#include <ogc/lwp_watchdog.h>
+#include <ogc/machine/processor.h>
+#include <tuxedo/thread.h>
+#include <tuxedo/ppc/intrinsics.h>
+#include <tuxedo/ppc/spr.h>
+#include "app_wii.h"
+#include "dat_direct.h"
+#include "mmu_wii.h"
+#include "ticks_ns.h"
+#include "tls_wii.h"
+#include "wii_wide.h"
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
 #else
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -253,7 +272,129 @@ void plat_decommit(void *p, size_t size)
 	else
 		memset(p, 0, size);
 }
+#elif defined(FFXI_WII)
+/*
+ * The Wii (libogc, newlib with its pthreads). Guest addresses are the MMU's
+ * effective addresses 0 to 512 MB (mmu_wii.h), so a guest address is a host
+ * address. Commit and decommit are the MMU's, and pages get zeroed frames on
+ * first touch. gwin.c calls plat_window, never plat_reserve.
+ */
+
+/*
+ * KB of MEM2 to give the guest as frames. The host keeps 11 MB for its heap
+ * when the MMU's tables fit in MEM1, else 12. Graphics add the texture budget
+ * plus 4 MB, and the profiler or screenshot buffers 1 MB more. At 16:9 the
+ * wider view's zone lists are kept too. FFXI_WII_HOST_MB sets the whole keep.
+ * FFXI_WII_FRAMES_OLD=1 rounds to whole MB, as older builds did.
+ */
+static uint32_t frames_kb(const char *swap)
+{
+	uint32_t free1_kb = (uint32_t)(((uintptr_t)SYS_GetArena1Hi() -
+					(uintptr_t)SYS_GetArena1Lo()) >>
+				       10);
+	uint32_t free2_kb = (uint32_t)(((uintptr_t)SYS_GetArena2Hi() -
+					(uintptr_t)SYS_GetArena2Lo()) >>
+				       10);
+	uint32_t free2 = free2_kb >> 10;
+	const char *h = getenv("FFXI_WII_HOST_MB");
+	const char *gfx = getenv("FFXI_WII_GFX");
+	const char *tex = getenv("FFXI_WII_TEX_MB");
+	const char *prof = getenv("FFXI_WII_PROFILE");
+	const char *shot = getenv("FFXI_GX_SHOT");
+	const char *old = getenv("FFXI_WII_FRAMES_OLD");
+	int whole_mb = old && old[0] == '1';
+	uint32_t pics = 0;
+
+	if (!(gfx && gfx[0] == '0'))
+		pics = 4u + (tex ? (uint32_t)strtoul(tex, NULL, 10) : 12u);
+	uint32_t diag = (prof && *prof) || (shot && *shot) ? 1u : 0u;
+	uint32_t cut_kb = (11u + pics + diag) << 10;
+	uint32_t need_kb = xi_mmu_tables_kb(
+		free2_kb > cut_kb ? (free2_kb - cut_kb) >> 2 : 0u, swap);
+	int cut = need_kb != UINT32_MAX && free1_kb >= need_kb;
+	uint32_t keep = h ? (uint32_t)strtoul(h, NULL, 10) :
+			    (cut ? 11u : 12u) + pics + diag;
+	uint32_t wide_kb = h || whole_mb ? 0u : xi_wii_wide_keep_kb();
+	uint32_t kb;
+
+	if (whole_mb)
+		kb = (free2 > keep + 1 ? free2 - keep : 1) << 10;
+	else if (free2_kb > ((keep + 1) << 10) + wide_kb)
+		kb = (free2_kb - (keep << 10) - wide_kb) & ~63u;
+	else
+		kb = 1024u;
+	/* The cut counts on the tables going to MEM1. */
+	if (cut && !h)
+		xi_mmu_keep((keep << 10) + wide_kb);
+	xi_logf("[mmu] frames: %u KB of MEM2's %u KB free", (unsigned int)kb,
+		(unsigned int)free2_kb);
+	xi_logf("[mmu] host keeps %u MB + %u KB (%s)", (unsigned int)keep,
+		(unsigned int)wide_kb,
+		h   ? "FFXI_WII_HOST_MB" :
+		cut ? "tables in MEM1" :
+		      "tables in MEM2");
+	xi_logf("[mmu] MEM1 %u KB free, %08x-%08x; MEM2 %08x-%08x",
+		(unsigned int)free1_kb,
+		(unsigned int)(uintptr_t)SYS_GetArena1Lo(),
+		(unsigned int)(uintptr_t)SYS_GetArena1Hi(),
+		(unsigned int)(uintptr_t)SYS_GetArena2Lo(),
+		(unsigned int)(uintptr_t)SYS_GetArena2Hi());
+	return kb;
+}
+
+int plat_window(uint32_t size)
+{
+	if (size > XI_MMU_WINDOW)
+		return 0;
+	if (xi_mmu_ready())
+		return 1;
+	/* The swap file. FFXI_WII_SWAP="" turns it off. */
+	const char *swap = getenv("FFXI_WII_SWAP");
+
+	if (!swap)
+		swap = "sd:/apps/xi-on-anything/swap.bin";
+	if (!*swap)
+		swap = NULL;
+	const char *e = getenv("FFXI_WII_FRAMES_MB");
+	uint32_t kb = (e ? (uint32_t)strtoul(e, NULL, 10) : 0) << 10;
+
+	if (!kb)
+		kb = frames_kb(swap);
+	return xi_mmu_init(kb << 10, swap);
+}
+
+void *plat_reserve(size_t size)
+{
+	(void)size;
+	return NULL;
+}
+
+int plat_commit(void *p, size_t size)
+{
+	return xi_mmu_commit((uint32_t)(uintptr_t)p, (uint32_t)size);
+}
+
+void plat_decommit(void *p, size_t size)
+{
+	xi_mmu_decommit((uint32_t)(uintptr_t)p, (uint32_t)size);
+}
 #else
+#ifdef FFXI_FLAT_GUEST
+/*
+ * The Wii's flat window (gwin.c) on a 32-bit Linux host: guest addresses are
+ * host addresses from 0 to size. The program is linked above the window, and
+ * this reserves the window before the host's own memory can take any of it.
+ */
+int plat_window(uint32_t size)
+{
+	void *p = mmap(
+		(void *)(uintptr_t)0x00100000u, size - 0x00100000u, PROT_NONE,
+		MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+		-1, 0);
+
+	return p == (void *)(uintptr_t)0x00100000u;
+}
+#endif
 void *plat_reserve(size_t size)
 {
 	void *p = mmap(NULL, size, PROT_NONE,
@@ -290,6 +431,8 @@ uint32_t plat_thread_id(void)
 		t_id = (uint32_t)id;
 	}
 	return t_id;
+#elif defined(FFXI_WII)
+	return (uint32_t)LWP_GetSelf() + 1u; /* never 0 */
 #else
 	/* once per thread: gettid is a system call, and the critical sections (kobj.c) and the profile's
      * per-shim timing (thunk.c) ask on every call - with FFXI_PROFILE, about 1.3 million times a second
@@ -304,13 +447,395 @@ uint32_t plat_thread_id(void)
 typedef struct ThreadStart {
 	void (*fn)(void *);
 	void *arg;
+#ifdef FFXI_WII
+	uint32_t stack; /* its stack's size */
+	int reap; /* joined once it has ended */
+	void *stack_mem; /* a cached stack, or NULL for libogc's own */
+#endif
 } ThreadStart;
 
+#ifdef FFXI_WII
+/*
+ * libogc's pthread_create mallocs a thread's KThread and stack as one block.
+ * It ignores PTHREAD_CREATE_DETACHED and frees the block only in pthread_join.
+ * So each finished thread is put on this list, and later joined once it has
+ * gone, which frees its 129 KB. FFXI_WII_REAP=0 turns this off.
+ */
+#define REAP_SLOTS 64u
+static pthread_t g_reap[REAP_SLOTS];
+static void *g_reap_stack[REAP_SLOTS]; /* each one's cached stack, or NULL */
+static uint32_t g_reap_n, g_reaped, g_reap_lost; /* interrupts off */
+
+/*
+ * 64 KB host buffers for file calls on guest memory. IOS reads the card by
+ * DMA to physical addresses, and a guest page is not one. Each buffer is held
+ * for one call only, and nothing waits for one, so they cannot deadlock.
+ * FFXI_WII_BOUNCE_POOL=<n> (default 2, at most 8) shares n of them. A call
+ * that finds them all busy mallocs its own. With 0, each thread keeps its own
+ * and frees them at its end, unless FFXI_WII_BOUNCE_FREE=0.
+ */
+#define BOUNCE_BYTES (64u << 10)
+#define BOUNCE_POOL_DEFAULT 2
+#define BOUNCE_POOL_MAX 8
+static RT_TLS unsigned char *t_bounce_small, *t_bounce_read, *t_bounce_write;
+static uint32_t g_bounces_freed, g_bounce_spills; /* atomic */
+static unsigned char *g_bounce_pool[BOUNCE_POOL_MAX];
+static uint32_t g_bounce_busy; /* a bit per pool buffer; interrupts off */
+static int g_bounce_pool_n = -1;
+
+static int bounce_pool_n(void)
+{
+	if (g_bounce_pool_n < 0) {
+		const char *e = getenv("FFXI_WII_BOUNCE_POOL");
+		int n = e ? atoi(e) : BOUNCE_POOL_DEFAULT;
+
+		g_bounce_pool_n = n < 0		      ? 0 :
+				  n > BOUNCE_POOL_MAX ? BOUNCE_POOL_MAX :
+							n;
+	}
+	return g_bounce_pool_n;
+}
+
+/* A buffer for one call, or NULL. Give it back with bounce_give. */
+static unsigned char *bounce_take(unsigned char **tls)
+{
+	const int n = bounce_pool_n();
+	int k = -1;
+	u32 level;
+
+	if (!n) {
+		if (!*tls)
+			*tls = (unsigned char *)memalign(32, BOUNCE_BYTES);
+		return *tls;
+	}
+	_CPU_ISR_Disable(level);
+	for (int i = 0; i < n && k < 0; ++i)
+		if (!(g_bounce_busy & (1u << i))) {
+			g_bounce_busy |= 1u << i;
+			k = i;
+		}
+	_CPU_ISR_Restore(level);
+	if (k < 0) {
+		plat_atomic_add32(&g_bounce_spills, 1);
+		return (unsigned char *)memalign(32, BOUNCE_BYTES);
+	}
+	/* Made on first use. The slot is this call's alone. */
+	if (!g_bounce_pool[k])
+		g_bounce_pool[k] = (unsigned char *)memalign(32, BOUNCE_BYTES);
+	if (g_bounce_pool[k])
+		return g_bounce_pool[k];
+	_CPU_ISR_Disable(level);
+	g_bounce_busy &= ~(1u << k);
+	_CPU_ISR_Restore(level);
+	return NULL;
+}
+
+static void bounce_give(unsigned char *b)
+{
+	const int n = bounce_pool_n();
+
+	if (!n || !b)
+		return; /* a thread's own stays until the thread ends */
+	for (int i = 0; i < n; ++i)
+		if (g_bounce_pool[i] == b) {
+			u32 level;
+
+			_CPU_ISR_Disable(level);
+			g_bounce_busy &= ~(1u << i);
+			_CPU_ISR_Restore(level);
+			return;
+		}
+	free(b);
+}
+
+static void bounces_free(void)
+{
+	static int on = -1;
+	unsigned char *b[3] = { t_bounce_small, t_bounce_read, t_bounce_write };
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_BOUNCE_FREE");
+
+		on = !(e && e[0] == '0');
+	}
+	if (!on)
+		return;
+	t_bounce_small = t_bounce_read = t_bounce_write = NULL;
+	for (int i = 0; i < 3; ++i)
+		if (b[i]) {
+			free(b[i]);
+			plat_atomic_add32(&g_bounces_freed, 1);
+		}
+}
+
+void plat_wii_bounce_stats(uint32_t *freed, uint32_t *pool, uint32_t *spills)
+{
+	*freed = __atomic_load_n(&g_bounces_freed, __ATOMIC_RELAXED);
+	*pool = (uint32_t)(g_bounce_pool_n < 0 ? 0 : g_bounce_pool_n);
+	*spills = __atomic_load_n(&g_bounce_spills, __ATOMIC_RELAXED);
+}
+
+/*
+ * Stacks of finished threads kept for the next one. FFXI_WII_STACK_CACHE=<n>,
+ * default 0 (off): tests showed no gain, and idle stacks cost memory. A stack
+ * is free for reuse only once its thread is joined, so this needs the reaper.
+ */
+#define STACK_CACHE_DEFAULT 0u
+#define STACK_CACHE_MAX 16u
+static void *g_stack_cache[STACK_CACHE_MAX];
+static uint32_t g_stack_cache_n, g_stack_cache_cap, g_stack_cache_size;
+static uint32_t g_stacks_reused, g_stacks_made; /* interrupts off */
+
+/* A stack of size bytes, kept or new; NULL when the heap is out. */
+static void *stack_take(uint32_t size)
+{
+	void *p = NULL;
+	u32 level;
+
+	_CPU_ISR_Disable(level);
+	if (g_stack_cache_n && g_stack_cache_size == size) {
+		p = g_stack_cache[--g_stack_cache_n];
+		++g_stacks_reused;
+	}
+	_CPU_ISR_Restore(level);
+	if (!p) {
+		p = memalign(32, size);
+		if (p) {
+			_CPU_ISR_Disable(level);
+			++g_stacks_made;
+			_CPU_ISR_Restore(level);
+		}
+	}
+	return p;
+}
+
+static void stack_give(void *p, uint32_t size)
+{
+	int kept = 0;
+	u32 level;
+
+	if (!p)
+		return;
+	_CPU_ISR_Disable(level);
+	if (g_stack_cache_n < g_stack_cache_cap && size == g_stack_cache_size) {
+		g_stack_cache[g_stack_cache_n++] = p;
+		kept = 1;
+	}
+	_CPU_ISR_Restore(level);
+	if (!kept)
+		free(p);
+}
+
+void plat_wii_stack_stats(uint32_t *reused, uint32_t *made, uint32_t *kept)
+{
+	u32 level;
+
+	_CPU_ISR_Disable(level);
+	*reused = g_stacks_reused;
+	*made = g_stacks_made;
+	*kept = g_stack_cache_n;
+	_CPU_ISR_Restore(level);
+}
+
+uint32_t plat_wii_reap(void)
+{
+	uint32_t n = 0;
+
+	for (;;) {
+		pthread_t t = NULL;
+		void *stack = NULL;
+		u32 level;
+
+		/*
+		 * Join only threads that have finished. A join of one still on
+		 * its way out would wait, and a busy game thread could keep it
+		 * from finishing.
+		 */
+		_CPU_ISR_Disable(level);
+		for (uint32_t i = 0; i < g_reap_n; ++i) {
+			if (((const KThread *)g_reap[i])->state !=
+			    KTHR_STATE_FINISHED)
+				continue;
+			t = g_reap[i];
+			stack = g_reap_stack[i];
+			--g_reap_n;
+			g_reap[i] = g_reap[g_reap_n];
+			g_reap_stack[i] = g_reap_stack[g_reap_n];
+			/*
+			 * libogc's lazy FPU: SPRG3 names the thread whose
+			 * registers the FPU holds, and a thread's exit leaves
+			 * it set. The next FP exception would then save them
+			 * into the block the join frees. Clear it.
+			 */
+			u32 owner = PPCMfspr(SPRG3);
+
+			if (owner >= (u32)(uintptr_t)t &&
+			    owner < (u32)(uintptr_t)t + (u32)sizeof(KThread))
+				PPCMtspr(SPRG3, 0);
+			break;
+		}
+		_CPU_ISR_Restore(level);
+		if (!t)
+			break;
+		pthread_join(t, NULL); /* returns at once and frees the block */
+		stack_give(stack, g_stack_cache_size);
+		++n;
+	}
+	if (n) {
+		u32 level;
+
+		_CPU_ISR_Disable(level);
+		g_reaped += n;
+		_CPU_ISR_Restore(level);
+	}
+	return n;
+}
+
+void plat_wii_reap_stats(uint32_t *reaped, uint32_t *waiting, uint32_t *lost)
+{
+	*reaped = g_reaped;
+	*waiting = g_reap_n;
+	*lost = g_reap_lost;
+}
+
+static int wii_reap_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_REAP");
+
+		on = !(e && e[0] == '0');
+	}
+	return on;
+}
+
+/*
+ * Game threads get FFXI_WII_STACK_KB, default 48. They were measured at under
+ * 12 KB deep. The rest is margin for page faults and card waits, which run on
+ * the thread's own stack. At 512 KB a zone's threads ran the heap out.
+ */
+#define GAME_STACK_KB_DEFAULT 48u
+static void wii_stack_attr(struct ThreadStart *s, pthread_attr_t *a)
+{
+	static uint32_t stack_bytes;
+
+	if (!stack_bytes) {
+		const char *e = getenv("FFXI_WII_STACK_KB");
+		uint32_t kb = e ? (uint32_t)strtoul(e, NULL, 10) : 0;
+
+		stack_bytes = (kb ? kb : GAME_STACK_KB_DEFAULT) << 10;
+		e = getenv("FFXI_WII_STACK_CACHE");
+		uint32_t n = e ? (uint32_t)strtoul(e, NULL, 10) :
+				 STACK_CACHE_DEFAULT;
+		g_stack_cache_cap = n > STACK_CACHE_MAX ? STACK_CACHE_MAX : n;
+		g_stack_cache_size = stack_bytes;
+	}
+	s->stack = stack_bytes;
+	s->stack_mem = NULL;
+	if (g_stack_cache_cap && s->reap)
+		s->stack_mem = stack_take(s->stack);
+	if (s->stack_mem)
+		pthread_attr_setstack(a, s->stack_mem, s->stack);
+	else
+		pthread_attr_setstacksize(a, s->stack);
+}
+
+/* Weak: the tests link no heap watch or xiwl. */
+extern void wl_platform_wii_gqr_init(void) __attribute__((weak));
+extern int xi_stack_paint(void *base, uint32_t size, uint32_t fn)
+	__attribute__((weak));
+extern void xi_stack_done(int slot) __attribute__((weak));
+/* Weak: the tests link no runtime. runtime.h declares them. */
+#pragma weak rt_lookup_thread_entries
+#pragma weak rt_lookup_thread_exit
+
+/*
+ * FFXI_WII_TLS_LOOKUP_KB, default 6: a game thread's indirect-call cache
+ * (runtime.c). The game's other threads (sound, timers, loaders) do short
+ * work and went 10 KB deep at most. 48 is the host thread's full cache. A
+ * miss only looks the target up again.
+ */
+static void wii_lookup_size(void)
+{
+	static uint32_t entries;
+
+	if (!rt_lookup_thread_entries)
+		return;
+	if (!entries) {
+		const char *e = getenv("FFXI_WII_TLS_LOOKUP_KB");
+		uint32_t kb = e && atoi(e) > 0 ? (uint32_t)atoi(e) : 6u;
+
+		/* 12 bytes an entry on the Wii. */
+		entries = (kb << 10) / 12u;
+		if (!entries)
+			entries = 1;
+	}
+	rt_lookup_thread_entries(entries);
+}
+
+/* Set up a new thread before it reads any thread-local. */
+static pthread_t wii_thread_begin(void)
+{
+	pthread_t self = pthread_self();
+
+	xi_tls_thread_init();
+	/* xiwl's quantisation registers are per thread under libogc 3. */
+	if (wl_platform_wii_gqr_init)
+		wl_platform_wii_gqr_init();
+	LWP_SetThreadPriority(LWP_GetSelf(), 64); /* below the watchdog */
+	wii_lookup_size();
+	return self;
+}
+
+static int wii_stack_paint(const ThreadStart *s)
+{
+	if (!xi_stack_paint)
+		return -1;
+	return xi_stack_paint(s->stack_mem, s->stack,
+			      (uint32_t)(uintptr_t)s->fn);
+}
+
+static void wii_thread_end(const ThreadStart *s, pthread_t self, int slot)
+{
+	if (xi_stack_done)
+		xi_stack_done(slot);
+	bounces_free();
+	if (rt_lookup_thread_exit)
+		rt_lookup_thread_exit();
+	xi_tls_thread_exit();
+	if (s->reap) {
+		/*
+		 * Nothing after this may take a lock or read a thread-local.
+		 * Once the thread returns, a join can free this stack.
+		 */
+		u32 level;
+
+		_CPU_ISR_Disable(level);
+		if (g_reap_n < REAP_SLOTS) {
+			g_reap[g_reap_n] = self;
+			g_reap_stack[g_reap_n++] = s->stack_mem;
+		} else {
+			++g_reap_lost;
+		}
+		_CPU_ISR_Restore(level);
+	}
+}
+#endif
 static void *thread_entry(void *p)
 {
+#ifdef FFXI_WII
+	pthread_t self = wii_thread_begin();
+#endif
 	ThreadStart s = *(ThreadStart *)p;
 	free(p);
+#ifdef FFXI_WII
+	int slot = wii_stack_paint(&s);
+#endif
 	s.fn(s.arg);
+#ifdef FFXI_WII
+	wii_thread_end(&s, self, slot);
+#endif
 	return NULL;
 }
 
@@ -542,11 +1067,19 @@ static int nx_thread_new(void (*fn)(void *), void *arg, int core_want,
 
 static int plat_thread_start_posix(void (*fn)(void *), void *arg)
 {
+#ifdef FFXI_WII
+	/* Free the blocks of threads that have ended before making another. */
+	if (wii_reap_on())
+		plat_wii_reap();
+#endif
 	ThreadStart *s = (ThreadStart *)malloc(sizeof *s);
 	if (!s)
 		return 0;
 	s->fn = fn;
 	s->arg = arg;
+#ifdef FFXI_WII
+	s->reap = wii_reap_on();
+#endif
 	pthread_attr_t a;
 	pthread_attr_init(&a);
 	pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
@@ -554,6 +1087,8 @@ static int plat_thread_start_posix(void (*fn)(void *), void *arg)
 	/* only the C shadow stack (locals whose address is taken): wasm keeps its own call stack, and
      * gate 0 measured 20 KB of native stack at most */
 	pthread_attr_setstacksize(&a, 1u << 20);
+#elif defined(FFXI_WII)
+	wii_stack_attr(s, &a);
 #else
 	pthread_attr_setstacksize(
 		&a,
@@ -563,12 +1098,62 @@ static int plat_thread_start_posix(void (*fn)(void *), void *arg)
 	int r = pthread_create(&t, &a, thread_entry, s);
 	pthread_attr_destroy(&a);
 	if (r) {
+#ifdef FFXI_WII
+		stack_give(s->stack_mem, s->stack);
+#endif
 		free(s);
 		return 0;
 	}
 	return 1;
 }
 
+#ifdef FFXI_WII
+/*
+ * The way out (exit_wii.h). Once the exit is under way, a game thread parks at
+ * its next file call or sleep. That is above libfat, with none of the card's
+ * locks held, so the card can be closed under it. Weak: the tests link no exit.
+ */
+void xi_wii_exit_point(void) __attribute__((weak));
+#define EXIT_POINT()                         \
+	do {                                 \
+		if (xi_wii_exit_point)       \
+			xi_wii_exit_point(); \
+	} while (0)
+
+/*
+ * Threads inside libfat for a file call, and files open for writing. The way
+ * out waits for the first to reach 0 before it closes the card, and does not
+ * unmount while the second is not 0: an unmount commits a half-written file.
+ * Copies into guest memory stay outside the count, since their faults may park.
+ */
+static uint32_t g_wf_inside, g_wf_writing; /* atomic */
+#define WF_IN() ((void)plat_atomic_add32(&g_wf_inside, 1u))
+#define WF_OUT() ((void)plat_atomic_add32(&g_wf_inside, ~0u))
+/* One libfat call, counted. */
+#define WF(x)                              \
+	({                                 \
+		WF_IN();                   \
+		__typeof__(x) wf_r_ = (x); \
+		WF_OUT();                  \
+		wf_r_;                     \
+	})
+/* One libfat call, counted, after a park point. */
+#define WF_CALL(x)            \
+	({                    \
+		EXIT_POINT(); \
+		WF(x);        \
+	})
+
+uint32_t plat_wii_files_inside(void)
+{
+	return __atomic_load_n(&g_wf_inside, __ATOMIC_SEQ_CST);
+}
+
+uint32_t plat_wii_files_writing(void)
+{
+	return __atomic_load_n(&g_wf_writing, __ATOMIC_SEQ_CST);
+}
+#endif
 void plat_sleep_us(uint32_t us)
 {
 	struct timespec t = { (time_t)(us / 1000000u),
@@ -579,10 +1164,15 @@ void plat_sleep_us(uint32_t us)
 
 void plat_sleep_ms(uint32_t ms)
 {
+#ifdef FFXI_WII
+	EXIT_POINT();
+#endif
 	if (ms == ~0u) {
 		for (;;)
 #if defined(__SWITCH__)
 			svcSleepThread(INT64_MAX);
+#elif defined(FFXI_WII)
+			sleep(1000);
 #else
 			pause();
 #endif
@@ -595,10 +1185,86 @@ void plat_sleep_ms(uint32_t ms)
 
 void plat_yield(void)
 {
+#ifdef FFXI_WII
+	EXIT_POINT();
+	LWP_YieldThread(); /* devkitPPC's sched_yield is a stub */
+#else
 	sched_yield();
+#endif
 }
 
 /* --- waiting on an address ------------------------------------------------------------------------ */
+#ifdef FFXI_WII
+/*
+ * No futex. Each bucket of addresses has a mutex and a condition variable. A
+ * waiter checks the value and sleeps under the mutex, and a waker takes the
+ * mutex before it broadcasts, so no wake is lost. Other addresses in a bucket
+ * wake too, so plat_wait32 may return early.
+ *
+ * These are newlib's pthread objects, not libogc's LWP ones. LWP objects come
+ * from 64 slots per kind for the whole program, and 64 buckets took them all.
+ */
+#define WAIT_BUCKETS 64u
+static pthread_mutex_t g_wait_lock[WAIT_BUCKETS];
+static pthread_cond_t g_wait_cond[WAIT_BUCKETS];
+static uint32_t g_wait_ready; /* 0 none, 1 being made, 2 ready */
+
+static uint32_t wait_bucket(uintptr_t a)
+{
+	if (__atomic_load_n(&g_wait_ready, __ATOMIC_ACQUIRE) != 2) {
+		uint32_t expected = 0;
+
+		if (__atomic_compare_exchange_n(&g_wait_ready, &expected, 1, 0,
+						__ATOMIC_SEQ_CST,
+						__ATOMIC_SEQ_CST)) {
+			for (uint32_t i = 0; i < WAIT_BUCKETS; ++i) {
+				pthread_mutex_init(&g_wait_lock[i], NULL);
+				pthread_cond_init(&g_wait_cond[i], NULL);
+			}
+			__atomic_store_n(&g_wait_ready, 2, __ATOMIC_RELEASE);
+		} else {
+			while (__atomic_load_n(&g_wait_ready,
+					       __ATOMIC_ACQUIRE) != 2)
+				LWP_YieldThread();
+		}
+	}
+	return (uint32_t)((a >> 2) ^ (a >> 9)) & (WAIT_BUCKETS - 1u);
+}
+
+static void wii_wait(uintptr_t addr, uint32_t expected, uint32_t ms)
+{
+	uint32_t b = wait_bucket(addr);
+
+	pthread_mutex_lock(&g_wait_lock[b]);
+	if (__atomic_load_n((uint32_t *)addr, __ATOMIC_SEQ_CST) == expected) {
+		if (ms == ~0u) {
+			pthread_cond_wait(&g_wait_cond[b], &g_wait_lock[b]);
+		} else {
+			struct timespec t;
+
+			clock_gettime(CLOCK_REALTIME, &t);
+			t.tv_sec += (time_t)(ms / 1000);
+			t.tv_nsec += (long)(ms % 1000) * 1000000L;
+			if (t.tv_nsec >= 1000000000L) {
+				t.tv_nsec -= 1000000000L;
+				++t.tv_sec;
+			}
+			pthread_cond_timedwait(&g_wait_cond[b], &g_wait_lock[b],
+					       &t);
+		}
+	}
+	pthread_mutex_unlock(&g_wait_lock[b]);
+}
+
+static void wii_wake_all(uintptr_t addr)
+{
+	uint32_t b = wait_bucket(addr);
+
+	pthread_mutex_lock(&g_wait_lock[b]);
+	pthread_cond_broadcast(&g_wait_cond[b]);
+	pthread_mutex_unlock(&g_wait_lock[b]);
+}
+#endif
 void plat_wait32(volatile uint32_t *addr, uint32_t expected)
 {
 #if defined(__APPLE__)
@@ -609,6 +1275,8 @@ void plat_wait32(volatile uint32_t *addr, uint32_t expected)
 #elif defined(__SWITCH__)
 	svcWaitForAddress((void *)addr, ArbitrationType_WaitIfEqual,
 			  (int32_t)expected, -1);
+#elif defined(FFXI_WII)
+	wii_wait((uintptr_t)addr, expected, ~0u);
 #else
 	syscall(SYS_futex, addr, FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
 #endif
@@ -630,6 +1298,8 @@ void plat_wait32_ms(volatile uint32_t *addr, uint32_t expected, uint32_t ms)
 #elif defined(__SWITCH__)
 	svcWaitForAddress((void *)addr, ArbitrationType_WaitIfEqual,
 			  (int32_t)expected, (int64_t)ms * 1000000);
+#elif defined(FFXI_WII)
+	wii_wait((uintptr_t)addr, expected, ms);
 #else
 	struct timespec t = { (time_t)(ms / 1000),
 			      (long)(ms % 1000) * 1000000L };
@@ -647,6 +1317,8 @@ void plat_wake_all32(volatile uint32_t *addr)
 #elif defined(__SWITCH__)
 	svcSignalToAddress((void *)addr, SignalType_Signal, 0,
 			   -1); /* -1: every waiter */
+#elif defined(FFXI_WII)
+	wii_wake_all((uintptr_t)addr);
 #else
 	syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, 0x7FFFFFFF, NULL, NULL, 0);
 #endif
@@ -683,6 +1355,12 @@ uint64_t rt_monotonic_ns(void)
 	 * through this thousands of times a frame (docs/switch.md).
 	 */
 	return armTicksToNs(armGetSystemTick());
+#elif defined(FFXI_WII)
+	/* The time base to ns with no 64-bit division (ticks_ns.h). */
+	_Static_assert((unsigned long long)PPC_TIMER_CLOCK * XI_TICKS_NS_NUM ==
+			       1000000000ull * XI_TICKS_NS_DEN,
+		       "ticks_ns.h must match the time base");
+	return xi_ticks_to_ns(gettime());
 #endif
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
@@ -702,7 +1380,16 @@ unsigned char *plat_read_file(const char *path, size_t *size)
 	if (HTTP(path))
 		return httpfs_read_all(path, size);
 #endif
+#ifdef FFXI_WII
+	/* Counted from the open to the close. */
+	EXIT_POINT();
+	WF_IN();
+#endif
 	FILE *f = fopen(path, "rb");
+#ifdef FFXI_WII
+	if (!f)
+		WF_OUT();
+#endif
 	if (!f)
 		return NULL;
 	fseek(f, 0, SEEK_END);
@@ -714,6 +1401,9 @@ unsigned char *plat_read_file(const char *path, size_t *size)
 		buf = NULL;
 	}
 	fclose(f);
+#ifdef FFXI_WII
+	WF_OUT();
+#endif
 	if (buf)
 		*size = (size_t)n;
 	return buf;
@@ -779,6 +1469,13 @@ struct PlatFile {
 	HttpFile *h; /* the browser's served files */
 	uint32_t path_hash; /* (the Switch's read profile) */
 	uint64_t path64; /* PLAT_CACHED on the Switch: read through the block cache (bc_read), by this */
+#ifdef FFXI_WII
+	int writing; /* opened for writing: counted in g_wf_writing */
+	void *direct; /* a DAT read sector-direct: its handle, which owns fd */
+	uint64_t pos, size; /* the direct read's position and size */
+	uint32_t dhash; /* dat_path_hash of its path */
+	int direct_off; /* read through libfat from now on */
+#endif
 };
 
 #if defined(__SWITCH__)
@@ -1072,6 +1769,465 @@ static int64_t bc_read(PlatFile *f, void *buf, uint32_t n)
 }
 #endif
 
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+/*
+ * FFXI_FILE_TRACE=<file>: every path opened, once, appended to <file>. It
+ * lists the game files a run reads, which are the ones the SD card needs.
+ */
+static void file_trace(const char *path)
+{
+	static int on = -1;
+	static FILE *out;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static char **seen;
+	static size_t nseen, cap;
+	size_t i = 0;
+
+	if (on == 0)
+		return;
+	pthread_mutex_lock(&lock);
+	if (on < 0) {
+		const char *t = getenv("FFXI_FILE_TRACE");
+
+		out = t && *t ? fopen(t, "a") : NULL;
+		on = out != NULL;
+	}
+	if (!out)
+		goto done;
+	while (i < nseen && strcmp(seen[i], path))
+		++i;
+	if (i < nseen)
+		goto done;
+	if (nseen == cap) {
+		size_t ncap = cap ? cap * 2 : 256;
+		char **n = (char **)realloc(seen, ncap * sizeof(*n));
+
+		if (!n)
+			goto done;
+		seen = n;
+		cap = ncap;
+	}
+	seen[nseen] = strdup(path);
+	if (seen[nseen])
+		++nseen;
+	fprintf(out, "%s\n", path);
+	fflush(out);
+done:
+	pthread_mutex_unlock(&lock);
+}
+#endif
+#ifdef FFXI_WII
+/*
+ * Log a file the game could not open, with its error, once per path. Missing
+ * DATs on the card otherwise fail silently. The first 200 paths are logged,
+ * then every 100th. FFXI_WII_OPENLOG=0 turns this off.
+ */
+#define OPEN_SEEN 1024u
+static void open_failed_note(const char *path, int flags, int err)
+{
+	static int on = -1;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static uint32_t seen[OPEN_SEEN], nseen, failed;
+	uint32_t h = 2166136261u;
+	int fresh = 1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_WII_OPENLOG");
+
+		on = !(e && e[0] == '0');
+	}
+	if (!on)
+		return;
+	for (const unsigned char *c = (const unsigned char *)path; *c; ++c)
+		h = (h ^ *c) * 16777619u;
+	h |= 1u; /* 0 marks an empty slot */
+	pthread_mutex_lock(&lock);
+	if (nseen < OPEN_SEEN * 3u / 4u) {
+		uint32_t i = h & (OPEN_SEEN - 1u);
+
+		while (seen[i] && seen[i] != h)
+			i = (i + 1u) & (OPEN_SEEN - 1u);
+		fresh = !seen[i];
+		if (fresh) {
+			seen[i] = h;
+			++nseen;
+		}
+	}
+	uint32_t k = fresh ? ++failed : 0u;
+
+	pthread_mutex_unlock(&lock);
+	if (!k || (k > 200u && k % 100u))
+		return;
+	xi_logf("[file] CreateFile failed (path %u): %s (%s, errno %d; for %s)",
+		(unsigned int)k, path, strerror(err), err,
+		(flags & PLAT_WRITE) ? "writing" : "reading");
+}
+
+/* plat_wii_file_stats. Every thread adds to these, so atomically. */
+static uint32_t g_wf_opens, g_wf_open_us, g_wf_reads, g_wf_read_bytes,
+	g_wf_read_us, g_wf_copy_us;
+static uint32_t g_wf_d_opens, g_wf_d_reads, g_wf_d_bytes, g_wf_d_us,
+	g_wf_d_copy_us, g_wf_d_failed;
+static uint32_t g_wf_l_reads, g_wf_l_bytes, g_wf_l_us;
+
+static inline uint32_t wf_us(uint64_t t0)
+{
+	return (uint32_t)((rt_monotonic_ns() - t0) / 1000u);
+}
+
+#define WF_LOAD(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
+void plat_wii_file_stats(struct PlatWiiFileStats *out)
+{
+	out->opens = WF_LOAD(g_wf_opens);
+	out->open_us = WF_LOAD(g_wf_open_us);
+	out->reads = WF_LOAD(g_wf_reads);
+	out->read_bytes = WF_LOAD(g_wf_read_bytes);
+	out->read_us = WF_LOAD(g_wf_read_us);
+	out->copy_us = WF_LOAD(g_wf_copy_us);
+	out->direct_opens = WF_LOAD(g_wf_d_opens);
+	out->direct_reads = WF_LOAD(g_wf_d_reads);
+	out->direct_bytes = WF_LOAD(g_wf_d_bytes);
+	out->direct_us = WF_LOAD(g_wf_d_us);
+	out->direct_copy_us = WF_LOAD(g_wf_d_copy_us);
+	out->direct_failed = WF_LOAD(g_wf_d_failed);
+	out->libfat_reads = WF_LOAD(g_wf_l_reads);
+	out->libfat_bytes = WF_LOAD(g_wf_l_bytes);
+	out->libfat_us = WF_LOAD(g_wf_l_us);
+}
+
+/*
+ * DATs read sector-direct (dat_direct.h): the ops, and a pool of host buffers
+ * for reads into guest memory. g_direct_lock guards the pool, the list of DATs
+ * opened for writing, and each direct file's pos and direct_off. It is held
+ * for a few instructions only, never across a transfer or a park point.
+ */
+#define DIRECT_POOL_MAX 8u
+static const struct PlatWiiDirect *g_direct;
+static uint32_t g_direct_bounce = 256u << 10, g_direct_n = 2;
+static unsigned char *g_direct_pool[DIRECT_POOL_MAX];
+static uint32_t g_direct_busy; /* bit i: g_direct_pool[i] in use */
+static pthread_mutex_t g_direct_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct DatWritten g_dat_written;
+
+void plat_wii_direct_set(const struct PlatWiiDirect *ops, uint32_t bounce_kb,
+			 uint32_t bounces)
+{
+	if (bounce_kb < 32u)
+		bounce_kb = 32u;
+	if (bounce_kb > 2048u)
+		bounce_kb = 2048u;
+	g_direct_bounce = bounce_kb << 10;
+	g_direct_n = bounces > DIRECT_POOL_MAX ? DIRECT_POOL_MAX : bounces;
+	g_direct = ops;
+}
+
+/* A pool buffer, made on first use, or -1 if none is free. */
+static int direct_claim(void)
+{
+	int got = -1;
+
+	pthread_mutex_lock(&g_direct_lock);
+	for (uint32_t i = 0; i < g_direct_n && got < 0; ++i) {
+		if (g_direct_busy & (1u << i))
+			continue;
+		if (!g_direct_pool[i])
+			g_direct_pool[i] =
+				(unsigned char *)memalign(32, g_direct_bounce);
+		if (g_direct_pool[i]) {
+			g_direct_busy |= 1u << i;
+			got = (int)i;
+		}
+	}
+	pthread_mutex_unlock(&g_direct_lock);
+	return got;
+}
+
+static void direct_release(int i)
+{
+	pthread_mutex_lock(&g_direct_lock);
+	g_direct_busy &= ~(1u << i);
+	pthread_mutex_unlock(&g_direct_lock);
+}
+
+/*
+ * A DAT opened read-only goes on xiwl's read-only fixed handle and is read
+ * sector-direct. Returns NULL to open it through libfat instead. A DAT once
+ * opened for writing is never read direct again.
+ */
+static PlatFile *direct_open(const char *path, int o, uint64_t t_open)
+{
+	int written = 0;
+
+	if (!g_direct)
+		return NULL;
+	if (o != O_RDONLY) {
+		if (dat_is_dat(path)) {
+			pthread_mutex_lock(&g_direct_lock);
+			dat_written_add(&g_dat_written, dat_path_hash(path));
+			pthread_mutex_unlock(&g_direct_lock);
+		}
+		return NULL;
+	}
+	if (!dat_direct_path_ok(path))
+		return NULL;
+	pthread_mutex_lock(&g_direct_lock);
+	written = dat_written_has(&g_dat_written, dat_path_hash(path));
+	pthread_mutex_unlock(&g_direct_lock);
+	if (written)
+		return NULL;
+
+	int dfd = -1;
+	uint64_t dsize = 0;
+	void *h = WF(g_direct->open(path, &dfd, &dsize));
+
+	if (!h)
+		return NULL;
+	plat_atomic_add32(&g_wf_opens, 1);
+	plat_atomic_add32(&g_wf_d_opens, 1);
+	plat_atomic_add32(&g_wf_open_us, wf_us(t_open));
+	PlatFile *f = (PlatFile *)calloc(1, sizeof(*f));
+
+	f->fd = dfd;
+	f->direct = h;
+	f->size = dsize;
+	f->dhash = dat_path_hash(path);
+	t_error = PLAT_OK;
+	file_trace(path);
+	return f;
+}
+
+/*
+ * A read through libfat from fd's position. Guest memory goes through a host
+ * buffer. counted: a direct read that fell back, already in the totals.
+ */
+static int64_t fd_read(PlatFile *f, void *buf, uint32_t n, int counted)
+{
+	ssize_t r;
+	uint64_t t0;
+	uint32_t us;
+
+	if (!counted)
+		plat_atomic_add32(&g_wf_reads, 1);
+	plat_atomic_add32(&g_wf_l_reads, 1);
+	if ((uintptr_t)buf >= XI_MMU_WINDOW) {
+		t0 = rt_monotonic_ns();
+		WF_IN();
+		do
+			r = read(f->fd, buf, n);
+		while (r < 0 && errno == EINTR);
+		WF_OUT();
+		us = wf_us(t0);
+		plat_atomic_add32(&g_wf_read_us, us);
+		plat_atomic_add32(&g_wf_l_us, us);
+		if (r < 0) {
+			set_error(NULL);
+			return r;
+		}
+		plat_atomic_add32(&g_wf_read_bytes, (uint32_t)r);
+		plat_atomic_add32(&g_wf_l_bytes, (uint32_t)r);
+		return r;
+	}
+
+	unsigned char *bounce = bounce_take(&t_bounce_read);
+	int64_t done = 0;
+
+	if (!bounce) {
+		t_error = PLAT_FAILED;
+		return -1;
+	}
+	while ((uint32_t)done < n) {
+		uint32_t want = n - (uint32_t)done;
+
+		if (want > BOUNCE_BYTES)
+			want = BOUNCE_BYTES;
+		/* A zone's read spends most of its time here. */
+		if (done)
+			EXIT_POINT();
+		t0 = rt_monotonic_ns();
+		r = WF(read(f->fd, bounce, want));
+		us = wf_us(t0);
+		plat_atomic_add32(&g_wf_read_us, us);
+		plat_atomic_add32(&g_wf_l_us, us);
+		if (r < 0) {
+			set_error(NULL);
+			bounce_give(bounce);
+			return done ? done : -1;
+		}
+		/* The guest pages fault in this copy. */
+		t0 = rt_monotonic_ns();
+		memcpy((unsigned char *)buf + done, bounce, (size_t)r);
+		plat_atomic_add32(&g_wf_copy_us, wf_us(t0));
+		plat_atomic_add32(&g_wf_read_bytes, (uint32_t)r);
+		plat_atomic_add32(&g_wf_l_bytes, (uint32_t)r);
+		done += r;
+		if ((uint32_t)r < want)
+			break;
+	}
+	bounce_give(bounce);
+	return done;
+}
+
+/* Read whole sectors through a host buffer into guest memory. */
+static uint32_t direct_read_bounced(PlatFile *f, uint64_t start, void *buf,
+				    uint32_t n)
+{
+	int slot = direct_claim();
+	unsigned char *bounce = slot >= 0 ? g_direct_pool[slot] :
+					    bounce_take(&t_bounce_small);
+	uint32_t size = slot >= 0 ? g_direct_bounce : BOUNCE_BYTES;
+	uint32_t done = 0;
+
+	if (!bounce)
+		return 0; /* libfat has its own buffer */
+	while (done < n) {
+		/* A parked thread keeps the buffer. The exit needs none. */
+		if (done)
+			EXIT_POINT();
+		struct DatChunk c = dat_chunk(start + done, n - done, size);
+		uint64_t t0 = rt_monotonic_ns();
+		int ok = WF(g_direct->read(f->direct, c.at, bounce, c.span, 1));
+		uint32_t us = wf_us(t0);
+
+		plat_atomic_add32(&g_wf_read_us, us);
+		plat_atomic_add32(&g_wf_d_us, us);
+		if (!ok)
+			break;
+		t0 = rt_monotonic_ns();
+		memcpy((unsigned char *)buf + done, bounce + c.skip, c.take);
+		us = wf_us(t0);
+		plat_atomic_add32(&g_wf_copy_us, us);
+		plat_atomic_add32(&g_wf_d_copy_us, us);
+		done += c.take;
+	}
+	if (slot >= 0)
+		direct_release(slot);
+	else
+		bounce_give(bounce);
+	return done;
+}
+
+/*
+ * A sector-direct DAT read. The span is taken from the position under the
+ * lock first, so two threads on one handle each get their own span, as
+ * Windows serialises a synchronous handle's reads. A failed read, or a
+ * writer's open of the same file, turns the handle to libfat for good.
+ */
+static int64_t direct_read(PlatFile *f, void *buf, uint32_t n)
+{
+	uint32_t done = 0;
+
+	pthread_mutex_lock(&g_direct_lock);
+	if (f->pos >= f->size || !n) {
+		pthread_mutex_unlock(&g_direct_lock);
+		t_error = PLAT_OK;
+		return 0;
+	}
+	if ((uint64_t)n > f->size - f->pos)
+		n = (uint32_t)(f->size - f->pos);
+	uint64_t start = f->pos;
+
+	f->pos = start + n;
+	if (!f->direct_off && dat_written_has(&g_dat_written, f->dhash))
+		f->direct_off = 1;
+	int straight = !f->direct_off;
+
+	pthread_mutex_unlock(&g_direct_lock);
+
+	if (straight) {
+		plat_atomic_add32(&g_wf_reads, 1);
+		plat_atomic_add32(&g_wf_d_reads, 1);
+		if ((uintptr_t)buf >= XI_MMU_WINDOW) {
+			uint64_t t0 = rt_monotonic_ns();
+			int ok =
+				WF(g_direct->read(f->direct, start, buf, n, 0));
+			uint32_t us = wf_us(t0);
+
+			plat_atomic_add32(&g_wf_read_us, us);
+			plat_atomic_add32(&g_wf_d_us, us);
+			if (ok)
+				done = n;
+		} else {
+			done = direct_read_bounced(f, start, buf, n);
+		}
+		plat_atomic_add32(&g_wf_read_bytes, done);
+		plat_atomic_add32(&g_wf_d_bytes, done);
+		if (done < n) {
+			plat_atomic_add32(&g_wf_d_failed, 1);
+			pthread_mutex_lock(&g_direct_lock);
+			f->direct_off = 1;
+			pthread_mutex_unlock(&g_direct_lock);
+		}
+	}
+	if (done < n) {
+		/* The rest through libfat, from where the direct read ended. */
+		off_t at = (off_t)(start + done);
+		int64_t r = -1;
+
+		if (WF(lseek(f->fd, at, SEEK_SET)) != at)
+			set_error(NULL);
+		else
+			r = fd_read(f, (unsigned char *)buf + done, n - done,
+				    straight);
+		if (r > 0)
+			done += (uint32_t)r;
+		if (done < n) {
+			pthread_mutex_lock(&g_direct_lock);
+			/* If nothing seeked, leave pos where the read ended. */
+			if (f->pos == start + n)
+				f->pos = start + done;
+			pthread_mutex_unlock(&g_direct_lock);
+		}
+		if (!done && r < 0)
+			return -1;
+	}
+	t_error = PLAT_OK;
+	return done;
+}
+
+static int64_t wii_file_write(PlatFile *f, const void *buf, uint32_t n)
+{
+	ssize_t r;
+
+	if ((uintptr_t)buf >= XI_MMU_WINDOW) {
+		WF_IN();
+		do
+			r = write(f->fd, buf, n);
+		while (r < 0 && errno == EINTR);
+		WF_OUT();
+		if (r < 0)
+			set_error(NULL);
+		return r;
+	}
+
+	unsigned char *bounce = bounce_take(&t_bounce_write);
+	int64_t done = 0;
+
+	if (!bounce) {
+		t_error = PLAT_FAILED;
+		return -1;
+	}
+	while ((uint32_t)done < n) {
+		uint32_t want = n - (uint32_t)done;
+
+		if (want > BOUNCE_BYTES)
+			want = BOUNCE_BYTES;
+		if (done)
+			EXIT_POINT();
+		memcpy(bounce, (const unsigned char *)buf + done, want);
+		r = WF(write(f->fd, bounce, want));
+		if (r < 0) {
+			set_error(NULL);
+			bounce_give(bounce);
+			return done ? done : -1;
+		}
+		done += r;
+		if ((uint32_t)r < want)
+			break;
+	}
+	bounce_give(bounce);
+	return done;
+}
+#endif
 PlatFile *plat_file_open(const char *path, int flags)
 {
 #if defined(__SWITCH__)
@@ -1107,7 +2263,29 @@ PlatFile *plat_file_open(const char *path, int flags)
 	int o = rw | ((flags & PLAT_CREATE) ? O_CREAT : 0) |
 		((flags & PLAT_EXCL) ? O_CREAT | O_EXCL : 0) |
 		((flags & PLAT_TRUNCATE) ? O_TRUNC : 0);
+#ifdef FFXI_WII
+	EXIT_POINT();
+	uint64_t t_open = rt_monotonic_ns();
+	PlatFile *df = direct_open(path, o, t_open);
+
+	if (df)
+		return df;
+	/* Counted until the fstat below is done. */
+	WF_IN();
+#endif
 	int fd = open(path, o | O_CLOEXEC, 0644);
+#ifdef FFXI_WII
+	plat_atomic_add32(&g_wf_opens, 1);
+	plat_atomic_add32(&g_wf_open_us, wf_us(t_open));
+	if (fd < 0) {
+		int err = errno;
+
+		WF_OUT();
+		set_error(path);
+		open_failed_note(path, flags, err);
+		return NULL;
+	}
+#endif
 	if (fd < 0) {
 		set_error(path);
 		return NULL;
@@ -1117,11 +2295,23 @@ PlatFile *plat_file_open(const char *path, int flags)
 	    S_ISDIR(st.st_mode)) /* CreateFile does not open directories */
 	{
 		close(fd);
+#ifdef FFXI_WII
+		WF_OUT();
+#endif
 		t_error = PLAT_ACCESS;
 		return NULL;
 	}
+#ifdef FFXI_WII
+	WF_OUT();
+#endif
 	PlatFile *f = (PlatFile *)calloc(1, sizeof *f);
 	f->fd = fd;
+#ifdef FFXI_WII
+	if (flags & (PLAT_WRITE | PLAT_TRUNCATE)) {
+		f->writing = 1;
+		plat_atomic_add32(&g_wf_writing, 1u);
+	}
+#endif
 #if defined(__SWITCH__)
 	if (g_read_prof < 0) {
 		const char *e = getenv("FFXI_PROFILE");
@@ -1136,12 +2326,21 @@ PlatFile *plat_file_open(const char *path, int flags)
 			ft_note('o', f->path_hash, (flags & PLAT_WRITE) ? 1 : 0,
 				0, open_t0, rt_monotonic_ns());
 #endif
+#if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
+	file_trace(path);
+#endif
 	t_error = PLAT_OK;
 	return f;
 }
 
 int64_t plat_file_read(PlatFile *f, void *buf, uint32_t n)
 {
+#ifdef FFXI_WII
+	EXIT_POINT();
+	if (f->direct)
+		return direct_read(f, buf, n);
+	return fd_read(f, buf, n, 0);
+#else
 #if defined(__EMSCRIPTEN__)
 	if (f->h) {
 		int64_t r = httpfs_read(f->h, buf, n);
@@ -1174,14 +2373,21 @@ int64_t plat_file_read(PlatFile *f, void *buf, uint32_t n)
 	}
 #endif
 	return r;
+#endif
 }
 
 int64_t plat_file_write(PlatFile *f, const void *buf, uint32_t n)
 {
+#ifdef FFXI_WII
+	EXIT_POINT();
+#endif
 	if (f->h) {
 		t_error = PLAT_ACCESS;
 		return -1;
 	}
+#ifdef FFXI_WII
+	return wii_file_write(f, buf, n);
+#else
 	ssize_t r;
 #if defined(__SWITCH__)
 	uint64_t t0 = g_read_prof > 0 && ft_on() ? rt_monotonic_ns() : 0;
@@ -1197,6 +2403,7 @@ int64_t plat_file_write(PlatFile *f, const void *buf, uint32_t n)
 		ft_note('w', f->path_hash, off, r, t0, rt_monotonic_ns());
 #endif
 	return r;
+#endif
 }
 
 int64_t plat_file_seek(PlatFile *f, int64_t offset, int whence)
@@ -1204,6 +2411,22 @@ int64_t plat_file_seek(PlatFile *f, int64_t offset, int whence)
 #if defined(__EMSCRIPTEN__)
 	if (f->h)
 		return httpfs_seek(f->h, offset, whence);
+#endif
+#ifdef FFXI_WII
+	/* A direct file keeps its own position. */
+	if (f->direct) {
+		pthread_mutex_lock(&g_direct_lock);
+		int64_t at = (whence == 1 ? (int64_t)f->pos :
+			      whence == 2 ? (int64_t)f->size :
+					    0) +
+			     offset;
+		if (at >= 0)
+			f->pos = (uint64_t)at;
+		pthread_mutex_unlock(&g_direct_lock);
+		if (at < 0)
+			t_error = PLAT_FAILED;
+		return at < 0 ? -1 : at;
+	}
 #endif
 	off_t r = lseek(f->fd, (off_t)offset,
 			whence == 1 ? SEEK_CUR :
@@ -1228,15 +2451,25 @@ int plat_file_truncate(PlatFile *f)
 {
 	if (f->h)
 		return 0;
+#ifdef FFXI_WII
+	off_t at = WF_CALL(lseek(f->fd, 0, SEEK_CUR));
+
+	return at >= 0 && WF(ftruncate(f->fd, at)) == 0;
+#else
 	off_t at = lseek(f->fd, 0, SEEK_CUR);
 	return at >= 0 && ftruncate(f->fd, at) == 0;
+#endif
 }
 
 int plat_file_flush(PlatFile *f)
 {
 	if (f->h)
 		return 1;
+#ifdef FFXI_WII
+	return WF_CALL(fsync(f->fd)) == 0;
+#else
 	return fsync(f->fd) == 0;
+#endif
 }
 
 void plat_file_close(PlatFile *f)
@@ -1244,12 +2477,24 @@ void plat_file_close(PlatFile *f)
 #if defined(__SWITCH__)
 	uint64_t t0 = g_read_prof > 0 && ft_on() ? rt_monotonic_ns() : 0;
 #endif
+#ifdef FFXI_WII
+	/* No park point: a file open for writing must be closed to be kept. */
+	WF_IN();
+	if (f->direct)
+		g_direct->close(f->direct); /* closes fd too */
+	else
+		close(f->fd);
+	WF_OUT();
+	if (f->writing)
+		plat_atomic_add32(&g_wf_writing, ~0u);
+#else
 #if defined(__EMSCRIPTEN__)
 	if (f->h)
 		httpfs_close(f->h);
 	else
 #endif
 		close(f->fd);
+#endif
 #if defined(__SWITCH__)
 	if (t0)
 		ft_note('c', f->path_hash, 0, 0, t0, rt_monotonic_ns());
@@ -1278,12 +2523,21 @@ int plat_stat(const char *path, PlatStat *st)
 	}
 #endif
 	struct stat s;
+#ifdef FFXI_WII
+	if (WF_CALL(stat(path, &s)) != 0) {
+		set_error(path);
+		return 0;
+	}
+	st->is_dir = S_ISDIR(s.st_mode);
+	st->readonly = WF(access(path, W_OK)) != 0;
+#else
 	if (stat(path, &s) != 0) {
 		set_error(path);
 		return 0;
 	}
 	st->is_dir = S_ISDIR(s.st_mode);
 	st->readonly = access(path, W_OK) != 0;
+#endif
 	st->size = (uint64_t)s.st_size;
 #if defined(__APPLE__)
 	st->ctime_ms = ts_ms(s.st_birthtimespec);
@@ -1303,7 +2557,11 @@ int plat_mkdir(const char *path)
 		t_error = PLAT_ACCESS;
 		return 0;
 	}
+#ifdef FFXI_WII
+	if (WF_CALL(mkdir(path, 0755)) == 0)
+#else
 	if (mkdir(path, 0755) == 0)
+#endif
 		return 1;
 	set_error(path);
 	return 0;
@@ -1315,7 +2573,11 @@ int plat_rmdir(const char *path)
 		t_error = PLAT_ACCESS;
 		return 0;
 	}
+#ifdef FFXI_WII
+	if (WF_CALL(rmdir(path)) == 0)
+#else
 	if (rmdir(path) == 0)
+#endif
 		return 1;
 	set_error(path);
 	return 0;
@@ -1327,7 +2589,11 @@ int plat_unlink(const char *path)
 		t_error = PLAT_ACCESS;
 		return 0;
 	}
+#ifdef FFXI_WII
+	if (WF_CALL(unlink(path)) == 0)
+#else
 	if (unlink(path) == 0)
+#endif
 		return 1;
 	set_error(path);
 	return 0;
@@ -1339,7 +2605,11 @@ int plat_rename(const char *from, const char *to)
 		t_error = PLAT_ACCESS;
 		return 0;
 	}
+#ifdef FFXI_WII
+	if (WF_CALL(rename(from, to)) == 0)
+#else
 	if (rename(from, to) == 0)
+#endif
 		return 1;
 	set_error(from);
 	return 0;
@@ -1364,7 +2634,11 @@ PlatDir *plat_dir_open(const char *path)
 		return p;
 	}
 #endif
+#ifdef FFXI_WII
+	DIR *d = WF_CALL(opendir(path));
+#else
 	DIR *d = opendir(path);
+#endif
 	if (!d) {
 		set_error(path);
 		return NULL;
@@ -1380,20 +2654,30 @@ const char *plat_dir_next(PlatDir *d)
 	if (d->h)
 		return httpfs_dir_next(d->h);
 #endif
+#ifdef FFXI_WII
+	for (struct dirent *e; (e = WF_CALL(readdir(d->d)));)
+		if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+			return e->d_name;
+#else
 	for (struct dirent *e; (e = readdir(d->d));)
 		if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
 			return e->d_name;
+#endif
 	return NULL;
 }
 
 void plat_dir_close(PlatDir *d)
 {
+#ifdef FFXI_WII
+	WF(closedir(d->d));
+#else
 #if defined(__EMSCRIPTEN__)
 	if (d->h)
 		httpfs_dir_close(d->h);
 	else
 #endif
 		closedir(d->d);
+#endif
 	free(d);
 }
 
@@ -1430,6 +2714,13 @@ int32_t plat_utc_bias_minutes(void)
 	gmtime_r(&now, &utc);
 	utc.tm_isdst = tm.tm_isdst;
 	return (int32_t)((mktime(&utc) - now) / 60);
+#elif defined(FFXI_WII)
+	/* newlib's struct tm has no tm_gmtoff, as on the Switch. */
+	struct tm gm;
+
+	gmtime_r(&now, &gm);
+	gm.tm_isdst = tm.tm_isdst;
+	return (int32_t)((mktime(&gm) - now) / 60);
 #else
 	return (int32_t)(-tm.tm_gmtoff / 60); /* Win32: UTC = local + bias */
 #endif
@@ -1453,6 +2744,13 @@ void plat_memory(uint64_t *total, uint64_t *avail)
 	svcGetInfo(total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
 	svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
 	*avail = *total > used ? *total - used : 0;
+#elif defined(FFXI_WII)
+	/* The guest's frames are all the memory the game can use. */
+	struct XiMmuStats s;
+
+	xi_mmu_stats(&s);
+	*total = (uint64_t)s.frames * XI_MMU_PAGE;
+	*avail = (uint64_t)(s.frames - s.frames_used) * XI_MMU_PAGE;
 #else
 	struct sysinfo si;
 	sysinfo(&si);

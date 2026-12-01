@@ -22,6 +22,13 @@ void gwin_decommit(uint32_t addr, uint32_t size);
 void gwin_release(uint32_t addr); /* a whole reservation, by its start */
 uint32_t gwin_alloc(uint32_t size); /* reserve + commit anywhere */
 int gwin_is_committed(uint32_t addr);
+#ifdef FFXI_WII
+/*
+ * The reservation holding addr: 0 the guest's or none, 1 a large heap
+ * block's, 2 a size class's run.
+ */
+uint8_t gwin_kind(uint32_t addr);
+#endif
 
 /*
  * How much of the window the game uses: bytes committed now and at most, and

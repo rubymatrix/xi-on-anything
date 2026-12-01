@@ -36,6 +36,28 @@ void modern_init(const ModernSetup *setup);
  * to the game's menus once its menu data is loaded, and again if it reloads.
  */
 void modern_frame(void);
+#ifdef FFXI_WII
+
+/* FFXI_PS2: the PS2 client's limits as the defaults (on unless 0). */
+int xi_ps2_limits(void);
+/*
+ * FFXI_WII_CHARCAP: host64.c's character cap. 0 off (Config 60 as the
+ * profile sets it), 1 the pager's pressure, 2 the PS2's rule on the Data
+ * heap. 1 with FFXI_PS2 on, and 0 in builds without the hook.
+ */
+int xi_chars_cap_mode(void);
+/*
+ * levers.inc's Config levers, on the game's thread. xi_config_get returns
+ * the game's value of Config id, or -1 before there is a Config.
+ * xi_config_lever sets it as the Config menu would and has the PS2 profile
+ * hold it (v < 0 lets go and puts the character's own value back). It
+ * returns 0 when done, -1 when not yet (set at the next zone-in), -2 when
+ * refused. xi_config_want returns the value the profile holds id at, or -1.
+ */
+int xi_config_get(int id);
+int xi_config_lever(int id, int v);
+int xi_config_want(int id);
+#endif
 
 /*
  * The window has a new size (in the browser: the page was resized). menu_w and
