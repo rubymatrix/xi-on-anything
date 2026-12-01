@@ -115,6 +115,10 @@ Uint64 SDL_GetTicks(void)
 {
 	return (Uint64)emscripten_get_now();
 } /* 64-bit: see SDL_GetWindowFlags */
+Uint64 SDL_GetTicksNS(void)
+{
+	return (Uint64)(emscripten_get_now() * 1000000.0);
+}
 bool SDL_SetClipboardText(const char *text)
 {
 	(void)text;

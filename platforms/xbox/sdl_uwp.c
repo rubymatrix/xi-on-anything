@@ -116,6 +116,16 @@ Uint64 SDL_GetTicks(void)
 {
 	return GetTickCount64();
 }
+Uint64 SDL_GetTicksNS(void)
+{
+	LARGE_INTEGER c, f;
+
+	QueryPerformanceCounter(&c);
+	QueryPerformanceFrequency(&f);
+	return (Uint64)(c.QuadPart / f.QuadPart) * 1000000000u +
+	       (Uint64)(c.QuadPart % f.QuadPart) * 1000000000u /
+		       (Uint64)f.QuadPart;
+}
 int SDL_GetAtomicInt(SDL_AtomicInt *a)
 {
 	return (int)InterlockedCompareExchange((volatile LONG *)&a->value, 0,

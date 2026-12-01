@@ -8,6 +8,10 @@
 int main(void)
 {
 	SDL_Window *window;
+	Uint64 ns = SDL_GetTicksNS();
+
+	assert(ns > 0);
+	assert(SDL_GetTicksNS() >= ns);
 
 	uwp_focus(1);
 	assert(SDL_GetKeyboardFocus() == NULL);

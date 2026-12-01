@@ -8,6 +8,10 @@
 int main(void)
 {
 	SDL_Window *window;
+	Uint64 ms = SDL_GetTicks(), ns = SDL_GetTicksNS();
+
+	assert(ns / 1000000 >= ms);
+	assert(ns / 1000000 <= SDL_GetTicks());
 
 	web_focus(1);
 	assert(SDL_GetKeyboardFocus() == NULL);
