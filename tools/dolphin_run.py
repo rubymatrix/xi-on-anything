@@ -123,6 +123,22 @@ Source = 0
 Source = 0
 """
 
+# --play's GPU shortcuts: EFB and XFB copies kept on the host GPU, copies
+# deferred, no CPU reads of the EFB. Much faster; a program that reads a
+# copy back with the CPU sees stale data.
+GFX_PLAY = """[Settings]
+FastDepthCalc = True
+[Hacks]
+EFBAccessEnable = False
+BBoxEnable = False
+EFBToTextureEnable = True
+XFBToTextureEnable = True
+ImmediateXFBEnable = False
+DeferEFBCopies = True
+SkipDuplicateXFBs = True
+EFBEmulateFormatChanges = False
+"""
+
 LOGGER = """[Logs]
 OSREPORT = True
 OSREPORT_HLE = True
@@ -246,7 +262,7 @@ def main():
                 ['cp', '-cR', str(a.sd), str(sd)], check=False).returncode:
             shutil.copytree(a.sd, sd, copy_function=clone)
     (user / 'Config/Dolphin.ini').write_text(dolphin_ini(work, sd, a.play))
-    (user / 'Config/GFX.ini').write_text(GFX)
+    (user / 'Config/GFX.ini').write_text(GFX_PLAY if a.play else GFX)
     (user / 'Config/Logger.ini').write_text(LOGGER)
     if a.pad == 'ds4':
         (user / 'Config/WiimoteNew.ini').write_text(DS4)
