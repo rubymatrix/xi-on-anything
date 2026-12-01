@@ -47,6 +47,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define GFX_BACKEND d3d12
+#include "gfx_select.h"
+
 #include "../cachedir.h"
 #include "../gfx.h"
 /*
@@ -1784,7 +1787,7 @@ static Shaders *shaders(const LibKey *k, const uint32_t *vs, const uint32_t *ps)
 	if (s)
 		return s->vs && s->ps ? s : NULL;
 	s = (Shaders *)calloc(1, sizeof *s);
-	char *src = gfx_hlsl_generate(&k->vs, &k->fs, vs, ps);
+	char *src = gfx_hlsl_generate(&k->vs, &k->fs, vs, ps, 0);
 	if (src) {
 		s->vs = compile(src, "vs_main", "vs_5_1");
 		s->ps = s->vs ? compile(src, "fs_main", "ps_5_1") : NULL;
@@ -7162,11 +7165,11 @@ static ID3D12PipelineState *own_pipeline(ID3DBlob *v, ID3DBlob *f,
 }
 
 /* The present or overlay pipeline, onto the swap chain's format. */
-static ID3D12PipelineState *util_pipeline(const char *vs, const char *ps,
-					  int blend)
+static ID3D12PipelineState *util_pipeline(const char *src, const char *vs,
+					  const char *ps, int blend)
 {
-	ID3DBlob *v = compile(gfx_hlsl_util, vs, "vs_5_1");
-	ID3DBlob *f = v ? compile(gfx_hlsl_util, ps, "ps_5_1") : NULL;
+	ID3DBlob *v = compile(src, vs, "vs_5_1");
+	ID3DBlob *f = v ? compile(src, ps, "ps_5_1") : NULL;
 	ID3D12PipelineState *p =
 		own_pipeline(v, f, DXGI_FORMAT_B8G8R8A8_UNORM, blend);
 	if (v)
@@ -7433,9 +7436,12 @@ int gfx_init(void *window, int vsync)
 	const char *show = getenv("FFXI_FPS");
 	if (show && show[0] == '0')
 		g_fxs.fps = 0.0f;
-	g_present_pso = util_pipeline("present_vs", "present_fs", 0);
-	g_present_cas_pso = util_pipeline("present_vs", "present_cas_fs", 0);
-	g_overlay_pso = util_pipeline("overlay_vs", "overlay_fs", 1);
+	g_present_pso =
+		util_pipeline(gfx_hlsl_util, "present_vs", "present_fs", 0);
+	g_present_cas_pso =
+		util_pipeline(gfx_hlsl_util, "present_vs", "present_cas_fs", 0);
+	g_overlay_pso =
+		util_pipeline(gfx_hlsl_overlay, "overlay_vs", "overlay_fs", 1);
 	if (!g_sync_pipelines)
 		prewarm_pipelines();
 	g_vsync = vsync;
@@ -7445,3 +7451,53 @@ int gfx_init(void *window, int vsync)
 	}
 	return 1;
 }
+
+#if defined(GFX_MULTI)
+/* gfx_select.c's way in (gfx_select.h) */
+const struct gfx_backend gfx_backend_d3d12 = {
+	.info = { "d3d12", "Direct3D 12" },
+	.profiling = &gfx_profiling,
+	.window_flags = gfx_window_flags,
+	.init = gfx_init,
+	.resize = gfx_resize,
+	.buf_create = gfx_buf_create,
+	.buf_destroy = gfx_buf_destroy,
+	.buf_upload = gfx_buf_upload,
+	.tex_create = gfx_tex_create,
+	.tex_destroy = gfx_tex_destroy,
+	.tex_upload = gfx_tex_upload,
+	.tex_upload_rect = gfx_tex_upload_rect,
+	.tex_read = gfx_tex_read,
+	.tex_read_async = gfx_tex_read_async,
+	.copy = gfx_copy,
+	.set_targets = gfx_set_targets,
+	.clear = gfx_clear,
+	.draw = gfx_draw,
+	.scene_done = gfx_scene_done,
+	.trace_dump = gfx_trace_dump,
+	.set_focus = gfx_set_focus,
+	.set_moghouse = gfx_set_moghouse,
+	.sun_shadows_shown = gfx_sun_shadows_shown,
+	.sun_prime = gfx_sun_prime,
+	.world_supported = gfx_world_supported,
+	.world_draw = gfx_world_draw,
+	.world_time = gfx_world_time,
+	.chars_draw = gfx_chars_draw,
+	.chars_env = gfx_chars_env,
+	.lamps = gfx_lamps,
+	.set_fixed_light = gfx_set_fixed_light,
+	.set_weather = gfx_set_weather,
+	.shadow_begin = gfx_shadow_begin,
+	.gi_zone = gfx_gi_zone,
+	.gi_frame = gfx_gi_frame,
+	.rt_supported = gfx_rt_supported,
+	.present = gfx_present,
+	.finish = gfx_finish,
+	.set_sync_pipelines = gfx_set_sync_pipelines,
+	.failures = gfx_failures,
+	.now_ns = gfx_now_ns,
+	.prof_front = gfx_prof_front,
+	.prof_skip = gfx_prof_skip,
+	.prof_shim = gfx_prof_shim,
+};
+#endif

@@ -321,6 +321,12 @@ GFX_SOURCES = ['runtime\\portable\\gfx\\gfx_fx.c',
                'runtime\\portable\\gfx\\gfx_hlsl.c',
                'runtime\\portable\\gfx\\gfx_hlsl_shaders.c',
                'runtime\\portable\\gfx\\gfx_d3d12.c']
+# Direct3D 11 (gfx_d3d11.c) beside Direct3D 12 in one host, for adapters
+# Direct3D 12 cannot use. --gfx picks one, and gfx_select.c falls back to the
+# other when the first fails.
+MULTI_SOURCES = ['runtime\\portable\\gfx\\gfx_d3d11.c',
+                 'runtime\\portable\\gfx\\gfx_select.c']
+MULTI_CFLAGS = ['/DGFX_MULTI']
 # gfx_rt.hlsl's entry points and their targets. Ray tracing (inline ray
 # queries, the heap read directly) needs shader model 6.6 and the Windows
 # SDK's dxc at build time. The other shaders are built at run time
@@ -363,7 +369,8 @@ def rt_shaders(env):
             for name in ('gfx_d3d12.obj', 'gfx_d3d12.o'):  # build.py's, build_mingw.py's
                 if name in files:
                     os.remove(os.path.join(d, name))
-GFX_LIBS = ['d3d12.lib', 'dxgi.lib', 'd3dcompiler.lib', 'dxguid.lib']
+GFX_LIBS = ['d3d12.lib', 'd3d11.lib', 'dxgi.lib', 'd3dcompiler.lib',
+            'dxguid.lib']
 # the OpenGL 4.3 back end (the Switch's, docs/platforms/switch-dev.md), built here to be tested without one: SDL3's GL
 # context, its functions loaded through SDL (no GL library to link)
 GL_SOURCES = ['runtime\\portable\\gfx\\gfx_gl.c', 'runtime\\portable\\gfx\\gfx_msl.c', 'runtime\\portable\\gfx\\gfx_msl_shaders.c',
@@ -532,7 +539,9 @@ def host64(env):
     objs = game_objects(env)
     sdl_inc, sdl_lib = sdl3()
     rt_shaders(env)
-    objs += compile_stale(env, PORTABLE + HOST_SOURCES, 'build\\host64', sdl_inc + HOST_INCLUDES, CFLAGS64)
+    objs += compile_stale(env, PORTABLE + HOST_SOURCES + MULTI_SOURCES,
+                          'build\\host64', sdl_inc + HOST_INCLUDES,
+                          CFLAGS64 + MULTI_CFLAGS)
     objs += addon_objects(env, CFLAGS64, 'build\\host64')
     # Addons' ffi.C looks in the exe's own exports first, then the CRT,
     # kernel32, user32 and gdi32. The D3DX and gdifonts stand-ins

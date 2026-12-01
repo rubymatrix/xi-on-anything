@@ -142,6 +142,7 @@
 #include "../runtime/portable/winapi/user32.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
+#include "../runtime/portable/gfx/gfx_select.h"
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "../runtime/portable/winapi/dsound.h"
 #include "../runtime/portable/winapi/dinput.h"
@@ -216,6 +217,14 @@ static void print_features(void)
 		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
 		       i ? "," : "", g_features[i].id, g_features[i].title,
 		       g_features[i].on ? "true" : "false", g_features[i].why);
+	/* the graphics back ends --gfx takes, the default first */
+	const struct gfx_backend_info *gfx;
+	int ngfx = gfx_backends(&gfx);
+
+	printf("\n], \"gfx\": [");
+	for (int i = 0; i < ngfx; ++i)
+		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\"}",
+		       i ? "," : "", gfx[i].id, gfx[i].title);
 	printf("\n]}\n");
 }
 
@@ -2254,7 +2263,12 @@ int main(int argc, char **argv)
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--game"))
 			game = argv[i + 1];
-		else if (!strcmp(argv[i], "--reg") && nregs < 8)
+		else if (!strcmp(argv[i], "--gfx")) {
+			/* before the sign-in screen makes the window */
+			if (!gfx_select(argv[i + 1]))
+				rt_log("[recomp] gfx: --gfx %s is not in this build; using the default\n",
+				       argv[i + 1]);
+		} else if (!strcmp(argv[i], "--reg") && nregs < 8)
 			regs[nregs++] = argv[i + 1];
 		else if (!strcmp(argv[i], "--reg-overlay"))
 			overlay = argv[i + 1];
