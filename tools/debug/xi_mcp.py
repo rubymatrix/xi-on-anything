@@ -231,7 +231,7 @@ def t_launch(a):
     env = dict(os.environ)
     env['FFXI_CONTROL'] = str(PORT)
     env.update({k: str(v) for k, v in (a.get('env') or {}).items()})
-    logf = open(paths.log('xi_game_stdout.log'), 'w')
+    logf = open(paths.log('xi_game_stdout.log'), 'w', encoding='utf-8')
     p = subprocess.Popen([exe] + list(args), env=env, stdout=logf, stderr=subprocess.STDOUT,
                          cwd=a.get('cwd') or os.path.dirname(os.path.abspath(exe)), start_new_session=True)
     LAUNCHED.append(p)
