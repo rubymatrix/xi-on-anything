@@ -53,9 +53,24 @@ assets/              what every port bundles: fonts, textures, UI art; ffxi.reg 
                      keys, a starting point for --reg)
 docs/                these guides; images/ (the README's screenshots), platforms/ (one guide per port)
 .claude/skills/      game-version-update (-analyze, -build): a new client version end to end
-generated/           (gitignored) unpacked images (images/<build>/), discovery projects, recompiler output
-build/               (gitignored)
+generated/           (gitignored) files made from the game: unpacked images (images/<build>/),
+                     discovery projects, recompiler output
+build/               (gitignored) compiled output
+logs/                (gitignored) tool logs (setup.log) and replay runs (runs/)
 ```
+
+Outside the checkout, `tools/paths.py` names the rest. It prints each one
+(`python3 tools/paths.py data|game-data|toolchains|logs`).
+
+| Folder | Holds |
+| --- | --- |
+| `<data>` | `~/Library/Application Support/xi-on-anything` (macOS), `%APPDATA%\xi-on-anything` (Windows), `~/.local/share/xi-on-anything` (Linux). Shared with the launcher. |
+| `<data>/FFXI` | the game's own files: sign-in, saves, addons, `host64.log` (`FFXI_DATA_DIR`) |
+| `<data>/toolchains` | LLVM, CPython and the Android SDK and emulator for the phone builds (`XI_TOOLCHAINS`; `%LOCALAPPDATA%` on Windows). A tool moves one here from `build/` the first time it needs it. |
+| `~/Library/Caches/FFXI` | `fx.txt` and the shader caches (`FFXI_CACHE_DIR`, docs/running.md) |
+
+The folder was once called `FFXIRecompile`. The game, the launcher and
+`tools/paths.py` rename it once when the new one is missing.
 
 The launcher runs `tools/setup.py`, `tools/prepare.py`, `tools/build_posix.py`, `tools/build_mingw.py` and
 `tools/build_android.py` by those paths and reads `runtime.json` from main, so those stay where they are.

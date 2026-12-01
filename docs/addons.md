@@ -11,7 +11,7 @@ windows, text and images over the game's frame.
 
 - `tools/setup.py` fetches Ashita's and Windower's addons, libraries and resources (pinned
   versions from their own repositories) into
-  `~/Library/Application Support/FFXIRecompile/FFXI/ashita` and `.../windower`, laid out like
+  `~/Library/Application Support/xi-on-anything/FFXI/ashita` and `.../windower`, laid out like
   their installs. Put third-party addons in the same folders.
 - Load them as you would there: `/addon load <name>`, `//lua load <name>`, or at start from
   `ashita/scripts/default.txt` or `windower/scripts/init.txt`. `/bind`, `/alias` and

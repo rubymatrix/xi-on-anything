@@ -22,7 +22,8 @@ from buildinfo import sha256  # noqa: E402
 
 RETAIL_COPY = os.path.join(ROOT, 'generated', 'FFXiMain.retail.dll')
 STAND_IN = os.path.join(ROOT, 'build', 'host', 'FFXiMain.dll')
-MARKER = b'FFXIRecompile'  # appears in every stand-in build (its dialog title)
+# One of these is in every stand-in build (its dialog title).
+MARKERS = (b'xi-on-anything', b'FFXIRecompile')
 
 
 def classify(path, want):
@@ -31,7 +32,8 @@ def classify(path, want):
     if sha256(path) == want:
         return 'retail'
     with open(path, 'rb') as f:
-        if MARKER in f.read():
+        data = f.read()
+        if any(m in data for m in MARKERS):
             return 'stand-in'
     return 'unknown'
 

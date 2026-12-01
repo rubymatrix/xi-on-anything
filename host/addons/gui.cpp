@@ -1259,8 +1259,8 @@ extern "C" void xi_gui_init(void)
 	ImGui::CreateContext();
 	GImGui->ErrorCallback = imgui_error;
 	ImGuiIO &io = ImGui::GetIO();
-	io.BackendRendererName = "ffxirecompile-gfx";
-	io.BackendPlatformName = "ffxirecompile-sdl3";
+	io.BackendRendererName = "xi-on-anything-gfx";
+	io.BackendPlatformName = "xi-on-anything-sdl3";
 	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures |
 			   ImGuiBackendFlags_RendererHasVtxOffset;
 	/*

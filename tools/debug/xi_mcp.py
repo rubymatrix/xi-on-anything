@@ -7,7 +7,7 @@ FFXI_CONTROL=<port>. Everything happens inside the game process. Keys reach
 the game without its window having focus, and screenshots come from its
 frame.
 
-  claude mcp add xi -- python3 /path/to/FFXIRecompile/tools/xi_mcp.py
+  claude mcp add xi -- python3 /path/to/xi-on-anything/tools/debug/xi_mcp.py
 
 Environment:
   XI_CONTROL_PORT   the game's control port (54300)
@@ -28,6 +28,9 @@ import sys
 import threading
 import time
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 
 PORT = int(os.environ.get('XI_CONTROL_PORT', '54300'))
 PROTOCOL = '2025-06-18'
@@ -228,7 +231,7 @@ def t_launch(a):
     env = dict(os.environ)
     env['FFXI_CONTROL'] = str(PORT)
     env.update({k: str(v) for k, v in (a.get('env') or {}).items()})
-    logf = open(os.path.join(os.environ.get('TMPDIR', '/tmp'), 'xi_game_stdout.log'), 'w')
+    logf = open(paths.log('xi_game_stdout.log'), 'w', encoding='utf-8')
     p = subprocess.Popen([exe] + list(args), env=env, stdout=logf, stderr=subprocess.STDOUT,
                          cwd=a.get('cwd') or os.path.dirname(os.path.abspath(exe)), start_new_session=True)
     LAUNCHED.append(p)
@@ -332,7 +335,8 @@ def handle(msg):
         reply(rid, {'protocolVersion': params.get('protocolVersion', PROTOCOL),
                     'capabilities': {'tools': {}},
                     'serverInfo': {'name': 'xi-game', 'version': '0.1.0'},
-                    'instructions': 'Drives a running FINAL FANTASY XI client (FFXIRecompile) through its control '
+                    'instructions': 'Drives a running FINAL FANTASY XI client '
+                                    '(xi-on-anything) through its control '
                                     'port. Look with game_screenshot and game_state; act with game_keys, '
                                     'game_chat_send and game_lua.'})
     elif method == 'ping':

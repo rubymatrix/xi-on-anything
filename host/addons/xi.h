@@ -69,7 +69,7 @@ uint32_t xi_find_pattern(uint32_t start, uint32_t size, const char *pattern,
 
 /*
  * The data dir, with a trailing '/'. On macOS it is
- * ~/Library/Application Support/FFXIRecompile/FFXI/.
+ * ~/Library/Application Support/xi-on-anything/FFXI/.
  */
 const char *xi_data_dir(void);
 /*

@@ -15,7 +15,7 @@ addon's frame log, and tools/replay/replayreport.py's report.
   python3 tools/replay/replay.py keep generated/replay/*.jsonl --lsb <commit> --build <build>
                                                                 the recordings, as the reference set
 
-Results go to --out (default generated/runs/<date>-<suite>/): server.log,
+Results go to --out (default logs/runs/<date>-<suite>/): server.log,
 client.log, frames.csv, report.txt and report.json. shots adds the captures.
 prof adds the captures, each scene's NN-<scene>.prof.json, and prof.txt /
 prof.json for the whole run.
@@ -46,6 +46,7 @@ ROOT = os.path.dirname(os.path.dirname(TOOLS))
 sys.path.insert(0, TOOLS)
 sys.path.insert(1, os.path.dirname(TOOLS))  # tools/: buildinfo
 import buildinfo  # noqa: E402
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 import replayreport  # noqa: E402
 import replayscene  # noqa: E402
 import replayserver  # noqa: E402
@@ -59,12 +60,8 @@ RUN_TIMEOUT = 3600   # seconds the scenes may take once in the zone
 
 
 def default_data_dir():
-    """host64's own default (SDL_GetPrefPath("FFXIRecompile", "FFXI"))."""
-    if sys.platform == 'darwin':
-        return os.path.expanduser('~/Library/Application Support/FFXIRecompile/FFXI')
-    if sys.platform == 'win32':
-        return os.path.join(os.environ.get('APPDATA', ''), 'FFXIRecompile', 'FFXI')
-    return os.path.join(os.environ.get('XDG_DATA_HOME', os.path.expanduser('~/.local/share')), 'FFXIRecompile', 'FFXI')
+    """host64's own default (host/prefpath.h)."""
+    return os.path.join(paths.data_root(), 'FFXI')
 
 
 def wait_port_free(port, wait=60):
@@ -216,8 +213,9 @@ class Events:
 
 
 def session(a, autoplay, on_event=None, wait_done=True):
-    out = a.out or os.path.join(ROOT, 'generated', 'runs', time.strftime('%Y%m%d-%H%M%S') + '-' +
-                                os.path.splitext(os.path.basename(a.suite))[0])
+    name = time.strftime('%Y%m%d-%H%M%S') + '-' + os.path.splitext(
+        os.path.basename(a.suite))[0]
+    out = a.out or os.path.join(paths.LOGS, 'runs', name)
     os.makedirs(out, exist_ok=True)
     data = os.path.abspath(a.data_dir)
     install_addon(data)

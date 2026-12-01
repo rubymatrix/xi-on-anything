@@ -126,6 +126,7 @@
 #include "signin/signin_pol.h"
 #endif
 #include "appdefaults.h"
+#include "prefpath.h"
 #include "modern.h"
 #include "ui/vicons.h"
 #include "cexi.h"
@@ -1777,6 +1778,47 @@ static void plain_windows_path(char *p)
 		memmove(p, p + 4, strlen(p + 4) + 1); /* "\\?\C:\" -> "C:\" */
 }
 
+#if !defined(FFXI_UWP) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+/*
+ * Renames the data folder's old root (XI_PREF_OLD_ORG) to the new one, once,
+ * while the new one holds nothing. SDL_GetPrefPath makes the new folders, so
+ * they are removed first, and that fails if anything is in them. The
+ * launcher follows the same rule, so whichever runs first moves it.
+ */
+static void pref_migrate(void)
+{
+	char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+
+	if (!pref)
+		return;
+	/* pref is "<base>/xi-on-anything/FFXI/" */
+	size_t n = strlen(pref), org = strlen(XI_PREF_ORG);
+	size_t tail = org + strlen(XI_PREF_APP) + 2;
+	char app[1100], root[1100], old[1100];
+
+	int ok = n > tail && n < sizeof(app) &&
+		 !memcmp(pref + n - tail, XI_PREF_ORG, org);
+	if (ok) {
+		int base = (int)(n - tail);
+
+		snprintf(app, sizeof(app), "%.*s", (int)n - 1, pref);
+		snprintf(root, sizeof(root), "%.*s%s", base, pref, XI_PREF_ORG);
+		snprintf(old, sizeof(old), "%.*s%s", base, pref,
+			 XI_PREF_OLD_ORG);
+	}
+	SDL_free(pref);
+	if (!ok || !SDL_GetPathInfo(old, NULL))
+		return;
+	if (!SDL_RemovePath(app) || !SDL_RemovePath(root))
+		return;
+	if (SDL_RenamePath(old, root))
+		fprintf(stderr, "moved %s to %s\n", old, root);
+	else
+		fprintf(stderr, "could not move %s to %s: %s\n", old, root,
+			SDL_GetError());
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	for (int i = 1; i < argc; ++i)
@@ -1809,6 +1851,9 @@ int main(int argc, char **argv)
 	 */
 	SDL_SetAppMetadata("FINAL FANTASY XI", NULL, XI_APP_ID);
 #endif
+#if !defined(FFXI_UWP) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+	pref_migrate();
+#endif
 #ifdef __APPLE__
 	/*
 	 * Started from Finder or the Dock (an app bundle, no terminal): the
@@ -1817,7 +1862,7 @@ int main(int argc, char **argv)
 	 * (--pol-status stdio sends PlayOnline requests there).
 	 */
 	if (app_bundled() && !isatty(2)) {
-		char *pref = SDL_GetPrefPath("FFXIRecompile", "FFXI");
+		char *pref = SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
 		if (pref) {
 			char log[1100];
 			snprintf(log, sizeof log, "%shost64.log", pref);
@@ -2571,8 +2616,8 @@ int main(int argc, char **argv)
 #ifndef _WIN32
 			char *pref = NULL;
 			if (!where)
-				where = pref = SDL_GetPrefPath("FFXIRecompile",
-							       "FFXI");
+				where = pref = SDL_GetPrefPath(XI_PREF_ORG,
+							       XI_PREF_APP);
 #endif
 			AddonsSetup as = {
 				where ? where : ".", host_game,	 dats, ndats,

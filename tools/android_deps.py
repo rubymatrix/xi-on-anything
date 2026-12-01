@@ -7,7 +7,8 @@ front end and the SPIR-V optimizer).
   python3 tools/android_deps.py [--ndk <dir>] [--jobs N]
 
 The sources are pinned by SHA-256. Downloads and builds stay in the dependency cache
-(XI_ANDROID_DEPS, default build/android-deps); nothing is installed on a device.
+(XI_ANDROID_DEPS, default <toolchains>/android-deps, tools/paths.py);
+nothing is installed on a device.
 """
 
 import argparse

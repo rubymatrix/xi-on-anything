@@ -484,7 +484,7 @@ StrScanFmt lj_strscan_scan(const uint8_t *p, MSize len, TValue *o,
 	  p++;
 	  if (casecmp(*p, 'l')) p++, fmt += STRSCAN_I64 - STRSCAN_INT;
 	  else if (!(opt & STRSCAN_OPT_C)) return STRSCAN_ERROR;
-	  /* FFXIRecompile (Windows long): a single L suffix is a 32-bit long, as
+	  /* xi-on-anything (Windows long): a single L suffix is a 32-bit long, as
 	  ** on Windows (LLP64), where the ffi.cdef declarations addons carry were
 	  ** written ("0x8000FFFFL"); LP64's 64-bit long made them malformed. */
 	}

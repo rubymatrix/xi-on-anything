@@ -2,18 +2,22 @@
 # Builds, for iOS device and simulator, what the iOS launcher app uses to
 # build the game on the phone:
 #
-#   build/ios-llvm/{ios,sim}      LLVM 18's clang and lld as static libraries (ios_toolchain.cpp)
-#   build/ios-python/cross-build  CPython 3.14 for iOS (its own Apple/ build): Python.xcframework
-#   build/ios-capstone/<sdk>      capstone 5 (x86 only), the translator's disassembler
+#   ios-llvm/{ios,sim}      LLVM 18's clang and lld as static libraries (ios_toolchain.cpp)
+#   ios-python/cross-build  CPython 3.14 for iOS (its own Apple/ build): Python.xcframework
+#   ios-capstone/<sdk>      capstone 5 (x86 only), the translator's disassembler
 #
 # Then tools/build_ios.py toolchain --sdk <sdk> makes the launcher's bundle
-# from them. Sources are downloaded once into build/ (shared with
-# build_android.py's on-phone build). Takes about an hour, mostly LLVM.
+# from them. All go in the toolchains folder (tools/paths.py), as do the
+# sources, downloaded once (shared with build_android.py's on-phone build).
+# Takes about an hour, mostly LLVM.
 #
 #   tools/build_ios_deps.sh [llvm|python|capstone ...]   (default: all three)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-B="$ROOT/build"
+B="$(python3 "$ROOT/tools/paths.py" toolchains)"
+for t in android-llvm android-python ios-llvm ios-python ios-capstone; do
+  python3 "$ROOT/tools/paths.py" toolchain $t >/dev/null
+done
 PY="${PYTHON:-python3.14}"
 LLVM_VER=18.1.8 PY_VER=3.14.7 CS_VER=5.0.9
 if [ $# -gt 0 ]; then WHAT=("$@"); else WHAT=(llvm python capstone); fi

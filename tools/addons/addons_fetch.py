@@ -30,7 +30,10 @@ import sys
 import tarfile
 import urllib.request
 
-DATA_DIR = os.environ.get('FFXI_DATA_DIR') or os.path.expanduser('~/Library/Application Support/FFXIRecompile/FFXI')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
+
+DATA_DIR = paths.game_data()
 
 PINS = {
     'ashita': {

@@ -85,7 +85,7 @@ typedef struct ExpDesc {
 #define EXPR_F_NOCOLON		0x02	/* Disallow colon for method call.*/
 #define EXPR_F_NONAV		0x04	/* Disallow safe navigation. */
 #define EXPR_F_RET1		0x08	/* Return a single expr. */
-/* FFXIRecompile (Windower dialect): v already holds the prefix expression
+/* xi-on-anything (Windower dialect): v already holds the prefix expression
 ** (a literal), expr_primary() only parses the suffixes.
 */
 #define EXPR_F_PREFIX		0x10	/* Prefix already parsed. */
@@ -2124,7 +2124,7 @@ static BCPos expr_primary_nav(LexState *ls, ExpDesc *v, int eflags)
   FuncState *fs = ls->fs;
   BCPos xpc = NO_JMP;
   /* Parse prefix expression. */
-  if ((eflags & EXPR_F_PREFIX)) {  /* FFXIRecompile (Windower dialect). */
+  if ((eflags & EXPR_F_PREFIX)) {  /* xi-on-anything (Windower dialect). */
     eflags &= ~EXPR_F_PREFIX;
   } else if (ls->tok == '(') {
     BCLine line = ls->linenumber;
@@ -2214,7 +2214,7 @@ static void expr_primary(LexState *ls, ExpDesc *v, int eflags)
   }
 }
 
-/* FFXIRecompile (Windower dialect): a literal (number, string, nil, true,
+/* xi-on-anything (Windower dialect): a literal (number, string, nil, true,
 ** false), table constructor or function expression may be used as a prefix
 ** expression when followed by '.', '[' or ':' (never valid in standard Lua),
 ** e.g. '%d':format(n), 0x01:char() or {a, b}[i]. A function expression may
@@ -2262,12 +2262,12 @@ static void expr_simple(LexState *ls, ExpDesc *v, int eflags)
   }
   case '{':  /* Table constructor. */
     expr_table(ls, v);
-    expr_litsuffix(ls, v, eflags, 0);  /* FFXIRecompile (Windower dialect). */
+    expr_litsuffix(ls, v, eflags, 0);  /* xi-on-anything (Windower dialect). */
     return;
   case TK_function:
     lj_lex_next(ls);
     parse_body(ls, v, 0, ls->linenumber);
-    expr_litsuffix(ls, v, eflags, 1);  /* FFXIRecompile (Windower dialect). */
+    expr_litsuffix(ls, v, eflags, 1);  /* xi-on-anything (Windower dialect). */
     return;
   case '|': case TK_or_:
     parse_shortfunc(ls, v, NULL, eflags, ls->linenumber);
@@ -2278,7 +2278,7 @@ static void expr_simple(LexState *ls, ExpDesc *v, int eflags)
   }
   lj_lex_next(ls);
   if (v->k == VCALL) {
-    /* FFXIRecompile (Windower dialect): '...' followed by '.', '[' or ':'
+    /* xi-on-anything (Windower dialect): '...' followed by '.', '[' or ':'
     ** is its first value, as (...), e.g. ... and ...:lower(). A ':' that
     ** ends a ternary branch leaves '...' untouched.
     */
@@ -2287,7 +2287,7 @@ static void expr_simple(LexState *ls, ExpDesc *v, int eflags)
       return;
     expr_discharge(ls->fs, v);
   }
-  expr_litsuffix(ls, v, eflags, 0);  /* FFXIRecompile (Windower dialect). */
+  expr_litsuffix(ls, v, eflags, 0);  /* xi-on-anything (Windower dialect). */
 }
 
 /* Manage syntactic levels to avoid blowing up the stack. */
@@ -2362,7 +2362,7 @@ static void expr_unop(LexState *ls, ExpDesc *v, int eflags)
   } else if (ls->tok == '~') {
     op = BC_BNOT;
   } else if (ls->tok == '+') {
-    /* FFXIRecompile (Windower dialect): unary plus, e.g. +00.00. It has the
+    /* xi-on-anything (Windower dialect): unary plus, e.g. +00.00. It has the
     ** priority of the other unary operators and yields its operand unchanged
     ** (truncated to one value, like any other operator).
     */

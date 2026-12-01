@@ -2391,9 +2391,9 @@ static HR d8_identifier(Com *s, uint32_t adapter, uint32_t flags,
 	if (adapter || !id)
 		return D3DERR_INVALIDCALL;
 	memset(id, 0, sizeof *id);
-	snprintf(id->driver, sizeof id->driver, "ffxirecompile");
+	snprintf(id->driver, sizeof(id->driver), "xi-on-anything");
 	snprintf(id->description, sizeof id->description,
-		 "FFXIRecompile overlay");
+		 "xi-on-anything overlay");
 	return S_OK_;
 }
 

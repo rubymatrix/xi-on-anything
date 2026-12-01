@@ -33,7 +33,7 @@ setup.command pass --open).
 Run it again after the server ships a new game version: it rebuilds what
 changed. Clang comes from Xcode's command line tools. install.sh and
 setup.command install them first when missing. All build output goes to
-build/setup.log.
+logs/setup.log.
 """
 import argparse
 import math
@@ -50,21 +50,22 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 import thirdparty  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
-LOG = os.path.join(ROOT, 'build', 'setup.log')
+LOG = paths.log('setup.log')
 VENV = os.path.join(ROOT, '.venv')
 APP_NAME = 'Final Fantasy XI'
 PACKAGES = ['capstone>=5,<6', 'pefile>=2023']
 IDENTITY = 'FFXI Local Code Signing'
 # Relative folders the player gives are relative to where they ran
 # install.sh, which runs this in the sources.
-# DATA_DIR is where the app keeps its files
-# (SDL_GetPrefPath("FFXIRecompile", "FFXI")). Tests (tools/test_install.sh)
-# set FFXI_DATA_DIR so they leave the player's own settings alone.
+# DATA_DIR is where the app keeps its files (tools/paths.py). Tests
+# (tools/test_install.sh) set FFXI_DATA_DIR so they leave the player's own
+# settings alone.
 CALLER_DIR = os.environ.get('FFXI_CALLER_DIR') or os.getcwd()
-DATA_DIR = os.environ.get('FFXI_DATA_DIR') or os.path.expanduser('~/Library/Application Support/FFXIRecompile/FFXI')
+DATA_DIR = paths.game_data()
 
 STEPS = ['Checking this Mac', 'Finding the game', 'Choosing settings', 'Getting the recompiler ready', 'Building libraries',
          "Translating the game's code", 'Compiling', 'Making the app', 'Installing']

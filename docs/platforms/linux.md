@@ -91,7 +91,7 @@ says so: type the password each time, or set `FFXI_PASSWORD`.
 
 | Where | What |
 | --- | --- |
-| `~/.local/share/FFXIRecompile/FFXI/` | `signin.cfg`, `settings.reg`, `saved.reg`, `modern.cfg` (Config > Advanced settings), addons (`ashita/`, `windower/`) |
+| `~/.local/share/xi-on-anything/FFXI/` | `signin.cfg`, `settings.reg`, `saved.reg`, `modern.cfg` (Config > Advanced settings), addons (`ashita/`, `windower/`) |
 | `~/.cache/FFXI` (or `$XDG_CACHE_HOME/FFXI`) | `fx.txt` (Config > Advanced's graphics settings) and caches. Deleting it resets those settings |
 
 ## Troubleshooting

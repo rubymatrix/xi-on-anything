@@ -1,7 +1,7 @@
 # Local LuaJIT patches
 
 Upstream commit: see PINNED.txt. Every change is marked in the source with a comment starting
-`/* FFXIRecompile (Windower dialect): ...`.
+`/* xi-on-anything (Windower dialect): ...`.
 
 Windower 4 runs addons on a modified Lua 5.1 that accepts syntax standard Lua rejects, and its
 addons and libs rely on it. These patches let LuaJIT parse that dialect. Each one only gives

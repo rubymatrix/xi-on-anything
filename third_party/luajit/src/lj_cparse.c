@@ -1591,7 +1591,7 @@ end_decl:
       sz = 8;
     } else if ((cds & CDF_LONG)) {
       info |= CTF_LONG;
-      /* FFXIRecompile (Windows long): long is 32 bits, as on Windows (LLP64),
+      /* xi-on-anything (Windows long): long is 32 bits, as on Windows (LLP64),
       ** where every ffi.cdef the addons carry was written (DWORD, LONG, RECT,
       ** D3DCOLOR are longs there); LP64's 8-byte long broke their layouts. */
       sz = 4;

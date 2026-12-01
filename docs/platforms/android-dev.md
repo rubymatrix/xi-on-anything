@@ -93,8 +93,8 @@ another compiler). On Windows, MSVC's `cl` does not take LuaJIT's GCC-style flag
 SPIRV-Headers dependencies, and builds them for ARM64.
 
 - `--ndk` names another NDK, `--jobs` sets the parallel jobs (default 6), and `--api` takes only 28.
-- Downloads and build products stay in `build/android-deps` (ignored by git); `XI_ANDROID_DEPS`
-  changes that directory.
+- Downloads and build products stay in the `android-deps` toolchain folder (`python3 tools/paths.py
+  toolchains`); `XI_ANDROID_DEPS` changes that directory.
 - `build_android.py deps` builds only the host's own libraries (mbedTLS, LuaJIT, ImGui, LuaSocket,
   LuaFileSystem, SQLite); `host` and `install` build them too.
 - `XI_ANDROID_BUILD_DIR` changes the native output directory; pass the same directory to

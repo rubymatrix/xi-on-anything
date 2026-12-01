@@ -47,9 +47,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import buildinfo  # noqa: E402
+import paths  # noqa: E402  # pylint: disable=wrong-import-position
 
 OUT = Path(os.environ.get('XI_SWITCH_BUILD_DIR', str(ROOT / 'build/switch'))).resolve()
-LOG = OUT / 'setup.log'
+LOG = Path(paths.log('setup_switch.log'))
 SAVED = OUT / 'setup.json'
 CALLER_DIR = os.getcwd()
 PACKAGES = ['capstone', 'pefile']
