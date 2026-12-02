@@ -598,6 +598,7 @@ static struct {
 	GfxShadowCascade c[GFX_SHADOW_CASCADES];
 	uint32_t frame; /* frame the zone layer was last drawn (one a frame) */
 	int was_on;
+	int why; /* SUN_SEEN and the rest, as last told (sun_unseen) */
 	float *world;
 	uint32_t nworld, capworld;
 	List items;
@@ -809,6 +810,28 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 	g_sh.count.casters += g_sh.nworld, g_sh.count.items += g_sh.items.n;
 }
 
+enum { SUN_SEEN = 1, SUN_FIXED, SUN_NO_DIR, SUN_LOW };
+
+/*
+ * Whether characters' sun shadows can be seen, told to the back end so the
+ * game's own stand aside only then (gfx_set_sun_shadows_unseen).
+ */
+static void sun_unseen(int why)
+{
+	static const char *const said[] = {
+		[SUN_SEEN] = "drawn",
+		[SUN_FIXED] = "skipped: the zone's light is fixed",
+		[SUN_NO_DIR] = "skipped: no light direction",
+		[SUN_LOW] = "drawn, too low for characters' shadows to show",
+	};
+
+	if (why == g_sh.why)
+		return;
+	rt_log("[recomp] scene: sun shadows %s\n", said[why]);
+	g_sh.why = why;
+	gfx_set_sun_shadows_unseen(why != SUN_SEEN);
+}
+
 /*
  * Sets up this batch's shadows: the held light, the cascades, and which zone
  * layer to redraw. Off when the setting is off, the build lacks the
@@ -830,12 +853,13 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		return;
 	}
 	uint32_t rec = rd32(env + ENV_RECORD);
-	if (rec && (rd8(rec) & 1))
-		want = 0.0f;
+	int fixed = rec && (rd8(rec) & 1);
 	float d[3] = { rdf32(env + ENV_MAIN_DIR), rdf32(env + ENV_MAIN_DIR + 4),
 		       rdf32(env + ENV_MAIN_DIR + 8) };
 	float n = sqrtf(dot3(d, d));
-	if (!(n > 1e-6f) || want <= 0.0f) {
+
+	if (fixed || !(n > 1e-6f)) {
+		sun_unseen(fixed ? SUN_FIXED : SUN_NO_DIR);
 		g_sh.was_on = 0;
 		return;
 	}
@@ -873,6 +897,15 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		if (held_at == tsun)
 			memcpy(L, held, sizeof L);
 	}
+	/*
+	 * Within a few degrees of the horizon the terrain shades the ground
+	 * around a character, and its own shadow is lost in it. The game's
+	 * shadows come back below 5 degrees, and stand aside again above 7.
+	 */
+	float up = -L[1]; /* (y down) */
+	int low = g_sh.why == SUN_LOW ? up < 0.122f : up < 0.087f;
+
+	sun_unseen(low ? SUN_LOW : SUN_SEEN);
 	uint32_t size = (uint32_t)gfx_fx_get("scene_shadow_size");
 	size = size < 512 ? 512 : size > 8192 ? 8192 : size;
 	float far = gfx_fx_get("scene_shadow_far");
@@ -2640,8 +2673,9 @@ void scene_frame(void)
 		       (double)g_count.fx_calls / g_count.frames);
 		memset(&g_count, 0, sizeof g_count);
 		if (g_sh.was_on)
-			rt_log("[recomp] scene: shadows: %u light steps, %u cascades drawn again (%.0f casters, %.0f submeshes each)\n",
-			       g_sh.count.steps, g_sh.count.redraws,
+			rt_log("[recomp] scene: shadows: light %.1f degrees up, %u light steps, %u cascades drawn again (%.0f casters, %.0f submeshes each)\n",
+			       asinf(-g_sh.L[1]) * 57.2958f, g_sh.count.steps,
+			       g_sh.count.redraws,
 			       g_sh.count.redraws ? (double)g_sh.count.casters /
 							    g_sh.count.redraws :
 						    0.0,

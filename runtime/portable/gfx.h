@@ -480,6 +480,13 @@ int gfx_sun_shadows_shown(void);
 int gfx_sun_shadows_on(
 	void); /* the setting: effects, sun > 0, characters cast (gfx_fx.c) */
 /*
+ * Characters' sun shadows can't be seen: the scene renderer skips them in this
+ * zone (no light direction, or the zone's fixed light), or the light is near
+ * the horizon (host/scene.c sun_unseen). gfx_sun_shadows_on is then 0, so the
+ * game's own character shadows come back.
+ */
+void gfx_set_sun_shadows_unseen(int unseen);
+/*
  * Whether the sun's shadows want the zone around the camera drawn this frame,
  * including out of view (the map renderer's culling set aside: host64's
  * cull_test). Gives the radius in world units and the center, or 0 for the
