@@ -28,7 +28,8 @@
 
   python3 tools/build_posix.py kit --out <dir>     (Linux) the kit: every library and every source that
         does not name a game build's addresses (build.h), built into static archives, and kit.json.
-        platforms/linux/kit.sh makes it with zig for the Steam Deck and other x86_64 Linux.
+        platforms/linux/kit.sh makes it with zig, for x86_64 or aarch64
+        Linux (the Steam Deck is x86_64).
   python3 tools/build_posix.py host64 --game <folder> --kit <dir>
         host64 from a kit: translates the player's DLLs and compiles only that and the sources that
         include build.h, then links against the kit. What the launcher runs on a Steam Deck, where
@@ -49,6 +50,7 @@ import concurrent.futures
 import glob
 import json
 import os
+import platform
 import shlex
 import shutil
 import subprocess
@@ -345,6 +347,8 @@ def kit(out):
         runtime = json.load(f)
     manifest = {
         'commit': commit,
+        # kit.sh builds the kit on the machine it is for
+        'arch': platform.machine(),
         'runtime': runtime,
         'cc': ' '.join(CC),
         'libs': libs,

@@ -1,7 +1,8 @@
-# Builds the Linux kit (platforms/linux/kit.sh) for the launcher's Linux and
-# Steam Deck installs. Each release republishes it under the kit-linux
-# pre-release, with kit.json naming its source commit. The launcher downloads
-# both.
+# Builds the Linux kits (platforms/linux/kit.sh) for the launcher's Linux and
+# Steam Deck installs, one per arch, each on a runner of that arch. Each
+# release republishes them under the kit-linux pre-release, with kit.json
+# naming its source commit. The launcher downloads the kit and kit.json for
+# its arch.
 name: linux-kit
 # Runs only on a published release, which the launcher's release workflow
 # makes. Not on pull requests, pushes to main, or by hand.
@@ -13,7 +14,15 @@ permissions:
   contents: write
 jobs:
   kit:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -25,17 +34,26 @@ jobs:
             libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev \
             libvulkan-dev
           pip3 install --break-system-packages capstone pefile
-          curl -fsSL https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
-          sudo ln -s /opt/zig-x86_64-linux-0.14.1/zig /usr/local/bin/zig
+          curl -fsSL https://ziglang.org/download/0.14.1/zig-${{ matrix.arch }}-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
+          sudo ln -s /opt/zig-${{ matrix.arch }}-linux-0.14.1/zig /usr/local/bin/zig
       - name: Kit
         run: XI_COMMIT=${{ github.sha }} platforms/linux/kit.sh
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Both arch jobs may find no release: the one that loses the race
+          # to create it finds it on the second look.
           gh release view kit-linux >/dev/null 2>&1 || \
             gh release create kit-linux --prerelease --title "Linux kit" \
-              --notes "What the launcher builds the Linux client from (platforms/linux/kit.sh). Replaced with every release."
+              --notes "What the launcher builds the Linux client from (platforms/linux/kit.sh). Replaced with every release." || \
+            gh release view kit-linux >/dev/null
           # The launcher reads the kit's runtime version from kit.json. Linux
           # builds the kit's commit, so main's runtime.json can be ahead.
-          gh release upload kit-linux build/xi-kit-linux-x86_64.tar.gz build/kit/kit.json --clobber
+          # x86_64's keeps the name launchers from before arm64 look for.
+          json=kit-${{ matrix.arch }}.json
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            json=kit.json
+          fi
+          cp build/kit/kit.json "build/$json"
+          gh release upload kit-linux build/xi-kit-linux-${{ matrix.arch }}.tar.gz "build/$json" --clobber

@@ -7,9 +7,9 @@
 # macOS: installs "XI on Mac.app" from the latest XI-on-Mac-macos-arm64.zip
 # into /Applications (~/Applications if that is not writable), then opens it.
 #
-# Linux (x86_64, Steam Deck): installs XI-on-Anything-linux-x86_64.AppImage
-# into ~/Applications, with a menu entry and a Steam shortcut ("XI on
-# Anything", under Non-Steam). On a Deck you then play from Game Mode; the
+# Linux (x86_64 or aarch64, Steam Deck): installs
+# XI-on-Anything-linux-<arch>.AppImage into ~/Applications, with a menu
+# entry and a Steam shortcut ("XI on Anything", under Non-Steam). On a Deck you then play from Game Mode; the
 # launcher updates itself and builds the game there. Steam is closed while
 # the shortcut is added, because it rewrites its shortcuts file when it quits.
 # On a Deck, "Return to Gaming Mode" starts it again.
@@ -91,16 +91,24 @@ main() {
 
 # Linux: the AppImage into ~/Applications, a menu entry, and a Steam shortcut.
 linux() {
-    local url="$1" asset="XI-on-Anything-linux-x86_64.AppImage"
-    if [ "$(uname -m)" != "x86_64" ]; then
-        echo "XI on Anything for Linux needs an x86_64 machine (a Steam Deck is one)." >&2
+    local url="$1" arch
+    arch="$(uname -m)"
+    case "$arch" in
+    x86_64 | aarch64) ;;
+    *)
+        echo "XI on Anything for Linux needs an x86_64 or aarch64 machine." >&2
         exit 1
-    fi
+        ;;
+    esac
+    local asset="XI-on-Anything-linux-$arch.AppImage"
     local tmp
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     echo "Downloading XI on Anything…"
-    curl -fL --progress-bar -o "$tmp/$asset" "$url/$asset"
+    if ! curl -fL --progress-bar -o "$tmp/$asset" "$url/$asset"; then
+        echo "This release has no $asset." >&2
+        exit 1
+    fi
     curl -fsSL -o "$tmp/SHA256SUMS" "$url/SHA256SUMS"
     local want got
     want="$(awk -v f="$asset" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")"
