@@ -2343,6 +2343,12 @@ int gfx_rt_supported(void)
 {
 	return 0;
 }
+/* No distance-field glyphs here: texture packs' _sdf entries are not used. */
+int gfx_sdf_supported(void)
+{
+	return 0;
+}
+
 int gfx_world_supported(void)
 {
 	return 0;
@@ -2708,6 +2714,7 @@ const struct gfx_backend gfx_backend_d3d11 = {
 	.sun_shadows_shown = gfx_sun_shadows_shown,
 	.sun_prime = gfx_sun_prime,
 	.world_supported = gfx_world_supported,
+	.sdf_supported = gfx_sdf_supported,
 	.world_draw = gfx_world_draw,
 	.world_time = gfx_world_time,
 	.chars_draw = gfx_chars_draw,

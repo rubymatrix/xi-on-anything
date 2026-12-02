@@ -488,6 +488,12 @@ typedef struct Obj {
 	const struct PackEntry
 		*repl_entry; /* ... and its glyph table, if it has one */
 	uint8_t repl_mips; /* ... sampled through all its mipmaps (a texture source's, not a glyph sheet) */
+	/*
+	 * ... the hash the pack knows it by (0: no entry), and the g_pack_gen
+	 * it was picked at: picked again when High Res Glyphs is turned on/off
+	 */
+	uint64_t pack_hash;
+	uint32_t pack_gen;
 	uint32_t pw,
 		ph; /* render-target textures drawn at the screen's resolution (native_size): gpu's
                           * size, where the game sees width x height; 0 when they are the same */
@@ -1182,6 +1188,14 @@ typedef struct PackEntry {
 	char *path;
 	GfxTex *tex;
 	uint8_t tried; /* loaded, or failed to */
+	/*
+	 * 1: <hash>_<w>x<h>_sdf.dds, distance-field glyphs (GfxStage.tex 3),
+	 * uncompressed. 2: _sdfa.dds, a font the game draws adding, so
+	 * premultiplied (tex 4).
+	 */
+	uint8_t sdf;
+	/* a High Res Glyphs entry (the _sdf ones, _hr.dds): used while on */
+	uint8_t hires;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t rw,
 		/*
@@ -1196,6 +1210,53 @@ static PackEntry *g_pack;
 static uint32_t g_npack;
 static int g_texlog = -1;
 
+static int ends_with(const char *s, const char *tail)
+{
+	size_t n = strlen(s), k = strlen(tail);
+
+	return n >= k && !strcmp(s + n - k, tail);
+}
+
+/*
+ * A pack entry's file name: <hash>_<w>x<h>.dds, with _pad<N>[min<M>] before
+ * the .dds for glyph quads drawn wider, _sdf or _sdfa for distance-field
+ * glyphs (sdf 1 or 2), _hr for a High Res Glyphs entry. 0: not an entry.
+ */
+static int pack_name(const char *name, unsigned long long *hash, uint32_t *w,
+		     uint32_t *h, uint32_t *pad, uint32_t *pad_min, int *sdf,
+		     int *hr)
+{
+	char ext[8] = "";
+	int ok;
+
+	*pad = 0;
+	*pad_min = 0;
+	*sdf = ends_with(name, "_sdf.dds")  ? 1 :
+	       ends_with(name, "_sdfa.dds") ? 2 :
+					      0;
+	*hr = ends_with(name, "_hr.dds");
+	if (*hr)
+		ok = sscanf(name, "%16llx_%ux%u_hr.%7s", hash, w, h, ext) == 4;
+	else if (*sdf == 2)
+		ok = sscanf(name, "%16llx_%ux%u_sdfa.%7s", hash, w, h, ext) ==
+		     4;
+	else if (*sdf)
+		ok = sscanf(name, "%16llx_%ux%u_sdf.%7s", hash, w, h, ext) == 4;
+	else if (sscanf(name, "%16llx_%ux%u_pad%umin%u.%7s", hash, w, h, pad,
+			pad_min, ext) == 6)
+		ok = 1;
+	else if (sscanf(name, "%16llx_%ux%u_pad%u.%7s", hash, w, h, pad, ext) ==
+		 5) {
+		*pad_min = 0;
+		ok = 1;
+	} else {
+		*pad = 0;
+		*pad_min = 0;
+		ok = sscanf(name, "%16llx_%ux%u.%7s", hash, w, h, ext) == 4;
+	}
+	return ok && !strcmp(ext, "dds") && strlen(name) >= 16;
+}
+
 void d3d8_texture_pack(const char *dir)
 {
 	PlatDir *d = plat_dir_open(dir);
@@ -1206,17 +1267,10 @@ void d3d8_texture_pack(const char *dir)
 	uint32_t added = 0;
 	for (const char *name; (name = plat_dir_next(d));) {
 		unsigned long long hash;
-		uint32_t w, h;
-		char ext[8];
-		uint32_t pad = 0, pad_min = 0;
-		if (sscanf(name, "%16llx_%ux%u_pad%umin%u.%7s", &hash, &w, &h,
-			   &pad, &pad_min, ext) != 6 &&
-		    (pad_min = 0, sscanf(name, "%16llx_%ux%u_pad%u.%7s", &hash,
-					 &w, &h, &pad, ext) != 5) &&
-		    (pad = 0,
-		     sscanf(name, "%16llx_%ux%u.%7s", &hash, &w, &h, ext) != 4))
-			continue;
-		if (strcmp(ext, "dds") || strlen(name) < 16)
+		uint32_t w, h, pad, pad_min;
+		int sdf, hr;
+
+		if (!pack_name(name, &hash, &w, &h, &pad, &pad_min, &sdf, &hr))
 			continue;
 		g_pack = (PackEntry *)realloc(g_pack,
 					      (g_npack + 1) * sizeof *g_pack);
@@ -1244,6 +1298,8 @@ void d3d8_texture_pack(const char *dir)
 		}
 		if (gf)
 			fclose(gf);
+		e.sdf = (uint8_t)sdf;
+		e.hires = (uint8_t)(sdf || hr);
 		g_pack[g_npack++] = e;
 		added++;
 	}
@@ -1271,6 +1327,38 @@ static GfxTex *load_dds(const char *path)
 		levels = (uint32_t)f[28] | f[29] << 8;
 		fmt = FOURCC(f[84], f[85], f[86], f[87]);
 	}
+	/*
+	 * uncompressed B8G8R8A8 (a distance-field entry): DDPF_RGB |
+	 * DDPF_ALPHAPIXELS, 32 bits
+	 */
+	if (f && size >= 128 && !memcmp(f, "DDS ", 4) && (f[80] & 0x40) &&
+	    (f[80] & 1) && f[88] == 32) {
+		h = (uint32_t)f[12] | f[13] << 8 | f[14] << 16 |
+		    (uint32_t)f[15] << 24;
+		w = (uint32_t)f[16] | f[17] << 8 | f[18] << 16 |
+		    (uint32_t)f[19] << 24;
+		levels = (uint32_t)f[28] | f[29] << 8;
+	}
+	if (f && size >= 128 && !memcmp(f, "DDS ", 4) && (f[80] & 0x40) &&
+	    (f[80] & 1) && f[88] == 32 && w && h && w <= 16384 && h <= 16384) {
+		size_t off = 128, need = 0;
+
+		levels = levels ? levels : 1;
+		for (uint32_t l = 0; l < levels; ++l)
+			need += (size_t)(w >> l ? w >> l : 1) *
+				(h >> l ? h >> l : 1) * 4;
+		if (off + need <= size) /* 21: D3DFMT_A8R8G8B8 */
+			t = gfx_tex_create(GFX_TEX_2D, 21, w, h, levels,
+					   GFX_USE_SAMPLE);
+		if (t)
+			for (uint32_t l = 0; l < levels; ++l) {
+				uint32_t lw = w >> l ? w >> l : 1,
+					 lh = h >> l ? h >> l : 1;
+				gfx_tex_upload(t, 0, l, f + off, lw * 4);
+				off += (size_t)lw * lh * 4;
+			}
+		fmt = 0;
+	}
 	uint32_t blk = fmt_block(fmt);
 	if (blk && w && h && w <= 16384 && h <= 16384) {
 		levels = levels ? levels : 1;
@@ -1291,7 +1379,7 @@ static GfxTex *load_dds(const char *path)
 			}
 	}
 	if (!t)
-		rt_log("[recomp] textures: %s is not a DXT1/3/5 DDS with its levels; not used\n",
+		rt_log("[recomp] textures: %s is not a DXT1/3/5 or 32-bit DDS with its levels; not used\n",
 		       path);
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	else
@@ -1379,11 +1467,84 @@ static GfxTex *source_texture(uint8_t *px, uint32_t n)
  * The replacement for a texture whose first level was just uploaded, or NULL.
  * *pad gets its entry's pad.
  */
-static GfxTex *texture_replacement(const Obj *t, const Obj *level0,
-				   uint32_t *pad, uint32_t *pad_min,
-				   const PackEntry **entry, uint8_t *mips)
+/*
+ * High Res Glyphs (Interface, modern.cfg hires_glyphs; FFXI_HIRES_GLYPHS=0):
+ * the texture pack's glyph entries drawn sharp at any size (the _sdf ones
+ * where the back end draws distance fields, and _hr.dds). Off, the game's own
+ * font images (or the ordinary entries) are drawn. A change takes at each
+ * texture's next draw (g_pack_gen).
+ */
+static int g_hires_glyphs = -1;
+static uint32_t g_pack_gen = 1;
+
+void d3d8_set_hires_glyphs(int on)
+{
+	on = on != 0;
+	if (on != g_hires_glyphs)
+		g_hires_glyphs = on, ++g_pack_gen;
+}
+
+int d3d8_hires_glyphs(void)
+{
+	if (g_hires_glyphs < 0)
+		g_hires_glyphs = !(getenv("FFXI_HIRES_GLYPHS") &&
+				   getenv("FFXI_HIRES_GLYPHS")[0] == '0');
+	return g_hires_glyphs;
+}
+
+/*
+ * The pack's entry for a w x h texture of this hash, loaded: a distance-field
+ * one first, where the back end draws them, then the others; High Res Glyphs
+ * entries only while it is on. NULL: none.
+ */
+static PackEntry *pack_pick(uint64_t hash, uint32_t w, uint32_t h)
+{
+	static int sdf_ok = -1;
+	int hires = d3d8_hires_glyphs();
+
+	if (sdf_ok < 0)
+		sdf_ok = gfx_sdf_supported() &&
+			 !(getenv("FFXI_SDF") && getenv("FFXI_SDF")[0] == '0');
+	for (uint32_t n = 0; n < 2 * g_npack; ++n) {
+		PackEntry *e = &g_pack[n % g_npack];
+
+		if ((n < g_npack) != (e->sdf != 0) || (e->sdf && !sdf_ok) ||
+		    (e->hires && !hires))
+			continue;
+		if (e->hash != hash || e->w != w || e->h != h)
+			continue;
+		if (!e->tried) {
+			e->tried = 1;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+			e->tex = load_dds(e->path, &e->rw, &e->rh);
+#else
+			e->tex = load_dds(e->path);
+#endif
+			if (e->tex)
+				rt_log("[recomp] textures: %ux%u %016llx replaced by %s\n",
+				       w, h, (unsigned long long)hash, e->path);
+		}
+		return e;
+	}
+	return NULL;
+}
+
+/* Whether the pack has any entry, on or off, for this w x h texture's hash */
+static int pack_has(uint64_t hash, uint32_t w, uint32_t h)
+{
+	for (uint32_t i = 0; i < g_npack; ++i)
+		if (g_pack[i].hash == hash && g_pack[i].w == w &&
+		    g_pack[i].h == h)
+			return 1;
+	return 0;
+}
+
+static GfxTex *texture_replacement(Obj *t, const Obj *level0, uint32_t *pad,
+				   uint32_t *pad_min, const PackEntry **entry,
+				   uint8_t *mips)
 {
 	*pad = *pad_min = 0, *entry = NULL, *mips = 0;
+	t->pack_hash = 0;
 	if (g_texlog < 0)
 		g_texlog = getenv("FFXI_TEXLOG") &&
 			   getenv("FFXI_TEXLOG")[0] == '1';
@@ -1404,22 +1565,13 @@ static GfxTex *texture_replacement(const Obj *t, const Obj *level0,
 	uint64_t hash = 0xcbf29ce484222325ull;
 	for (size_t i = 0; i < n; ++i)
 		hash = (hash ^ p[i]) * 0x100000001b3ull;
-	for (uint32_t i = 0; i < g_npack; ++i) {
-		PackEntry *e = &g_pack[i];
-		if (e->hash != hash || e->w != t->width || e->h != t->height)
-			continue;
-		if (!e->tried) {
-			e->tried = 1;
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-			e->tex = load_dds(e->path, &e->rw, &e->rh);
-#else
-			e->tex = load_dds(e->path);
-#endif
-			if (e->tex)
-				rt_log("[recomp] textures: %ux%u %016llx replaced by %s\n",
-				       t->width, t->height,
-				       (unsigned long long)hash, e->path);
-		}
+	if (pack_has(hash, t->width, t->height)) {
+		t->pack_hash = hash;
+		t->pack_gen = g_pack_gen;
+	}
+	PackEntry *e = pack_pick(hash, t->width, t->height);
+
+	if (e) {
 		*pad = e->pad, *pad_min = e->pad_min, *entry = e;
 		return e->tex;
 	}
@@ -1524,7 +1676,24 @@ static GfxTex *texture_for_draw(uint32_t p, int *kind)
 		}
 		t->dirty = 0;
 	}
-	*kind = t->kind == O_CUBE ? 2 : 1;
+	if (t->pack_hash && t->pack_gen != g_pack_gen) {
+		PackEntry *e = pack_pick(t->pack_hash, t->width, t->height);
+
+		t->pack_gen = g_pack_gen;
+		t->repl = e ? e->tex : NULL;
+		t->repl_pad = e ? e->pad : 0;
+		t->repl_pad_min = e ? e->pad_min : 0;
+		t->repl_entry = e;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		t->gen = ++g_obj_gen;
+#endif
+	}
+	*kind = t->kind == O_CUBE ?
+			2 :
+		t->repl && t->repl_entry &&
+				((const PackEntry *)t->repl_entry)->sdf ?
+			2 + ((const PackEntry *)t->repl_entry)->sdf :
+			1;
 	return t->repl ? t->repl : t->gpu;
 }
 
@@ -6177,6 +6346,45 @@ static uint32_t inset_quad(uint32_t data, const Obj *t)
 	return buf;
 }
 
+/*
+ * The menus' enlarged target (native_size) drawn back over the screen. FFXI
+ * draws its menu target as a quad from 0,0 with UVs 0..1, which as Direct3D 8
+ * has it puts each pixel's centre between two of the target's texels. At the
+ * menu resolution, stretched, that went unseen. At the screen's size it blends
+ * every pixel with its neighbour: all the interface, text included, a pixel
+ * soft. The UVs are moved half a texel of the enlarged target, onto its texel
+ * centres. This is a copy; the game's vertices stay as they are.
+ */
+static uint32_t native_copy_quad(uint32_t data, const Obj *t)
+{
+	Obj *rt = obj(g_dev.rt);
+	Obj *rtt = rt && rt->container ? obj(rt->container) : NULL;
+	float x[4], y[4], w, h, du, dv;
+	uint32_t buf = g_quad_buf[2];
+
+	if (!t->pw || !t->ph || (rtt && rtt->pw))
+		return data;
+	for (int i = 0; i < 4; ++i) {
+		x[i] = u2f(rd32(data + 28u * (uint32_t)i));
+		y[i] = u2f(rd32(data + 28u * (uint32_t)i + 4));
+	}
+	w = fabsf(x[1] - x[0]);
+	h = fabsf(y[2] - y[0]);
+	/* a texel of the enlarged target per pixel: all of it on the screen */
+	if (fabsf(w - (float)t->pw) > 2.0f || fabsf(h - (float)t->ph) > 2.0f)
+		return data;
+	memcpy(GUEST_PTR(buf), GUEST_PTR(data), 4 * 28);
+	du = 0.5f / (float)t->pw;
+	dv = 0.5f / (float)t->ph;
+	for (int i = 0; i < 4; ++i) {
+		uint32_t at = buf + 28u * (uint32_t)i;
+
+		wr32(at + 20, f2u(u2f(rd32(at + 20)) + du));
+		wr32(at + 24, f2u(u2f(rd32(at + 24)) + dv));
+	}
+	return buf;
+}
+
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* The COM method's work, and d3d8_host_draw_up's. */
 static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
@@ -6199,8 +6407,11 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		else if (t0->repl_pad)
 			data = widen_quad(data, t0);
 	} else if (t0 && prim == 5 && count == 2 && stride == 28 &&
-		   g_dev.cur.vs == 0x144)
+		   g_dev.cur.vs == 0x144) {
 		data = inset_quad(data, t0);
+		if (g_cap_inset < 0)
+			data = native_copy_quad(data, t0);
+	}
 	uint32_t halo = g_fix_halos ? halo_quad(prim, count, data, stride) : 0;
 
 	if (halo) {
@@ -6253,8 +6464,11 @@ static void IDirect3DDevice8_DrawPrimitiveUP(Guest *g)
 		else if (t0->repl_pad)
 			data = widen_quad(data, t0);
 	} else if (t0 && ARG(1) == 5 && ARG(2) == 2 && ARG(4) == 28 &&
-		   g_dev.cur.vs == 0x144)
+		   g_dev.cur.vs == 0x144) {
 		data = inset_quad(data, t0);
+		if (g_cap_inset < 0)
+			data = native_copy_quad(data, t0);
+	}
 	uint32_t halo = g_fix_halos ? halo_quad(ARG(1), ARG(2), data, ARG(4)) :
 				      0;
 	if (halo) {

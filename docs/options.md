@@ -179,6 +179,7 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 | Hide Job Points | Interface › [Menus: Status Pages] Job Points | | | Show |
 | Hide Alter Ego Points | Interface › [Menus: Status Pages] Alter Ego Points | | | Show |
 | Menu buttons without the PC's light rim on their top and left edges, as on the PS2 (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | | fx `fix_button_rims` | 1 PS2; 0 as the PC draws them |
+| High Res Glyphs | Interface › [Text] High Res Glyphs | | | On / Off; modern.cfg `hires_glyphs`, `FFXI_HIRES_GLYPHS=0` for a run. The texture pack's glyph entries: the menu title font (`menu2fon`), the small label font and the nameplate font (`font/font`) as distance fields the shader cuts sharp at any size (Metal; `<hash>_<w>x<h>_sdf.dds`, `_sdfa.dds` premultiplied, made by `tools/make_menu2fon.py --sdf` and `tools/make_font_font.py`), and an 8x title font for the other back ends (`_hr.dds`). Off: the game's own images, or the ordinary pack entries. Takes at once |
 | Addon scale | Interface › [Addons] Addon Scale | | | 1 (0.5–3), apart from UI Scale; modern.cfg `addon_scale`. Addons draw, place and get the mouse in their own pixels, the back buffer's over this (Windower's UI resolution, Ashita's screen size); the overlay scales them up, ImGui's text made at that size |
 | Command key (macOS, iOS) | Interface › [Keyboard] Command Key | | | Command / Ctrl; modern.cfg `cmd_ctrl`. Ctrl: Command is the game's Ctrl on its side (DirectInput and window messages), and a Ctrl bind of an addon fires with it; the overlay's own text fields keep Command. On macOS the menu bar's Command shortcuts (Hide, Close, Minimize, Settings) are off while it is on, all but Quit (Command-Q) |
 
@@ -341,6 +342,7 @@ Config
     │   ├── [Menus: Content]  Trust, Mounts, Geomancy
     │   ├── [Menus: Status Pages] Master Levels, Unity, Job Points, Alter Ego Points
     │   ├── [Menus: Buttons]  Button Edges
+    │   ├── [Text] .......... High Res Glyphs
     │   ├── [Addons] ........ Addon Scale
     │   └── [Keyboard] ...... Command Key (macOS, iOS)
     ├── Gamepad (also the game's Gamepad buttons)

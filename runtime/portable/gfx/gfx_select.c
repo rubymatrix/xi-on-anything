@@ -188,6 +188,11 @@ int gfx_world_supported(void)
 	return g_be->world_supported();
 }
 
+int gfx_sdf_supported(void)
+{
+	return g_be->sdf_supported();
+}
+
 int gfx_world_draw(const GfxWorldFrame *f)
 {
 	return g_be->world_draw(f);
