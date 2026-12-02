@@ -67,6 +67,8 @@
 [harness] packet_out: 36 bytes in, 44 out : 1504010000000000ad04010041424344
 [harness] = false
 [harness] = nil
+[harness] = 1
+[harness] = 1
 [harness] = 22279
 [harness] = file
 [harness] = closed file
