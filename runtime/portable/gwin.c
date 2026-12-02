@@ -554,7 +554,23 @@ static int live(uint32_t p)
 	       (rd32(p - 4) & 0xFFFF0000u) == TAG;
 }
 
+#ifdef FFXI_WII
+static void heap_free(uint32_t p, int dead);
+
 void gheap_free(uint32_t p)
+{
+	heap_free(p, g_discard_runs);
+}
+
+void gheap_free_dead(uint32_t p)
+{
+	heap_free(p, gt_holds && xi_mmu_freed);
+}
+
+static void heap_free(uint32_t p, int dead)
+#else
+void gheap_free(uint32_t p)
+#endif
 {
 	if (!p || !live(p))
 		return;
@@ -574,15 +590,16 @@ void gheap_free(uint32_t p)
 	if (c != CLASS_LARGE) {
 #ifdef FFXI_WII
 		/*
-		 * FFXI_WII_GHEAP_DISCARD=1: a freed block's whole pages go to
-		 * the pager to drop. The smallest request in this class is
-		 * CLASS_SIZE[c - 1] + 1 with the 8-byte header, and reuse
-		 * clears only the bytes asked for, so a later grow in place
-		 * that does not zero could show the tail: only that much is
-		 * given, past the list link. The pager rounds inward.
+		 * A dead block (FFXI_WII_GHEAP_DISCARD=1, or gheap_free_dead):
+		 * its whole pages go to the pager to drop. The smallest
+		 * request in this class is CLASS_SIZE[c - 1] + 1 with the
+		 * 8-byte header, and reuse clears only the bytes asked for, so
+		 * a later grow in place that does not zero could show the
+		 * tail: only that much is given, past the list link. The pager
+		 * rounds inward.
 		 */
-		if (g_discard_runs && c && c < CLASSES &&
-		    CLASS_SIZE[c - 1] > PAGE && gt_holds()) {
+		if (dead && c && c < CLASSES && CLASS_SIZE[c - 1] > PAGE &&
+		    gt_holds()) {
 			uint32_t end = h + CLASS_SIZE[c - 1] + 1;
 
 			xi_mmu_freed(p + 4, end, p + 4, end);

@@ -30,6 +30,7 @@
 #include <wiiuse/wpad.h>
 
 #include "app_wii.h"
+#include "arenas_wii.h"
 #include "crash_capture.h"
 #include "exit_wii.h"
 #include "gthread.h"
@@ -863,7 +864,7 @@ static void heartbeat(u64 secs)
 	unsigned long frames = frames_now();
 	struct XiMmuStats m;
 	struct XiHeapRoom hr;
-	char ios[128], heap[200], refused[48] = "", dups[48] = "";
+	char ios[128], heap[420], refused[48] = "", dups[48] = "";
 	int hn;
 
 	xi_mmu_stats(&m);
@@ -877,12 +878,17 @@ static void heartbeat(u64 secs)
 		(unsigned int)(hr.low2 >> 10),
 		(unsigned int)(hr.big_bytes >> 10), (unsigned int)hr.big_live);
 	if (hr.failed && hn > 0 && hn < (int)sizeof(heap))
-		snprintf(
+		hn += snprintf(
 			heap + hn, sizeof(heap) - (size_t)hn,
 			" (%u allocations failed, the last %u bytes from %08x)",
 			(unsigned int)hr.failed,
 			(unsigned int)hr.last_failed_size,
 			(unsigned int)hr.last_failed_from);
+	if (hn > 0 && hn + 4 < (int)sizeof(heap)) {
+		heap[hn++] = ';', heap[hn++] = ' ';
+		if (xi_arenas_text(heap + hn, sizeof(heap) - (size_t)hn) <= 0)
+			heap[hn - 2] = 0;
+	}
 	if (m.refused)
 		snprintf(refused, sizeof(refused), ", %u refused (last %08x)",
 			 (unsigned int)m.refused,
@@ -1621,6 +1627,8 @@ int main(int argc, char **argv)
 	 * getenv. xi_host_main's own call then does nothing.
 	 */
 	xi_levers_boot();
+	/* Before the pager's frames come from MEM2 (run_host). */
+	xi_arenas_init();
 	/* A profile boot logs the characters' counters too, unless told not. */
 	if (getenv("FFXI_WII_PROFILE") && *getenv("FFXI_WII_PROFILE") &&
 	    !getenv("FFXI_GX_CHARS_LOG"))

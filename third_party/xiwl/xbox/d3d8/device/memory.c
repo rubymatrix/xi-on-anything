@@ -424,6 +424,10 @@ static bool old_copy(const WlD3d8Device *dev, const void *p) {
     return false;
 }
 
+bool d3d8_mem_is_old_copy(const WlD3d8Device *dev, const void *p) {
+    return old_copy(dev, p);
+}
+
 // p (just taken for a copy made again) or, when p is an old copy's address, another free piece
 static void *readdress(WlD3d8Device *dev, void *p, size_t bytes) {
     D3d8Memory *m = &dev->memory;
@@ -859,5 +863,7 @@ void wl_d3d8_memory_stats(const WlD3d8Device *dev, WlD3d8MemoryStats *out) {
     out->overflow_refused = m->over_refused;
     out->overflow_refused_room = m->over_refused_room;
     out->overflow_lost = m->over_lost;
+    out->held = m->held_n;
+    out->held_bytes = m->held_bytes;
     out->overflow_floor = g_over_room != NULL ? g_over_floor : 0u;
 }

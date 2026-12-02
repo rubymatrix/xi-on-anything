@@ -14,12 +14,26 @@
  */
 /* a test's: a request above this many bytes is refused (0: none) */
 size_t gxc_alloc32_fail_above;
+/*
+ * On the Wii, MEM2's characters' arena first (arenas_wii.h), the heap when it
+ * has no room
+ */
+void *xi_arena_alloc(int role, size_t bytes) __attribute__((weak));
+int xi_arena_free(void *p) __attribute__((weak));
+#define GXC_ARENA_CHARS 0 /* arenas_wii.h XI_ARENA_CHARS */
+
 void *gxc_alloc32(size_t bytes)
 {
 	if (gxc_alloc32_fail_above && bytes > gxc_alloc32_fail_above)
 		return NULL;
-	uint8_t *raw = (uint8_t *)malloc(bytes + 32 + sizeof(void *));
+	uint8_t *raw =
+		xi_arena_alloc ?
+			(uint8_t *)xi_arena_alloc(GXC_ARENA_CHARS,
+						  bytes + 32 + sizeof(void *)) :
+			NULL;
 
+	if (!raw)
+		raw = (uint8_t *)malloc(bytes + 32 + sizeof(void *));
 	if (!raw)
 		return NULL;
 	uintptr_t a = ((uintptr_t)(raw + sizeof(void *)) + 31u) &
@@ -30,8 +44,10 @@ void *gxc_alloc32(size_t bytes)
 
 void gxc_free32(void *p)
 {
-	if (p)
-		free(((void **)p)[-1]);
+	void *raw = p ? ((void **)p)[-1] : NULL;
+
+	if (raw && !(xi_arena_free && xi_arena_free(raw)))
+		free(raw);
 }
 
 /*

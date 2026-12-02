@@ -311,6 +311,10 @@ static inline int ps2_fxbudget_spawn(struct Ps2FxBudget *b, uint64_t now_ms)
  *   backlog  backlog (8) or more tasks waited the frame before;
  *   waited   it has waited max_wait_ms already;
  *   full     the wait table is full.
+ *
+ * Under the memory alert (the 2004 PS2 client's: no free block over 1 MB)
+ * the PS2 lets one load run at a time. Here the gate is then on whatever the
+ * budget, opens one a frame, and none of the first four rules apply.
  */
 #define PS2_OPENS_WAITING 64
 
@@ -370,11 +374,11 @@ static inline void ps2_opens_forget(struct Ps2Opens *o, uint32_t task,
 }
 
 /*
- * What the gate is told besides the task: the hold, an event, and the
- * game's task counter (-1 when not known).
+ * What the gate is told besides the task: the hold, an event, the game's
+ * task counter (-1 when not known) and the memory alert.
  */
 struct Ps2OpenIn {
-	int hold, event, in_flight;
+	int hold, event, in_flight, alert;
 };
 
 /*
@@ -384,19 +388,19 @@ struct Ps2OpenIn {
 static inline int ps2_opens_allow(struct Ps2Opens *o, uint32_t task,
 				  uint64_t now_ms, const struct Ps2OpenIn *in)
 {
-	int r;
+	int r, budget = in->alert ? 1 : o->budget;
 
-	if (o->budget <= 0)
+	if (budget <= 0)
 		r = PS2_OPEN_OFF;
-	else if (in->hold)
+	else if (!in->alert && in->hold)
 		r = PS2_OPEN_HOLD;
-	else if (in->event)
+	else if (!in->alert && in->event)
 		r = PS2_OPEN_EVENT;
-	else if (o->busy > 0 && in->in_flight >= o->busy)
+	else if (!in->alert && o->busy > 0 && in->in_flight >= o->busy)
 		r = PS2_OPEN_BUSY;
-	else if (o->backlog > 0 && o->waited_last >= o->backlog)
+	else if (!in->alert && o->backlog > 0 && o->waited_last >= o->backlog)
 		r = PS2_OPEN_BACKLOG;
-	else if (o->opened < o->budget)
+	else if (o->opened < budget)
 		r = PS2_OPEN_NOW;
 	else {
 		int at = -1, free_ = -1;

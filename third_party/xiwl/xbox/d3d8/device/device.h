@@ -317,6 +317,9 @@ typedef struct WlD3d8DrawStats {
     uint32_t sl2_draws, sl2_ops;
     // (evictroom) of textures_evicted, those given back for the piece an ask found no room for (texture.c)
     uint32_t textures_evicted_room;
+    // the arena compacted (texture.c d3d8_textures_compact): pieces moved, their KB, the time it took, and the passes
+    // that waited for GX and did the whole arena (the alert)
+    uint32_t compact_moves, compact_kb, compact_us, compact_full;
     // vbroom (wave fps12, vbcache.c): register columns taken from another entry's (the same words), made, found with
     // other words than the draw's fetch (made anew), and the columns' KB now; arrays given up for arrays of more value
     uint32_t vbr_col_shared, vbr_col_made, vbr_col_newer, vbr_col_kb, vbr_value_drops;
@@ -502,6 +505,8 @@ typedef struct WlD3d8MemoryStats {
     // wl_d3d8_set_texevict_room, its floor here; 0: none asked), and its bytes kept for good after a retire's wait failed
     uint32_t overflow_bytes, overflow_peak, overflow_cap, overflow_refused;
     uint32_t overflow_refused_room, overflow_floor, overflow_lost;
+    // textures whose copy is the only one (WlD3d8Memory.hold), and their pieces' bytes
+    uint32_t held, held_bytes;
 } WlD3d8MemoryStats;
 void wl_d3d8_memory_stats(const WlD3d8Device *dev, WlD3d8MemoryStats *out);
 
@@ -616,6 +621,12 @@ void wl_d3d8_forget_draw_state(WlD3d8Device *dev, bool caches);
 // before, with 512 hint buckets), and the hint buckets twice that (a power of 2). Applied by each device at its next
 // present, entries past a smaller size given back then (the switch FFXI_GX_TEXCACHE / step texcache).
 void wl_d3d8_set_texcache(uint32_t entries);
+// The PS2 2004 client's compaction rules for the textures' arena, every device's: a pass at each present while the
+// largest free piece is at most compact_kb (0: never), bounded by budget_us; under alert_kb the alert is up, GX is
+// waited for and the whole arena is done. Defaults 1536, 1024 and 500.
+void wl_d3d8_set_compact(uint32_t compact_kb, uint32_t alert_kb, uint32_t budget_us);
+// Whether the textures' arena was under the alert at the last present (its largest free piece under alert_kb).
+bool wl_d3d8_memory_alert(const WlD3d8Device *dev);
 // Whether the memory GX may still read is retired until GX is past it (on, the default) or GX is waited for before
 // it is given back (off: the way before; the title switch "d3d8retireold", WL_XB_D3D8RETIREOLD=1 on the host)
 void wl_d3d8_set_retire(WlD3d8Device *dev, bool on);

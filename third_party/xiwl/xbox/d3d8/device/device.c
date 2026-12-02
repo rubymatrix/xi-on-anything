@@ -551,6 +551,14 @@ void wl_d3d8_forget(WlD3d8Device *dev, uint32_t key) {
     }
 }
 
+bool wl_d3d8_rekey(WlD3d8Device *dev, uint32_t key, uint32_t new_key, uint32_t new_va) {
+    if (dev == NULL || key == 0 || new_key == 0) {
+        return false;
+    }
+    d3d8_batch_change(dev, true);
+    return d3d8_textures_rekey(dev, key, new_key, new_va);
+}
+
 void wl_d3d8_set_render_target(WlD3d8Device *dev, const WlD3d8Image *color, const WlD3d8Image *depth) {
     if (dev != NULL) {
         D3D8_PKT_GUARD(dev);
@@ -1118,6 +1126,7 @@ void wl_d3d8_present(WlD3d8Device *dev) {
     (void)d3d8_retired_release(dev, false); // (the pieces GX is past back to the arena: memory.c)
     d3d8_scratch_trim(dev); // (a big draw's scratch back to the textures: memory.c)
     d3d8_textures_cache_size(dev); // (xi texfirst S3: a size the switch texcache changed, the frame sent)
+    d3d8_textures_compact(dev); // (the PS2's compaction, under its free-space rules: texture.c)
     d3d8_textures_reserve(dev); // (xi texfirst S7a: room for the next frame's makes, from textures this one did not draw)
     d3d8_textures_overflow_trim(dev); // (xi crowdtex: the overflow's textures the last two frames did not draw)
     dev->frame++;

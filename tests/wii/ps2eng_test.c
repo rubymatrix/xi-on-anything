@@ -375,7 +375,7 @@ static struct Ps2Opens opens_base(int budget)
 }
 
 static const struct Ps2OpenIn OPEN_PLAIN = {
-	0, 0, 2
+	0, 0, 2, 0
 }; /* no hold, no event, 2 loads under way */
 
 static int opens_allow(struct Ps2Opens *o, uint32_t task, uint64_t now)
@@ -413,7 +413,7 @@ static int opens_game(struct Ps2Opens *o, int loads, int read_frames,
 			if (state[i] == 1 && frames - at[i] >= read_frames)
 				state[i] = 2;
 			if (state[i] == 2) {
-				struct Ps2OpenIn in = { 0, 0, live };
+				struct Ps2OpenIn in = { 0, 0, live, 0 };
 				int r = ps2_opens_allow(
 					o, 0x1000u + (uint32_t)i * 0x50u, now,
 					&in);
@@ -475,7 +475,7 @@ static void test_opens(void)
 	for (int i = 0; i < PS2_OPENS_WAITING; ++i)
 		CHECK(o.w[i].task != 0x300);
 	/* the hold, an event, no gate; the hold first */
-	struct Ps2OpenIn hold = { 1, 1, 2 }, event = { 0, 1, 2 };
+	struct Ps2OpenIn hold = { 1, 1, 2, 0 }, event = { 0, 1, 2, 0 };
 
 	CHECK(ps2_opens_allow(&o, 0x400, 1001, &hold) == PS2_OPEN_HOLD);
 	CHECK(ps2_opens_allow(&o, 0x500, 1001, &event) == PS2_OPEN_EVENT);
@@ -488,8 +488,8 @@ static void test_opens(void)
 	 */
 	o = opens_base(1);
 	opens_allow(&o, 0x100, 0);
-	struct Ps2OpenIn busy = { 0, 0, 16 }, under = { 0, 0, 15 },
-			 unknown = { 0, 0, -1 };
+	struct Ps2OpenIn busy = { 0, 0, 16, 0 }, under = { 0, 0, 15, 0 },
+			 unknown = { 0, 0, -1, 0 };
 	CHECK(ps2_opens_allow(&o, 0x200, 0, &busy) == PS2_OPEN_BUSY &&
 	      ps2_opens_allow(&o, 0x300, 0, &busy) == PS2_OPEN_BUSY);
 	CHECK(ps2_opens_allow(&o, 0x400, 0, &under) == PS2_OPEN_WAIT &&
@@ -527,6 +527,19 @@ static void test_opens(void)
 	CHECK(opens_allow(&o, 0x7777, 5000) == PS2_OPEN_NOW);
 	CHECK(opens_allow(&o, 0x8888, 5000) == PS2_OPEN_FULL);
 	CHECK(opens_allow(&o, 0x8888, 11001) == PS2_OPEN_WAIT);
+	/*
+	 * the memory alert: one open a frame even with the gate off, and the
+	 * hold, events, busy and the backlog let nothing through
+	 */
+	struct Ps2OpenIn alert = { 1, 1, 16, 1 };
+
+	o = opens_base(0);
+	CHECK(ps2_opens_allow(&o, 0x100, 0, &alert) == PS2_OPEN_NOW);
+	CHECK(ps2_opens_allow(&o, 0x200, 0, &alert) == PS2_OPEN_WAIT);
+	o.waited_last = 9;
+	CHECK(ps2_opens_allow(&o, 0x300, 0, &alert) == PS2_OPEN_WAIT);
+	ps2_opens_frame(&o);
+	CHECK(ps2_opens_allow(&o, 0x200, 0, &alert) == PS2_OPEN_NOW);
 
 	/*
 	 * a burst at 30 fps: 6 reads done in one frame open one a frame over 6

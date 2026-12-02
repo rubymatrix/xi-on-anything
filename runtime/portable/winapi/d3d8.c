@@ -1084,11 +1084,13 @@ static int gpu_owned(const Obj *s)
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
- * FFXI_D3D_TEX_ONCE=1: a texture level the game wrote is held once. After its
- * upload its guest copy is freed and the level becomes the GPU's, as a render
- * target is: a later lock reads it back into a fresh copy and its unlock
- * uploads it and frees that copy again. Dynamic textures (USAGE_DYNAMIC) keep
- * their copies.
+ * FFXI_D3D_TEX_ONCE=1: a texture level the game wrote is held once, as the PS2
+ * holds its textures. The Wii draws only level 0, so the other levels' copies
+ * are freed after their upload. Level 0's is freed once the GX back end holds
+ * the only copy of it (gfx_tex_drop_guest). A freed level becomes the GPU's, as
+ * a render target is: a later lock reads it back into a fresh copy and its
+ * unlock uploads it and frees that copy again. Dynamic textures
+ * (USAGE_DYNAMIC) keep their copies.
  */
 static int g_tex_once = -1;
 static uint32_t g_tex_once_levels, g_tex_once_reads;
@@ -1106,9 +1108,31 @@ static int tex_once(void)
 static void drop_copy(Obj *s)
 {
 	if (s->gpu_only && s->mem) {
+#ifdef FFXI_WII
+		gheap_free_dead(s->mem);
+#else
 		gheap_free(s->mem);
+#endif
 		s->mem = 0;
 	}
+}
+
+#pragma weak gfx_tex_drop_guest
+
+/* t's level 0 let go once the back end holds the only copy of it */
+static void tex_once_level0(Obj *t)
+{
+	Obj *s = t->nsubs ? obj(t->subs[0]) : NULL;
+
+	if (!s || !s->mem || s->gpu_only || s->gpu_locked || s->dirty ||
+	    t->kind != O_TEXTURE || (t->usage & USAGE_DYNAMIC) ||
+	    !gfx_tex_drop_guest || !gfx_tex_drop_guest(t->gpu))
+		return;
+	s->gpu_only = 1;
+	drop_copy(s);
+	if (!(++g_tex_once_levels & 1023u))
+		rt_log("[recomp] d3d8: %u texture levels held once on the GPU, %u read back for a lock\n",
+		       g_tex_once_levels, g_tex_once_reads);
 }
 
 #endif
@@ -1505,14 +1529,13 @@ static GfxTex *texture_for_draw(uint32_t p, int *kind)
 					    t->repl_mips != was_mips)
 						t->gen = ++g_obj_gen;
 				}
-				if (tex_once() && !(t->usage & USAGE_DYNAMIC) &&
+				if (tex_once() && s->level &&
+				    t->kind == O_TEXTURE &&
+				    !(t->usage & USAGE_DYNAMIC) &&
 				    !s->gpu_locked) {
 					s->gpu_only = 1;
 					drop_copy(s);
-					if (!(++g_tex_once_levels & 1023u))
-						rt_log("[recomp] d3d8: %u texture levels held once on the GPU, %u read back for a lock\n",
-						       g_tex_once_levels,
-						       g_tex_once_reads);
+					++g_tex_once_levels;
 				}
 #endif
 			}
@@ -1521,6 +1544,10 @@ static GfxTex *texture_for_draw(uint32_t p, int *kind)
 		}
 		t->dirty = 0;
 	}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	else if (tex_once() && !t->repl)
+		tex_once_level0(t);
+#endif
 	*kind = t->kind == O_CUBE ? 2 : 1;
 	return t->repl ? t->repl : t->gpu;
 }

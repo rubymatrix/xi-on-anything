@@ -95,6 +95,28 @@ static inline uint32_t pe_ref_actor(uint32_t ref)
 static struct Ps2Pressure g_pe_pressure;
 static int g_pe_pressure_on;
 
+/*
+ * The 2004 PS2 client's memory alert: no free block over 1 MB. On the Wii the
+ * GX back end raises it for the textures' arena and for MEM2's room
+ * (gfx_gx.c gfx_gx_mem_alert). FFXI_PS2_MEMALERT=0 ignores it.
+ */
+#if defined(FFXI_WII)
+int gfx_gx_mem_alert(void) __attribute__((weak));
+#endif
+static int g_pe_memalert = -1;
+static uint32_t g_pe_memalert_frames; /* frames under it, since the line */
+
+static int pe_mem_alert(void)
+{
+	if (g_pe_memalert < 0)
+		g_pe_memalert = pe_env("FFXI_PS2_MEMALERT", 0, 1, 1);
+#if defined(FFXI_WII)
+	return g_pe_memalert && gfx_gx_mem_alert && gfx_gx_mem_alert();
+#else
+	return 0;
+#endif
+}
+
 static void pe_pressure_setup(void)
 {
 	static int done;
@@ -121,6 +143,18 @@ static void pe_pressure_setup(void)
 	);
 }
 
+/* 1: this build has a memory alert to follow */
+static int pe_mem_alert_known(void)
+{
+	if (g_pe_memalert < 0)
+		g_pe_memalert = pe_env("FFXI_PS2_MEMALERT", 0, 1, 1);
+#if defined(FFXI_WII)
+	return g_pe_memalert && gfx_gx_mem_alert;
+#else
+	return 0;
+#endif
+}
+
 static void pe_pressure_frame(uint64_t now)
 {
 	if (!g_pe_pressure_on)
@@ -135,6 +169,11 @@ static void pe_pressure_frame(uint64_t now)
 	}
 #endif
 	ps2_pressure_frame(&g_pe_pressure, now, have, ms);
+	if (pe_mem_alert()) {
+		g_pe_pressure.alert = 1;
+		g_pe_pressure.level = 1.0f;
+		g_pe_memalert_frames++;
+	}
 }
 
 static int pe_pressure_log(char *out, size_t n)
@@ -142,14 +181,19 @@ static int pe_pressure_log(char *out, size_t n)
 	if (!g_pe_pressure_on)
 		return 0;
 	const struct Ps2Pressure *p = &g_pe_pressure;
+	uint32_t mem = g_pe_memalert_frames;
+
+	g_pe_memalert_frames = 0;
 	if (p->have_rate)
 		return snprintf(
 			out, n,
-			"; pressure %.2f%s (frames %.0f ms, faults %.0f ms/s)",
+			"; pressure %.2f%s (frames %.0f ms, faults %.0f ms/s, memory alert %u frames)",
 			p->level, p->alert ? " alert" : "", p->frame_ms,
-			p->fault_rate);
-	return snprintf(out, n, "; pressure %.2f%s (frames %.0f ms)", p->level,
-			p->alert ? " alert" : "", p->frame_ms);
+			p->fault_rate, mem);
+	return snprintf(
+		out, n,
+		"; pressure %.2f%s (frames %.0f ms, memory alert %u frames)",
+		p->level, p->alert ? " alert" : "", p->frame_ms, mem);
 }
 #endif
 
@@ -636,6 +680,7 @@ static void pe_opens_gate(Guest *g)
 	in.hold = now < g_opens_hold_until;
 	in.event = rd8(FFXI_FX_FULL + RD) != 0;
 	in.in_flight = (int32_t)rd32(FFXI_LOAD_INFLIGHT + RD);
+	in.alert = pe_mem_alert();
 	g_opens_flight_most = in.in_flight > g_opens_flight_most ?
 				      in.in_flight :
 				      g_opens_flight_most;
@@ -645,9 +690,11 @@ static void pe_opens_gate(Guest *g)
 		g->eax |= 1u;
 }
 
+static int g_opens_hooked;
+
 static void pe_opens_frame(void)
 {
-	if (!g_opens.budget)
+	if (!g_opens_hooked)
 		return;
 	static uint64_t zone_when;
 	uint8_t b[4];
@@ -665,7 +712,7 @@ static void pe_opens_frame(void)
 
 static int pe_opens_log(char *out, size_t n)
 {
-	if (!g_opens.budget)
+	if (!g_opens_hooked)
 		return 0;
 	int o = snprintf(
 		out, n,
@@ -700,8 +747,10 @@ static void pe_opens_setup(void)
 	g_opens.backlog =
 		pe_env("FFXI_PS2_OPENS_BACKLOG", 0, PS2_OPENS_WAITING, 8);
 	g_opens.busy = pe_env("FFXI_PS2_OPENS_BUSY", 0, 1000, 16);
-	if (g_opens.budget) {
+	/* (with the gate off it still runs under the memory alert) */
+	if (g_opens.budget || pe_mem_alert_known()) {
 		rt_hook_opens_gate = pe_opens_gate;
+		g_opens_hooked = 1;
 		g_pe_any = 1;
 	}
 	if (g_opens.budget)

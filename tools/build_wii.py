@@ -740,7 +740,8 @@ def launcher_app(a):
 GAME_WII = [
     f'{PLAT}/{f}'
     for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c', 'net_wii.c',
-              'mbedtls_wii.c', 'fastsqrt.c', 'tests/wii_pager_test.c')
+              'mbedtls_wii.c', 'fastsqrt.c', 'arenas_wii.c',
+              'tests/wii_pager_test.c')
 ] + ['runtime/portable/memsites.c', 'runtime/portable/codesets.c']
 # The Wii's native versions of hot game functions and its GX drawing of the
 # zone and the characters (host/*.inc come in through host64.c).

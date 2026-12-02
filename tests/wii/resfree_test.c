@@ -188,7 +188,7 @@ static void world(struct Model *w, uint32_t grace)
 
 static void frame_check(struct Model *w, uint32_t grace, int busy)
 {
-	struct RfOps ops = { w, facts, destroy, busy };
+	struct RfOps ops = { w, facts, destroy, busy, 0 };
 	/* what the model says is eligible at this hook, before it runs */
 	int want[N];
 
@@ -278,7 +278,7 @@ static void unit(void)
 	world(w, 0);
 	for (int i = 0; i < N; ++i)
 		w->m[i].parent = -1;
-	struct RfOps ops = { w, facts, destroy, 0 };
+	struct RfOps ops = { w, facts, destroy, 0, 0 };
 
 	/* a root released to 0 is destroyed at the next frame, not before */
 	addref(w, 3);
@@ -387,7 +387,7 @@ static void unit(void)
 	for (uint32_t i = 0; i < RF_QUEUE + 5; ++i)
 		rf_note(&w->rf, 0x9000u + 4 * i, 0x200000u + i * 0x100u, 1);
 	CHECK(w->rf.n == RF_QUEUE && w->rf.full == 5 && w->rf.most == RF_QUEUE);
-	struct RfOps busy = { w, facts, destroy, 1 };
+	struct RfOps busy = { w, facts, destroy, 1, 0 };
 
 	rf_frame(&w->rf, 10,
 		 /* (all stale: dropped before the busy rule is reached) */
@@ -399,6 +399,17 @@ static void unit(void)
 	CHECK(w->m[40].alive && w->rf.n == 1 && w->rf.by[RF_BUSY] == 1);
 	rf_frame(&w->rf, w->now, &ops);
 	CHECK(!w->m[40].alive);
+	/* no memory alert: kept, then destroyed once the alert is up */
+	struct RfOps calm = { w, facts, destroy, 0, 1 };
+
+	make(w, 41, -1);
+	addref(w, 41);
+	subref(w, 41);
+	rf_frame(&w->rf, w->now, &calm);
+	rf_frame(&w->rf, w->now, &calm);
+	CHECK(w->m[41].alive && w->rf.n == 1 && w->rf.by[RF_CALM] == 2);
+	rf_frame(&w->rf, w->now, &ops);
+	CHECK(!w->m[41].alive && w->rf.n == 0);
 	/*
 	 * a root noted, then given a parent before the frame: not a root, left
 	 * alone

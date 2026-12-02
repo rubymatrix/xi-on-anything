@@ -10,9 +10,12 @@
  * game's own destroy-if-unreferenced (f_10073b20, the pool as this), which
  * runs its own checks again.
  *
- *   FFXI_PS2_RESFREE=1       on at start. Off by default. The lever
- *                            "resfree" sets or clears the hook; off drops
- *                            the queue.
+ *   FFXI_PS2_RESFREE=1       on at start. The lever "resfree" sets or
+ *                            clears the hook; off drops the queue.
+ *   FFXI_PS2_RESFREE=alert   destroyed only under the memory alert, as the
+ *                            2004 PS2 client purges idle files only when
+ *                            memory runs short. The Wii's default.
+ *   FFXI_PS2_RESFREE=0       off. The default elsewhere.
  *   FFXI_PS2_RESFREE_MS      the grace: how long a resource must stay at 0.
  *                            Default 0, as the PS2: the next frame.
  *   FFXI_PS2_RESFREE_BUSY=1  nothing destroyed while loads are in flight.
@@ -30,7 +33,9 @@
 #include "resfree.h"
 extern GuestFn rt_hook_res_subref;
 static struct Rf g_rf;
+/* 1 on, 2 only under the memory alert (ps2eng.inc pe_mem_alert) */
 static int g_rf_on, g_rf_busy, g_rf_poison;
+static int pe_mem_alert(void);
 static uint32_t g_rf_seen, g_rf_poisoned; /* hook calls, blocks poisoned */
 
 static int rf_handle_ok(uint32_t pool, uint32_t h)
@@ -89,13 +94,14 @@ static void resfree_frame(void)
 	}
 	struct RfOps ops = { 0, rf_facts, rf_destroy,
 			     g_rf_busy &&
-				     (int32_t)rd32(FFXI_RES_TASKS + RD) > 0 };
+				     (int32_t)rd32(FFXI_RES_TASKS + RD) > 0,
+			     g_rf_on == 2 && !pe_mem_alert() };
 	rf_frame(&g_rf, rt_monotonic_ns() / 1000000ull, &ops);
 }
 
 static int resfree_wanted(void)
 {
-	return g_rf_on;
+	return g_rf_on != 0;
 }
 static void resfree_set(int on)
 {
@@ -114,11 +120,18 @@ static void resfree_setup(void)
 	g_rf_busy = getenv("FFXI_PS2_RESFREE_BUSY") &&
 		    getenv("FFXI_PS2_RESFREE_BUSY")[0] == '1';
 	g_rf_poison = p && p[0] == '1';
-	if (e && e[0] == '1') {
+#if defined(FFXI_WII)
+	int mode = e && *e ? (e[0] == '1' ? 1 : e[0] == 'a' ? 2 : 0) : 2;
+#else
+	int mode = e && *e ? (e[0] == '1' ? 1 : e[0] == 'a' ? 2 : 0) : 0;
+#endif
+	if (mode) {
 		resfree_set(1);
+		g_rf_on = mode;
 		fprintf(stderr,
-			"[ps2] resources freed at their last release (FFXI_PS2_RESFREE=1), grace %u ms%s%s\n",
-			g_rf.grace_ms,
+			"[ps2] resources freed at their last release%s (FFXI_PS2_RESFREE=%s), grace %u ms%s%s\n",
+			mode == 2 ? " while the memory alert is up" : "",
+			mode == 2 ? "alert" : "1", g_rf.grace_ms,
 			g_rf_busy ? ", not while loads are in flight" : "",
 			g_rf_poison ? ", the freed blocks poisoned" : "");
 	}
@@ -132,7 +145,10 @@ static void resfree_log(char *out, size_t cap)
 		return;
 	int o = snprintf(out, cap,
 			 " resfree %s: freed at last release %u, skipped",
-			 g_rf_on ? "on" : "off", g_rf.by[RF_FREED]);
+			 g_rf_on == 2 ? "under alert" :
+			 g_rf_on      ? "on" :
+					"off",
+			 g_rf.by[RF_FREED]);
 	for (int r = 1; r < RF_REASONS && o < (int)cap; ++r)
 		o += snprintf(out + o, cap - (size_t)o, " %s %u%s",
 			      rf_reason(r), g_rf.by[r],

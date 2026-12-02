@@ -28,6 +28,7 @@ enum {
 	RF_STALE, /* the handle names another resource, or none */
 	RF_NOTROOT, /* a parent was set since: only roots are destroyed */
 	RF_BUSY, /* kept for later: loads in flight (FFXI_PS2_RESFREE_BUSY) */
+	RF_CALM, /* kept for later: no memory alert (FFXI_PS2_RESFREE=alert) */
 	RF_REASONS
 };
 
@@ -46,6 +47,7 @@ struct RfOps {
 	/* The game's destroy-if-unreferenced. */
 	void (*destroy)(void *ctx, uint32_t handle);
 	int busy; /* loads in flight, 0 when not asked */
+	int calm; /* destroy nothing yet: the memory alert is down */
 };
 
 struct Rf {
@@ -125,6 +127,10 @@ static inline void rf_frame(struct Rf *r, uint64_t now, const struct RfOps *o)
 			++r->by[RF_BUSY];
 			r->q[keep++] = r->q[i];
 			continue;
+		} else if (o->calm) {
+			++r->by[RF_CALM];
+			r->q[keep++] = r->q[i];
+			continue;
 		} else {
 			o->destroy(o->ctx, h);
 			struct RfFacts g;
@@ -143,10 +149,10 @@ static inline void rf_frame(struct Rf *r, uint64_t now, const struct RfOps *o)
 
 static inline const char *rf_reason(int why)
 {
-	static const char *const N[RF_REASONS] = { "freed",	 "refused",
-						   "revived",	 "locked",
-						   "loading",	 "stale",
-						   "not a root", "busy" };
+	static const char *const N[RF_REASONS] = {
+		"freed", "refused",    "revived", "locked",  "loading",
+		"stale", "not a root", "busy",	  "no alert"
+	};
 	return why >= 0 && why < RF_REASONS ? N[why] : "?";
 }
 

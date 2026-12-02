@@ -53,6 +53,11 @@ typedef struct WlD3d8Memory {
     // Optional: [va, va + bytes) was just converted into a texture's copy of the device's own, under the watch (the
     // runtime's wl_xb_phys_converted: its pages give their frames back first while they are not stored to).
     void (*converted)(void *ctx, uint32_t va, uint32_t bytes);
+    // Optional: the device just made its copy of the texture at [va, va + bytes) and offers to hold it. true: the
+    // runtime gives up its own copy of those bytes, so the device's is the only one. A held copy is never given back
+    // for room. It goes only when its key is forgotten or the write watch says its bytes were written again. The
+    // runtime moves the texture to an address of its own with wl_d3d8_rekey before it frees the bytes.
+    bool (*hold)(void *ctx, uint32_t va, uint32_t bytes);
 } WlD3d8Memory;
 
 typedef struct WlD3d8Config {
@@ -144,6 +149,12 @@ void wl_d3d8_set_texture(WlD3d8Device *dev, uint32_t stage, const WlD3d8Image *t
 void wl_d3d8_invalidate(WlD3d8Device *dev, uint32_t va, uint32_t bytes);
 // The resource at key is gone (its last Release): the device drops what it keeps of it.
 void wl_d3d8_forget(WlD3d8Device *dev, uint32_t key);
+// A held texture (WlD3d8Memory.hold) moved from key `key` to `new_key`, its bytes now said to be at `new_va`. The
+// device never reads them again, so new_va only has to be unique. False when no texture has that key.
+bool wl_d3d8_rekey(WlD3d8Device *dev, uint32_t key, uint32_t new_key, uint32_t new_va);
+// The share of the textures' arena that held copies may fill, in percent (0: none are held; 60 by default). Every
+// device's. A copy is held only while it fits and a cache entry stays free for textures that are not held.
+void wl_d3d8_set_hold_pct(uint32_t pct);
 
 // Render targets. color NULL: the back buffer; depth NULL: none. A target that is a texture's surface is
 // drawn in the EFB and copied out where the device's texture of that memory will find it.

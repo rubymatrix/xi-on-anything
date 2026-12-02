@@ -70,6 +70,10 @@ static uint32_t hash(const uint8_t *p, uint32_t n) {
 
 // (its copies retired until GX is past the frame that last drew from them, or the draws sent so far: memory.c)
 static void entry_free(WlD3d8Device *dev, D3d8Texture *t) {
+    if (t->held != 0) {
+        dev->memory.held_n--;
+        dev->memory.held_bytes -= t->held;
+    }
     if (t->recheck_until != 0) {
         // (one made again before, given back for room: its next copy is kept from its copies' addresses too)
         d3d8_mem_old_copy(dev, t->image, t->data_va);
@@ -270,7 +274,7 @@ bool d3d8_textures_evict(WlD3d8Device *dev) {
         if (c->image == NULL && c->alpha_image == NULL && c->tlut_entries == NULL) {
             continue;
         }
-        if (c->used_draw == dev->draw || kept_for_frames(dev, c)) {
+        if (c->used_draw == dev->draw || kept_for_frames(dev, c) || c->held != 0) {
             continue;
         }
         if (c->in_overflow) {
@@ -343,8 +347,9 @@ static bool evict_room(WlD3d8Device *dev, uint32_t bytes, bool spare) {
         const void *pieces[3] = {c->image, c->alpha_image, c->tlut_entries};
         unsigned q;
 
-        if (c->used_draw == dev->draw || (spare && c->used_frame == dev->frame) || kept_for_frames(dev, c)) {
-            continue;
+        if (c->used_draw == dev->draw || (spare && c->used_frame == dev->frame) || kept_for_frames(dev, c) ||
+            c->held != 0) {
+            continue; // (a held copy is the only one: it stays, its pieces fixed)
         }
         for (q = 0; q < 3u; q++) {
             i = d3d8_arena_piece(a, pieces[q]);
@@ -436,6 +441,123 @@ void d3d8_textures_reserve(WlD3d8Device *dev) {
         }
     }
     dev->memory.keep_frames = false;
+}
+
+// ---- the arena compacted (the PS2 2004 client's YmMcb::SysIdle) -----------------------------------------------
+// Held copies are never given back, so the gaps between them stay. At a present the textures' pieces slide down into
+// the gap below them, bottom first, so the free bytes gather into one piece at the top. As on the PS2, a pass runs
+// only while the largest free piece is at most compact_kb (1.5 MB), and stops at its time budget. Under the alert
+// (the largest free piece under alert_kb, 1 MB) GX is waited for and the whole arena is done at once. Only a cache
+// entry's colour and alpha pieces move (no palette ones); targets, scratch and the vertex arrays' pieces stay.
+static uint32_t g_compact_kb = 1536u, g_alert_kb = 1024u, g_compact_us = 500u;
+
+void wl_d3d8_set_compact(uint32_t compact_kb, uint32_t alert_kb, uint32_t budget_us) {
+    g_compact_kb = compact_kb;
+    g_alert_kb = alert_kb;
+    g_compact_us = budget_us;
+}
+
+bool wl_d3d8_memory_alert(const WlD3d8Device *dev) {
+    return dev != NULL && dev->memory.alert;
+}
+
+static bool piece_move(WlD3d8Device *dev, D3d8Texture *t, uint32_t i, unsigned q) {
+    D3d8Arena *a = &dev->memory.arena;
+    uint32_t to = d3d8_arena_gap_start(a, i), n = a->blocks[i].bytes;
+    uint8_t *dst = a->base + to, *src = a->base + a->blocks[i].off;
+    WlGxTexDesc desc;
+
+    if (t->recheck_until != 0) {
+        // (one made again: its next copy is kept from this address too, as entry_free keeps it)
+        d3d8_mem_old_copy(dev, src, t->data_va);
+    }
+    memmove(dst, src, n);
+    wl_gpu_buffer_commit(dst, n);
+    a->blocks[i].off = to;
+    memset(&desc, 0, sizeof desc);
+    desc.width = t->width;
+    desc.height = t->height;
+    desc.mips = t->levels;
+    if (q == 0u) {
+        t->image = dst;
+        desc.image = dst;
+        desc.format = t->gx_format;
+        return wl_gx_tex_init_ex(&t->obj, &desc) == WL_OK;
+    }
+    t->alpha_image = dst;
+    desc.image = dst;
+    desc.format = WL_GX_TEX_I4;
+    return wl_gx_tex_init_ex(&t->alpha_obj, &desc) == WL_OK;
+}
+
+void d3d8_textures_compact(WlD3d8Device *dev) {
+    static uint16_t owner[D3D8_ARENA_BLOCKS];
+    static uint8_t which[D3D8_ARENA_BLOCKS];
+    D3d8Memory *m = &dev->memory;
+    D3d8Arena *a = &m->arena;
+    uint32_t largest, i, k, moved = 0, bytes = 0;
+    uint64_t t0;
+    bool all;
+
+    if (g_compact_kb == 0u || a->base == NULL || a->count > D3D8_ARENA_BLOCKS) {
+        m->alert = false;
+        return;
+    }
+    largest = d3d8_arena_largest(a);
+    m->alert = largest < (g_alert_kb << 10);
+    if (largest > (g_compact_kb << 10) || a->bytes - a->used < largest + (64u << 10)) {
+        return; // (room enough, or so little apart from the largest piece that moving gains nothing)
+    }
+    all = m->alert;
+    t0 = wl_platform_time_us();
+    if (all) {
+        (void)d3d8_sync(dev, WL_D3D8_WAIT_ROOM); // (GX done with every piece: all of them may move)
+        (void)d3d8_retired_release(dev, false);
+    }
+    for (i = 0; i < a->count; i++) {
+        owner[i] = 0xFFFFu;
+    }
+    for (k = 0; k < dev->tex_cache_n; k++) {
+        const D3d8Texture *c = &dev->cache[k];
+
+        if (!c->valid || c->in_overflow || c->tlut_entries != NULL || c->image == NULL ||
+            (!all && !wl_gx_frame_retired(c->gx_frame))) {
+            continue;
+        }
+        i = d3d8_arena_piece(a, c->image);
+        if (i < a->count) {
+            owner[i] = (uint16_t)k;
+            which[i] = 0u;
+        }
+        i = d3d8_arena_piece(a, c->alpha_image);
+        if (i < a->count) {
+            owner[i] = (uint16_t)k;
+            which[i] = 1u;
+        }
+    }
+    for (i = 0; i < a->count; i++) {
+        if (owner[i] == 0xFFFFu || a->blocks[i].off == d3d8_arena_gap_start(a, i) ||
+            d3d8_mem_is_old_copy(dev, a->base + d3d8_arena_gap_start(a, i))) {
+            continue; // (an emulator could take a copy made again at that address for this one: memory.c)
+        }
+        bytes += a->blocks[i].bytes;
+        if (!piece_move(dev, &dev->cache[owner[i]], i, which[i])) {
+            entry_free(dev, &dev->cache[owner[i]]); // (no object for its new place: made again at its next use)
+        }
+        moved++;
+        if (!all && wl_platform_time_us() - t0 >= g_compact_us) {
+            break;
+        }
+    }
+    if (moved != 0) {
+        // (GX's texture cache and the maps' shadow may hold the old addresses)
+        wl_gx_direct_texture_invalidate();
+        m->reused = true;
+        dev->dstats.compact_moves += moved;
+        dev->dstats.compact_kb += bytes >> 10;
+        dev->dstats.compact_us += (uint32_t)(wl_platform_time_us() - t0);
+        dev->dstats.compact_full += all;
+    }
 }
 
 // xi crowdtex (wl_d3d8_set_texevict): at a present, the overflow's textures not drawn in this frame or the one before
@@ -607,6 +729,10 @@ static uint32_t watch_arm(WlD3d8Device *dev, const D3d8Texture *t) {
 
 // Whether t's bytes are read and hashed at this use (its header the same as when it was made)
 static bool needs_check(WlD3d8Device *dev, D3d8Texture *t) {
+    if (t->held != 0) {
+        // (its bytes are gone from the guest: only a new upload, which the watch sees, makes it again)
+        return t->used_draw != dev->draw && dev->cfg.mem.written(dev->cfg.mem.ctx, t->data_va, t->data_bytes, t->stamp);
+    }
     if (t->dirty) {
         return true; // (an invalidate of its memory: Lock, a copy into it)
     }
@@ -973,6 +1099,59 @@ static void hint_note(WlD3d8Device *dev, uint32_t key, uint16_t *hint, uint32_t 
     }
 }
 
+// ---- held copies (WlD3d8Memory.hold) ----------------------------------------------------------------------------
+// The PS2 keeps one copy of a texture in main memory and treats video memory as a cache. GX draws straight from
+// MEM2, so here the device's copy can be that one copy: the runtime frees its own and the device keeps this one
+// until the texture is forgotten or written again. Held copies are bounded so the textures not held still find room.
+enum { D3D8_HOLD_FREE_ENTRIES = 64 };
+static uint32_t g_hold_pct = 60u;
+
+void wl_d3d8_set_hold_pct(uint32_t pct) {
+    g_hold_pct = pct > 90u ? 90u : pct;
+}
+
+static uint32_t piece_bytes(const WlD3d8Device *dev, const void *p, size_t asked);
+
+static void hold_offer(WlD3d8Device *dev, D3d8Texture *t) {
+    D3d8Memory *m = &dev->memory;
+    const D3d8Arena *a = &m->arena;
+    uint32_t bytes;
+
+    if (dev->cfg.mem.hold == NULL || g_hold_pct == 0u || m->alert || t->stamp == 0 || t->palette_size != 0 || t->in_overflow ||
+        a->base == NULL || !d3d8_arena_owns(a, t->image) ||
+        (t->alpha_image != NULL && !d3d8_arena_owns(a, t->alpha_image)) ||
+        m->held_n + 1u + D3D8_HOLD_FREE_ENTRIES > dev->tex_cache_n) {
+        return;
+    }
+    bytes = piece_bytes(dev, t->image, 0) + piece_bytes(dev, t->alpha_image, 0);
+    if (bytes == 0 || (uint64_t)(m->held_bytes + bytes) * 100u > (uint64_t)a->bytes * g_hold_pct) {
+        return;
+    }
+    if (!dev->cfg.mem.hold(dev->cfg.mem.ctx, t->data_va, t->data_bytes)) {
+        return;
+    }
+    t->held = bytes;
+    m->held_n++;
+    m->held_bytes += bytes;
+}
+
+bool d3d8_textures_rekey(WlD3d8Device *dev, uint32_t key, uint32_t new_key, uint32_t new_va) {
+    unsigned i;
+
+    for (i = 0; i < dev->tex_cache_n; i++) {
+        D3d8Texture *t = &dev->cache[i];
+
+        if (t->key == key && t->data_va != 0) {
+            t->key = new_key;
+            t->data_va = new_va;
+            t->stamp = watch_arm(dev, t);
+            t->kept.gen = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 D3d8Texture *d3d8_texture(WlD3d8Device *dev, uint32_t stage) {
     const WlD3d8Image *im = &dev->tex[stage];
     uint32_t key = im->key != 0 ? im->key : im->data_va, i, oldest = 0;
@@ -1026,8 +1205,9 @@ D3d8Texture *d3d8_texture(WlD3d8Device *dev, uint32_t stage) {
             twin = c; // (texmem: another header's copy of the same bytes, format and size)
         }
         // (the entry for a new one: an empty one, else the one drawn longest ago that this draw does not use)
-        if (o->data_va != 0 && (c->data_va == 0 || o->used_draw == dev->draw ||
-                                (c->used_draw != dev->draw && c->used_draw < o->used_draw))) {
+        if (c->held == 0 &&
+            (o->held != 0 || (o->data_va != 0 && (c->data_va == 0 || o->used_draw == dev->draw ||
+                                                  (c->used_draw != dev->draw && c->used_draw < o->used_draw))))) {
             oldest = i;
         }
     }
@@ -1107,6 +1287,9 @@ D3d8Texture *d3d8_texture(WlD3d8Device *dev, uint32_t stage) {
     streak = t != NULL && !t->valid && t->retry_frame != 0 && t->data_va == im->data_va ? t->retry_streak : 0u;
     if (t == NULL) {
         t = &dev->cache[oldest];
+        if (t->held != 0) {
+            return NULL; // (every entry held: the hold's bound keeps this from happening)
+        }
         if (t->image != NULL || t->alpha_image != NULL || t->tlut_entries != NULL) {
             dev->dstats.textures_slot_reused++; // (xi texfirst S3: a texture given back for its entry, not for room)
         }
@@ -1191,6 +1374,7 @@ D3d8Texture *d3d8_texture(WlD3d8Device *dev, uint32_t stage) {
         // (its guest pages go first where the guest is paged: read again only if this copy goes or they change)
         dev->cfg.mem.converted(dev->cfg.mem.ctx, t->data_va, t->data_bytes);
     }
+    hold_offer(dev, t);
     if (old_image != NULL) {
         t->recheck_until = dev->frame + D3D8_TEX_RECHECK_FRAMES;
     }

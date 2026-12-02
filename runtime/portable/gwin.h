@@ -45,6 +45,13 @@ void gwin_stats(GwinStats *s);
  * Callers hold the guest lock (the runtime's own startup code runs before any other thread). */
 uint32_t gheap_alloc(uint32_t size, int zero);
 void gheap_free(uint32_t p);
+#ifdef FFXI_WII
+/*
+ * As gheap_free, and the block's whole pages go to the pager to drop whatever
+ * FFXI_WII_GHEAP_DISCARD says: for a block whose bytes nobody reads again.
+ */
+void gheap_free_dead(uint32_t p);
+#endif
 uint32_t gheap_realloc(uint32_t p, uint32_t size, int zero, int in_place_only);
 uint32_t gheap_size(uint32_t p); /* ~0u if p is not a live block */
 uint32_t gheap_strdup(const char *s);

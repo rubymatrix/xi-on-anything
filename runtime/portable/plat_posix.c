@@ -273,6 +273,8 @@ void plat_decommit(void *p, size_t size)
 		memset(p, 0, size);
 }
 #elif defined(FFXI_WII)
+uint32_t xi_arenas_kb(void) __attribute__((weak));
+
 /*
  * The Wii (libogc, newlib with its pthreads). Guest addresses are the MMU's
  * effective addresses 0 to 512 MB (mmu_wii.h), so a guest address is a host
@@ -315,21 +317,34 @@ static uint32_t frames_kb(const char *swap)
 	uint32_t keep = h ? (uint32_t)strtoul(h, NULL, 10) :
 			    (cut ? 11u : 12u) + pics + diag;
 	uint32_t wide_kb = h || whole_mb ? 0u : xi_wii_wide_keep_kb();
+	/*
+	 * The role arenas (arenas_wii.h) are carved already and part of the
+	 * keep: the heap's share is that much smaller, the guest's the same.
+	 */
+	uint32_t arenas_kb = xi_arenas_kb ? xi_arenas_kb() : 0u;
 	uint32_t kb;
 
+	if (arenas_kb > (keep << 10) / 2u)
+		arenas_kb = (keep << 10) / 2u;
+	free2_kb += arenas_kb;
 	if (whole_mb)
 		kb = (free2 > keep + 1 ? free2 - keep : 1) << 10;
 	else if (free2_kb > ((keep + 1) << 10) + wide_kb)
 		kb = (free2_kb - (keep << 10) - wide_kb) & ~63u;
 	else
 		kb = 1024u;
+	if (kb + 1024u > free2_kb - arenas_kb)
+		kb = free2_kb - arenas_kb > 2048u ?
+			     (free2_kb - arenas_kb - 1024u) & ~63u :
+			     1024u;
 	/* The cut counts on the tables going to MEM1. */
 	if (cut && !h)
-		xi_mmu_keep((keep << 10) + wide_kb);
+		xi_mmu_keep((keep << 10) + wide_kb - arenas_kb);
 	xi_logf("[mmu] frames: %u KB of MEM2's %u KB free", (unsigned int)kb,
-		(unsigned int)free2_kb);
-	xi_logf("[mmu] host keeps %u MB + %u KB (%s)", (unsigned int)keep,
-		(unsigned int)wide_kb,
+		(unsigned int)(free2_kb - arenas_kb));
+	xi_logf("[mmu] host keeps %u MB + %u KB, of it %u KB in arenas (%s)",
+		(unsigned int)keep, (unsigned int)wide_kb,
+		(unsigned int)arenas_kb,
 		h   ? "FFXI_WII_HOST_MB" :
 		cut ? "tables in MEM1" :
 		      "tables in MEM2");

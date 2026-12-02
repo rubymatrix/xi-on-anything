@@ -213,6 +213,9 @@ typedef struct D3d8Texture {
     D3d8WatchKept kept;  // watchask: its "not written" kept (d3d8_watch_kept; gen 0: none)
     uint32_t recheck_until; // without a stamp: checked at every use until this frame (its bytes changed lately)
     bool valid;      // the GX copy is made
+    // the only copy, its pieces' bytes (0: not held): the runtime gave its own up (WlD3d8Memory.hold). Never given back
+    // for room.
+    uint32_t held;
     bool in_overflow; // (xi crowdtex) a piece of its copy is the overflow's (wl_d3d8_set_texevict)
     // (xi crowdtex) a texture that found no room with texevict on: tried again after 1, 2, 4 ... 32 frames, this the
     // count of tries that found none (kept across the retry's entry_free; 0 once made)
@@ -326,6 +329,10 @@ typedef struct D3d8Memory {
     // textures of this frame and the last not given back for it, nor the vertex arrays' region (the overflow first).
     // Every other ask (targets, the park, scratch, cube and volume makes), and a copy's ask the overflow refused, as before
     bool keep_frames;
+    // the textures held (WlD3d8Memory.hold) and their pieces' bytes
+    uint32_t held_n, held_bytes;
+    // the largest free piece under the alert's size at the last present (texture.c d3d8_textures_compact)
+    bool alert;
 } D3d8Memory;
 
 typedef struct D3d8StateCache D3d8StateCache; // (combine.c's)
@@ -587,6 +594,8 @@ void d3d8_mem_old_copy(WlD3d8Device *dev, const void *p, uint32_t data_va);
 // Whether a copy of the texture at data_va was given up in the last D3D8_OLD_COPY_FRAMES frames (its next copy is one
 // made again, even after the texture was given back for room)
 bool d3d8_mem_had_copies(const WlD3d8Device *dev, uint32_t data_va);
+// whether p is the address of a copy made again in the last frames (d3d8_mem_old_copy)
+bool d3d8_mem_is_old_copy(const WlD3d8Device *dev, const void *p);
 // Whether pieces are retired (else the old way: GX waited for before a piece it may read is given back)
 bool d3d8_retiring(const WlD3d8Device *dev);
 // The pieces GX is past given back (all: wait for GX first; false when that wait failed and some are kept)
@@ -821,6 +830,8 @@ void d3d8_texture_bind_given(WlD3d8Device *dev, uint32_t map, const WlGxTexObj *
                              const WlGxSampler *s);
 void d3d8_textures_invalidate(WlD3d8Device *dev, uint32_t va, uint32_t bytes);
 void d3d8_textures_forget(WlD3d8Device *dev, uint32_t key);
+bool d3d8_textures_rekey(WlD3d8Device *dev, uint32_t key, uint32_t new_key, uint32_t new_va);
+void d3d8_textures_compact(WlD3d8Device *dev);
 void d3d8_textures_clear(WlD3d8Device *dev);
 // One texture given back for room (memory.c, the GPU waited for): false when none can go.
 bool d3d8_textures_evict(WlD3d8Device *dev);

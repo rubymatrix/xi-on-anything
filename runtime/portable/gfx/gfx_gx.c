@@ -45,6 +45,7 @@
 #include "plat.h"
 #include "runtime.h"
 #include "app_wii.h"
+#include "arenas_wii.h"
 #include "wii_wide.h"
 #if defined(__wii__)
 #include "zone_time.h"
@@ -115,6 +116,11 @@ struct GfxTex {
 	 * texels
 	 */
 	uint8_t linear;
+	/*
+	 * FFXI_D3D_TEX_ONCE: 1 the device holds the only copy of its texels
+	 * (mem_hold), 2 its guest bytes let go (gfx_tex_drop_guest)
+	 */
+	uint8_t held;
 	/* a render target being read back: what its address is, for the read */
 	void *read_dst;
 	uint32_t bytes; /* a target's: what its address stands for */
@@ -556,6 +562,83 @@ static uint32_t mem_watch(void *ctx, uint32_t va, uint32_t bytes)
 	return map_get(va) || tall_get(va) || bufs_get(va, bytes) ? g_clock : 0;
 }
 
+/*
+ * FFXI_D3D_TEX_ONCE (d3d8.c): one copy of each texture, as on the PS2. The
+ * device offers to hold its GX copy once made; a texture whose texels are the
+ * guest's own takes the offer, and d3d8.c frees the guest's copy at its next
+ * draw (gfx_tex_drop_guest).
+ */
+static int g_hold;
+static uint32_t g_held_next, g_held_rects;
+/* the memory alert (gfx_gx_mem_alert): its size, MEM2's part as of a present */
+static uint32_t g_alert_kb = 1024u;
+static int g_heap_alert;
+
+static uint32_t env_u32(const char *k, uint32_t def)
+{
+	const char *e = getenv(k);
+
+	return e && *e ? (uint32_t)strtoul(e, NULL, 10) : def;
+}
+
+/*
+ * MEM2's part of the alert. newlib's heap gives no largest free block without
+ * its lock, so the alert is MEM2's room past the heap under the alert's size
+ * while an allocation failed in the last 128 presents.
+ */
+static void heap_alert_present(void)
+{
+	static uint32_t failed, since = 0xFFFFu;
+	struct XiHeapRoom hr;
+
+	xi_heap_room(&hr);
+	if (hr.failed != failed)
+		failed = hr.failed, since = 0;
+	else if (since < 0xFFFFu)
+		++since;
+	g_heap_alert = hr.unclaimed2 < (g_alert_kb << 10) && since < 128u;
+}
+
+int gfx_gx_mem_alert(void)
+{
+	return g_heap_alert || (g_dev && wl_d3d8_memory_alert(g_dev));
+}
+
+static bool mem_hold(void *ctx, uint32_t va, uint32_t bytes)
+{
+	(void)ctx;
+	(void)bytes;
+	GfxTex *t = map_get(va);
+
+	if (!g_hold || !t || t->own || t->tall || t->use != GFX_USE_SAMPLE ||
+	    t->type != GFX_TEX_2D || t->im.data_va != va || va >= 0x20000000u)
+		return false;
+	t->held = 1;
+	return true;
+}
+
+/*
+ * Held textures move to addresses of their own past the targets' (0xF8000000
+ * up), where nothing is read: the guest's address is free for a new block.
+ */
+int gfx_tex_drop_guest(GfxTex *t)
+{
+	uint32_t va;
+
+	if (!t || t->held != 1 || !g_dev)
+		return 0;
+	va = 0xF8000000u + (g_held_next++ & 0x1FFFFFu) * 64u;
+	if (!wl_d3d8_rekey(g_dev, t->im.key, va, va)) {
+		t->held = 0;
+		return 0;
+	}
+	map_drop(t);
+	t->im.key = t->im.data_va = va;
+	map_put(t);
+	t->held = 2;
+	return 1;
+}
+
 static bool mem_written(void *ctx, uint32_t va, uint32_t bytes, uint32_t stamp)
 {
 	(void)ctx;
@@ -680,6 +763,25 @@ int gfx_init(void *sdl_window, int vsync)
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.mem.ptr = mem_ptr, cfg.mem.watch = mem_watch,
 	cfg.mem.written = mem_written;
+	{
+		const char *e = getenv("FFXI_D3D_TEX_ONCE");
+
+		g_hold = e && atoi(e) != 0;
+		if (g_hold)
+			cfg.mem.hold = mem_hold;
+		e = getenv("FFXI_GX_HOLD_PCT");
+		if (e && *e)
+			wl_d3d8_set_hold_pct((uint32_t)strtoul(e, NULL, 10));
+		/*
+		 * The 2004 PS2 client's compaction and alert (xiwl texture.c
+		 * d3d8_textures_compact): FFXI_GX_COMPACT_KB (1536, 0 none),
+		 * FFXI_GX_ALERT_KB (1024), FFXI_GX_COMPACT_US (500 a frame)
+		 */
+		g_alert_kb = env_u32("FFXI_GX_ALERT_KB", 1024u);
+		wl_d3d8_set_compact(env_u32("FFXI_GX_COMPACT_KB", 1536u),
+				    g_alert_kb,
+				    env_u32("FFXI_GX_COMPACT_US", 500u));
+	}
 	cfg.width = g_view_w;
 	cfg.height = 480;
 	/* (16:9: x times 0.75 into the EFB, the TV stretching it back) */
@@ -1395,6 +1497,7 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 			       t->fmt, t->w, t->h);
 		return;
 	}
+	t->held = 0;
 	va = va_of(src);
 	use_pitch = pitch;
 	if ((!dxt && (pitch & 63u)) || !in_guest(src)) {
@@ -1431,6 +1534,11 @@ void gfx_tex_upload_rect(GfxTex *t, uint32_t face, uint32_t level, uint32_t x,
 
 	if (!xbox_format(t->fmt, &bpp, &dxt))
 		return;
+	if (t->held == 2) {
+		/* (the guest's copy is gone: the held one is kept as it was) */
+		++g_held_rects;
+		return;
+	}
 	if (t->own && !dxt) {
 		for (uint32_t r = 0; r < h && y + r < t->h; ++r)
 			memcpy(t->own + (y + r) * t->own_pitch + x * bpp,
@@ -2381,6 +2489,26 @@ static void light_log(const GfxDraw *d, uint32_t n)
  * freed once GX is past the last frame that called them; a slot keeps one per
  * layout (the scene and its shadow).
  */
+/*
+ * The lists' memory: MEM2's zone-lists arena first (arenas_wii.h), the heap
+ * when it has no room
+ */
+#pragma weak xi_arena_alloc
+#pragma weak xi_arena_free
+
+static void *list_mem(uint32_t bytes)
+{
+	void *p = xi_arena_alloc ? xi_arena_alloc(XI_ARENA_ZONE, bytes) : NULL;
+
+	return p ? p : memalign(32, bytes);
+}
+
+static void list_mem_free(void *p)
+{
+	if (!(xi_arena_free && xi_arena_free(p)))
+		free(p);
+}
+
 struct NativeList {
 	WlGxDirectList gl;
 	void *mem;
@@ -3521,7 +3649,7 @@ static void native_frame(void)
 				g_zst.list_bytes -= l->bytes;
 			else
 				g_nst.list_bytes -= l->bytes;
-			free(l->mem);
+			list_mem_free(l->mem);
 			free(l);
 			g_nst.freed++;
 		} else
@@ -3693,7 +3821,7 @@ static int native_draw(const GfxDraw *d, uint32_t n, uint32_t prim,
 				       NULL;
 
 			if (nl)
-				nl->mem = memalign(32, room);
+				nl->mem = list_mem(room);
 			if (nl && nl->mem &&
 			    wl_d3d8_external_record(g_dev, prim, idx, n,
 						    nl->mem, room, &nl->gl) &&
@@ -3710,7 +3838,7 @@ static int native_draw(const GfxDraw *d, uint32_t n, uint32_t prim,
 				*x->list = nl;
 				done = 1;
 			} else if (nl) {
-				free(nl->mem);
+				list_mem_free(nl->mem);
 				free(nl);
 			}
 		}
@@ -4730,7 +4858,7 @@ static struct NativeList *native_group_list(const struct GfxNative *x)
 		room ? (struct NativeList *)calloc(1, sizeof(*nl)) : NULL;
 
 	if (nl)
-		nl->mem = memalign(32, room);
+		nl->mem = list_mem(room);
 	if (nl && nl->mem &&
 	    wl_d3d8_external_record_n(g_dev, x->nops, prims, idx, counts,
 				      nl->mem, room, &nl->gl)) {
@@ -4747,7 +4875,7 @@ static struct NativeList *native_group_list(const struct GfxNative *x)
 		return nl;
 	}
 	if (nl) {
-		free(nl->mem);
+		list_mem_free(nl->mem);
 		free(nl);
 	}
 	return NULL;
@@ -8350,6 +8478,7 @@ void gfx_present(GfxTex *backbuffer)
 		return;
 	if (backbuffer && backbuffer != g_bb)
 		g_bb = backbuffer;
+	heap_alert_present();
 	crowd_present();
 	const unsigned int px_drawn = px_arm_now();
 	/*
@@ -9347,6 +9476,19 @@ void gfx_present(GfxTex *backbuffer)
 				       1000.0,
 			       (unsigned int)(ms.retire_waits -
 					      mw.retire_waits));
+			rt_log("[gx] held: %u textures, %u KB (the only copies), partial uploads to them skipped %u; compacted: %u pieces, %u KB in %.1f ms, %u full passes since the last line; memory alert %s (arena %s, MEM2 %s)\n",
+			       (unsigned int)ms.held,
+			       (unsigned int)(ms.held_bytes >> 10),
+			       (unsigned int)g_held_rects,
+			       (unsigned int)(dr.compact_moves -
+					      dw.compact_moves),
+			       (unsigned int)(dr.compact_kb - dw.compact_kb),
+			       (dr.compact_us - dw.compact_us) / 1000.0,
+			       (unsigned int)(dr.compact_full -
+					      dw.compact_full),
+			       gfx_gx_mem_alert() ? "up" : "down",
+			       wl_d3d8_memory_alert(g_dev) ? "up" : "down",
+			       g_heap_alert ? "up" : "down");
 			mw = ms;
 			dw = dr;
 			uw = ds.unsupported_memory;

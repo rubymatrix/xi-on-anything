@@ -1261,7 +1261,7 @@ void gxchars_setup(int wrapped)
 	gxc_cache_init(&g_cache, kb << 10, release_list);
 	if (g_mode) {
 		g_ring_half = (ring << 10) & ~31u;
-		g_ring = (uint8_t *)malloc(2 * (size_t)g_ring_half + 32);
+		g_ring = (uint8_t *)gxc_alloc32(2 * (size_t)g_ring_half);
 		if (!g_ring) {
 			rt_log("[gxchars] no memory for the arrays' ring (%u KB): off\n",
 			       2 * ring);
