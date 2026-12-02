@@ -59,9 +59,7 @@
 #include "gwin.h"
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
-#ifdef FFXI_WII
 #include "addons/host.h"
-#endif
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
@@ -248,6 +246,12 @@ static void hide_apply(void);
 static int g_own_shadows =
 	-1; /* the player's Config > Shadows while host64 holds it at Off (game_shadows_follow) */
 static int g_fx_touched, g_host_touched;
+/*
+ * Config's sound effect and music volumes (ids 9 and 10, 0..100) for every
+ * character, from modern.cfg (effects_volume, music_volume). -1: each
+ * character keeps its own (volume_follow).
+ */
+static int g_volume[2] = { -1, -1 };
 /*
  * UI Scale as the player picked it (modern.cfg's ui_scale), 0 before any pick.
  * A phone's interface is refitted to its screen at every start (display_fit.c),
@@ -1768,6 +1772,10 @@ static void save(void)
 			fprintf(f, "addon_scale=%g\n", (double)g_addon_px);
 			if (g_ui_scale > 0.0f)
 				fprintf(f, "ui_scale=%g\n", (double)g_ui_scale);
+			if (g_volume[0] >= 0)
+				fprintf(f, "effects_volume=%d\n", g_volume[0]);
+			if (g_volume[1] >= 0)
+				fprintf(f, "music_volume=%d\n", g_volume[1]);
 			if (g_setup.nameplate_fix && g_setup.nameplate_sx &&
 			    g_setup.nameplate_sy)
 				fprintf(f,
@@ -5113,6 +5121,103 @@ static void game_shadows_follow(void)
 	}
 }
 
+/*
+ * The volumes shared with the launcher. The game keeps them per character in
+ * cnf.dat and loads that file at login and at each zone change, without going
+ * through CONFIG_SET. The Config menu's sliders do go through it, so the wrap
+ * tells a player's change from a load: a change becomes modern.cfg's, and a
+ * load is set back to modern.cfg's. The launcher writes the file while the
+ * game runs, so it is read again when it changes.
+ */
+enum { VOLUME_IDS = 9 }; /* 9 sound effects, 10 music */
+static const char *const VOLUME_KEYS[2] = { "effects_volume", "music_volume" };
+
+static void volume_read(const char *path)
+{
+	char buf[64];
+
+	for (int k = 0; k < 2; ++k) {
+		long v = -1;
+
+		if (cfg_value(path, VOLUME_KEYS[k], buf, sizeof(buf)))
+			v = strtol(buf, NULL, 10);
+		g_volume[k] = v >= 0 && v <= 100 ? (int)v : -1;
+	}
+}
+
+#ifdef FFXI_WRAP_CONFIG_SET
+static int g_volume_setting, g_volume_changed;
+static SDL_Time g_volume_mtime;
+
+static SDL_Time volume_file_time(const char *path)
+{
+	SDL_PathInfo info;
+
+	return SDL_GetPathInfo(path, &info) ? info.modify_time : 0;
+}
+
+static void volume_wrap(Guest *g)
+{
+	uint32_t id = rt_arg(g, 0);
+	int k = (int)id - VOLUME_IDS;
+
+	rt_orig_config_set(g);
+	if (g_volume_setting || k < 0 || k > 1)
+		return;
+
+	uint32_t eax = g->eax;
+	int v = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+
+	g->eax = eax;
+	if (v >= 0 && v <= 100 && v != g_volume[k]) {
+		g_volume[k] = v;
+		g_volume_changed = 1;
+	}
+}
+
+static void volume_follow(void)
+{
+	char path[1100];
+	uint8_t b[8];
+	uint64_t when;
+
+	join(g_data_dir, "modern.cfg", path, sizeof(path));
+	if (g_volume_changed) {
+		g_volume_changed = 0;
+		g_host_touched = 1;
+		save();
+		g_volume_mtime = volume_file_time(path);
+		fprintf(stderr,
+			"[modern] volumes from the game's Config: effects %d, music %d\n",
+			g_volume[0], g_volume[1]);
+	}
+
+	SDL_Time t = volume_file_time(path);
+
+	if (t != g_volume_mtime) {
+		g_volume_mtime = t;
+		volume_read(path);
+	}
+	/* Not in the world yet: the lobby has its own volume. */
+	if (xi_packet_last(0, 0x00A, b, sizeof(b), &when) < 8)
+		return;
+	for (int k = 0; k < 2; ++k) {
+		uint32_t id = (uint32_t)(VOLUME_IDS + k);
+		int cur = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+
+		if (g_volume[k] < 0 || cur < 0 || cur > 100 ||
+		    cur == g_volume[k])
+			continue;
+		g_volume_setting = 1;
+		guest_call(CONFIG_SET, 2,
+			   (uint32_t[]){ id, (uint32_t)g_volume[k] });
+		g_volume_setting = 0;
+		fprintf(stderr, "[modern] %s: %d -> %d (modern.cfg)\n",
+			VOLUME_KEYS[k], cur, g_volume[k]);
+	}
+}
+#endif
+
 #ifdef FFXI_WII
 /*
  * The PS2 client's limits (FFXI_PS2, on by default on the Wii): host64.c's
@@ -5512,6 +5617,9 @@ void modern_frame(void)
 		SDL_SetAtomicInt(&g_menus_in, 1);
 	}
 	game_shadows_follow();
+#ifdef FFXI_WRAP_CONFIG_SET
+	volume_follow();
+#endif
 }
 
 void modern_init(const ModernSetup *setup)
@@ -5593,4 +5701,10 @@ void modern_init(const ModernSetup *setup)
 		if (v == 0 || v == 2)
 			g_own_shadows = (int)v;
 	}
+	volume_read(path);
+#ifdef FFXI_WRAP_CONFIG_SET
+	g_volume_mtime = volume_file_time(path);
+	if (FFXI_MODERN)
+		rt_wrap_config_set = volume_wrap;
+#endif
 }
