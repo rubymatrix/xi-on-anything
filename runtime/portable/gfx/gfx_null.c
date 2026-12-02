@@ -201,6 +201,10 @@ int gfx_sun_shadows_on(void)
 {
 	return 0;
 }
+void gfx_set_sun_shadows_unseen(int unseen)
+{
+	(void)unseen;
+}
 float gfx_sun_prime(float *center)
 {
 	(void)center;

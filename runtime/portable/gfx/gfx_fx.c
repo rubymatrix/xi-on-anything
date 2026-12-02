@@ -554,14 +554,22 @@ float gfx_fx_get(const char *key)
 	return p ? *p : 0.0f;
 }
 
+static int g_sun_unseen;
+
+void gfx_set_sun_shadows_unseen(int unseen)
+{
+	g_sun_unseen = unseen != 0;
+}
+
 /*
  * Sun shadows are on: effects on, a sun strength, and characters among the
- * casters.
+ * casters. Not while characters' sun shadows can't be seen
+ * (gfx_set_sun_shadows_unseen).
  */
 int gfx_sun_shadows_on(void)
 {
 	if (g_fxs.scene >= 0.5f && g_fxs.scene_shadows > 0.0f &&
-	    gfx_world_supported())
+	    gfx_world_supported() && !g_sun_unseen)
 		return 1; /* the scene renderer's own, characters casting */
 	return g_fxs.fx != 0.0f && g_fxs.sun > 0.0f &&
 	       g_fxs.sun_casters != 2.0f;
