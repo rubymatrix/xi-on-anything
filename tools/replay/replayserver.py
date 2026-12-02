@@ -69,7 +69,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import staticserver as ss  # noqa: E402
-from replayscene import Scene, transform  # noqa: E402
+from replayscene import NPC_FORM, Scene, transform  # noqa: E402 pylint: disable=wrong-import-position
 
 HOME = -1   # the home scene's index
 TAIL = 2.0  # seconds after a scene's end before the zone change
@@ -115,6 +115,9 @@ def scene_flags():
     ap.add_argument('--zone', type=int, help='the scene plays in this zone instead, with nothing of the recorded one')
     ap.add_argument('--at', help='with --zone: where the character stands, x,y,z[,rotation]')
     ap.add_argument('--hour', help="the Vana'diel time (H or H:MM) when the character arrives: the zone-in's clock moved back to it")
+    ap.add_argument('--npc', action='append',
+                    help="spawn one of the zone's NPCs from its npc_list "
+                    f'row: {NPC_FORM} (again for more)')
     ap.add_argument('--weather', help='the zone is in this weather (a name or id) when the character arrives')
     return ap
 

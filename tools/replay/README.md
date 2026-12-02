@@ -180,6 +180,7 @@ What reshapes a scene, applied in this order whatever the order on the line:
 | `--players N` | N geared characters in rings around the zone-in, looks copied from recorded NPCs (`--looks a.jsonl,b.jsonl`) |
 | `--echo` | with `--players`: they repeat what the character does to itself (`--echo-spread S` staggers them over S seconds; `--echo-spells a,b` or `all`: each casts these self spells, like `haste`, `regen-iii` or `enfire`, in place of the recorded ones, so they cast different spells at a time) |
 | `--hour H[:MM]` | the character arrives at this Vana'diel time: the zone-in's clock moves back to it (never forward, within a day, as `!perftime` does), and the client runs its clock, sun and sky from there. Any recording at any time of day |
+| `--npc i,model,x,y,z[,rot[,flags[,namevis[,prefix]]]]` | spawn one of the zone's own NPCs at entity index i, as its LandSandBoat `npc_list` row has it (model from the row's look, e.g. `0x0911`), a second in; repeat for more. Its name comes from the zone's list |
 | `--weather W` | the zone is in weather W (a name or id) when the character arrives: the client starts a weather's effects only at a zone-in, and only in a zone that has that weather |
 
 A flag missing the flag it needs (`--echo` without `--players`, `--at`

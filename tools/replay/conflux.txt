@@ -1,0 +1,5 @@
+# Rabao's Veridical Conflux and the ??? beside it, spawned as LandSandBoat's npc_list has them, at
+# 11:00 (the time of the report of a pink sheet over the screen). The lighting visit moved there.
+#   python3 tools/replay/replay.py run tools/replay/conflux.txt --play rabao-conflux
+scenes/home-1.jsonl --home --label home
+scenes/lighting-2.jsonl --label rabao-conflux --group effects --zone 247 --at 1.8,8.0,112.0,192 --hour 11 --npc 148,0x0911,0.6,8.0,120.0,0,0x8001,112,2 --npc 151,0x0916,3.0,8.0,120.0,0,1,96,34

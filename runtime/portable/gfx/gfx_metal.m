@@ -867,6 +867,7 @@ GfxBuf *gfx_buf_create(uint32_t size)
 }
 
 static void sun_cache_forget(id<MTLBuffer> buf);
+static void glows_redrawn(const GfxTex *t);
 
 void gfx_buf_destroy(GfxBuf *b)
 {
@@ -1319,6 +1320,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	if (!src || !dst || src->tex.pixelFormat != dst->tex.pixelFormat ||
 	    !w || !h)
 		return;
+	glows_redrawn(dst);
 	@autoreleasepool {
 		flush_pass();
 		/*
@@ -1574,6 +1576,8 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 		flush_pass(); /* a clear nothing drew after still happens */
 	}
 	g_rt = color, g_rt_face = face, g_rt_level = level, g_ds = depth;
+	if (color)
+		glows_redrawn(color);
 }
 
 /* --- pipelines --- */
@@ -2102,6 +2106,8 @@ typedef struct Glow {
 	MTLPrimitiveType prim;
 	uint32_t n, vstart;
 	uint8_t itype, cull, ntex;
+	uint8_t stale; /* a target it sampled was drawn again */
+	const GfxTex *targets[8]; /* the render targets it sampled, else NULL */
 	int32_t zbias;
 } Glow;
 
@@ -2120,6 +2126,20 @@ static void glows_clear(void)
 			[g->tex[t] release];
 	}
 	g_nglows = 0;
+}
+
+/*
+ * The game draws some effect textures into small targets and reuses them in
+ * the frame. A glow that sampled one is drawn again only at the frame's end,
+ * when the target holds something else. Drop those once t is drawn or copied
+ * to again.
+ */
+static void glows_redrawn(const GfxTex *t)
+{
+	for (uint32_t i = 0; i < g_nglows; ++i)
+		for (int k = 0; k < g_glows[i].ntex; ++k)
+			if (g_glows[i].targets[k] == t)
+				g_glows[i].stale = 1;
 }
 
 /*
@@ -2732,7 +2752,9 @@ static void draw_encode(const GfxDraw *d)
 				rec->tex[i] = [view retain], rec->samp[i] = sk;
 			if (gl)
 				gl->tex[i] = [view retain], gl->samp[i] = ss,
-				gl->ntex = (uint8_t)(i + 1);
+				gl->ntex = (uint8_t)(i + 1),
+				gl->targets[i] =
+					t->use == GFX_USE_SAMPLE ? NULL : t;
 		}
 
 		if (water)
@@ -9827,7 +9849,7 @@ static int post_glow(GfxTex *color)
 	for (uint32_t i = 0; i < g_nglows; ++i) {
 		Glow *g = &g_glows[i];
 		if (g->rt != color || g->depth != depth ||
-		    g->fmt != ct.pixelFormat)
+		    g->fmt != ct.pixelFormat || g->stale)
 			continue;
 		[e setRenderPipelineState:g->pipe];
 		[e setDepthStencilState:g->ds];
