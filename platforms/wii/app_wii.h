@@ -25,6 +25,8 @@ const char *xi_wii_arg(const char *key); /* the value of key=value, or NULL */
 
 void xi_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void xi_vlogf(const char *fmt, va_list ap);
+/* The log's settings read again from the environment (FFXI_WII_UART) */
+void xi_wii_log_env(void);
 
 /* Sends a file the run wrote over the stream (no-op without one). */
 void xi_wii_send_file(const char *path, const char *name);

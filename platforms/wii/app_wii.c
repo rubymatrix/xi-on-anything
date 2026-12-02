@@ -509,16 +509,22 @@ int xi_wii_screen(void)
  * because SYS_Report busy-waits on the EXI for each line, about 0.85 ms a
  * frame in a busy scene.
  */
+static int g_uart = -1;
+
+void xi_wii_log_env(void)
+{
+	__atomic_store_n(&g_uart, -1, __ATOMIC_RELAXED);
+}
+
 static int uart_lines(void)
 {
-	static int on = -1;
-	int v = __atomic_load_n(&on, __ATOMIC_RELAXED);
+	int v = __atomic_load_n(&g_uart, __ATOMIC_RELAXED);
 
 	if (v < 0) {
 		const char *e = getenv("FFXI_WII_UART");
 
 		v = (e && *e && *e != '0') ? 1 : 0;
-		__atomic_store_n(&on, v, __ATOMIC_RELAXED);
+		__atomic_store_n(&g_uart, v, __ATOMIC_RELAXED);
 	}
 	return v;
 }

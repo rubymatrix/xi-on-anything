@@ -255,9 +255,14 @@ These are on by default. Each has a switch back, set as an argument (`FFXI_X=0`)
 | Freed heap pages dropped, and the write-behind cleaner | `FFXI_WII_DISCARD`, `FFXI_WII_CLEAN=0` |
 | x87 compares fused into one C compare (at translation) | `XI_RECOMP_X87CMP=0` |
 | Hot code first in `.text` (at link) | `XI_WII_LAYOUT=none` |
+| One copy of each texture: the GX copy kept, the guest's freed (mip levels too) | `FFXI_D3D_TEX_ONCE=0` |
+| The texture arena compacted while its largest free piece is 1.5 MB or less | `FFXI_GX_COMPACT_KB=0` |
+| The memory alert (no free piece of 1 MB): one load opened a frame | `FFXI_PS2_MEMALERT=0` |
+| Idle resources freed while the memory alert is up | `FFXI_PS2_RESFREE=0` |
+| Fixed MEM2 arenas for the characters' arrays and the zone lists | `FFXI_WII_ARENA_CHARS_KB=0`, `FFXI_WII_ARENA_ZONE_KB=0` |
 
-Built but off: `FFXI_WII_GHEAP_DISCARD` (size-class heap frees), `FFXI_PS2_RESFREE` (resources freed
-at their last release), `FFXI_WII_DATDIRECT` (sector-direct DAT reads) and
+Built but off: `FFXI_WII_GHEAP_DISCARD` (size-class heap frees), `FFXI_PS2_RESFREE=1` (resources
+freed at their last release, not only under the alert), `FFXI_WII_DATDIRECT` (sector-direct DAT reads) and
 `FFXI_GX_CREATOR_PRELIT` (a direct writer for character creation).
 
 Other useful switches: `FFXI_WII_GFX=0` (draw nothing), `FFXI_WII_WIDESCREEN=0|1`,

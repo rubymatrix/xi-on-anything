@@ -1142,9 +1142,16 @@ bool d3d8_textures_rekey(WlD3d8Device *dev, uint32_t key, uint32_t new_key, uint
         D3d8Texture *t = &dev->cache[i];
 
         if (t->key == key && t->data_va != 0) {
-            t->key = new_key;
+            uint32_t was_va = t->data_va, stamp;
+
             t->data_va = new_va;
-            t->stamp = watch_arm(dev, t);
+            stamp = watch_arm(dev, t);
+            if (stamp == 0) {
+                t->data_va = was_va; // (no watch there: its next use would read nothing)
+                return false;
+            }
+            t->key = new_key;
+            t->stamp = stamp;
             t->kept.gen = 0;
             return true;
         }

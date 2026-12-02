@@ -716,7 +716,7 @@ static void sh_FindFirstFileA(Guest *g)
 	snprintf(pattern, sizeof pattern, "%s", slash + 1);
 	char one[1400];
 	if (pattern[0] && !strchr(pattern, '*') && !strchr(pattern, '?') &&
-	    vfs_host_path(full, one, sizeof one) && find_has_dir(full, one)) {
+	    vfs_host_path(full, one, sizeof(one)) && find_has_dir(full, one)) {
 		/* one named file, where the game would open it: a DAT overlay's or a file mounted on its own
          * (its folder may not exist in the install: ROM255\, a stand-in for a viewer file) */
 		Find *f = (Find *)calloc(1, sizeof *f);

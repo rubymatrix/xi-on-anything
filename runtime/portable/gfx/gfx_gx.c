@@ -569,7 +569,8 @@ static uint32_t mem_watch(void *ctx, uint32_t va, uint32_t bytes)
  * draw (gfx_tex_drop_guest).
  */
 static int g_hold;
-static uint32_t g_held_next, g_held_rects;
+static uint32_t g_held_next, g_held_rects, g_hold_offers, g_hold_taken;
+static uint32_t g_held_gone, g_held_again;
 /* the memory alert (gfx_gx_mem_alert): its size, MEM2's part as of a present */
 static uint32_t g_alert_kb = 1024u;
 static int g_heap_alert;
@@ -610,10 +611,17 @@ static bool mem_hold(void *ctx, uint32_t va, uint32_t bytes)
 	(void)bytes;
 	GfxTex *t = map_get(va);
 
-	if (!g_hold || !t || t->own || t->tall || t->use != GFX_USE_SAMPLE ||
-	    t->type != GFX_TEX_2D || t->im.data_va != va || va >= 0x20000000u)
+	++g_hold_offers;
+	/*
+	 * the texels the guest's, or a padded copy of this file's (which then
+	 * goes too)
+	 */
+	if (!g_hold || !t || t->tall || t->use != GFX_USE_SAMPLE ||
+	    t->type != GFX_TEX_2D || t->im.data_va != va ||
+	    (t->own ? va != PVA(t->own) : va >= 0x20000000u))
 		return false;
 	t->held = 1;
+	++g_hold_taken;
 	return true;
 }
 
@@ -623,19 +631,28 @@ static bool mem_hold(void *ctx, uint32_t va, uint32_t bytes)
  */
 int gfx_tex_drop_guest(GfxTex *t)
 {
-	uint32_t va;
+	uint32_t va, was, was_va;
 
 	if (!t || t->held != 1 || !g_dev)
 		return 0;
+	was = t->im.key;
+	was_va = t->im.data_va;
 	va = 0xF8000000u + (g_held_next++ & 0x1FFFFFu) * 64u;
-	if (!wl_d3d8_rekey(g_dev, t->im.key, va, va)) {
-		t->held = 0;
-		return 0;
-	}
+	/* (in the map first: the device arms the watch at the new address) */
 	map_drop(t);
 	t->im.key = t->im.data_va = va;
 	map_put(t);
+	if (!wl_d3d8_rekey(g_dev, was, va, va)) {
+		map_drop(t);
+		t->im.key = was;
+		t->im.data_va = was_va;
+		map_put(t);
+		t->held = 0;
+		return 0;
+	}
 	t->held = 2;
+	free(t->own);
+	t->own = NULL;
 	return 1;
 }
 
@@ -766,7 +783,7 @@ int gfx_init(void *sdl_window, int vsync)
 	{
 		const char *e = getenv("FFXI_D3D_TEX_ONCE");
 
-		g_hold = e && atoi(e) != 0;
+		g_hold = !(e && *e) || atoi(e) != 0;
 		if (g_hold)
 			cfg.mem.hold = mem_hold;
 		e = getenv("FFXI_GX_HOLD_PCT");
@@ -1415,6 +1432,7 @@ void gfx_tex_destroy(GfxTex *t)
 	}
 	if (t->im.key && g_dev)
 		wl_d3d8_forget(g_dev, t->im.key);
+	g_held_gone += t->held == 2;
 	tall_drop(t);
 	map_drop(t);
 	free(t->own);
@@ -1497,6 +1515,7 @@ void gfx_tex_upload(GfxTex *t, uint32_t face, uint32_t level, const void *src,
 			       t->fmt, t->w, t->h);
 		return;
 	}
+	g_held_again += t->held == 2;
 	t->held = 0;
 	va = va_of(src);
 	use_pitch = pitch;
@@ -9476,9 +9495,13 @@ void gfx_present(GfxTex *backbuffer)
 				       1000.0,
 			       (unsigned int)(ms.retire_waits -
 					      mw.retire_waits));
-			rt_log("[gx] held: %u textures, %u KB (the only copies), partial uploads to them skipped %u; compacted: %u pieces, %u KB in %.1f ms, %u full passes since the last line; memory alert %s (arena %s, MEM2 %s)\n",
+			rt_log("[gx] held: %u textures, %u KB (the only copies; offers %u, taken %u, destroyed %u, uploaded again %u), partial uploads to them skipped %u; compacted: %u pieces, %u KB in %.1f ms, %u full passes since the last line; memory alert %s (arena %s, MEM2 %s)\n",
 			       (unsigned int)ms.held,
 			       (unsigned int)(ms.held_bytes >> 10),
+			       (unsigned int)g_hold_offers,
+			       (unsigned int)g_hold_taken,
+			       (unsigned int)g_held_gone,
+			       (unsigned int)g_held_again,
 			       (unsigned int)g_held_rects,
 			       (unsigned int)(dr.compact_moves -
 					      dw.compact_moves),

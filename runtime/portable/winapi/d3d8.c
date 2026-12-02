@@ -1084,8 +1084,8 @@ static int gpu_owned(const Obj *s)
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
- * FFXI_D3D_TEX_ONCE=1: a texture level the game wrote is held once, as the PS2
- * holds its textures. The Wii draws only level 0, so the other levels' copies
+ * FFXI_D3D_TEX_ONCE (on; =0 off): a texture level the game wrote is held once,
+ * as the PS2 holds its textures. The Wii draws only level 0, so the other levels' copies
  * are freed after their upload. Level 0's is freed once the GX back end holds
  * the only copy of it (gfx_tex_drop_guest). A freed level becomes the GPU's, as
  * a render target is: a later lock reads it back into a fresh copy and its
@@ -1100,7 +1100,7 @@ static int tex_once(void)
 	if (g_tex_once < 0) {
 		const char *e = getenv("FFXI_D3D_TEX_ONCE");
 
-		g_tex_once = e ? atoi(e) != 0 : 0;
+		g_tex_once = e && *e ? atoi(e) != 0 : 1;
 	}
 	return g_tex_once;
 }

@@ -1621,6 +1621,8 @@ int main(int argc, char **argv)
 		xi_logf("%s", g_tune_text);
 	args = (char **)calloc((size_t)xi_wii_argc() + 2, sizeof(*args));
 	k = host_args(args);
+	/* (the arguments' settings are in the environment now) */
+	xi_wii_log_env();
 	/*
 	 * The levers' boot settings into the environment now, before this
 	 * file and the watchdog read theirs: setenv may move environ under a
