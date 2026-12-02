@@ -845,8 +845,9 @@ def transform(s, a, base):
                 spells = [spell(n, SELF_SPELLS) for n in names]
             notes.append(f'{_echo(s, a.echo_spread, spells)} actions echoed' + (f' ({len(spells)} spells)' if spells else ''))
     for n in a.npc or []:
-        _npc(s, *parse_npc(n))
-        notes.append(f'NPC {n.split(",")[0]} spawned')
+        npc = parse_npc(n)
+        _npc(s, *npc)
+        notes.append(f'NPC {npc[0]} spawned')
     if a.hour is not None:
         _hour(s, parse_hour(a.hour))
         notes.append(f'arrives at {a.hour}')
