@@ -74,7 +74,8 @@ Max, or tune each row yourself.
   occlusion, and highlights on wet surfaces
 - **Atmosphere:** modern fog with ground fog, drifting mist and lamp halos; sun shafts; bloom;
   depth of field
-- **Water:** modern water with reflections, sun highlights and foam
+- **Nature:** modern water with reflections, sun highlights and foam; grass that grows on grassy
+  ground around you and sways in the wind
 - **Interface:** nameplate shape and size, hiding Trust, Mounts and Geomancy menus, and addon scale
 - **Widescreen and ultrawide:** the 3D view widens with the window instead of stretching, and
   nameplates keep their shape
@@ -166,6 +167,11 @@ In short: this repo holds our tools, never the game. The game stays yours, on yo
 - **LandSandBoat packet captures** are committed too, as the maintainers agreed: the replay suite's
   recordings in `tools/replay/scenes/`, so every machine and CI plays the same scenes. They are what
   a server sent, not game files.
+
+## Thanks
+
+- **Vekien**, for [VanaCore](https://github.com/CatsAndBoats/VanaCore)'s Mass Grass. Our grass
+  follows its idea: tufts grown on the zone's grassy ground around the player.
 
 ## License
 

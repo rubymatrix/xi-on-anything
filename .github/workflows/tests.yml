@@ -24,6 +24,8 @@ jobs:
         run: python3 tools/build_posix.py vfstest
       - name: Graphics map keys (gfx_key.h)
         run: python3 tools/build_posix.py keytest
+      - name: Grass (gfx_grass.h)
+        run: python3 tools/build_posix.py grasstest
       - name: Header dependencies (build_posix.py)
         run: python3 tests/tools/build_stale_test.py -v
       - name: Lint tool lookup and paths (lint.py)

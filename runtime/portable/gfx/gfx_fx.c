@@ -508,6 +508,20 @@ static const struct {
 	{ "upscale", offsetof(GfxFxSettings, upscale), 0.0f },
 	{ "upscale_scale", offsetof(GfxFxSettings, upscale_scale), 0.67f },
 	{ "upscale_sharpen", offsetof(GfxFxSettings, upscale_sharpen), 0.25f },
+	/*
+	 * Not an effect: grass on the zone's grassy ground (d3d8_grass.inc), on
+	 * every back end but the Wii's. On or off; how far from the player it
+	 * grows; tufts per square unit near the player; a tuft's height and
+	 * width; the steepest ground in degrees; how far tips sway as a share
+	 * of the height.
+	 */
+	{ "grass", offsetof(GfxFxSettings, grass), 0.0f },
+	{ "grass_radius", offsetof(GfxFxSettings, grass_radius), 40.0f },
+	{ "grass_density", offsetof(GfxFxSettings, grass_density), 4.0f },
+	{ "grass_height", offsetof(GfxFxSettings, grass_height), 0.5f },
+	{ "grass_width", offsetof(GfxFxSettings, grass_width), 0.6f },
+	{ "grass_slope", offsetof(GfxFxSettings, grass_slope), 35.0f },
+	{ "grass_wind", offsetof(GfxFxSettings, grass_wind), 0.15f },
 };
 
 /*

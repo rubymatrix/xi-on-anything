@@ -130,16 +130,30 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 
 | Setting | Menu | fx | Default / range |
 |---|---|---|---|
-| Modern water on/off | Atmosphere › [Water] Modern Water | `water` | 1 |
-| Sky reflection | Atmosphere › [Water] Reflection | `water_reflect` | 0.6 (0–1) |
-| Sun highlight | Atmosphere › [Water] Sun Highlight | `water_spec` | 2.0 (0–4) |
-| Foam amount | Atmosphere › [Water] Foam | `water_foam` | 0.6 (0–1) |
+| Modern water on/off | Nature › [Water] Modern Water | `water` | 1 |
+| Sky reflection | Nature › [Water] Reflection | `water_reflect` | 0.6 (0–1) |
+| Sun highlight | Nature › [Water] Sun Highlight | `water_spec` | 2.0 (0–4) |
+| Foam amount | Nature › [Water] Foam | `water_foam` | 0.6 (0–1) |
 | Foam depth | | `water_foam_width` | 0.8 |
 | Refraction | | `water_refract` | 0.015 |
 | Clarity depth | | `water_clarity` | 3.0 |
 | Soft edge | | `water_soft` | 0.15 |
 | Ripple tilt / density | | `water_ripple`, `water_scale` | 0.25 / 0.6 |
 | Port Bastok's sea keeps its tint near the camera: its ripple layer drawn after the tint, as the PS2 does (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | `fix_water_layers` | 1 PS2; 0 as the PC draws it (black close up) |
+
+### Grass
+
+Tufts on grassy ground around the player, on every platform but the Wii. Ground counts as grass
+when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture and the verdict.
+
+| Setting | Menu | fx | Default / range |
+|---|---|---|---|
+| Grass on/off | Nature › [Grass] Grass | `grass` | 0 |
+| Tufts per square yalm near the player | Nature › [Grass] Density | `grass_density` | 4 (1–16 menu) |
+| How far it grows, in yalms | Nature › [Grass] Distance | `grass_radius` | 40 (10–100 menu) |
+| Tuft height, in yalms | Nature › [Grass] Height | `grass_height` | 0.5 (0.2–1.5 menu) |
+| Wind sway, as a share of the height | Nature › [Grass] Wind | `grass_wind` | 0.15 (0–0.5) |
+| Tuft width / steepest ground in degrees | | `grass_width`, `grass_slope` | 0.6 / 35 |
 
 ## 7. World detail and distance
 
