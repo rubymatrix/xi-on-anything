@@ -44,6 +44,7 @@ typedef struct GfxFxSettings {
 		upscale, upscale_scale, upscale_sharpen, grass, grass_radius,
 		grass_density, grass_height, grass_width, grass_slope,
 		grass_wind;
+	float scene_shadow_low, scene_shadow_tilt;
 } GfxFxSettings;
 
 extern GfxFxSettings g_fxs;

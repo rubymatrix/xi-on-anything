@@ -59,7 +59,7 @@ static const char GI_KERNELS_MSL[] =
 	"  for (uint c = 0; c < uint(S.info.x); ++c) {\n"
 	"    if (S.cas[c].w == 0.0 || d > S.cas[c].x) continue;\n"
 	"    float t = S.cas[c].y;\n"
-	"    float4 h = S.m[c] * float4(X + n * (2.0 * t) + S.dir.xyz * t, 1.0);\n"
+	"    float4 h = S.m[c] * float4(X + n * (2.0 * t) + S.sdir.xyz * t, 1.0);\n"
 	"    if (abs(h.x) > 0.99 || abs(h.y) > 0.99) continue;\n"
 	"    float w = float(zm.get_width());\n"
 	"    uint2 px = uint2(clamp(float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5) * w, 0.0, w - 1.0));\n"
