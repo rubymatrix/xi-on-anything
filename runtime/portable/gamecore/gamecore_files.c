@@ -10,8 +10,9 @@
  * Choices where the spec left a design decision (docs/client-native-arm64.md,
  * R3.1 progress): patch.ver is keyed from the Interface value of the game's
  * registry key, as retail. option.bin is read, not written back. The profanity
- * filter is off (LSB checks names server-side). The settings backup is kept in
- * a local file. Message lines use our own English wording.
+ * filter is off (LSB checks names server-side). The settings backup goes to
+ * PlayOnline, or a local file without a PlayOnline sign-in. Message lines use
+ * our own English wording.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@
 #include "gamecore.h"
 #include "gamecore_config.h"
 #include "../vfs.h"
+#include "../md5.h"
 
 /* --- the cipher -------------------------------------------------------------------------------- */
 typedef struct CoreKey {
@@ -781,35 +783,44 @@ static void s475_format_id(Guest *g)
 }
 
 /*
- * 463-465, 1535, 1536: the config menu's "save/load settings to server".
- * Retail POL sends the FFXI%d.DAT image to a Square Enix storage server. We
- * keep the one stored copy in a file under pub\home00\ instead. Like retail,
- * there is one job at a time, its handle is 0, and 465 polls it to 100.
+ * 463-465, 1535, 1536: Settings Management's "server" slot at character
+ * select. Retail POL keeps the backup as the file U/g/0001_00.bak in the
+ * member's own PlayOnline box: a 0x124-byte header, then the data. With a
+ * PlayOnline sign-in, the same file goes over the request host ("bakread",
+ * "bakwrite", "bakdelete"), so backups made on retail PCs load here and
+ * the other way round. Other sign-ins keep it in the same form in a local
+ * file under pub\home00\.
  *
- * When a job ends, the info block (0x110 bytes) at its out pointer gets
- * +0 size, +4 save time (Unix seconds), +8 1535's third argument, +0xc 1,
- * +0xd format byte (1; FFXiMain treats 2 as an older layout), +0x10 the name.
- * It is all zero when nothing is stored.
+ * Like retail, there is one job at a time, its handle is 0, and 465 polls
+ * it to 100. When a query or download ends, the info block (0x110 bytes)
+ * at its out pointer gets the header's size, save time, argument, format
+ * byte and name, or zeros when nothing is stored.
+ *
+ * The header: +0 u16 0, +2 format (1), +4 save time (Unix seconds), +8 size,
+ * +0xc 1535's third argument, +0x10 MD5 of the data, +0x20 name, +0x120 a
+ * checksum of the bytes before it.
  */
-#define BACKUP_MAX 0x200000u
-#define BACKUP_MAGIC 0x42534958u /* "XISB" */
-#define BACKUP_HDR 0x118u /* magic, size, time, arg, name[0x100], format */
+#define BAK_MAX 0x200000u
+#define BAK_HDR 0x124u
+#define BAK_CHUNK 0x2000u /* what one request moves */
+#define BAK_NONE 0xFFFFEB32u /* retail's "file not found" */
+#define BAK_BAD 0xFFFFE3E2u /* checksum or MD5 mismatch, or a local I/O error */
 
 enum { JOB_FREE, JOB_QUERY, JOB_UPLOAD, JOB_DOWNLOAD };
+enum { OP_READ, OP_WRITE, OP_DELETE };
 static struct {
-	int kind;
-	uint32_t out, buf, cap;
-	uint32_t result; /* an upload's result, set when it starts */
-} g_backup;
+	int kind, step;
+	int32_t req; /* the request host's id, -1 for none */
+	uint32_t out, buf, cap; /* guest */
+	uint32_t pos, size; /* data bytes moved, data bytes in all */
+	uint8_t hdr[BAK_HDR];
+	uint8_t chunk[BAK_CHUNK];
+} g_bak = { .req = -1 };
 
-static int backup_path(char *host, size_t n, int tmp)
+static uint32_t get_le32(const uint8_t *p)
 {
-	char dir[1024], path[1100];
-
-	core_path(0x11, 0, NULL, dir, sizeof(dir));
-	snprintf(path, sizeof(path), "%ssettings_backup%s", dir,
-		 tmp ? ".tmp" : ".bin");
-	return vfs_host_path(path, host, n);
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+	       (uint32_t)p[3] << 24;
 }
 
 static void le32(uint8_t *p, uint32_t v)
@@ -820,107 +831,182 @@ static void le32(uint8_t *p, uint32_t v)
 	p[3] = (uint8_t)(v >> 24);
 }
 
-static uint32_t get_le32(const uint8_t *p)
+/* polcore 0x10048180 */
+static uint32_t bak_sum(const uint8_t *h)
 {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-	       (uint32_t)p[3] << 24;
+	uint32_t v = 0x12345678;
+
+	for (uint32_t i = 0; i < 0x11f; ++i)
+		v = ((v << 1 | v >> 31) ^ h[i]) + i;
+	return v;
 }
 
-/* The stored file, checked; NULL if there is none or it is damaged. */
-static uint8_t *backup_load(size_t *n)
+static int bak_hdr_ok(const uint8_t *h)
+{
+	return get_le32(h + 0x120) == bak_sum(h) && get_le32(h + 8) <= BAK_MAX;
+}
+
+static int bak_path(char *host, size_t n)
+{
+	char dir[1024], path[1100];
+
+	core_path(0x11, 0, NULL, dir, sizeof(dir));
+	snprintf(path, sizeof(path), "%s0001_00.bak", dir);
+	return vfs_host_path(path, host, n);
+}
+
+/* One operation on the local file, done at once: as a request's result. */
+static int32_t bak_local(int op, uint32_t offset, const uint8_t *data,
+			 uint32_t n, uint32_t *got)
 {
 	char host[1400];
-	uint8_t *f = backup_path(host, sizeof(host), 0) ?
-			     plat_read_file(host, n) :
-			     NULL;
-	if (f && (*n < BACKUP_HDR || get_le32(f) != BACKUP_MAGIC ||
-		  get_le32(f + 4) > BACKUP_MAX ||
-		  get_le32(f + 4) != *n - BACKUP_HDR)) {
-		rt_log("[recomp] gamecore: %s is damaged, ignoring it\n", host);
-		free(f);
-		f = NULL;
+	PlatFile *f;
+	int64_t r = -1;
+
+	*got = 0;
+	if (!bak_path(host, sizeof(host)))
+		return (int32_t)BAK_BAD;
+	if (op == OP_DELETE) {
+		plat_unlink(host);
+		return 1;
 	}
-	return f;
+	f = plat_file_open(host, op == OP_READ ? PLAT_READ :
+						 PLAT_WRITE | PLAT_CREATE);
+	if (!f)
+		return (int32_t)(op == OP_READ ? BAK_NONE : BAK_BAD);
+	if (plat_file_seek(f, offset, 0) == (int64_t)offset)
+		r = op == OP_READ ? plat_file_read(f, g_bak.chunk, n) :
+				    plat_file_write(f, data, n);
+	plat_file_close(f);
+	if (r != (int64_t)n) {
+		rt_log("[recomp] gamecore: cannot %s %s\n",
+		       op == OP_READ ? "read" : "write", host);
+		return (int32_t)BAK_BAD;
+	}
+	*got = n;
+	return 1;
 }
 
-static void backup_info(uint32_t out, const uint8_t *f)
+/*
+ * Starts one operation, or finishes it at once without a request host.
+ * Returns 0 while pending, then < 0 or > 0 as a request's result. A read
+ * lands in g_bak.chunk.
+ */
+static int32_t bak_op(int op, uint32_t offset, const uint8_t *data, uint32_t n,
+		      uint32_t *got)
 {
+	const GamecoreRequestHost *h = gamecore_request_host();
+	static const char *const VERB[] = { "bakread", "bakwrite",
+					    "bakdelete" };
+	uint8_t req[8 + BAK_CHUNK];
+
+	if (!h)
+		return bak_local(op, offset, data, n, got);
+	le32(req, offset);
+	le32(req + 4, n);
+	if (op == OP_WRITE)
+		memcpy(req + 8, data, n);
+	g_bak.req = h->begin(h->ctx, VERB[op], req,
+			     op == OP_DELETE ? 0 :
+			     op == OP_WRITE  ? 8 + n :
+					       8);
+	if (g_bak.req < 0) {
+		int32_t r = g_bak.req;
+
+		g_bak.req = -1;
+		return r;
+	}
+	return 0;
+}
+
+/* The pending request's result, 0 while it is out. */
+static int32_t bak_wait(uint32_t *got)
+{
+	const GamecoreRequestHost *h = gamecore_request_host();
+	int32_t r;
+
+	*got = 0;
+	if (g_bak.req < 0 || !h)
+		return (int32_t)BAK_BAD;
+	r = h->poll(h->ctx, g_bak.req, g_bak.chunk, BAK_CHUNK, got);
+	if (r != 0)
+		g_bak.req = -1;
+	return r;
+}
+
+static void bak_info(int found)
+{
+	const uint8_t *h = g_bak.hdr;
+	uint32_t out = g_bak.out;
+
 	if (!out)
 		return;
 	memset(GUEST_PTR(out), 0, 0x110);
-	if (!f)
+	if (!found)
 		return;
-	wr32(out, get_le32(f + 4));
-	wr32(out + 4, get_le32(f + 8));
-	wr32(out + 8, get_le32(f + 12));
+	wr32(out, get_le32(h + 8));
+	wr32(out + 4, get_le32(h + 4));
+	wr32(out + 8, get_le32(h + 0xc));
 	wr8(out + 0xc, 1);
-	wr8(out + 0xd, f[0x114]);
-	memcpy(GUEST_PTR(out + 0x10), f + 0x10, 0xff);
+	wr8(out + 0xd, h[2]);
+	memcpy(GUEST_PTR(out + 0x10), h + 0x20, 0xff);
 }
 
-static uint32_t backup_save(uint32_t data, uint32_t size, uint32_t arg,
-			    uint32_t name)
+static void bak_free(void)
 {
-	char tmp[1400], host[1400];
-	uint8_t hdr[BACKUP_HDR] = { 0 };
-
-	le32(hdr, BACKUP_MAGIC);
-	le32(hdr + 4, size);
-	le32(hdr + 8, (uint32_t)(plat_wall_ms() / 1000));
-	le32(hdr + 12, arg);
-	if (name)
-		strncpy((char *)hdr + 0x10, (const char *)GUEST_PTR(name),
-			0xff);
-	hdr[0x114] = 1;
-	if (!backup_path(tmp, sizeof(tmp), 1) ||
-	    !backup_path(host, sizeof(host), 0))
-		return 0xFFFFE3E2u;
-	PlatFile *f =
-		plat_file_open(tmp, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
-	if (!f) {
-		rt_log("[recomp] gamecore: cannot write %s\n", tmp);
-		return 0xFFFFE3E2u;
-	}
-	int ok = plat_file_write(f, hdr, BACKUP_HDR) == BACKUP_HDR &&
-		 (!size ||
-		  plat_file_write(f, GUEST_PTR(data), size) == (int64_t)size);
-	plat_file_close(f);
-	if (!ok || !plat_rename(tmp, host)) {
-		rt_log("[recomp] gamecore: cannot save %s\n", host);
-		plat_unlink(tmp);
-		return 0xFFFFE3E2u;
-	}
-	return 100;
+	g_bak.kind = JOB_FREE;
+	g_bak.req = -1;
 }
 
 static void s463_backup_cancel(Guest *g)
 {
-	g_backup.kind = JOB_FREE;
+	bak_free();
 	RETC(0);
+}
+
+static int bak_begin(int kind, uint32_t out)
+{
+	if (g_bak.kind != JOB_FREE)
+		return 0;
+	g_bak.kind = kind;
+	g_bak.step = 0;
+	g_bak.req = -1;
+	g_bak.out = out;
+	g_bak.pos = 0;
+	g_bak.size = 0;
+	return 1;
 }
 
 static void s464_backup_query(Guest *g)
 {
 	if (!ARG(0))
 		RETC(0xFFFFEC00u);
-	if (g_backup.kind != JOB_FREE)
-		RETC(0xFFFFFF00u);
-	g_backup.kind = JOB_QUERY;
-	g_backup.out = ARG(0);
-	RETC(0);
+	RETC(bak_begin(JOB_QUERY, ARG(0)) ? 0 : 0xFFFFFF00u);
 }
 
 /* (data, size, arg, name "%s-%d") */
 static void s1535_backup_upload(Guest *g)
 {
-	if (ARG(1) > BACKUP_MAX)
+	uint8_t *h = g_bak.hdr;
+
+	if (ARG(1) > BAK_MAX)
 		RETC(0xFFFFE3E1u);
 	if (!ARG(0) && ARG(1))
 		RETC(0xFFFFEC00u);
-	if (g_backup.kind != JOB_FREE)
+	if (!bak_begin(JOB_UPLOAD, 0))
 		RETC(0xFFFFFF00u);
-	g_backup.kind = JOB_UPLOAD;
-	g_backup.result = backup_save(ARG(0), ARG(1), ARG(2), ARG(3));
+	memset(h, 0, BAK_HDR);
+	h[2] = 1;
+	le32(h + 4, (uint32_t)(plat_wall_ms() / 1000));
+	le32(h + 8, ARG(1));
+	le32(h + 0xc, ARG(2));
+	md5(ARG(1) ? GUEST_PTR(ARG(0)) : h, ARG(1), h + 0x10);
+	if (ARG(3))
+		strncpy((char *)h + 0x20, (const char *)GUEST_PTR(ARG(3)),
+			0xff);
+	le32(h + 0x120, bak_sum(h));
+	g_bak.buf = ARG(0);
+	g_bak.size = ARG(1);
 	RETC(0);
 }
 
@@ -929,40 +1015,122 @@ static void s1536_backup_download(Guest *g)
 {
 	if (!ARG(0) || !ARG(1))
 		RETC(0xFFFFEC00u);
-	if (g_backup.kind != JOB_FREE)
+	if (!bak_begin(JOB_DOWNLOAD, ARG(2)))
 		RETC(0xFFFFFF00u);
-	g_backup.kind = JOB_DOWNLOAD;
-	g_backup.buf = ARG(0);
-	g_backup.cap = ARG(1);
-	g_backup.out = ARG(2);
+	g_bak.buf = ARG(0);
+	g_bak.cap = ARG(1);
 	RETC(0);
 }
 
-/* The work happens here, in one poll: 100 done, < 0 error. */
+static uint32_t bak_next(uint32_t left)
+{
+	return left < BAK_CHUNK ? left : BAK_CHUNK;
+}
+
+/*
+ * The job's steps: 0 its first operation (an upload deletes the old file, a
+ * query or download reads the header), 2 one chunk of data, 4 an upload's
+ * header. Odd: that step's request is out. Starts the step's operation:
+ * 0 while it is out, else its result.
+ */
+static int32_t bak_issue(uint32_t *got)
+{
+	uint32_t n = bak_next(g_bak.size - g_bak.pos);
+	int up = g_bak.kind == JOB_UPLOAD;
+
+	if (g_bak.step == 4)
+		return bak_op(OP_WRITE, 0, g_bak.hdr, BAK_HDR, got);
+	if (g_bak.step == 2)
+		return up ? bak_op(OP_WRITE, BAK_HDR + g_bak.pos,
+				   GUEST_PTR(g_bak.buf + g_bak.pos), n, got) :
+			    bak_op(OP_READ, BAK_HDR + g_bak.pos, NULL, n, got);
+	return up ? bak_op(OP_DELETE, 0, NULL, 0, got) :
+		    bak_op(OP_READ, 0, NULL, BAK_HDR, got);
+}
+
+/* After an operation: 0 to go on, else 465's result. */
+static int32_t bak_advance(uint32_t got)
+{
+	uint32_t n = bak_next(g_bak.size - g_bak.pos);
+
+	switch (g_bak.step) {
+	case 0:
+		if (g_bak.kind == JOB_UPLOAD) {
+			g_bak.step = 4;
+			return 0;
+		}
+		if (got < BAK_HDR)
+			return (int32_t)BAK_BAD;
+		memcpy(g_bak.hdr, g_bak.chunk, BAK_HDR);
+		if (!bak_hdr_ok(g_bak.hdr))
+			return (int32_t)BAK_BAD;
+		if (g_bak.kind == JOB_QUERY) {
+			bak_info(1);
+			return 100;
+		}
+		g_bak.size = get_le32(g_bak.hdr + 8);
+		if (g_bak.size > g_bak.cap)
+			return (int32_t)0xFFFFEBFDu;
+		break;
+	case 4:
+		break;
+	default:
+		if (g_bak.kind == JOB_DOWNLOAD) {
+			if (got < n)
+				return (int32_t)BAK_BAD;
+			memcpy(GUEST_PTR(g_bak.buf + g_bak.pos), g_bak.chunk,
+			       n);
+		}
+		g_bak.pos += n;
+		break;
+	}
+	if (g_bak.pos < g_bak.size) {
+		g_bak.step = 2;
+		return 0;
+	}
+	if (g_bak.kind == JOB_DOWNLOAD) {
+		uint8_t sum[16];
+
+		md5(g_bak.size ? GUEST_PTR(g_bak.buf) : g_bak.hdr, g_bak.size,
+		    sum);
+		if (memcmp(sum, g_bak.hdr + 0x10, 16))
+			return (int32_t)BAK_BAD;
+		bak_info(1);
+	}
+	return 100;
+}
+
+/* 0..99 while working, 100 done, < 0 error; the job ends with either. */
 static void s465_backup_poll(Guest *g)
 {
-	int kind = g_backup.kind;
+	int32_t r;
 
-	if (ARG(0) != 0 || kind == JOB_FREE)
+	if (ARG(0) != 0 || g_bak.kind == JOB_FREE)
 		RETC(0xFFFFEBF0u);
-	g_backup.kind = JOB_FREE;
-	if (kind == JOB_UPLOAD)
-		RETC(g_backup.result);
-	size_t n = 0;
-	uint8_t *f = backup_load(&n);
+	for (;;) {
+		uint32_t got = 0;
 
-	if (kind == JOB_DOWNLOAD && f) {
-		uint32_t size = get_le32(f + 4);
-
-		if (size > g_backup.cap) {
-			free(f);
-			RETC(0xFFFFEBFDu);
+		r = g_bak.step & 1 ? bak_wait(&got) : bak_issue(&got);
+		if (r == 0) {
+			g_bak.step |= 1;
+			RETC(g_bak.size ? g_bak.pos * 99u / g_bak.size : 0);
 		}
-		memcpy(GUEST_PTR(g_backup.buf), f + BACKUP_HDR, size);
+		g_bak.step &= ~1;
+		if (r < 0) {
+			if (r != (int32_t)BAK_NONE || g_bak.step != 0)
+				break;
+			if (g_bak.kind != JOB_UPLOAD) {
+				bak_info(0);
+				r = 100;
+				break;
+			}
+		}
+		r = bak_advance(got);
+		if (r != 0)
+			break;
 	}
-	backup_info(g_backup.out, f);
-	free(f);
-	RETC(100);
+	bak_free();
+	RETC((uint32_t)r);
 }
 
 /* --- screenshots and ContentsData ----------------------------------------------------------------- */

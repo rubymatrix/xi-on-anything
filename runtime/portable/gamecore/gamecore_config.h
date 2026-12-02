@@ -58,6 +58,11 @@ void gamecore_set_member_key(uint64_t key);
  * - "msgheader": a file name. Payload: its header.
  * - "contentlist": no data. Payload: the member's content table, 64 records of
  *   0x68, as slot 177 hands them out.
+ * - "bakread": u32 offset, u32 size. Payload: that many bytes of the member's
+ *   settings backup, U/g/0001_00.bak (slots 464/465/1536).
+ * - "bakwrite": u32 offset, u32 size, the bytes (slots 1535/465).
+ * - "bakdelete": no data (slots 1535/465).
+ *   Each moves at most 0x2000 bytes. A missing file fails with -5326.
  */
 typedef struct GamecoreRequestHost {
 	int32_t (*begin)(void *ctx, const char *verb, const uint8_t *data,
