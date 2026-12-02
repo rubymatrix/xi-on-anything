@@ -279,9 +279,10 @@ def loading(row):
     kb, made = num(row, 'read_kb') or 0.0, num(row, 'tex_made') or 0
     if not kb and not made:
         return ''
-    return (f' loading: read {num(row, "read_ms") or 0:.1f} ms '
-            f'({kb:.0f} KB), {made:.0f} textures made '
-            f'({num(row, "tex_ms") or 0:.1f} ms)')
+    read_ms = num(row, 'read_ms') or 0
+    tex_ms = num(row, 'tex_ms') or 0
+    return (f' loading: read {read_ms:.1f} ms ({kb:.0f} KB), '
+            f'{made:.0f} textures made ({tex_ms:.1f} ms)')
 
 
 def report_loading(frames, hitches, say, findings):
