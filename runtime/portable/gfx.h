@@ -795,6 +795,37 @@ uint32_t gfx_failures(void);
  * back-end work; the back end logs the breakdown every two seconds from Present. */
 extern int gfx_profiling;
 /*
+ * Present timing for frame traces (host/frametrace.c). While gfx_tracing is
+ * set, each back end adds to these totals as it presents; the host takes the
+ * difference each frame. A render thread may write while the game's thread
+ * reads: a torn read costs one row its value. Times are durations, but for
+ * shown_ns, which is on rt_monotonic_ns's clock.
+ */
+#define GFX_TRACE_RING 16
+struct gfx_trace {
+	uint64_t gpu_wait_ns; /* waiting for the GPU to free a frame */
+	uint64_t acquire_ns; /* waiting for a window image (drawable) */
+	uint64_t present_ns; /* submitting and presenting the frame */
+	uint64_t queue_ns; /* the game's thread waiting for the render thread */
+	/* frames the display showed, where the system says when */
+	uint32_t shown;
+	uint32_t vblank; /* the refresh count the last one went up at, or 0 */
+	uint64_t shown_ns; /* when it went up */
+	/* when the last few went up, frame n at n % GFX_TRACE_RING */
+	uint64_t shown_at[GFX_TRACE_RING];
+};
+extern int gfx_tracing;
+extern struct gfx_trace gfx_trace;
+
+/* A frame went up on the display at ns, refresh number vblank (0 unknown). */
+static inline void gfx_trace_shown(uint64_t ns, uint32_t vblank)
+{
+	gfx_trace.shown_at[(gfx_trace.shown + 1) % GFX_TRACE_RING] = ns;
+	gfx_trace.shown_ns = ns;
+	gfx_trace.vblank = vblank;
+	gfx_trace.shown++;
+}
+/*
  * GPU time per scene-effects pass (sun maps, linz/zmip, ao, blur, temporal, gi,
  * bloom, rays, comp, fxaa, present), from timestamps at each pass's start and
  * end. On with FFXI_PROFILE=1 (logged every two seconds) or gfx_pass_timing(1)

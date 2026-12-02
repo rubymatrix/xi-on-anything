@@ -22,6 +22,12 @@
 #endif
 
 GfxFxSettings g_fxs;
+/*
+ * gfx.h's frame trace. Here because the back ends that share a build (Windows)
+ * share it. Builds without this file define it in their back end.
+ */
+int gfx_tracing;
+struct gfx_trace gfx_trace;
 
 /*
  * Every setting: its key in the file (FFXI_FX_<KEY> in the environment) and its

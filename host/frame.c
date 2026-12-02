@@ -42,6 +42,7 @@
 
 #include "addons/game.h"
 #include "build.h"
+#include "frametrace.h"
 #include "gthread.h"
 #include "plat.h"
 #include "runtime.h"
@@ -182,6 +183,7 @@ static void frame_pace(Guest *g)
 		dt = 20.0; /* a stall (loading, a dragged window) steps no further than the game's own cap */
 	if (dt < 1e-3)
 		dt = 1e-3;
+	double raw = dt;
 	/*
 	 * A steady delta: the median of the last 15 frames' lengths, nudged
 	 * by a twentieth of the world's drift from the wall clock. A frame's
@@ -227,6 +229,7 @@ static void frame_pace(Guest *g)
 	g_carry += dt;
 	g_whole = (uint32_t)g_carry;
 	g_carry -= g_whole;
+	frametrace_pace(raw, median, dt, g_whole, wall - world);
 	g_ticks += g_whole;
 	if (!g_ticks)
 		g_ticks = 1; /* as the game's counter: never 0 */
@@ -1019,6 +1022,25 @@ void frame_setup(void)
 #endif
 }
 
+void frame_motion(float pos[3], float cam[6])
+{
+	int32_t pi = xi_game_player_index();
+	/*
+	 * The scene: Modern's DISP_SCENE, the global the delta getters read
+	 * too. 0 in a build without all of Modern's sites.
+	 */
+	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0,
+		 game = FFXI_MODERN_DISP_SCENE ? rd32(FFXI_MODERN_DISP_SCENE) :
+						 0,
+		 c = game ? rd32(game + 0x50) : 0;
+	memset(pos, 0, 3 * sizeof(*pos));
+	memset(cam, 0, 6 * sizeof(*cam));
+	if (e)
+		xi_game_rd(e + 4, pos, 3 * sizeof(*pos));
+	if (c)
+		xi_game_rd(c + 0x44, cam, 6 * sizeof(*cam));
+}
+
 /*
  * FFXI_MOTIONLOG=<file> (debugging) writes a line a frame: the time, the
  * delta, the player's position and the camera's eye. Use it to measure how
@@ -1036,20 +1058,9 @@ static void motion_log(void)
 	}
 	if (!f)
 		return;
-	int32_t pi = xi_game_player_index();
-	/*
-	 * The scene: Modern's DISP_SCENE, the global the delta getters read
-	 * too. 0 in a build without all of Modern's sites.
-	 */
-	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0,
-		 game = FFXI_MODERN_DISP_SCENE ? rd32(FFXI_MODERN_DISP_SCENE) :
-						 0,
-		 cam = game ? rd32(game + 0x50) : 0;
-	float p[3] = { 0 }, c[6] = { 0 };
-	if (e)
-		xi_game_rd(e + 4, p, sizeof p);
-	if (cam)
-		xi_game_rd(cam + 0x44, c, sizeof c);
+	float p[3], c[6];
+
+	frame_motion(p, c);
 	fprintf(f,
 		"%llu %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %u\n",
 		(unsigned long long)rt_monotonic_ns(), g_on ? g_dt : 0.0, p[0],
@@ -1079,10 +1090,13 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced)
 	if (!g_on || !g_limit)
 		return;
 	uint64_t period = 1000000000ull / g_limit, now = rt_monotonic_ns();
-	if (!g_next || now > g_next + period)
+	uint64_t start = now;
+
+	if (!g_next || now > g_next + period) {
 		g_next =
 			now; /* late by a whole frame: start again from now, not catch up */
-	else if (g_next > now) {
+		frametrace_limiter(0, 0, 1);
+	} else if (g_next > now) {
 		/* drop the guest lock like the game's Sleep: network runs */
 		int held = gt_holds();
 		if (held)
@@ -1094,10 +1108,15 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced)
 				      1);
 			now = rt_monotonic_ns();
 		}
-		while (rt_monotonic_ns() < g_next)
+		uint64_t woke = now;
+
+		while ((now = rt_monotonic_ns()) < g_next)
 			;
 		if (held)
 			gt_lock();
-	}
+		frametrace_limiter(rt_monotonic_ns() - start,
+				   (int64_t)(woke - g_next), 0);
+	} else
+		frametrace_limiter(0, (int64_t)(now - g_next), 0);
 	g_next += period;
 }

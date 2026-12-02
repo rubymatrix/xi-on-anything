@@ -1716,6 +1716,7 @@ void gfxq_present(GfxTex *backbuffer)
 	}
 	g_wait_pace_ns += gfx_now_ns() - t0;
 	g_game_wait_all += gfx_now_ns() - t0;
+	gfx_trace.queue_ns = g_game_wait_all;
 #if defined(__SWITCH__)
 	adapt_interval(enter, gfx_now_ns());
 	{

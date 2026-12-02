@@ -2220,6 +2220,27 @@ static void draw_overlay(uint32_t w, uint32_t h)
 	ID3D11DeviceContext_Draw(x, 4, 0);
 }
 
+/*
+ * For a frame trace: how long Present took, and which refresh the display
+ * last showed a frame at (gfx_d3d12.c's twin).
+ */
+static void trace_present(uint64_t t0)
+{
+	DXGI_FRAME_STATISTICS st;
+	LARGE_INTEGER freq;
+
+	gfx_trace.present_ns += gfx_now_ns() - t0;
+	if (FAILED(IDXGISwapChain1_GetFrameStatistics(g_swap, &st)) ||
+	    !QueryPerformanceFrequency(&freq) ||
+	    st.PresentCount == gfx_trace.shown)
+		return;
+	gfx_trace.shown_ns = (uint64_t)((double)st.SyncQPCTime.QuadPart * 1e9 /
+					(double)freq.QuadPart);
+	gfx_trace.vblank = st.SyncRefreshCount;
+	gfx_trace.shown =
+		st.PresentCount; /* counts presents, not shown frames */
+}
+
 void gfx_present(GfxTex *bb)
 {
 	if (!g_dev)
@@ -2270,12 +2291,14 @@ void gfx_present(GfxTex *bb)
 	g_serial++;
 	g_cmd_draws = 0;
 	if (presented) {
-		uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+		uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 		HRESULT hr = IDXGISwapChain1_Present(
 			g_swap, g_vsync ? 1 : 0,
 			!g_vsync && g_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 		if (gfx_profiling)
 			g_prof.swap_ns += gfx_now_ns() - t0;
+		if (gfx_tracing)
+			trace_present(t0);
 		if (hr == DXGI_ERROR_DEVICE_REMOVED ||
 		    hr == DXGI_ERROR_DEVICE_RESET) {
 			static int told;

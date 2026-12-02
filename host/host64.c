@@ -132,6 +132,7 @@
 #include "cexi.h"
 #include "discord.h"
 #include "frame.h"
+#include "frametrace.h"
 #include "addons/addons.h"
 #include "addons/game.h"
 #include "addons/host.h"
@@ -1807,6 +1808,7 @@ static uint8_t *vicons_read(const char *rel, size_t *size)
 #endif
 static void present_hook(void)
 {
+	frametrace_hook_begin();
 #if defined(FFXI_ANDROID_VULKAN)
 	benchmark_frame();
 #endif
@@ -1887,6 +1889,7 @@ static void present_hook(void)
 		find_fps_global();
 	if (g_fps_global == 0xFFFFFFFFu) {
 		frame_present(0, 0, 0, 0);
+		frametrace_hook_end(0, 0, 0);
 		return;
 	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
@@ -1913,10 +1916,18 @@ static void present_hook(void)
 	 * and runs fast on purpose. Either way the wait for the server keeps
 	 * wall-clock pace (frame_net_wait).
 	 */
-	frame_present(object && g_fps_addon < 0 && want == 0,
-		      object && g_fps_addon < 0 && want < 2 &&
-			      xi_game_login_status() != 2,
-		      limit, want == 0);
+	int uncapped = object && g_fps_addon < 0 && want == 0;
+	int world = xi_game_login_status() == 2;
+	int menus30 = object && g_fps_addon < 0 && want < 2 && !world;
+
+	frame_present(uncapped, menus30, limit, want == 0);
+	frametrace_hook_end(want, limit,
+			    (uncapped ? FT_UNCAPPED : 0) |
+				    (menus30 ? FT_MENUS30 : 0) |
+				    (want == 0 ? FT_UNPACED : 0) |
+				    (g_fps_addon >= 0 ? FT_ADDON : 0) |
+				    (user32_focused() ? 0 : FT_BACKGROUND) |
+				    (world ? FT_WORLD : 0));
 }
 
 /*
@@ -3129,6 +3140,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	frametrace_setup(data_dir);
 	/* IFFXiEntry::GameStart(pCore, &pFFXiMessage): the game runs inside this call */
 	rt_log("[recomp] GameStart\n");
 #if defined(_WIN32) || defined(__SWITCH__)

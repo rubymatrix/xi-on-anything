@@ -42,6 +42,7 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -511,10 +512,12 @@ static void frame_begin(void)
 {
 	if (g_frame_open)
 		return;
-	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 	dispatch_semaphore_wait(g_frames_sem, DISPATCH_TIME_FOREVER);
 	if (gfx_profiling)
 		g_prof.sem_ns += gfx_now_ns() - t0;
+	if (gfx_tracing)
+		gfx_trace.gpu_wait_ns += gfx_now_ns() - t0;
 	g_frame_open = 1;
 	Frame *f = &g_frames[g_frame];
 	for (uint32_t i = 0; i < f->nchunks; ++i)
@@ -12244,11 +12247,38 @@ static void draw_touch(id<MTLRenderCommandEncoder> e, NSUInteger w,
 }
 #endif
 
+/*
+ * For a frame trace: when the display shows this drawable. presentedTime is
+ * on the host clock (mach time); the trace wants CLOCK_MONOTONIC, which is
+ * rt_monotonic_ns's on Apple systems. 0 is a drawable never shown.
+ */
+static void trace_shown(id<CAMetalDrawable> drawable)
+{
+	if (!drawable ||
+	    ![drawable respondsToSelector:@selector(addPresentedHandler:)])
+		return;
+	[drawable addPresentedHandler:^(id<MTLDrawable> d) {
+		CFTimeInterval t = d.presentedTime;
+		struct timespec now;
+
+		if (t <= 0.0)
+			return;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		uint64_t mono = (uint64_t)now.tv_sec * 1000000000ull +
+				(uint64_t)now.tv_nsec;
+		double ago = (double)gfx_now_ns() - t * 1e9;
+
+		gfx_trace_shown(mono - (uint64_t)(ago > 0.0 ? ago : 0.0), 0);
+	}];
+}
+
 void gfx_present(GfxTex *bb)
 {
 	if (!g_dev)
 		return;
-	uint64_t present_start = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t present_start = gfx_profiling || gfx_tracing ? gfx_now_ns() :
+								0;
+	uint64_t acquired = gfx_tracing ? gfx_trace.acquire_ns : 0;
 	g_present_thread = pthread_self();
 	@autoreleasepool {
 		flush_pass();
@@ -12260,10 +12290,15 @@ void gfx_present(GfxTex *bb)
 			    (g_layer.drawableSize.width != pw ||
 			     g_layer.drawableSize.height != ph))
 				g_layer.drawableSize = CGSizeMake(pw, ph);
-			uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+			uint64_t t0 =
+				gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 			id<CAMetalDrawable> drawable = [g_layer nextDrawable];
 			if (gfx_profiling)
 				g_prof.drawable_ns += gfx_now_ns() - t0;
+			if (gfx_tracing) {
+				gfx_trace.acquire_ns += gfx_now_ns() - t0;
+				trace_shown(drawable);
+			}
 			if (drawable) {
 				MTLRenderPassDescriptor *p =
 					[MTLRenderPassDescriptor
@@ -12404,6 +12439,9 @@ void gfx_present(GfxTex *bb)
 		frame_end();
 	}
 	gfx_pass_tick();
+	if (gfx_tracing)
+		gfx_trace.present_ns += gfx_now_ns() - present_start -
+					(gfx_trace.acquire_ns - acquired);
 	if (gfx_profiling)
 		prof_frame(present_start);
 }

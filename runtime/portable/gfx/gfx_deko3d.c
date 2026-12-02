@@ -710,7 +710,11 @@ static void cmd_open(void)
 	if (g_open)
 		return;
 	g_cur = g_slot % CMD_SLOTS;
+	uint64_t t0 = gfx_tracing ? gfx_now_ns() : 0;
+
 	dkFenceWait(&g_fence[g_cur], -1);
+	if (gfx_tracing)
+		gfx_trace.gpu_wait_ns += gfx_now_ns() - t0;
 	garbage_release(g_cur);
 	cmd_begin_memory();
 	g_open = 1;
@@ -2952,6 +2956,10 @@ void gfx_present(GfxTex *backbuffer)
 	++g_slot;
 	uint64_t t2 = gfx_now_ns();
 	g_prof.acquire_ns += t1 - t0, g_prof.submit_ns += t2 - t1;
+	if (gfx_tracing) {
+		gfx_trace.acquire_ns += t1 - t0;
+		gfx_trace.present_ns += t2 - t1;
+	}
 	prof_frame();
 }
 

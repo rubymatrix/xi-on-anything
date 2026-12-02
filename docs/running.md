@@ -118,12 +118,43 @@ When the game opens a path through a `ROM<n>\` or `sound<n>\` folder, `host64` l
 overlay (`ROM255` above) work too. Overlays are indexed once at start-up, and the log lists each:
 `[recomp] dats: era-dats, 163 files`.
 
+## Reporting stutter
+
+A frame trace records every frame for a while: how long each part took, what
+the frame pacer did, which display refresh showed it, and how far the player
+and camera moved. Ask a player who sees stutter for one:
+
+1. In the world, where it stutters, type `/frametrace` in chat. It records for
+   60 seconds (`/frametrace 120` for longer, `/frametrace stop` to end early).
+   Keep playing as usual: walk, turn the camera.
+2. Send the `frametrace-<date>-<time>.csv` named in chat, and `host64.log`.
+   Both are in the data folder.
+
+Without addons, start the game with `FFXI_FRAMETRACE=60`. It starts on first
+entering the world.
+
+Read a trace with:
+
+```bash
+python3 tools/debug/frametrace_report.py frametrace-20261202-101500.csv
+```
+
+It ends with what the numbers point to. The summary at the end of the trace
+is in `host64.log` too (`[frametrace]` lines).
+
+Every back end reports its waits for the GPU, the window and the render
+thread. When each frame reached the display shows only where the system
+says: Direct3D 11 and 12, Metal, and Vulkan with `VK_GOOGLE_display_timing`
+(most Android phones, some Linux drivers). macOS does not time frames of a
+window that is hidden.
+
 ## Environment variables
 
 | variable | what it does |
 | --- | --- |
 | `FFXI_PASSWORD` | The LandSandBoat password when `--pass` is not given. |
 | `FFXI_DATS_TRACE=1` | Log every file an overlay supplies: `[dats] <game path> -> <overlay file>`. |
+| `FFXI_FRAMETRACE=<seconds>` | Record a frame trace from first entering the world (see [Reporting stutter](#reporting-stutter)). |
 | `FFXI_PROFILE=1` | Every 2 seconds, log a frame breakdown (game code, API calls, draws, GPU time) and the most-called APIs. |
 | `FFXI_FPS=0` | Hide the frame-rate overlay. A saved fps setting from Config > Advanced has the last word. |
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |

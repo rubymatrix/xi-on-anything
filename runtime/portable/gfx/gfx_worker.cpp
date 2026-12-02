@@ -908,7 +908,10 @@ void gfx_present(GfxTex *t)
 		a.a = &s.workerCpuEnd;
 		args(s, CPU_STATS, a, [] {});
 	}
+	uint64_t waited = gfx_tracing ? now() : 0;
 	drain(s);
+	if (gfx_tracing)
+		gfx_trace.queue_ns += now() - waited;
 	gfx_backend_present(t);
 	poll_mailbox(s);
 	if (s.mailboxActive.load() &&

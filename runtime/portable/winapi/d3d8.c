@@ -10718,6 +10718,8 @@ static void F_Present(Guest *g)
 		}
 		g_w.present_waits++,
 			g_w.present_wait_ns += rt_monotonic_ns() - t0;
+		if (gfx_tracing)
+			gfx_trace.queue_ns += rt_monotonic_ns() - t0;
 	}
 	d3dw_check_buffers(); /* (every FFXI_D3D_CHECK frames: it waits for the worker itself) */
 	ws_frame();

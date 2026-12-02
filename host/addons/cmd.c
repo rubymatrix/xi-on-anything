@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "build.h"
+#include "../frametrace.h"
 /* gfx.h, through the render queue where the build has one (OpenGL). */
 #include "../../runtime/portable/gfx/gfx_queue.h"
 #include "host.h"
@@ -48,6 +49,38 @@ static void chatf(const char *fmt, ...)
 	vsnprintf(line, sizeof line, fmt, ap);
 	va_end(ap);
 	xi_chat_write(CHAT_MODE, line);
+}
+
+/*
+ * /frametrace [seconds]: a frame-by-frame trace for stutter reports
+ * (host/frametrace.h), 60 seconds unless given. /frametrace stop ends it.
+ */
+static void frametrace_cmd(const char *arg)
+{
+	if (!strcasecmp(arg, "stop")) {
+		if (!frametrace_active())
+			chatf("frametrace: not running");
+		else {
+			frametrace_stop();
+			chatf("frametrace: saved %s", frametrace_path());
+		}
+		return;
+	}
+	if (frametrace_active()) {
+		chatf("frametrace: already recording to %s", frametrace_path());
+		return;
+	}
+	unsigned long s = *arg ? strtoul(arg, NULL, 10) : 60;
+
+	if (!s || s > 3600) {
+		chatf("usage: /frametrace [seconds, 1 to 3600] or /frametrace stop");
+		return;
+	}
+	if (!frametrace_start((unsigned int)s))
+		chatf("frametrace: cannot write %s", frametrace_path());
+	else
+		chatf("frametrace: recording %lu s to %s", s,
+		      frametrace_path());
 }
 
 /* --- words ---------------------------------------------------------------- */
@@ -504,6 +537,8 @@ static int host_command(const char *line)
 		xi_alias_set(name, exp);
 		return 1;
 	}
+	if (!strcasecmp(c, "frametrace"))
+		return frametrace_cmd(n > 1 ? w[1] : ""), 1;
 	if (!strcasecmp(c, "fx") && n > 1 && !strcasecmp(w[1], "prof"))
 		return fx_prof(n > 2 ? w[2] : ""), 1;
 	/*

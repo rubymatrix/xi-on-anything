@@ -53,6 +53,7 @@
 #include "../runtime/portable/winapi/d3d8.h"
 #include "ui/datui.h"
 #include "frame.h"
+#include "frametrace.h"
 #include "gfx.h"
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "gthread.h"
@@ -5025,6 +5026,7 @@ void modern_window_size(int w, int h, int menu_w, int menu_h)
  */
 static void display_apply(void)
 {
+	frametrace_presented(); /* the one hook after each present */
 	uint32_t hwnd = g_display_live ? d3d8_window() : 0;
 	if (!hwnd) /* nothing changed, or no device yet: kept for when there is one */
 		return;

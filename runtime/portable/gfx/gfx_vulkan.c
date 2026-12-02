@@ -244,6 +244,8 @@ static int g_has_bc, g_has_aniso, g_has_lines, g_has_mirror_once,
 	g_has_large_points;
 static int g_has_clamp; /* depth clamp instead of clip (shadow casters) */
 static int g_has_rt; /* ray queries and what rt_capture needs (gfx_init) */
+/* VK_GOOGLE_display_timing: when each present reached the display */
+static int g_has_timing;
 static float g_max_aniso;
 /* D24S8/D24X8: D32_SFLOAT_S8_UINT if supported */
 static VkFormat g_depth_format;
@@ -834,10 +836,12 @@ static void frame_begin(void)
 	if (g_frame_open)
 		return;
 	Frame *f = &g_frames[g_frame];
-	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 	wait_value(f->value);
 	if (gfx_profiling)
 		g_prof.sem_ns += gfx_now_ns() - t0;
+	if (gfx_tracing)
+		gfx_trace.gpu_wait_ns += gfx_now_ns() - t0;
 	ts_read(g_frame);
 	if (g_gt_on > 0)
 		gt_collect();
@@ -14070,6 +14074,21 @@ static VkResult g_acquire_failed =
 	VK_SUCCESS; /* last acquire error logged, until an image comes */
 
 /*
+ * For a frame trace: the presents the display has shown since the last call.
+ * actualPresentTime is on CLOCK_MONOTONIC, rt_monotonic_ns's clock here.
+ */
+static void trace_shown(void)
+{
+	VkPastPresentationTimingGOOGLE past[8];
+	uint32_t n = 8;
+
+	if (vkGetPastPresentationTimingGOOGLE(g_dev, g_swap, &n, past) < 0)
+		return;
+	for (uint32_t i = 0; i < n; ++i)
+		gfx_trace_shown(past[i].actualPresentTime, 0);
+}
+
+/*
  * Draws the back buffer onto the window's next image. 0 when there is none to
  * draw to now.
  */
@@ -14080,11 +14099,13 @@ static int present_to_window(GfxTex *bb)
 			return 0;
 	Frame *f = &g_frames[g_frame];
 	uint32_t idx = 0;
-	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 	VkResult r = vkAcquireNextImageKHR(g_dev, g_swap, ACQUIRE_TIMEOUT_NS,
 					   f->acquired, VK_NULL_HANDLE, &idx);
 	if (gfx_profiling)
 		g_prof.acquire_ns += gfx_now_ns() - t0;
+	if (gfx_tracing)
+		gfx_trace.acquire_ns += gfx_now_ns() - t0;
 	if (r == VK_ERROR_OUT_OF_DATE_KHR) {
 		g_swap_stale = 1;
 		return 0;
@@ -14203,9 +14224,18 @@ static int present_to_window(GfxTex *bb)
 	pi.swapchainCount = 1;
 	pi.pSwapchains = &g_swap;
 	pi.pImageIndices = &idx;
+	static uint32_t present_id;
+	VkPresentTimeGOOGLE when = { ++present_id, 0 };
+	VkPresentTimesInfoGOOGLE times = {
+		VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &when
+	};
+	if (g_has_timing && gfx_tracing)
+		pi.pNext = &times;
 	r = vkQueuePresentKHR(g_queue, &pi);
 	if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
 		g_swap_stale = 1;
+	if (g_has_timing && gfx_tracing)
+		trace_shown();
 	return 1;
 }
 
@@ -14229,7 +14259,9 @@ void gfx_present(GfxTex *bb)
 {
 	if (!g_dev)
 		return;
-	uint64_t present_start = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t present_start = gfx_profiling || gfx_tracing ? gfx_now_ns() :
+								0;
+	uint64_t acquired = gfx_trace.acquire_ns;
 	g_present_thread = pthread_self();
 	flush_pass();
 	if (g_gt_on > 0)
@@ -14257,6 +14289,9 @@ void gfx_present(GfxTex *bb)
 	frame_end();
 	vk_cache_save();
 	gfx_pass_tick();
+	if (gfx_tracing)
+		gfx_trace.present_ns += gfx_now_ns() - present_start -
+					(gfx_trace.acquire_ns - acquired);
 	if (gfx_profiling)
 		prof_frame(present_start);
 }
@@ -14450,6 +14485,10 @@ int gfx_init(void *window, int vsync)
 		VkExtensionProperties *es = (VkExtensionProperties *)calloc(
 			ne ? ne : 1, sizeof *es);
 		vkEnumerateDeviceExtensionProperties(g_phys, NULL, &ne, es);
+		for (uint32_t j = 0; j < ne; ++j)
+			g_has_timing |= !strcmp(
+				es[j].extensionName,
+				VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
 		int found = 0;
 		for (uint32_t j = 0; j < ne; ++j)
 			found +=
@@ -14530,10 +14569,13 @@ int gfx_init(void *window, int vsync)
 	qi.queueFamilyIndex = g_qfam;
 	qi.queueCount = 1;
 	qi.pQueuePriorities = &prio;
-	const char *dext[5] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
+	const char *dext[6] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 	uint32_t ndext = 1;
 	if (g_surface)
 		dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+	g_has_timing &= g_surface != VK_NULL_HANDLE;
+	if (g_has_timing)
+		dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
 	if (g_has_rt)
 		dext[ndext++] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
 		dext[ndext++] = VK_KHR_RAY_QUERY_EXTENSION_NAME,

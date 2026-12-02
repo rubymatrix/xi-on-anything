@@ -36,3 +36,8 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced);
  * offers Uncapped only then.
  */
 int frame_supported(void);
+/*
+ * The player's position and the camera's eye and look-at point, in world
+ * units. Zeros for what is not there yet.
+ */
+void frame_motion(float pos[3], float cam[6]);
