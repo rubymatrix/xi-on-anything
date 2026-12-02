@@ -111,6 +111,111 @@ end
 windower.ffxi_path = slash(xi.paths.game)
 windower.pol_path = windower.ffxi_path
 
+---------------------------------------------------------------------- item DATs
+
+-- Windower's addons read the item DATs as 0xC00-byte records (equipviewer's
+-- icon_extractor seeks to (id - first) * 0xC00 + 0x2BD). Current clients
+-- store 0x1400-byte records. The icon sits at +0x280 in both. Opened for
+-- reading, such a file shows the addon each record's first 0xC00 bytes, so
+-- the old offsets land on the right item.
+do
+    local OLD, NEW = 0xC00, 0x1400
+    local open = io.open
+    local floor, min = math.floor, math.min
+    local bit = require('bit')
+
+    -- Bytes are stored rotated right by 5.
+    local function plain(b)
+        return bit.band(bit.bor(bit.rshift(b, 5), bit.lshift(b, 3)), 0xFF)
+    end
+
+    local function id_at(f, at)
+        f:seek('set', at)
+        local s = f:read(4)
+        if not s or #s < 4 then return nil end
+        local id = 0
+        for i = 4, 1, -1 do id = id * 256 + plain(s:byte(i)) end
+        return id
+    end
+
+    -- Each record ends in 0xFF, and the second follows the first's id.
+    local function new_records(f)
+        local size = f:seek('end')
+        if not size or size == 0 or size % NEW ~= 0 then return false end
+        f:seek('set', NEW - 1)
+        local b = f:read(1)
+        if not b or plain(b:byte()) ~= 0xFF then return false end
+        local first = id_at(f, 0)
+        return size == NEW or (first ~= nil and id_at(f, NEW) == first + 1), size
+    end
+
+    local view = {}
+    view.__index = view
+
+    function view:seek(whence, offset)
+        local base = ({ set = 0, cur = self.pos, ['end'] = self.size })[whence or 'cur']
+        if not base then error("bad argument #1 to 'seek' (invalid option '" .. tostring(whence) .. "')", 2) end
+        local pos = base + (offset or 0)
+        if pos < 0 then return nil, 'Invalid argument', 22 end
+        self.pos = pos
+        return pos
+    end
+
+    local function read_n(self, n)
+        if self.pos >= self.size then return nil end
+        local parts = {}
+        while n > 0 and self.pos < self.size do
+            local k = min(n, OLD - self.pos % OLD, self.size - self.pos)
+            self.file:seek('set', floor(self.pos / OLD) * NEW + self.pos % OLD)
+            local s = self.file:read(k)
+            if not s then break end
+            parts[#parts + 1] = s
+            self.pos = self.pos + #s
+            n = n - #s
+            if #s < k then break end
+        end
+        return table.concat(parts)
+    end
+
+    function view:read(...)
+        local formats = select('#', ...) == 0 and { '*l' } or { ... }
+        local out = {}
+        for i, fmt in ipairs(formats) do
+            if type(fmt) == 'number' then
+                out[i] = read_n(self, fmt)
+            elseif fmt == '*a' or fmt == 'a' then
+                out[i] = read_n(self, self.size - self.pos) or ''
+            else
+                error("item DAT view: read('" .. tostring(fmt) .. "') is not supported", 2)
+            end
+            if out[i] == nil then break end
+        end
+        return unpack(out, 1, #formats)
+    end
+
+    function view:close() return self.file:close() end
+    function view:setvbuf() return true end
+    function view:flush() return true end
+
+    local reading = { r = true, rb = true }
+    io.open = function(p, mode)
+        local f, err, code = open(p, mode)
+        if not f or not reading[mode or 'r'] or not tostring(p):upper():match('%.DAT$') then
+            return f, err, code
+        end
+        local is_new, size = new_records(f)
+        f:seek('set', 0)
+        if not is_new then return f end
+        return setmetatable({ file = f, pos = 0, size = size / NEW * OLD }, view)
+    end
+
+    local io_type = io.type
+    io.type = function(f)
+        if getmetatable(f) == view then return io_type(f.file) end
+        return io_type(f)
+    end
+end
+
 -- The addon fills _addon (name, version, author, command(s), language).
 _addon = _addon or {}
 _libs = _libs or {}

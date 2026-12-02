@@ -43,6 +43,8 @@ packet_out 15 00 01 00 00 00 00 00
 lua wlayer coroutine.close(nil)
 lua wlayer windower.ffxi.get_mob_name(windower.ffxi.get_player().id)
 lua wlayer windower.ffxi.drop_item(3, 2)
+# Item DATs read as 0xC00-byte records (equipviewer's icons): the record at Staunch Tathlum's old offset is Staunch Tathlum's
+lua wlayer (function() local f = io.open(windower.ffxi_path .. 'ROM/118/108.DAT', 'rb'); f:seek('set', (22279 - 0x4000) * 0xC00); local s = f:read(4); local t = io.type(f); f:close(); local id = 0; for i = 4, 1, -1 do local b = s:byte(i); id = id * 256 + bit.band(bit.bor(bit.rshift(b, 5), bit.lshift(b, 3)), 0xFF) end; return id, t, io.type(f) end)()
 frames 1
 @login
 frames 2
