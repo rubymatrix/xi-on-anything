@@ -93,7 +93,11 @@
         "scene_env": "0x1065cb04",
         "scene_light_pool": "0x10632040",
         "particle_world_pos": "0x10044c40",
-        "particle_emit": "0x100496f0"
+        "particle_emit": "0x100496f0",
+        "frame_view_get": "0x10021b70",
+        "frame_view_dev": "0x1045666c",
+        "frame_view_set": "0x1000bd50",
+        "frame_view_keep": "0x100150d0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -127,7 +131,10 @@
         "fx_draw": "0x10046070",
         "model_draw": "0x1002b6e0",
         "skin_part": "0x1002ddf4",
-        "particle_op": "0x1004a9e1"
+        "particle_op": "0x1004a9e1",
+        "frame_view1": "0x100a5eb1",
+        "frame_view2": "0x100a5e46",
+        "frame_view3": "0x100a66d8"
       },
       "modern": {
         "mgr": "0x10621838",
@@ -1297,7 +1304,11 @@
         "scene_env": "0x1065cb04",
         "scene_light_pool": "0x10632040",
         "particle_world_pos": "0x10044c40",
-        "particle_emit": "0x100496f0"
+        "particle_emit": "0x100496f0",
+        "frame_view_get": "0x10021b70",
+        "frame_view_dev": "0x1045666c",
+        "frame_view_set": "0x1000bd50",
+        "frame_view_keep": "0x100150d0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1331,7 +1342,10 @@
         "fx_draw": "0x10046070",
         "model_draw": "0x1002b6e0",
         "skin_part": "0x1002ddf4",
-        "particle_op": "0x1004a9e1"
+        "particle_op": "0x1004a9e1",
+        "frame_view1": "0x100a5eb1",
+        "frame_view2": "0x100a5e46",
+        "frame_view3": "0x100a66d8"
       },
       "wraps": {
         "config_set": "0x10193830",
@@ -1878,7 +1892,11 @@
         "scene_light_pool": "0x106331f8",
         "particle_world_pos": "0x10044c40",
         "particle_emit": "0x100496f0",
-        "d3dx_fpu_cw": "0x109b37ec"
+        "d3dx_fpu_cw": "0x109b37ec",
+        "frame_view_get": "0x10021b70",
+        "frame_view_dev": "0x1045781c",
+        "frame_view_set": "0x1000bd50",
+        "frame_view_keep": "0x100150d0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1958,7 +1976,10 @@
         "frame_ema_keep": "0x100c8b36",
         "frame_ema_take": "0x100c8b3e",
         "frame_quit1": "0x10014a65",
-        "frame_quit2": "0x10014a8f"
+        "frame_quit2": "0x10014a8f",
+        "frame_view1": "0x100a5eb1",
+        "frame_view2": "0x100a5e46",
+        "frame_view3": "0x100a66d8"
       },
       "wraps": {
         "config_set": "0x10194e00",

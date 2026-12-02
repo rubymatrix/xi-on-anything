@@ -12247,30 +12247,70 @@ static void draw_touch(id<MTLRenderCommandEncoder> e, NSUInteger w,
 }
 #endif
 
-/*
- * For a frame trace: when the display shows this drawable. presentedTime is
- * on the host clock (mach time); the trace wants CLOCK_MONOTONIC, which is
- * rt_monotonic_ns's on Apple systems. 0 is a drawable never shown.
- */
-static void trace_shown(id<CAMetalDrawable> drawable)
+/* CLOCK_MONOTONIC, which is rt_monotonic_ns's on Apple systems. */
+static uint64_t mono_ns(void)
 {
-	if (!drawable ||
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+}
+
+/*
+ * Tells the host when the display shows this drawable: for frame pacing
+ * (gfx_present_tag's frame) and for a frame trace. asked is mono_ns before
+ * the wait for the drawable. presentedTime is on the host clock (mach
+ * time), and the host wants CLOCK_MONOTONIC. 0 is a drawable never shown.
+ */
+static void tell_shown(id<CAMetalDrawable> drawable, uint64_t asked)
+{
+	uint32_t tag = gfx_present_tag;
+	int traced = gfx_tracing;
+
+#if TARGET_OS_IPHONE
+	/* FFXI_MAX_FPS holds frames up here, so the host cannot pace them */
+	tag = 0;
+#endif
+	if (!drawable || (!tag && !traced) ||
 	    ![drawable respondsToSelector:@selector(addPresentedHandler:)])
 		return;
+	uint64_t called = mono_ns();
+
 	[drawable addPresentedHandler:^(id<MTLDrawable> d) {
 		CFTimeInterval t = d.presentedTime;
-		struct timespec now;
 
 		if (t <= 0.0)
 			return;
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		uint64_t mono = (uint64_t)now.tv_sec * 1000000000ull +
-				(uint64_t)now.tv_nsec;
-		double ago = (double)gfx_now_ns() - t * 1e9;
+		int64_t ago = (int64_t)gfx_now_ns() - (int64_t)(t * 1e9);
+		uint64_t shown = mono_ns() - (uint64_t)ago;
 
-		gfx_trace_shown(mono - (uint64_t)(ago > 0.0 ? ago : 0.0), 0);
+		if (traced)
+			gfx_trace_shown(shown, 0);
+		if (tag)
+			gfx_shown_report(tag, called, called - asked, shown);
 	}];
 }
+
+#if !TARGET_OS_IPHONE
+/*
+ * Presents the drawable on the first refresh at or after at, a time on
+ * mono_ns's clock (0 for as soon as it can). The system holds it until
+ * then, so the caller does not wait.
+ */
+static void present_at(id<CAMetalDrawable> drawable, uint64_t at)
+{
+	int64_t ahead = at ? (int64_t)(at - mono_ns()) : 0;
+
+	gfx_present_holds = 1;
+	if (ahead > 0)
+		[cmd() presentDrawable:drawable
+				atTime:(double)(gfx_now_ns() +
+						(uint64_t)ahead) *
+				       1e-9];
+	else
+		[cmd() presentDrawable:drawable];
+}
+#endif
 
 void gfx_present(GfxTex *bb)
 {
@@ -12292,13 +12332,13 @@ void gfx_present(GfxTex *bb)
 				g_layer.drawableSize = CGSizeMake(pw, ph);
 			uint64_t t0 =
 				gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
+			uint64_t asked = mono_ns();
 			id<CAMetalDrawable> drawable = [g_layer nextDrawable];
 			if (gfx_profiling)
 				g_prof.drawable_ns += gfx_now_ns() - t0;
-			if (gfx_tracing) {
+			if (gfx_tracing)
 				gfx_trace.acquire_ns += gfx_now_ns() - t0;
-				trace_shown(drawable);
-			}
+			tell_shown(drawable, asked);
 			if (drawable) {
 				MTLRenderPassDescriptor *p =
 					[MTLRenderPassDescriptor
@@ -12428,7 +12468,7 @@ void gfx_present(GfxTex *bb)
 				} else
 					[cmd() presentDrawable:drawable];
 #else
-				[cmd() presentDrawable:drawable];
+				present_at(drawable, gfx_present_at_ns);
 #endif
 				bb->used = g_serial;
 			}

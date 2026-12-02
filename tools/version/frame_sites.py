@@ -91,6 +91,13 @@ needs:
                       (hooks) a fixed step a drawn frame (the character
                       preview's turn, cloth wind's gust), made k times the
                       frame's delta. Optional
+  frame_view1..3      (hooks) right after the camera's update (third
+                      person twice, first person once), and its callees
+  frame_view_get, frame_view_set, frame_view_keep, frame_view_dev
+                      (addresses): the game builds the view matrix once,
+                      after the frame is shown, so a frame is drawn with the
+                      camera of the frame before. The host builds it again
+                      once the camera has moved. Optional, as a group
   frame_int_sites     the getters' return addresses whose caller truncates the delta (or a value
                       made from it: t = (int)(t - dt), n = (int)dt, i += (int)(dt * k)) into
                       integer state. A fraction there would round every frame's step to the same
@@ -650,6 +657,57 @@ def smooth_loops(img, lo, hi, base, getters, ftol):
         return None
 
 
+def view_sites(img, lo, hi, base, look1):
+    """The camera's update calls and the view matrix's builders.
+
+    Returns ({frame_view1..3}, {frame_view_get, _set, _keep, _dev}), or
+    None when any is missing. look1 is frame_look1, inside the
+    third-person camera's update.
+    """
+    def read(va, n):
+        return img[va - base:va - base + n]
+
+    def target(call):  # an e8 call's target
+        return call + 5 + struct.unpack('<i', read(call + 1, 4))[0]
+
+    def hx(va):
+        return f'0x{va:08x}'
+
+    # push esi; call (the actor's camera); mov ecx,eax; call (its update)
+    calls = [base + lo + m.start() + 8
+             for m in pat('56 e8 ? ? ? ? 8bc8 e8').finditer(img[lo:hi])]
+    third = [c for c in calls if 0 <= look1 - target(c) < 0x800]
+    v1 = [c + 5 for c in third
+          if read(c + 5, 12)[:3] == bytes.fromhex('8bcee8')
+          and read(c + 12, 5) == bytes.fromhex('5e83c418c3')]
+    v3 = [c + 5 for c in third if read(c + 5, 1) == b'\xe8']
+    if len(v1) != 1 or len(v3) != 1:
+        print(f'frame_sites: camera update calls: {len(v1)}/{len(v3)} '
+              'matches, want 1/1; the view hooks not written')
+        return None
+    # first person: in the same function, its own update
+    v2 = [c + 5 for c in calls
+          if 0 < v1[0] - c < 0x100 and target(c) != target(v1[0] - 5)
+          and read(c + 5, 3) == bytes.fromhex('8bcee8')]
+    # the view's build: m = cam->get(); dev->set(2, m); keep(*m)
+    rx = pat('e8 k 8b0d k 8bf0 56 6a02 e8 k 83ec40 b910000000 8bfc f3a5'
+             ' e8 k 83c440')
+    builds = list(rx.finditer(img[lo:hi]))
+    if len(v2) != 1 or len(builds) != 1:
+        print(f'frame_sites: first-person update / view build: {len(v2)}/'
+              f'{len(builds)} matches, want 1/1; the view hooks not written')
+        return None
+    m = builds[0]
+    at = base + lo + m.start()
+    hooks = {'frame_view1': hx(v1[0]), 'frame_view2': hx(v2[0]),
+             'frame_view3': hx(v3[0])}
+    addrs = {'frame_view_get': hx(target(at)),
+             'frame_view_dev': hx(struct.unpack('<I', m.group(2))[0]),
+             'frame_view_set': hx(target(at + 0x10)),
+             'frame_view_keep': hx(target(at + 0x21))}
+    return hooks, addrs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dry-run', action='store_true', help='print, do not write recomp/meta/builds.json')
@@ -805,6 +863,10 @@ def main():
         'frame_net_clock': '0x%08x' % clocks[0],
     }
     out['hooks'].update(hooks)
+    view = view_sites(img, lo, hi, base, look_k[0])
+    if view:
+        out['hooks'].update(view[0])
+        out['addresses'] = view[1]
     if loops:
         out['frame_once_sites'] = [f'0x{a:08x}' for a in loops[0]]
         out['hooks'].update(loops[1])

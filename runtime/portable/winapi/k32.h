@@ -25,6 +25,16 @@ void ole_init(void);
 /* A COM class a translated module serves (DllGetClassObject of the module mapped at module_base). */
 void ole_register_class(const uint8_t clsid[16], uint32_t module_base);
 
+/*
+ * Time spent in ReadFile and the bytes it read, since the start. A frame
+ * trace (host/frametrace.c) takes the difference each frame, so a frame
+ * that grew while the game loaded files shows it.
+ */
+struct k32_reads {
+	uint64_t ns, bytes;
+};
+extern struct k32_reads k32_reads;
+
 /* A DWORD value by full path ("HKEY_LOCAL_MACHINE\SOFTWARE\..."), for the host; 1 if found. */
 int reg_get_dword(const char *path, const char *name, uint32_t *out);
 /* A string value, the same way (NUL-terminated, truncated to n). */

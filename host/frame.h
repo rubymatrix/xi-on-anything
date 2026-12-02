@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -41,3 +42,13 @@ int frame_supported(void);
  * units. Zeros for what is not there yet.
  */
 void frame_motion(float pos[3], float cam[6]);
+/*
+ * Display pacing (pace.h): frames are aimed at the display's refreshes and
+ * move the world by the time between them. Off unless FFXI_DISPLAY_PACE=1.
+ * It needs a back end that says when frames go up and can hold one until
+ * its refresh. frame_display_able is 1 when it is on and this back end can.
+ * frame_display_status writes its state in a few words, for the player.
+ */
+void frame_display_pace(int on);
+int frame_display_able(void);
+void frame_display_status(char *out, size_t n);

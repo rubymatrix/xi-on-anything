@@ -813,9 +813,100 @@ struct gfx_trace {
 	uint64_t shown_ns; /* when it went up */
 	/* when the last few went up, frame n at n % GFX_TRACE_RING */
 	uint64_t shown_at[GFX_TRACE_RING];
+	/* textures the game made, and time spent making and filling them */
+	uint32_t tex_made;
+	uint64_t tex_ns;
 };
 extern int gfx_tracing;
 extern struct gfx_trace gfx_trace;
+/*
+ * Frame pacing against the display (host/pace.h, host/frame.c).
+ *
+ * Before each present the host sets gfx_present_tag, the frame's number (0
+ * for none), and gfx_present_at_ns: the frame goes up on the first refresh
+ * at or after that time on rt_monotonic_ns's clock (0 for as soon as it
+ * can). A back end that can hold a frame until then without making the
+ * caller wait (Metal's presentDrawable:atTime:) does, and sets
+ * gfx_present_holds.
+ *
+ * A back end that learns when a frame went up calls gfx_shown_report, from
+ * any thread. Without the reports and the hold the host does not pace to
+ * the display.
+ */
+extern uint32_t gfx_present_tag;
+extern uint64_t gfx_present_at_ns;
+extern int gfx_present_holds;
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define GFX_SHOWN_ADD(p) ((uint32_t)_InterlockedExchangeAdd((long *)(p), 1))
+#define GFX_SHOWN_SET(p, v) ((void)_InterlockedExchange((long *)(p), (long)(v)))
+#define GFX_SHOWN_GET(p) ((uint32_t)_InterlockedOr((long *)(p), 0))
+#else
+#define GFX_SHOWN_ADD(p) __atomic_fetch_add((p), 1u, __ATOMIC_SEQ_CST)
+#define GFX_SHOWN_SET(p, v) __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
+#define GFX_SHOWN_GET(p) __atomic_load_n((p), __ATOMIC_SEQ_CST)
+#endif
+
+/* The last reports, number n at n % GFX_SHOWN_RING. */
+#define GFX_SHOWN_RING 32
+struct gfx_shown {
+	uint32_t seq; /* its number + 1 once whole, 0 while it is written */
+	uint32_t tag;
+	uint64_t called_ns, wait_ns, shown_ns;
+};
+extern struct gfx_shown gfx_shown[GFX_SHOWN_RING];
+extern uint32_t gfx_shown_made;
+
+/*
+ * The frame presented as tag went up at shown_ns. called_ns is when the back
+ * end handed it to the system, after it waited wait_ns for a window image.
+ * Both times are on rt_monotonic_ns's clock.
+ */
+static inline void gfx_shown_report(uint32_t tag, uint64_t called_ns,
+				    uint64_t wait_ns, uint64_t shown_ns)
+{
+	uint32_t n = GFX_SHOWN_ADD(&gfx_shown_made);
+	struct gfx_shown *s = &gfx_shown[n % GFX_SHOWN_RING];
+
+	GFX_SHOWN_SET(&s->seq, 0);
+	s->tag = tag;
+	s->called_ns = called_ns;
+	s->wait_ns = wait_ns;
+	s->shown_ns = shown_ns;
+	GFX_SHOWN_SET(&s->seq, n + 1);
+}
+
+/*
+ * The next report, for one reader. *next is its place, 0 to start. Returns
+ * 0 when there is none yet. A reader that falls a ring behind loses the
+ * oldest.
+ */
+static inline int gfx_shown_take(uint32_t *next, struct gfx_shown *out)
+{
+	for (;;) {
+		uint32_t made = GFX_SHOWN_GET(&gfx_shown_made), n = *next;
+		struct gfx_shown *s = &gfx_shown[n % GFX_SHOWN_RING];
+
+		if (n == made)
+			return 0;
+		if (made - n > GFX_SHOWN_RING) {
+			*next = made - GFX_SHOWN_RING;
+			continue;
+		}
+		if (GFX_SHOWN_GET(&s->seq) != n + 1)
+			return 0;
+		out->tag = s->tag;
+		out->called_ns = s->called_ns;
+		out->wait_ns = s->wait_ns;
+		out->shown_ns = s->shown_ns;
+		/* written over while it was read: the ring went round */
+		if (GFX_SHOWN_GET(&s->seq) != n + 1)
+			continue;
+		*next = n + 1;
+		return 1;
+	}
+}
 
 /* A frame went up on the display at ns, refresh number vblank (0 unknown). */
 static inline void gfx_trace_shown(uint64_t ns, uint32_t vblank)
