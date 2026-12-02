@@ -158,6 +158,7 @@ window that is hidden.
 | `FFXI_PROFILE=1` | Every 2 seconds, log a frame breakdown (game code, API calls, draws, GPU time) and the most-called APIs. |
 | `FFXI_FPS=0` | Hide the frame-rate overlay. A saved fps setting from Config > Advanced has the last word. |
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |
+| `FFXI_DISPLAY_PACE=1` | Time frames to the display's refreshes (experimental, off by default). Where the graphics back end says when frames go up and can hold one for its refresh (Metal), each frame is aimed at a refresh and the world moves by the time between them, so motion on screen stays even. `/framepace` shows its state, `/framepace on` or `off` switches it in game. |
 | `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |
 | `FFXI_FX_FILE=<file>` | The saved graphics settings file, in place of `fx.txt` in the cache folder. |
 | `FFXI_ADDONS=0` | No addons. |

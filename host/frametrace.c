@@ -17,7 +17,9 @@
  * where its present went. Where the system says when a frame reached the
  * display (DXGI, Metal, VK_GOOGLE_display_timing), the trace has it too,
  * so a frame held on screen for two refreshes shows even when the interval
- * looks even.
+ * looks even. With display pacing (pace.h) a row also has the refresh its
+ * frame was aimed at, and the frames that went up since the last row: each
+ * one's number, when, and how far off its aim.
  *
  * Rows go through a large stdio buffer, flushed once a second, so the
  * file stays whole if the game is closed mid-trace. The self_ms column is
@@ -36,6 +38,7 @@
 #include "gfx.h"
 #include "plat.h"
 #include "runtime.h"
+#include "../runtime/portable/winapi/k32.h"
 
 #include <SDL3/SDL.h>
 
@@ -58,8 +61,11 @@ struct kept {
 static char g_dir[1024], g_path[1200];
 static unsigned int g_env_seconds; /* FFXI_FRAMETRACE, until it starts */
 static FILE *g_f;
+static struct k32_reads g_reads; /* ReadFile's totals at the last row */
 static char *g_buf;
 static uint64_t g_start, g_end, g_flushed;
+
+#define MAX_LANDED 8
 
 /* this frame, so far */
 static struct {
@@ -69,6 +75,17 @@ static struct {
 	double raw, median, dt, drift;
 	uint32_t whole, divisor, limit;
 	unsigned int flags;
+	uint64_t idle_ns; /* waited at the frame's top, before its work */
+	/* display pacing */
+	uint32_t tag, step;
+	uint64_t aim_ns;
+	double lead_ms;
+	struct {
+		uint32_t tag;
+		uint64_t shown_ns;
+		int aimed, off;
+	} landed[MAX_LANDED];
+	unsigned int nlanded;
 } g_cur;
 static uint64_t g_last; /* the last present, 0 for none */
 
@@ -76,6 +93,7 @@ static uint64_t g_last; /* the last present, 0 for none */
 static struct kept *g_kept;
 static uint32_t g_nkept, g_cap, g_frames;
 static uint32_t g_resets, g_late_wakes, g_waits, g_paced_off;
+static uint32_t g_aimed, g_on_aim, g_early, g_late;
 static uint64_t g_wait_total;
 static uint32_t g_limit_seen;
 static struct gfx_trace g_prev; /* gfx_trace's totals at the last row */
@@ -190,7 +208,7 @@ static void header(FILE *f)
 		env_or("FFXI_D3D_WORKER", "-"), env_or("FFXI_GFX", "-"));
 	fputs("# flags: U uncapped, M menus at 30, P unpaced, A addon's divisor, B background, W in world, L limiter waited, R limiter restarted\n",
 	      f);
-	fputs("frame,t_ms,interval_ms,game_ms,hook_ms,wait_ms,late_ms,swap_ms,gpu_wait_ms,acquire_ms,present_ms,queue_ms,shown,vblank,shown_ms,gaps_ms,raw_dt,median_dt,dt,whole,drift,divisor,limit,flags,self_ms,px,py,pz,ex,ey,ez,ax,ay,az\n",
+	fputs("frame,t_ms,interval_ms,game_ms,hook_ms,wait_ms,late_ms,swap_ms,gpu_wait_ms,acquire_ms,present_ms,queue_ms,shown,vblank,shown_ms,gaps_ms,raw_dt,median_dt,dt,whole,drift,divisor,limit,flags,self_ms,px,py,pz,ex,ey,ez,ax,ay,az,read_ms,read_kb,tex_made,tex_ms,tag,step,aim_ms,lead_ms,landed\n",
 	      f);
 }
 
@@ -198,6 +216,7 @@ static void reset_summary(void)
 {
 	g_nkept = g_frames = 0;
 	g_resets = g_late_wakes = g_waits = g_paced_off = 0;
+	g_aimed = g_on_aim = g_early = g_late = 0;
 	g_wait_total = 0;
 	g_limit_seen = 0;
 	g_vblank0 = 0;
@@ -243,6 +262,7 @@ int frametrace_start(unsigned int seconds)
 	g_last = 0;
 	memset(&g_cur, 0, sizeof(g_cur));
 	g_prev = gfx_trace;
+	g_reads = k32_reads;
 	gfx_tracing = 1;
 	rt_log("[frametrace] tracing %u s to %s\n", seconds, g_path);
 	return 1;
@@ -340,6 +360,9 @@ static void summary(void)
 	if (g_paced_off)
 		rt_log("[frametrace] the world's delta was over 25%% off the frame's interval in %u frames\n",
 		       g_paced_off);
+	if (g_aimed)
+		rt_log("[frametrace] display pacing: %u frames aimed at a refresh; %.1f%% went up on it, %u before, %u after\n",
+		       g_aimed, 100.0 * g_on_aim / g_aimed, g_early, g_late);
 	free(v);
 }
 
@@ -406,6 +429,73 @@ void frametrace_limiter(uint64_t wait_ns, int64_t late_ns, int reset)
 	g_cur.wait_ns = wait_ns;
 	g_cur.late_ns = late_ns;
 	g_cur.reset = reset;
+}
+
+void frametrace_idle(uint64_t wait_ns, int64_t late_ns)
+{
+	if (!g_f)
+		return;
+	g_cur.limited = 1;
+	g_cur.idle_ns = wait_ns;
+	g_cur.late_ns = late_ns;
+}
+
+void frametrace_aim(uint32_t tag, unsigned int step, uint64_t aim_ns,
+		    double lead_ms)
+{
+	if (!g_f)
+		return;
+	g_cur.tag = tag;
+	g_cur.step = step;
+	g_cur.aim_ns = aim_ns;
+	g_cur.lead_ms = lead_ms;
+}
+
+void frametrace_landed(uint32_t tag, uint64_t shown_ns, int aimed, int off)
+{
+	unsigned int n = g_cur.nlanded;
+
+	if (!g_f || n == MAX_LANDED)
+		return;
+	g_cur.landed[n].tag = tag;
+	g_cur.landed[n].shown_ns = shown_ns;
+	g_cur.landed[n].aimed = aimed;
+	g_cur.landed[n].off = off;
+	g_cur.nlanded = n + 1;
+	if (!aimed)
+		return;
+	++g_aimed;
+	if (off < 0)
+		++g_early;
+	else if (off > 0)
+		++g_late;
+	else
+		++g_on_aim;
+}
+
+/* The display pacing columns: tag,step,aim_ms,lead_ms,landed. */
+static void pacing_columns(void)
+{
+	unsigned int i;
+
+	if (g_cur.tag)
+		fprintf(g_f, "%u,", g_cur.tag);
+	else
+		fputs(",", g_f);
+	if (g_cur.step)
+		fprintf(g_f, "%u,%.3f,%.3f,", g_cur.step,
+			((double)g_cur.aim_ns - (double)g_start) * 1e-6,
+			g_cur.lead_ms);
+	else
+		fputs(",,,", g_f);
+	for (i = 0; i < g_cur.nlanded; ++i) {
+		fprintf(g_f, "%s%u:%.3f", i ? " " : "", g_cur.landed[i].tag,
+			((double)g_cur.landed[i].shown_ns - (double)g_start) *
+				1e-6);
+		if (g_cur.landed[i].aimed)
+			fprintf(g_f, ":%d", g_cur.landed[i].off);
+	}
+	fputs("\n", g_f);
 }
 
 static double ms(uint64_t ns)
@@ -489,6 +579,7 @@ void frametrace_presented(void)
 	if (!g_f)
 		return;
 	uint64_t now = rt_monotonic_ns();
+	uint64_t waited = g_cur.wait_ns + g_cur.idle_ns;
 	struct gfx_trace t = gfx_trace;
 	float pos[3], cam[6];
 
@@ -497,10 +588,11 @@ void frametrace_presented(void)
 	float *f = k.ms;
 
 	f[K_INTERVAL] = (float)ms_between(g_last, now);
-	f[K_GAME] = (float)ms_between(g_last, g_cur.hook_begin);
-	f[K_WAIT] = (float)ms(g_cur.wait_ns);
+	f[K_GAME] = (float)(ms_between(g_last, g_cur.hook_begin) -
+			    ms(g_cur.idle_ns));
+	f[K_WAIT] = (float)ms(waited);
 	f[K_HOOK] = (float)(ms_between(g_cur.hook_begin, g_cur.hook_end) -
-			    f[K_WAIT]);
+			    ms(g_cur.wait_ns));
 	f[K_SWAP] = (float)ms_between(g_cur.hook_end, now);
 	char flags[16], *fp = flags;
 	unsigned int fl = g_cur.flags;
@@ -517,7 +609,7 @@ void frametrace_presented(void)
 		*fp++ = 'B';
 	if (fl & FT_WORLD)
 		*fp++ = 'W';
-	if (g_cur.limited && g_cur.wait_ns)
+	if (g_cur.limited && waited)
 		*fp++ = 'L';
 	if (g_cur.reset)
 		*fp++ = 'R';
@@ -548,22 +640,28 @@ void frametrace_presented(void)
 	else
 		fputs(",,,,,", g_f);
 	fprintf(g_f,
-		"%u,%u,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+		"%u,%u,%s,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,",
 		g_cur.divisor, g_cur.limit, flags, ms(g_cur.self_ns), pos[0],
 		pos[1], pos[2], cam[0], cam[1], cam[2], cam[3], cam[4], cam[5]);
+	fprintf(g_f, "%.3f,%.1f,%u,%.3f,", ms(k32_reads.ns - g_reads.ns),
+		(double)(k32_reads.bytes - g_reads.bytes) / 1024.0,
+		t.tex_made - g_prev.tex_made, ms(t.tex_ns - g_prev.tex_ns));
+	pacing_columns();
+	g_reads = k32_reads;
 	if (g_last)
 		keep(&k);
 	++g_frames;
 	if (g_cur.limit)
 		g_limit_seen = g_cur.limit;
-	if (g_cur.limited && g_cur.wait_ns) {
+	if (g_cur.limited && waited) {
 		++g_waits;
-		g_wait_total += g_cur.wait_ns;
+		g_wait_total += waited;
 	}
-	if (g_cur.limited && g_cur.wait_ns && g_cur.late_ns > 1000000)
+	if (g_cur.limited && waited && g_cur.late_ns > 1000000)
 		++g_late_wakes;
 	g_resets += g_cur.reset;
-	if (g_cur.paced && g_last &&
+	/* an aimed frame's delta is the display's time, not the interval */
+	if (g_cur.paced && !g_cur.step && g_last &&
 	    fabs(g_cur.dt * 1000.0 / 60.0 - f[K_INTERVAL]) >
 		    0.25 * f[K_INTERVAL])
 		++g_paced_off;

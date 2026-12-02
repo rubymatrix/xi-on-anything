@@ -12,6 +12,9 @@
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
   python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
+  python3 tools/build_posix.py pacetest                  frame pacing
+        (host/pace.c) against a made-up display, without the game
+        (tests/host/pace_test.c)
   python3 tools/build_posix.py datuitest --game <folder>  the game's UI art read from its DATs (host/ui/datui.c):
         parse checks, and renders in build/datui/ (tests/host/datui_test.c)
   python3 tools/build_posix.py app --game <folder> [--server name] [--resolution WxH]
@@ -98,7 +101,7 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'runtime/portable/winapi/input.c', 'runtime/portable/winapi/dinput.c', 'runtime/portable/winapi/ws2.c', 'host/host64.c',
                 'host/signin/lsb_login.c', 'host/ui/datui.c', 'host/ui/uidraw.c', 'host/modern.c', 'host/padmap.c', 'host/cexi.c', 'host/discord.c', 'host/frame.c', 'host/scene.c', 'host/ps2fix.c', 'host/texload.c', 'host/texcache.c', 'host/signin/signin.c', 'host/sewave.c', 'host/ui/ui_art.c', 'host/ui/vicons.c', 'host/signin/keychain.c', 'host/appdefaults.c',
                 'runtime/portable/geometry/geometry_hooks.c',
-                'host/frametrace.c'] + GFX_SOURCES
+                'host/frametrace.c', 'host/pace.c'] + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 ADDON_SOURCES = sorted('host/addons/' + f for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'host', 'addons'))
                        if f.endswith('.c') or f.endswith('.cpp')) + ['generated/addons_lua.c']
@@ -447,6 +450,14 @@ def keytest():
     run(['build/gfx_key_test'])
 
 
+def pacetest():
+    """host/pace.c against a made-up display: tests/host/pace_test.c."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-I', 'host', '-o', 'build/pace_test',
+                       'tests/host/pace_test.c', 'host/pace.c', '-lm'])
+    run(['build/pace_test'])
+
+
 DESKTOP_ID = 'xi-on-anything'  # host64's app id on Linux (host64.c XI_APP_ID)
 DESKTOP_MARK = 'X-XI-Source-Build=true'  # an entry this wrote, not the launcher's (install.sh)
 
@@ -643,7 +654,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
-        'grasstest', 'datuitest', 'app', 'kit', 'desktop'])
+        'grasstest', 'pacetest', 'datuitest', 'app', 'kit', 'desktop'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
     ap.add_argument('--kit')  # host64: build from this kit
     ap.add_argument('--game', default=os.path.expanduser('~/SquareEnix/FINAL FANTASY XI'))
@@ -671,6 +682,8 @@ def main():
         return keytest()
     if args.target == 'grasstest':
         return grasstest()
+    if args.target == 'pacetest':
+        return pacetest()
     if args.target == 'kit':
         return kit(args.out)
     game = os.path.abspath(args.game)

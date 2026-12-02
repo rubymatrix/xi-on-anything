@@ -1904,6 +1904,9 @@ static void present_hook(void)
 
 	if (g_fps_addon < 0 && want == 1 && frame_supported())
 		want = 0, limit = 60;
+	/* 30 too, where frame.c paces frames to the display's refreshes */
+	if (g_fps_addon < 0 && want == 2 && frame_display_able())
+		want = 0, limit = 30;
 	/* uncapped behind another app: held lower, so it costs less */
 	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
 		limit = bg_fps();

@@ -8,7 +8,8 @@ folder, beside host64.log.
     python3 tools/debug/frametrace_report.py trace.csv --plot trace.png
 
 The report gives the frame pace, how many frames ran long and which part
-of the frame grew, how evenly the display showed them, and how evenly the
+of the frame grew, how evenly the display showed them, whether the world
+moved in step with the time each frame was on screen, and how evenly the
 player and camera moved. It ends with what the numbers point to. --plot
 needs matplotlib.
 """
@@ -122,13 +123,46 @@ def held_counts(rows, hz):
     return counts
 
 
-def speeds(rows, keys):
-    """Per-frame speed (units a second) of a point, for frames it moved."""
+def shown_times(rows):
+    """When each frame went up, by its tag: {tag: (ms, off)}.
+
+    off is the refreshes after the frame's aim, None when it had none.
+    Empty for a trace without display pacing's columns.
+    """
+    out = {}
+    for r in rows:
+        for item in (r.get('landed') or '').split():
+            part = item.split(':')
+            if len(part) >= 2:
+                out[int(part[0])] = (float(part[1]),
+                                     int(part[2]) if len(part) > 2 else None)
+    return out
+
+
+def on_screen(rows):
+    """For each row, ms from the frame before it going up to its own.
+
+    None where either time is not known.
+    """
+    shown = shown_times(rows)
+    out, prev = [], None
+    for r in rows:
+        t = shown.get(int(num(r, 'tag') or 0), (None,))[0]
+        out.append(t - prev if None not in (t, prev) else None)
+        prev = t
+    return out
+
+
+def speeds(rows, keys, gaps=None):
+    """Per-frame speed (units a second) of a point, for frames it moved.
+
+    Over the frame's time on screen where gaps has it, else its interval.
+    """
     out = []
     prev = None
-    for r in rows:
+    for i, r in enumerate(rows):
         p = [num(r, k) for k in keys]
-        dt = num(r, 'interval_ms')
+        dt = gaps[i] if gaps and gaps[i] else num(r, 'interval_ms')
         if None in p or not dt:
             prev = None
             continue
@@ -162,8 +196,12 @@ def report_pace(iv, say):
             'average (under 5% looks smooth)')
 
 
-def report_display(frames, hz, say, findings):
-    """The frames against the display's refreshes."""
+def report_display(frames, hz, in_step, say, findings):
+    """The frames against the display's refreshes.
+
+    in_step: the world moved by each frame's time on screen, so frames that
+    stay up for uneven times are no judder.
+    """
     iv = [num(r, 'interval_ms') for r in frames]
     period = 1000.0 / hz
     say(f'\nDisplay: {hz:.3f} Hz, a refresh every {period:.2f} ms')
@@ -178,13 +216,15 @@ def report_display(frames, hz, say, findings):
         line = ', '.join(f'{k}: {n}' for k, n in sorted(held.items()))
         say(f'Refreshes each shown frame stayed up: {line}')
         uneven = sum(n for k, n in held.items() if k != 1)
-        if uneven > 0.02 * sum(held.values()):
+        if uneven > 0.02 * sum(held.values()) and not in_step:
             findings.append(
                 f'{uneven} shown frames stayed up for other than one '
                 'refresh. That is visible judder even when the fps counter '
                 'looks right.')
     for cap in sorted({int(num(r, 'limit') or 0) for r in frames} - {0}):
         ratio = hz / cap
+        if in_step:
+            continue
         if abs(ratio - round(ratio)) > 0.05:
             findings.append(
                 f'The cap is {cap} fps on a {hz:.0f} Hz display. {hz:.0f} '
@@ -226,11 +266,39 @@ def report_hitches(frames, say, findings):
         frame, flags = r['frame'], r.get('flags', '')
         at, iv = num(r, 't_ms') / 1000, num(r, 'interval_ms')
         say(f'    frame {frame} at {at:.1f} s: {iv:.1f} ms ({parts}) '
-            f'[{flags}]')
+            f'[{flags}]{loading(r)}')
     if blame and len(hitches) > 3:
         top = max(blame, key=blame.get)
         if blame[top] > 0.5 * len(hitches):
             findings.append(f'Most hitches grow in {PART_NAMES[top]}.')
+    report_loading(frames, hitches, say, findings)
+
+
+def loading(row):
+    """What a frame loaded, for a hitch's line: empty when nothing."""
+    kb, made = num(row, 'read_kb') or 0.0, num(row, 'tex_made') or 0
+    if not kb and not made:
+        return ''
+    read_ms = num(row, 'read_ms') or 0
+    tex_ms = num(row, 'tex_ms') or 0
+    return (f' loading: read {read_ms:.1f} ms ({kb:.0f} KB), '
+            f'{made:.0f} textures made ({tex_ms:.1f} ms)')
+
+
+def report_loading(frames, hitches, say, findings):
+    """How many hitches came with files read or textures made."""
+    if not frames or 'read_kb' not in frames[0]:
+        return
+    loads = [r for r in hitches if loading(r)]
+    quiet = [r for r in frames if r not in hitches]
+    base = sum(1 for r in quiet if loading(r)) / max(len(quiet), 1)
+    say(f'  Hitches while loading (files read or textures made): '
+        f'{len(loads)} of {len(hitches)}; other frames load '
+        f'{base * 100:.0f}% of the time')
+    if hitches and len(loads) > 0.5 * len(hitches) and \
+            len(loads) / len(hitches) > 2 * base:
+        findings.append('Most hitches come with loading: models or '
+                        'textures streaming in as things come into view.')
 
 
 def report_backend(frames, say):
@@ -273,10 +341,55 @@ def report_limiter(frames, hz, say, findings):
             'or Uncapped with vsync.')
 
 
-def report_motion(frames, say, findings):
-    """How evenly the world, the player and the camera moved."""
+def report_on_screen(frames, hz, say, findings):
+    """The world's steps against the frames' time on screen.
+
+    Returns True when they match, None when the trace cannot tell.
+    """
+    pairs = [(num(r, 'dt') * 1000 / 60, gap)
+             for r, gap in zip(frames, on_screen(frames))
+             if gap is not None and num(r, 'dt') is not None]
+    if not pairs:
+        return None
+    slack = 250.0 / hz if hz else 2.5
+    off = sum(abs(step - gap) > slack for step, gap in pairs)
+    say(f'\nOn screen: {len(pairs)} frames; the world step was over a '
+        f'quarter refresh off the frame\'s time on screen in {off} '
+        f'({100 * off / len(pairs):.1f}%)')
+    aimed = [r for r in frames if num(r, 'step')]
+    if aimed:
+        shown = shown_times(frames)
+        offs = [shown[int(num(r, 'tag'))][1] for r in aimed
+                if int(num(r, 'tag') or 0) in shown]
+        offs = [o for o in offs if o is not None]
+        steps = {}
+        for r in aimed:
+            k = int(num(r, 'step'))
+            steps[k] = steps.get(k, 0) + 1
+        line = ', '.join(f'{k}: {n}' for k, n in sorted(steps.items()))
+        say(f'Display pacing: {len(aimed)} frames aimed at a refresh; '
+            f'{sum(o == 0 for o in offs)} went up on it, '
+            f'{sum(o < 0 for o in offs)} before, '
+            f'{sum(o > 0 for o in offs)} after')
+        say(f'Their steps, in refreshes: {line}')
+    else:
+        say('Display pacing: no frame was aimed at a refresh')
+    if off > 0.05 * len(pairs):
+        findings.append(
+            'The world step often differs from the time frames stay on '
+            'screen, so things move unevenly. This is the judder the '
+            'player sees.')
+    return off <= 0.05 * len(pairs)
+
+
+def report_motion(frames, in_step, say, findings):
+    """How evenly the world, the player and the camera moved.
+
+    in_step: report_on_screen's answer.
+    """
     paced = [r for r in frames if num(r, 'dt') is not None]
-    if paced:
+    gaps = on_screen(frames)
+    if paced and in_step is None:
         off = sum(abs(num(r, 'dt') * 1000 / 60 - num(r, 'interval_ms'))
                   > 0.25 * num(r, 'interval_ms') for r in paced)
         say(f'\nWorld pacing: {len(paced)} uncapped frames; the world step '
@@ -287,7 +400,7 @@ def report_motion(frames, say, findings):
                 'things move unevenly between shown frames.')
     for name, keys in (('Player', ('px', 'py', 'pz')),
                        ('Camera', ('ex', 'ey', 'ez'))):
-        sp = speeds(frames, keys)
+        sp = speeds(frames, keys, gaps)
         e = evenness(sp)
         if e is None or len(sp) < 30:
             continue
@@ -317,12 +430,15 @@ def report(notes, rows, out):
     report_pace([num(r, 'interval_ms') for r in frames], say)
     findings = []
     hz = measured_refresh(frames) or refresh_from_notes(notes)
+    quiet = []
+    in_step = report_on_screen(frames, hz, lambda *a: None, quiet)
     if hz:
-        report_display(frames, hz, say, findings)
+        report_display(frames, hz, in_step, say, findings)
     report_hitches(frames, say, findings)
     report_backend(frames, say)
     report_limiter(frames, hz, say, findings)
-    report_motion(frames, say, findings)
+    report_on_screen(frames, hz, say, findings)
+    report_motion(frames, in_step, say, findings)
     bg = sum('B' in r.get('flags', '') for r in frames)
     if bg > 0.05 * len(frames):
         findings.append(f'{bg} frames ran while another app had the '

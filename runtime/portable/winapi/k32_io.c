@@ -404,6 +404,8 @@ static void sh_CreateFileA(Guest *g)
 	RET(h, 7);
 }
 
+struct k32_reads k32_reads;
+
 static void sh_ReadFile(Guest *g)
 {
 	PlatFile *f = (PlatFile *)k_data(ARG(0), K_FILE);
@@ -412,9 +414,13 @@ static void sh_ReadFile(Guest *g)
 		gt_set_error(ERROR_INVALID_HANDLE);
 		RET(0, 5);
 	}
+	uint64_t t0 = rt_monotonic_ns();
+
 	gt_unlock(); /* file I/O may block: other guest threads run meanwhile */
 	int64_t got = plat_file_read(f, GUEST_PTR(ARG(1)), n);
 	gt_lock();
+	k32_reads.ns += rt_monotonic_ns() - t0;
+	k32_reads.bytes += got > 0 ? (uint64_t)got : 0;
 	if (out)
 		wr32(out, got > 0 ? (uint32_t)got : 0);
 	if (got < 0) {

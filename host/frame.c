@@ -22,9 +22,17 @@
  *
  * The pacer still stores the delta for code that reads +0x28 directly (its
  * 60 / delta, the frame rate it keeps). The hook stores the real one there.
- * While uncapped, the player's cap (Frame Rate 60, 120, 144) or
+ * While uncapped, the player's cap (Frame Rate 30, 60, 120, 144) or
  * FFXI_FPS_LIMIT=n waits out each frame to an even pace. Vsync (on unless
  * FFXI_VSYNC=0) already holds it to the display.
+ *
+ * With vsync a frame stays up for a whole number of the display's
+ * refreshes. With FFXI_DISPLAY_PACE=1, where the back end says when frames
+ * go up and can hold one until its refresh, each frame is aimed at a
+ * refresh and the delta is the time between its refresh and the last
+ * frame's (pace.h). So things move on screen in step with the time each
+ * frame is shown. A frame with time to spare then waits at its top, not
+ * before its present.
  *
  * At any divisor of 0, the player's or an addon's, the wait for the server
  * steps once per sixtieth of wall clock (frame_net_wait). It steps once a
@@ -43,9 +51,13 @@
 #include "addons/game.h"
 #include "build.h"
 #include "frametrace.h"
+#include "gfx.h"
 #include "gthread.h"
+#include "pace.h"
 #include "plat.h"
 #include "runtime.h"
+
+#include <SDL3/SDL.h>
 
 #if defined(FFXI_HOOK_FRAME_PACE) && defined(FFXI_WRAP_FRAME_DT) &&            \
 	defined(FFXI_WRAP_FRAME_DT2) && defined(FFXI_WRAP_FRAME_COUNT) &&      \
@@ -96,9 +108,24 @@ static uint32_t g_whole; /* this frame's whole sixtieths */
 static uint32_t g_ticks =
 	1; /* every whole sixtieth so far: the frame counter's stand-in */
 static uint64_t g_last; /* the last pace's clock, ns; 0 to start again */
+static uint32_t g_frame; /* uncapped frames so far */
 static uint32_t g_limit; /* this frame's cap: the player's, or FFXI_FPS_LIMIT */
 static uint32_t g_env_limit; /* FFXI_FPS_LIMIT */
 static uint64_t g_next; /* the limiter's next frame, ns */
+/*
+ * Display pacing (pace.h): off unless FFXI_DISPLAY_PACE=1 or /framepace on.
+ * It cannot be used with FFXI_VSYNC=0, nor with the Direct3D worker
+ * (FFXI_D3D_WORKER), which presents later on its own thread.
+ */
+static int g_pace_on;
+static const char *g_pace_no; /* why it cannot be used; NULL when it can */
+static double g_hz; /* the window's display, 0 when unknown */
+static uint64_t g_hz_at; /* when it was last asked */
+static uint32_t g_shown_next; /* gfx_shown_take's place */
+static int g_aimed; /* this frame is aimed at a refresh */
+static struct pace_frame g_aim; /* where, when it is */
+static int g_pace_state = -1; /* the last one logged */
+static uint64_t g_pace_logged;
 static int g_log;
 static uint32_t g_log_frames, g_log_whole;
 static double g_log_dt;
@@ -118,6 +145,29 @@ static unsigned g_nflip;
 static struct {
 	uint32_t ret, n;
 } g_seen[SITE_SLOTS];
+
+/*
+ * Waits until when on the game's thread. It drops the guest lock like the
+ * game's Sleep, so the network runs. It sleeps to within 2 ms, then spins
+ * the rest. Returns the clock after it; *woke is the clock after the sleep.
+ */
+static uint64_t wait_until(uint64_t when, uint64_t now, uint64_t *woke)
+{
+	int held = gt_holds();
+
+	if (held)
+		gt_unlock();
+	while (when > now + 2000000ull) {
+		plat_sleep_ms((uint32_t)((when - now) / 1000000ull) - 1);
+		now = rt_monotonic_ns();
+	}
+	*woke = now;
+	while ((now = rt_monotonic_ns()) < when)
+		;
+	if (held)
+		gt_lock();
+	return rt_monotonic_ns();
+}
 
 #if HAVE_FRAME
 static int int_site(uint32_t ret)
@@ -178,6 +228,9 @@ static void frame_pace(Guest *g)
 		return;
 	uint64_t now = rt_monotonic_ns();
 	double dt = g_last ? (double)(now - g_last) * 60e-9 : 1.0;
+
+	if (!++g_frame)
+		g_frame = 1;
 	g_last = now;
 	if (dt > 20.0)
 		dt = 20.0; /* a stall (loading, a dragged window) steps no further than the game's own cap */
@@ -208,13 +261,19 @@ static void frame_pace(Guest *g)
 			sorted[j] = sorted[j - 1], sorted[j - 1] = t;
 		}
 	double median = sorted[n / 2];
+
 	wall += dt;
-	/*
-	 * A dropped frame (1.5 times the usual length) moves the world all of
-	 * it at once: one hitch. Catching up over later frames would look
-	 * like a slow-down, then a rush.
-	 */
-	if (dt <= median * 1.5) {
+	g_aimed = g_pace_on && pace_begin(now, g_limit, median, &g_aim);
+	if (g_aimed) {
+		/* the display's time; the steady delta starts from it again */
+		dt = g_aim.dt;
+		world = wall - dt;
+	} else if (dt <= median * 1.5) {
+		/*
+		 * A dropped frame (1.5 times the usual length) moves the world
+		 * all of it at once: one hitch. Catching up over later frames
+		 * would look like a slow-down, then a rush.
+		 */
 		double fix = (wall - world) * 0.05;
 		if (fix > median * 0.25)
 			fix = median * 0.25;
@@ -250,6 +309,12 @@ static void frame_pace(Guest *g)
 			if (g_log >= 2)
 				seen_report();
 		}
+	}
+	if (g_aimed && g_aim.start_ns > now) {
+		/* early for its refresh: the wait comes before its work */
+		uint64_t woke, end = wait_until(g_aim.start_ns, now, &woke);
+
+		frametrace_idle(end - now, (int64_t)(woke - g_aim.start_ns));
 	}
 }
 
@@ -324,6 +389,12 @@ static void frame_count(Guest *g)
  */
 static uint64_t g_yield_due;
 
+/* 1 when the cap already holds each frame to a thirtieth of a second. */
+static int thirtieths(void)
+{
+	return g_limit && g_limit <= 30;
+}
+
 static void frame_yield(Guest *g)
 {
 	uint32_t ret = rd32(g->esp);
@@ -331,7 +402,8 @@ static void frame_yield(Guest *g)
 	for (unsigned i = 0; i < FFXI_FRAME_WAIT_SITE_COUNT; ++i)
 		counted |= WAIT_SITES[i] == ret;
 	/* a wait on a flag (nonzero argument) ends when the flag is set */
-	if (!g_menus30 || g_mode == MODE_ORIG || rt_arg(g, 0) || !counted) {
+	if (!g_menus30 || g_mode == MODE_ORIG || rt_arg(g, 0) || !counted ||
+	    thirtieths()) {
 		rt_orig_frame_yield(g);
 		return;
 	}
@@ -376,7 +448,8 @@ static void frame_net(Guest *g)
 	uint32_t clock = rd32(FFXI_FRAME_NET_CLOCK);
 	const uint64_t tick = 1000000000ull / 30;
 	uint64_t now = rt_monotonic_ns();
-	if (g_net_due && now < g_net_due) {
+
+	if (g_net_due && now < g_net_due && !thirtieths()) {
 		if (clock)
 			g_net_ms += rd32(clock + 8);
 		rt_return(g, (g->eax & ~0xffu) | 1u, 0);
@@ -537,9 +610,58 @@ static void look_ease(Guest *g, double k)
 		wrf32(g->esp + 4, (float)ease_step(k, frames));
 }
 
+/*
+ * The look-at chasing a moving player by a fraction of the way a frame
+ * trails it by an amount that depends on the frame's length. When frames
+ * alternate between one and two refreshes, that lag swings back and forth
+ * and the player shakes on screen. So the look-at is moved as a continuous
+ * ease would move it, which trails a steady run by the same amount at any
+ * frame length.
+ *
+ * At the call, [esp] points at target - look and [esp+4] is the fraction.
+ * The look is the camera's +0x50 until the game stores the new one.
+ */
+static float g_look_target[3];
+static uint32_t g_look_frame; /* g_frame when g_look_target was taken */
+
 static void frame_look1(Guest *g)
 {
-	look_ease(g, 0.25);
+	uint32_t scene = FFXI_MODERN_DISP_SCENE;
+	uint32_t game = scene ? rd32(scene) : 0;
+	uint32_t cam = game ? rd32(game + 0x50) : 0, d = rd32(g->esp);
+	double frames = ease_frames(), a, keep, move = 0.0;
+	float look[3], target[3], out[3];
+	int follow = g_look_frame && g_look_frame + 1 == g_frame;
+	int i;
+
+	if (!frames || g_mode != MODE_SPLIT || !cam) {
+		look_ease(g, 0.25);
+		return;
+	}
+	for (i = 0; i < 3; ++i) {
+		look[i] = rdf32(cam + 0x50 + 4 * i);
+		target[i] = look[i] + rdf32(d + 4 * i);
+		move += fabs(target[i] - g_look_target[i]);
+	}
+	/* a jump (a zone-in, a warp) eases as the game does */
+	if (!follow || move > 5.0) {
+		look_ease(g, 0.25);
+	} else {
+		/* frames are sixtieths: 0.75 of the lag is left after one */
+		a = pow(0.75, frames);
+		keep = (1.0 - a) / (-log(0.75) * frames);
+		for (i = 0; i < 3; ++i) {
+			double lag = g_look_target[i] - look[i];
+			double step = target[i] - g_look_target[i];
+
+			out[i] = (float)(target[i] - (lag * a + step * keep) -
+					 look[i]);
+			wrf32(d + 4 * i, out[i]);
+		}
+		wrf32(g->esp + 4, 1.0f);
+	}
+	memcpy(g_look_target, target, sizeof(target));
+	g_look_frame = g_frame;
 }
 static void frame_look2(Guest *g)
 {
@@ -688,6 +810,57 @@ static void frame_vstep(Guest *g)
 	for (int i = 0; i < 3; ++i)
 		wrf32(pos + 4 * i, (float)(rdf32(pos + 4 * i) +
 					   rdf32(vel + 4 * i) * (f - 1.0)));
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_VIEW1) &&                         \
+	defined(FFXI_HOOK_FRAME_VIEW2) && defined(FFXI_HOOK_FRAME_VIEW3) && \
+	defined(FFXI_FRAME_VIEW_GET) && defined(FFXI_FRAME_VIEW_SET) &&     \
+	defined(FFXI_FRAME_VIEW_KEEP) && defined(FFXI_FRAME_VIEW_DEV)
+#define HAVE_VIEW 1
+extern GuestFn rt_hook_frame_view1, rt_hook_frame_view2, rt_hook_frame_view3;
+static int g_view_on = 1; /* FFXI_FRAME_VIEW=0: off, for comparing */
+
+/*
+ * The game builds the view after the frame is shown, so a frame is drawn
+ * with the camera of the frame before. At an even pace that offset stays
+ * the same and nobody sees it. Past 60 fps frames differ in length, and
+ * the player jumps against the view on the long ones. So once the camera
+ * has moved, the view is built again, as the game's own build does:
+ * m = camera->get(); device->set(VIEW, m); keep(*m). The game's build
+ * later finds the camera unchanged and skips.
+ */
+static void frame_view(Guest *g)
+{
+	uint32_t scene = FFXI_MODERN_DISP_SCENE;
+	uint32_t game = scene ? rd32(scene) : 0;
+	uint32_t cam = game ? rd32(game + 0x50) : 0;
+	uint32_t dev = rd32(FFXI_FRAME_VIEW_DEV);
+
+	if (!g_on || g_mode != MODE_SPLIT || !g_view_on || !cam || !dev)
+		return;
+	Guest keep = *g;
+	/* below the game's stack, clear of anything it keeps there */
+	uint32_t sp = g->esp - 0x100,
+		 ret = FFXI_HOOK_FRAME_VIEW1 + rt_reloc_delta;
+
+	wr32(sp - 4, ret);
+	g->esp = sp - 4, g->ecx = cam;
+	rt_call_indirect(g, FFXI_FRAME_VIEW_GET + rt_reloc_delta);
+	uint32_t m = g->eax;
+
+	if (m) {
+		wr32(sp - 4, m), wr32(sp - 8, 2), wr32(sp - 12, ret);
+		g->esp = sp - 12, g->ecx = dev;
+		rt_call_indirect(g, FFXI_FRAME_VIEW_SET + rt_reloc_delta);
+		/* keep is cdecl and takes the 64-byte matrix by value */
+		for (int i = 0; i < 16; ++i)
+			wr32(sp - 64 + 4 * i, rd32(m + 4 * i));
+		wr32(sp - 68, ret);
+		g->esp = sp - 68;
+		rt_call_indirect(g, FFXI_FRAME_VIEW_KEEP + rt_reloc_delta);
+	}
+	*g = keep;
 }
 #endif
 
@@ -930,6 +1103,17 @@ void frame_setup(void)
 	g_env_limit = n > 0 && n <= 1000 ? (uint32_t)n : 0;
 	s = getenv("FFXI_FRAMELOG");
 	g_log = s ? atoi(s) : 0;
+	g_pace_no = frame_supported() ? NULL :
+					"this game build has no frame sites";
+	s = getenv("FFXI_VSYNC");
+	if (s && *s == '0')
+		g_pace_no = "vsync is off (FFXI_VSYNC=0)";
+	s = getenv("FFXI_D3D_WORKER");
+	if (s && *s && *s != '0' && strcmp(s, "inline"))
+		g_pace_no = "the Direct3D worker presents (FFXI_D3D_WORKER)";
+	s = getenv("FFXI_DISPLAY_PACE");
+	g_pace_on = !g_pace_no && s && !strcmp(s, "1");
+	pace_enable(g_pace_on);
 	s = getenv("FFXI_FRAME_MODE");
 	g_mode = !s		     ? MODE_SPLIT :
 		 !strcmp(s, "float") ? MODE_FLOAT :
@@ -1016,6 +1200,12 @@ void frame_setup(void)
 	rt_hook_frame_vcount1 = rt_hook_frame_vcount2 = frame_vcount;
 	rt_hook_frame_vstep1 = rt_hook_frame_vstep2 = frame_vstep;
 #endif
+#if HAVE_VIEW
+	s = getenv("FFXI_FRAME_VIEW");
+	g_view_on = !(s && *s == '0');
+	rt_hook_frame_view1 = rt_hook_frame_view2 = rt_hook_frame_view3 =
+		frame_view;
+#endif
 #else
 	rt_log("[recomp] frame: build %s has no frame delta sites (tools/version/frame_sites.py); uncapped runs as the game does\n",
 	       FFXI_BUILD);
@@ -1068,6 +1258,147 @@ static void motion_log(void)
 	fflush(f);
 }
 
+/* The refresh rate of the window's display, asked once a second. */
+static double display_hz(uint64_t now)
+{
+	SDL_Window **w = NULL;
+	const SDL_DisplayMode *m;
+	uint32_t id = 0; /* SDL_DisplayID */
+	int n = 0;
+
+	if (g_hz_at && now - g_hz_at < 1000000000ull)
+		return g_hz;
+	g_hz_at = now;
+	g_hz = 0.0;
+	if (!SDL_WasInit(SDL_INIT_VIDEO))
+		return 0.0;
+#if defined(_WIN32) && !defined(FFXI_UWP) || defined(__APPLE__) || \
+	defined(__linux__) && !defined(__SWITCH__)
+	w = SDL_GetWindows(&n);
+	id = w && n > 0 ? SDL_GetDisplayForWindow(w[0]) : 0;
+	SDL_free(w);
+#endif
+	m = SDL_GetCurrentDisplayMode(id ? id : SDL_GetPrimaryDisplay());
+	if (m && m->refresh_rate >= 24.0f)
+		g_hz = m->refresh_rate_numerator &&
+				       m->refresh_rate_denominator ?
+			       (double)m->refresh_rate_numerator /
+				       m->refresh_rate_denominator :
+			       (double)m->refresh_rate;
+	return g_hz;
+}
+
+/* Passes the back end's reports of frames going up to the pacer. */
+static void shown_take(uint64_t now)
+{
+	struct pace_landed landed;
+	struct gfx_shown s;
+
+	while (gfx_shown_take(&g_shown_next, &s)) {
+		int aimed = pace_shown(s.tag, s.called_ns, s.wait_ns,
+				       s.shown_ns, now, &landed);
+
+		frametrace_landed(s.tag, s.shown_ns, aimed,
+				  aimed ? landed.off : 0);
+	}
+}
+
+static const char *pace_text(enum pace_state state)
+{
+	switch (state) {
+	case PACE_OFF:
+		return "off";
+	case PACE_NO_REPORTS:
+		return "this graphics back end does not say when frames go up";
+	case PACE_NO_HOLD:
+		return "this graphics back end cannot hold a frame for its refresh";
+	case PACE_NO_CLOCK:
+		return "frames do not go up on a steady refresh";
+	case PACE_NO_LEAD:
+		return "every frame waits for the display, which paces them";
+	case PACE_PAUSED:
+		return "too many frames missed their refresh, trying again";
+	case PACE_IDLE:
+		return "ready";
+	default:
+		return "following the display";
+	}
+}
+
+void frame_display_status(char *out, size_t n)
+{
+	uint64_t now = rt_monotonic_ns();
+	enum pace_state state = g_pace_on ? pace_state(now) : PACE_OFF;
+	struct pace_stats s;
+	uint32_t seen;
+
+	pace_stats(&s);
+	seen = s.on_aim + s.early + s.late;
+	if (g_pace_no)
+		snprintf(out, n, "off: %s", g_pace_no);
+	else if (state == PACE_OFF)
+		snprintf(out, n, "off");
+	else if (state < PACE_IDLE)
+		snprintf(out, n, "on, not pacing: %s", pace_text(state));
+	else
+		snprintf(
+			out, n,
+			"on, %s: %.2f Hz, lead %.1f ms, %.1f%% of %u frames on their refresh",
+			pace_text(state), s.hz, s.lead_ms,
+			seen ? 100.0 * s.on_aim / seen : 0.0, seen);
+}
+
+/* Logs the pacer's state when it changes, once a second at most. */
+static void pace_log(uint64_t now)
+{
+	int state = g_pace_on ? (int)pace_state(now) : PACE_OFF;
+	struct pace_stats s;
+
+	if (state == g_pace_state ||
+	    (g_pace_logged && now - g_pace_logged < 1000000000ull))
+		return;
+	g_pace_state = state;
+	g_pace_logged = now;
+	pace_stats(&s);
+	if (state >= PACE_IDLE)
+		rt_log("[recomp] frame: display pacing %s, %.2f Hz, lead %.1f ms\n",
+		       pace_text(state), s.hz, s.lead_ms);
+	else
+		rt_log("[recomp] frame: display pacing not in use: %s\n",
+		       pace_text(state));
+}
+
+void frame_display_pace(int on)
+{
+	g_pace_on = on && !g_pace_no;
+	pace_enable(g_pace_on);
+	g_aimed = 0;
+	g_next = 0;
+}
+
+int frame_display_able(void)
+{
+	return g_pace_on && pace_able();
+}
+
+/* The frame limiter: waits this frame out to the cap's own even pace. */
+static void limit_frame(uint64_t now)
+{
+	uint64_t period = 1000000000ull / g_limit, woke, end;
+
+	if (!g_next || now > g_next + period) {
+		/* late by a whole frame: start again from now, not catch up */
+		g_next = now;
+		frametrace_limiter(0, 0, 1);
+	} else if (g_next > now) {
+		end = wait_until(g_next, now, &woke);
+		frametrace_limiter(end - now, (int64_t)(woke - g_next), 0);
+	} else {
+		frametrace_limiter(0, (int64_t)(now - g_next), 0);
+	}
+	g_next += period;
+}
+
 void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced)
 {
 	motion_log();
@@ -1087,36 +1418,35 @@ void frame_present(int uncapped, int menus30, uint32_t limit, int unpaced)
 			      "the game's own pacing");
 	}
 #endif
-	if (!g_on || !g_limit)
-		return;
-	uint64_t period = 1000000000ull / g_limit, now = rt_monotonic_ns();
-	uint64_t start = now;
+	uint64_t now = rt_monotonic_ns();
+	struct pace_present p = { 0 };
+	struct pace_stats stats;
+	int aimed = g_aimed;
+	double hz;
 
-	if (!g_next || now > g_next + period) {
-		g_next =
-			now; /* late by a whole frame: start again from now, not catch up */
-		frametrace_limiter(0, 0, 1);
-	} else if (g_next > now) {
-		/* drop the guest lock like the game's Sleep: network runs */
-		int held = gt_holds();
-		if (held)
-			gt_unlock();
-		while (g_next >
-		       now + 2000000ull) /* sleep to within 2 ms, then spin the rest */
-		{
-			plat_sleep_ms((uint32_t)((g_next - now) / 1000000ull) -
-				      1);
-			now = rt_monotonic_ns();
-		}
-		uint64_t woke = now;
-
-		while ((now = rt_monotonic_ns()) < g_next)
-			;
-		if (held)
-			gt_lock();
-		frametrace_limiter(rt_monotonic_ns() - start,
-				   (int64_t)(woke - g_next), 0);
-	} else
-		frametrace_limiter(0, (int64_t)(now - g_next), 0);
-	g_next += period;
+	g_aimed = 0;
+	if (g_pace_on) {
+		shown_take(now);
+		pace_display(display_hz(now), gfx_present_holds);
+	}
+	if (aimed) {
+		/* done early, the back end holds it until its refresh */
+		pace_present(now, now, &p);
+		g_next = 0;
+	} else {
+		/* vsync already holds a cap at or over the display's rate */
+		hz = g_pace_on ? pace_hz(now) : 0.0;
+		if (g_on && g_limit && (!hz || g_limit < hz * 0.99))
+			limit_frame(now);
+		if (g_pace_on)
+			pace_present(now, rt_monotonic_ns(), &p);
+	}
+	gfx_present_tag = p.tag;
+	gfx_present_at_ns = p.at_ns;
+	if (g_pace_on) {
+		pace_stats(&stats);
+		frametrace_aim(p.tag, aimed ? g_aim.step : 0, g_aim.aim_ns,
+			       stats.lead_ms);
+		pace_log(now);
+	}
 }

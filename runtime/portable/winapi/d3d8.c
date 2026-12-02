@@ -3845,8 +3845,25 @@ static int ui_stale_surface(const Obj *s)
 }
 
 #endif
+static uint32_t make_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
+			     uint32_t usage, uint32_t fmt, uint32_t pool);
+
+/* make_texture, counted for a frame trace (gfx.h's gfx_trace) */
 static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 			    uint32_t usage, uint32_t fmt, uint32_t pool)
+{
+	if (!gfx_tracing)
+		return make_texture(kind, w, h, levels, usage, fmt, pool);
+	uint64_t t0 = gfx_now_ns();
+	uint32_t p = make_texture(kind, w, h, levels, usage, fmt, pool);
+
+	gfx_trace.tex_ns += gfx_now_ns() - t0;
+	gfx_trace.tex_made++;
+	return p;
+}
+
+static uint32_t make_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
+			     uint32_t usage, uint32_t fmt, uint32_t pool)
 {
 	uint32_t p = obj_new(kind);
 	Obj *t = obj(p);
@@ -9953,8 +9970,12 @@ static void unlock_rect(Obj *s)
 #endif
 	uint32_t face, level;
 	GfxTex *g = surface_gpu(s, &face, &level);
+	uint64_t t0 = gfx_tracing ? gfx_now_ns() : 0;
+
 	gfx_tex_upload(g, face, level, GUEST_PTR(s->mem),
 		       fmt_pitch(s->format, s->width));
+	if (gfx_tracing)
+		gfx_trace.tex_ns += gfx_now_ns() - t0;
 	s->gpu_locked = 0;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	drop_copy(s);

@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "build.h"
+#include "../frame.h"
 #include "../frametrace.h"
 /* gfx.h, through the render queue where the build has one (OpenGL). */
 #include "../../runtime/portable/gfx/gfx_queue.h"
@@ -539,6 +540,16 @@ static int host_command(const char *line)
 	}
 	if (!strcasecmp(c, "frametrace"))
 		return frametrace_cmd(n > 1 ? w[1] : ""), 1;
+	if (!strcasecmp(c, "framepace")) {
+		/* /framepace [on|off]: display pacing (host/frame.h) */
+		char status[160];
+
+		if (n > 1)
+			frame_display_pace(strcasecmp(w[1], "off") != 0);
+		frame_display_status(status, sizeof(status));
+		chatf("framepace: %s", status);
+		return 1;
+	}
 	if (!strcasecmp(c, "fx") && n > 1 && !strcasecmp(w[1], "prof"))
 		return fx_prof(n > 2 ? w[2] : ""), 1;
 	/*

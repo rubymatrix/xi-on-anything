@@ -3415,8 +3415,13 @@ uint64_t gfx_window_flags(void)
 	return SDL_WINDOW_VULKAN;
 }
 int gfx_profiling = 0;
-// gfx.h's frame trace, which gfx_fx.c holds in other builds
+// gfx.h's frame trace and frame pacing, which gfx_fx.c holds elsewhere
 int gfx_tracing;
+uint32_t gfx_present_tag;
+uint64_t gfx_present_at_ns;
+int gfx_present_holds;
+struct gfx_shown gfx_shown[GFX_SHOWN_RING];
+uint32_t gfx_shown_made;
 struct gfx_trace gfx_trace;
 uint64_t gfx_now_ns(void)
 {

@@ -58,3 +58,20 @@ void frametrace_pace(double raw, double median, double dt, uint32_t whole,
  * negative is early), and whether it gave up and started its pace again.
  */
 void frametrace_limiter(uint64_t wait_ns, int64_t late_ns, int reset);
+/*
+ * From frame.c's display pacing (pace.h), for this present: its number, and
+ * for a frame aimed at a refresh the refreshes its step spans (0 when not
+ * aimed), when it should go up, and the lead in use.
+ */
+void frametrace_aim(uint32_t tag, unsigned int step, uint64_t aim_ns,
+		    double lead_ms);
+/*
+ * The frame waited wait_ns at its top, before its work, and woke late_ns
+ * after it meant to. The wait counts as the limiter's, not the game's.
+ */
+void frametrace_idle(uint64_t wait_ns, int64_t late_ns);
+/*
+ * The frame presented as tag went up at shown_ns. For an aimed frame, off
+ * is the refreshes after its aim (negative is before).
+ */
+void frametrace_landed(uint32_t tag, uint64_t shown_ns, int aimed, int off);
