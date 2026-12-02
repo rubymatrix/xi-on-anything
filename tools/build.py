@@ -683,7 +683,8 @@ def main():
     if what not in targets:
         raise SystemExit('targets: ' + ', '.join(targets))
     env = msvc_env('x64' if what in ('boot64', 'host64', 'host64-gl', 'host64-headless', 'uwp-lib', 'gfxtest',
-                                     'gfxtest-gl', 'heaptest', 'sdltest') else 'x86')
+                                     'gfxtest-gl', 'heaptest',
+                                     'sdltest') else 'x86')
     # the others translate the game: they need the build prepare.py chose
     if what not in ('gfxtest', 'gfxtest-gl', 'heaptest', 'sdltest'):
         if BUILD is None:
