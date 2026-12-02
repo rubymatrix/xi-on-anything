@@ -653,15 +653,28 @@ def gfxtest_gl(env):
     run(['build\\gfx_test_gl.exe'] + sys.argv[2:], env)
 
 
+def heaptest(env):
+    """Tests contended guest heap allocation without game data."""
+    sources = ['runtime\\portable\\plat_win.c',
+               'runtime\\portable\\gwin.c', 'tests\\runtime\\heap_lock_test.c']
+    objs = compile_stale(env, sources, 'build\\heaptest', [], CFLAGS64)
+    run(['link', '/nologo', '/OUT:build\\heap_lock_test.exe',
+         '/MACHINE:X64', 'synchronization.lib'] + objs, env)
+    run(['build\\heap_lock_test.exe'], env)
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else 'difftest'
     targets = {'difftest': difftest, 'host': host, 'boot64': boot64, 'host64': host64, 'host64-gl': host64_gl,
-               'host64-headless': host64_headless, 'uwp-lib': uwp_lib, 'gfxtest': gfxtest, 'gfxtest-gl': gfxtest_gl}
+               'host64-headless': host64_headless, 'uwp-lib': uwp_lib,
+               'gfxtest': gfxtest, 'gfxtest-gl': gfxtest_gl,
+               'heaptest': heaptest}
     if what not in targets:
         raise SystemExit('targets: ' + ', '.join(targets))
     env = msvc_env('x64' if what in ('boot64', 'host64', 'host64-gl', 'host64-headless', 'uwp-lib', 'gfxtest',
-                                     'gfxtest-gl') else 'x86')
-    if what not in ('gfxtest', 'gfxtest-gl'):  # the others translate the game: they need the build prepare.py chose
+                                     'gfxtest-gl', 'heaptest') else 'x86')
+    # the others translate the game: they need the build prepare.py chose
+    if what not in ('gfxtest', 'gfxtest-gl', 'heaptest'):
         if BUILD is None:
             buildinfo.current()  # exits: run tools/prepare.py first
         write_build_h()

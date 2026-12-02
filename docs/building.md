@@ -126,6 +126,9 @@ python tools\build_mingw.py host64 [--out <folder>]   # the same with llvm-mingw
 library). The Windows SDK's `dxc` is optional; without it, no ray tracing. `host64` downloads AMD's
 FSR DLLs (about 57 MB); offline, it uses FSR 1.
 
+`python tools/build.py heaptest` checks concurrent guest heap allocations.
+It needs no game data.
+
 ## Android (experimental)
 
 See [platforms/android-dev.md](platforms/android-dev.md).
