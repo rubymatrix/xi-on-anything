@@ -73,6 +73,10 @@ extern GuestFn rt_hook_frame_pace, rt_hook_frame_ease, rt_wrap_frame_dt,
 extern const GuestFn rt_orig_frame_dt, rt_orig_frame_dt2, rt_orig_frame_count,
 	rt_orig_frame_yield;
 static const uint32_t INT_SITES[] = { FFXI_FRAME_INT_SITES }; /* ascending */
+#ifdef FFXI_FRAME_ONCE_SITE_COUNT
+/* loops that step once per sixtieth, run once a frame instead (frame_loop) */
+static const uint32_t ONCE_SITES[] = { FFXI_FRAME_ONCE_SITES };
+#endif
 static const uint32_t WAIT_SITES[] = {
 	FFXI_FRAME_WAIT_SITES
 }; /* the lobby's counted waits */
@@ -268,6 +272,15 @@ static void frame_dt_value(Guest *g, const GuestFn orig)
 		rt_return(g, g->eax, 0);
 		return;
 	}
+#ifdef FFXI_FRAME_ONCE_SITE_COUNT
+	for (unsigned int i = 0;
+	     g_mode == MODE_SPLIT && i < FFXI_FRAME_ONCE_SITE_COUNT; ++i)
+		if (ret == ONCE_SITES[i]) {
+			fpush(g, 1.0);
+			rt_return(g, g->eax, 0);
+			return;
+		}
+#endif
 	int whole = g_mode == MODE_WHOLE ||
 		    (g_mode == MODE_SPLIT && int_site(ret));
 	if (g_nflip && flipped(ret))
@@ -573,6 +586,108 @@ static void frame_gate_back(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_FRAME_ONCE_SITE_COUNT) && \
+	defined(FFXI_HOOK_FRAME_KMUL1) && defined(FFXI_HOOK_FRAME_VSTEP2)
+#define HAVE_LOOPS 1
+extern GuestFn rt_hook_frame_kmul1, rt_hook_frame_kmul2, rt_hook_frame_kmul3,
+	rt_hook_frame_karg1, rt_hook_frame_karg2, rt_hook_frame_karg3,
+	rt_hook_frame_karg4, rt_hook_frame_karg5, rt_hook_frame_kst,
+	rt_hook_frame_klerp, rt_hook_frame_vcount1, rt_hook_frame_vstep1,
+	rt_hook_frame_vcount2, rt_hook_frame_vstep2;
+
+/*
+ * Loops that step something once per sixtieth of the delta: an actor's
+ * drawn position and heading, the first-person and lock-on cameras, a
+ * model's direction, and two things moved by a velocity. A loop counting
+ * down a float delta runs once for a fraction, so above 60 fps it steps
+ * once a frame, too fast. One counting whole sixtieths steps unevenly.
+ *
+ * Uncapped, each runs once a frame (frame_once_sites, or the count set to
+ * 1 below), and its step is made one for the frame's length. A step of k
+ * of the way becomes 1 - (1 - k)^frames. A velocity's step is the frame's
+ * share of it.
+ */
+static double loop_frames(void)
+{
+	return g_on && g_mode == MODE_SPLIT ? g_dt : 0.0;
+}
+
+static double loop_k(double k)
+{
+	double f = loop_frames();
+
+	return f && k > 0.0 && k < 1.0 ? ease_step(k, f) : k;
+}
+
+/* before fmul [k], the step's other factor on the x87 stack */
+static void kmul(Guest *g, uint32_t fmul)
+{
+	double k = rdf32(rd32(fmul + 2));
+
+	if (loop_frames() && k > 0.0 && k < 1.0)
+		ST(0) *= loop_k(k) / k;
+}
+
+static void frame_kmul1(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL1);
+}
+static void frame_kmul2(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL2);
+}
+static void frame_kmul3(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL3);
+}
+
+/* at a call to scale a vector by k, k its second argument */
+static void frame_karg(Guest *g)
+{
+	if (loop_frames())
+		wrf32(g->esp + 4, (float)loop_k(rdf32(g->esp + 4)));
+}
+
+/* before fmul st(1), k just loaded */
+static void frame_kst(Guest *g)
+{
+	ST(0) = loop_k(ST(0));
+}
+
+/* at a blend keeping t of its own value (its fourth argument): t^frames */
+static void frame_klerp(Guest *g)
+{
+	double f = loop_frames(), t = rdf32(g->esp + 0xc);
+
+	if (f && t > 0.0 && t < 1.0)
+		wrf32(g->esp + 0xc, (float)pow(t, f));
+}
+
+/* the velocity loops' count, about to be stored: one step */
+static void frame_vcount(Guest *g)
+{
+	if (loop_frames())
+		ST(0) = 1.0;
+}
+
+/*
+ * After the step added the velocity (the position and the velocity still
+ * the call's arguments): makes it the frame's share.
+ */
+static void frame_vstep(Guest *g)
+{
+	double f = loop_frames();
+
+	if (!f)
+		return;
+	uint32_t pos = rd32(g->esp), vel = rd32(g->esp + 4);
+
+	for (int i = 0; i < 3; ++i)
+		wrf32(pos + 4 * i, (float)(rdf32(pos + 4 * i) +
+					   rdf32(vel + 4 * i) * (f - 1.0)));
+}
+#endif
+
 int frame_supported(void)
 {
 #if HAVE_FRAME
@@ -631,6 +746,17 @@ void frame_setup(void)
 		frame_gate;
 	rt_hook_frame_gate7 = frame_gate;
 	rt_hook_frame_gate_back = frame_gate_back;
+#endif
+#if HAVE_LOOPS
+	rt_hook_frame_kmul1 = frame_kmul1, rt_hook_frame_kmul2 = frame_kmul2;
+	rt_hook_frame_kmul3 = frame_kmul3;
+	rt_hook_frame_karg1 = rt_hook_frame_karg2 = rt_hook_frame_karg3 =
+		frame_karg;
+	rt_hook_frame_karg4 = rt_hook_frame_karg5 = frame_karg;
+	rt_hook_frame_kst = frame_kst;
+	rt_hook_frame_klerp = frame_klerp;
+	rt_hook_frame_vcount1 = rt_hook_frame_vcount2 = frame_vcount;
+	rt_hook_frame_vstep1 = rt_hook_frame_vstep2 = frame_vstep;
 #endif
 #else
 	rt_log("[recomp] frame: build %s has no frame delta sites (tools/version/frame_sites.py); uncapped runs as the game does\n",

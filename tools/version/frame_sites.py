@@ -60,6 +60,13 @@ needs:
                       as moving. Optional, as a group
   frame_gate_back     (hook) after frame_gate7's fcom, which keeps the step:
                       puts it back
+  frame_kmul1..3, frame_karg1..5, frame_kst, frame_klerp, frame_vcount1..2,
+  frame_vstep1..2     (hooks) and frame_once_sites: loops that step once per
+                      sixtieth (an actor's drawn position and heading, the
+                      first-person and lock-on cameras, a model's direction,
+                      two velocity moves). The host runs each once a frame,
+                      its step made one for the frame's length. Optional, as
+                      a group
   frame_int_sites     the getters' return addresses whose caller truncates the delta (or a value
                       made from it: t = (int)(t - dt), n = (int)dt, i += (int)(dt * k)) into
                       integer state. A fraction there would round every frame's step to the same
@@ -176,6 +183,17 @@ GATES = [
 # the x87 stack (hooked at the fcom and at the add after, to put it back):
 # fcom [0.01]; add esp,0x20; fnstsw ax
 GATE_KEEP = pat('d815 k 83c420 dfe0 2500410000')
+# Loops that step something per sixtieth: "for each sixtieth of the delta"
+# (t = dt; do {...; t -= 1} while t > 0, or n = (int)dt; for i < n). A
+# fraction runs such a float loop once, so above 60 fps it steps once a frame,
+# too fast. The (int) loop steps on whole sixtieths only, unevenly. The host
+# runs these once a frame (frame_once_sites: the getter returns 1) and makes
+# the step one for the frame's length (hooks below).
+VEC_SCALE = pat('8b442404 d9442408 d808 d918 d9442408 d84804 d95804 d9442408'
+                ' d84808 d95808 c3')
+VEC_ADD = pat('8b442404 8b4c2408 d900 d801 d918 d94104 d84004 d95804 d94108'
+              ' d84008 d95808 c3')
+VEC_LERP = pat('d905 k d8642410 8b44240c 8b4c2408 8b542404')
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -365,6 +383,149 @@ def optional_hooks(img, lo, hi, base):
     return {k: f'0x{v:08x}' for k, v in out.items()}
 
 
+def smooth_loops(img, lo, hi, base, getters, ftol):
+    """The per-sixtieth loops (VEC_SCALE above).
+
+    Returns frame_once_sites and their hooks, or None if any is missing.
+    """
+    def read(va, n):
+        return img[va - base:va - base + n]
+
+    def f32(va):
+        return struct.unpack('<f', read(va, 4))[0]
+
+    def target(call):  # an e8 call's target
+        return call + 5 + struct.unpack('<i', read(call + 1, 4))[0]
+
+    def calls(start, end, fn):
+        """e8 calls to fn (an address, or a set of them) in [start, end)."""
+        fns = fn if isinstance(fn, set) else {fn}
+        return [a for a in range(start, end)
+                if read(a, 1) == b'\xe8' and target(a) in fns]
+
+    def find(rx, check=lambda m: True):
+        return [m for m in rx.finditer(img[lo:hi]) if check(m)]
+
+    def at(m, off=0):
+        return base + lo + m.start() + off
+
+    def got(m):  # the match follows a call to a getter
+        return target(at(m) - 5) in getters
+
+    def one(name, hits):
+        if len(hits) != 1:
+            print(f'frame_sites: {name}: {len(hits)} matches, want 1; '
+                  'the smooth loops not written')
+            raise LookupError
+        return hits[0]
+
+    def k_is(m, group, k):
+        return abs(f32(struct.unpack('<I', m.group(group))[0]) - k) < 1e-6
+
+    def hx(va):
+        return f'0x{va:08x}'
+
+    try:
+        scale = at(one('vector scale', find(VEC_SCALE)))
+        add = {at(m) for m in find(VEC_ADD)}  # (two copies)
+        if not add:
+            one('vector add', [])
+        lerp = at(one('vector blend',
+                      find(VEC_LERP, lambda m: k_is(m, 1, 1.0))))
+        once, hooks = [], {}
+        # an actor's drawn position, an eighth of the way to its real one a
+        # sixtieth (x, y, z): t = dt; fst [esp+8]; fcomp [0]; ...
+        # fld [esp+0x1c]; fmul [0.125]; ... fmul [0.125]; ... fmul [0.125]
+        rx = pat('d944241c d80d k 83c40c d95c2410 d9442414 d80d k d95c2414'
+                 ' d9442418 d80d k')
+        m = one('actor position blend', find(
+            rx, lambda m: all(k_is(m, i, 0.125) for i in (1, 2, 3))))
+        g = [c for c in calls(at(m) - 0x40, at(m), getters[0])
+             if read(c + 5, 4) == bytes.fromhex('d9542408')]
+        once.append(one('actor position blend count', g) + 5)
+        hooks.update(frame_kmul1=hx(at(m, 4)), frame_kmul2=hx(at(m, 0x15)),
+                     frame_kmul3=hx(at(m, 0x23)))
+        # an actor's heading, k (from its turn rate, in ebp) of the way a
+        # sixtieth, two of them: call getter; fst [esp+0x10]; fcomp [0];
+        # ...; jne; mov ebp,[esp+0x14]; ... push ebp; push ecx; call scale
+        rx = pat('d9542410 d81d ? ? ? ? dfe0 2500410000 0f85 ? ? ? ?'
+                 ' 8b6c2414')
+        heads = [at(m) for m in find(rx, got)]
+        if len(heads) != 2:
+            one('actor heading blend', heads + heads)  # (reports the count)
+        for i, h in enumerate(heads):
+            # push ebp; push reg; call scale
+            c = one('actor heading scale',
+                    [a for a in calls(h, h + 0x140, scale)
+                     if read(a - 2, 1) == b'\x55'])
+            once.append(h)
+            hooks[f'frame_karg{i + 1}'] = hx(c)
+        # another actor turn, an eighth a sixtieth: call getter;
+        # fst [esp+0xc]; ...; push edi; lea edi,[esi+0x744]
+        rx = pat('d954240c d81d ? ? ? ? dfe0 2500410000 0f85 ? ? ? ?'
+                 ' 57 8dbe44070000')
+        h = one('actor turn blend', [at(m) for m in find(rx, got)])
+        c = one('actor turn scale',
+                [a for a in calls(h, h + 0xa0, scale)
+                 if read(a - 6, 5) == bytes.fromhex('680000003e')])
+        once.append(h)
+        hooks['frame_karg3'] = hx(c)
+        # first person, the camera an eighth of the way to the eye a
+        # sixtieth, two loops: xor edi,edi; call getter; call ftol;
+        # test eax,eax; jle; lea; push 0.125; push; call scale; ...
+        # inc edi; call getter; call ftol; cmp edi,eax; jl
+        rx = pat('33ff e8 ? ? ? ? e8 ? ? ? ? 85c0 7e ? 8d ? ? ? 680000003e ?'
+                 ' e8')
+        fps = [at(m) for m in find(rx)
+               if target(at(m, 2)) in getters and target(at(m, 7)) == ftol
+               and target(at(m, 0x1a)) == scale]
+        if len(fps) != 2:
+            one('first-person blend', fps + fps)
+        for i, f in enumerate(fps):
+            again = [c + 5 for c in calls(f + 0x1f, f + 0x60, getters[0])
+                     if read(c - 1, 1) == b'\x47' and target(c + 5) == ftol]
+            once += [f + 7, one('first-person blend count', again)]
+            hooks[f'frame_karg{i + 4}'] = hx(f + 0x1a)
+        # the lock-on camera, a quarter of the way a sixtieth, its count
+        # kept on the x87 stack: call getter; fcom [0]; ...; fld [esp+0x10];
+        # fld [esp+0x20]; fld [0.25]; fmul st(1)
+        rx = pat('d815 ? ? ? ? dfe0 2500410000 ? ? d9442410 d9442420 d905 k'
+                 ' d8c9')
+        m = one('lock-on blend',
+                find(rx, lambda m: k_is(m, 1, 0.25) and got(m)))
+        once.append(at(m))
+        hooks['frame_kst'] = hx(at(m, 0x1d))
+        # a model's direction, blended toward another, keeping 1/32 of its
+        # own a sixtieth: call getter; fst [esp+0x10]; ...; push 1/32; push;
+        # push; push; call blend
+        rx = pat('d9542410 d81d ? ? ? ? dfe0 2500410000 ? ? 8d4c241c'
+                 ' 680000003d')
+        h = one('model direction blend', [at(m) for m in find(rx, got)])
+        once.append(h)
+        hooks['frame_klerp'] = hx(one('model direction blend call',
+                                      calls(h, h + 0x40, lerp)))
+        # two things moved by a velocity a sixtieth, their own timer down by
+        # the delta first: call getter; fld [esi+0x144];
+        # mov eax,[esi+0x144]; fsub st(1); ... fst [esp+0xc] (the count).
+        # call getter; fld [edi+0x118]; fsub st(1); fst [esp+8]; ...;
+        # fst [esp+8] (the count, after 0x14)
+        loops = (('d98644010000 8b8644010000 d8e1', 'd954240c'),
+                 ('d98718010000 d8e1 d9542408', 'd9542408'))
+        for i, (head, count) in enumerate(loops):
+            h = one('velocity loop', [at(m) for m in find(pat(head), got)])
+            # the last such store
+            n = [a for a in range(h + 0x14, h + 0x30)
+                 if read(a, 4) == bytes.fromhex(count)]
+            # push vel; push edi (the position)
+            step = [c + 5 for c in calls(h, h + 0xd0, add)
+                    if read(c - 1, 1) == b'\x57']
+            hooks[f'frame_vcount{i + 1}'] = hx(one('velocity loop count', n))
+            hooks[f'frame_vstep{i + 1}'] = hx(one('velocity loop step', step))
+        return sorted(once), hooks
+    except LookupError:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dry-run', action='store_true', help='print, do not write recomp/meta/builds.json')
@@ -468,6 +629,7 @@ def main():
         die('frame pacer at %#x: not 60 over the delta' % paces[0])
 
     hooks = optional_hooks(img, lo, hi, base)
+    loops = smooth_loops(img, lo, hi, base, getters, ftol)
 
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     names = {hex(g) for g in getters}
@@ -519,6 +681,9 @@ def main():
         'frame_net_clock': '0x%08x' % clocks[0],
     }
     out['hooks'].update(hooks)
+    if loops:
+        out['frame_once_sites'] = [f'0x{a:08x}' for a in loops[0]]
+        out['hooks'].update(loops[1])
     if len(net_waits) == 1:
         out['wraps']['frame_net_wait'] = '0x%08x' % net_waits[0]
     if args.dry_run:

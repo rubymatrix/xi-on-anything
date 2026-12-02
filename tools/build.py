@@ -113,6 +113,11 @@ def write_build_h():
     once = BUILD.get('frame_cam_once', []) + BUILD.get('frame_look_once', [])
     if len(once) == 4:
         lines.append('#define FFXI_FRAME_CAM_ONCE ' + ', '.join('0x%08xu' % int(v, 16) for v in once))
+    once = BUILD.get('frame_once_sites', [])
+    if once:
+        lines.append(f'#define FFXI_FRAME_ONCE_SITE_COUNT {len(once)}')
+        lines.append('#define FFXI_FRAME_ONCE_SITES ' +
+                     ', '.join(f'0x{int(v, 16):08x}u' for v in once))
     waits = BUILD.get('frame_wait_sites', [])
     if waits:
         lines.append('#define FFXI_FRAME_WAIT_SITE_COUNT %d' % len(waits))

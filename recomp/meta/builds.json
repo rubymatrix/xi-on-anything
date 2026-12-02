@@ -1916,7 +1916,21 @@
         "frame_gate5": "0x100c7100",
         "frame_gate6": "0x100c8a74",
         "frame_gate7": "0x100a51f5",
-        "frame_gate_back": "0x100a51fb"
+        "frame_gate_back": "0x100a51fb",
+        "frame_kmul1": "0x100c65ee",
+        "frame_kmul2": "0x100c65ff",
+        "frame_kmul3": "0x100c660d",
+        "frame_karg1": "0x100c6994",
+        "frame_karg2": "0x100c6d76",
+        "frame_karg3": "0x100c490b",
+        "frame_karg4": "0x1002119d",
+        "frame_karg5": "0x1002121f",
+        "frame_kst": "0x100205d3",
+        "frame_klerp": "0x1002ad84",
+        "frame_vcount1": "0x100aab9d",
+        "frame_vstep1": "0x100aac24",
+        "frame_vcount2": "0x100aae1b",
+        "frame_vstep2": "0x100aae43"
       },
       "wraps": {
         "parse_input": "0x10080dc0",
@@ -2335,7 +2349,19 @@
         "0x102469a6",
         "0x10246dc5"
       ],
-      "frame_net_clock": "0x10493fc0"
+      "frame_net_clock": "0x10493fc0",
+      "frame_once_sites": [
+        "0x100205b6",
+        "0x1002118a",
+        "0x100211c6",
+        "0x1002120c",
+        "0x10021248",
+        "0x1002ad5a",
+        "0x100c487d",
+        "0x100c65bf",
+        "0x100c6887",
+        "0x100c6c69"
+      ]
     },
     "2009-07-09": {
       "FFXiMain.dll": {
