@@ -303,6 +303,9 @@ Not for players.
 - **Three draw-distance ranges**: CLI 0.5–20, menu 1–6 (world) / 1–4 (characters).
 - **`--aspect auto|off|<w:h>`**: the 3D scene's aspect ratio. `auto` (the default) follows the
   window's shape; `off` leaves the game's own; `4:3` or `1.333` sets one. Command line only.
+- **Music and sound effects volume**: modern.cfg `music_volume`, `effects_volume` (0–100),
+  set by the launcher. When set, they override every character's own Sound sliders. Moving a
+  slider in game writes the new value back. Unset keeps each character's own.
 
 ## Menu tree
 
