@@ -84,7 +84,7 @@ security import cs.p12 -k ~/Library/Keychains/login.keychain-db -P x -T /usr/bin
 rm key.pem cs.p12
 ```
 
-## Linux (x86_64)
+## Linux (x86_64, aarch64)
 
 Needs Vulkan 1.3 (`runtime/portable/gfx/gfx_vulkan.c`), the system's SDL3 (3.2 or later, through
 pkg-config) and glslang. `platforms/linux/Dockerfile` has all of it, plus Mesa's software Vulkan for the
@@ -105,6 +105,9 @@ id), so docks and window switchers show the game's icon.
 The launcher builds the Steam Deck's client from a kit, `platforms/linux/kit.sh` (zig, static SDL3 and
 glslang; CI publishes it as the `kit-linux` pre-release). It holds everything but the game,
 prebuilt, so the player needs only zig and python3 to build `host64` (`build_posix.py host64 --kit`).
+The kit is built for the machine it runs on: `xi-kit-linux-x86_64.tar.gz` with `kit.json`, and
+`xi-kit-linux-aarch64.tar.gz` with `kit-aarch64.json`. For the arm64 one, pass
+`--platform linux/arm64` to both docker commands.
 
 ## Windows
 
