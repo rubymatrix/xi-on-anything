@@ -655,6 +655,46 @@ def _players(s, n, looks):
     return len(s.added)
 
 
+NPC_FORM = 'index,model,x,y,z[,rotation[,flags[,namevis[,prefix]]]]'
+
+
+def parse_npc(text):
+    """--npc's value (NPC_FORM) as numbers: ints in any base Python reads,
+    positions as floats. A ValueError if it does not parse."""
+    v = text.split(',')
+    if not 5 <= len(v) <= 9:
+        raise ValueError(f'--npc {text}: {NPC_FORM}')
+    try:
+        return ([int(v[0], 0), int(v[1], 0)] + [float(x) for x in v[2:5]]
+                + [int(x, 0) for x in v[5:]] + [0] * (9 - len(v)))
+    except ValueError:
+        raise ValueError(f'--npc {text}: not numbers') from None
+
+
+def _npc(s, index, model, x, y, z, rot=0, flags=0, namevis=0, prefix=0):
+    """Spawns one of the zone's own NPCs a second into the scene.
+
+    As LandSandBoat would from its npc_list row: the zone's entity index,
+    the model (a creature or object), position, and the row's flags,
+    namevis and name prefix. Its name comes from the zone's list. It stays
+    put.
+    """
+    d = bytearray(0x48)
+    struct.pack_into('<H', d, 0, ENTITY | (0x48 // 4) << 9)
+    struct.pack_into('<IH', d, 4, 0x01000000 | s.zone << 12 | index, index)
+    d[0x0A] = 0x17  # position, claim, HP and animation, model
+    d[0x0B] = rot & 255
+    struct.pack_into('<fff', d, 0x0C, x, y, z)
+    d[0x1C] = d[0x1D] = 50
+    d[0x1E] = 100
+    struct.pack_into('<I', d, 0x21, flags)
+    d[0x27] = prefix & 255
+    d[0x2B] = namevis & 255
+    struct.pack_into('<HH', d, 0x30, 0, model)
+    s.packets.append([1.0, d])
+    s.sort()
+
+
 def _echo(s, spread=0.0, spells=None):
     """Makes _players' characters repeat the recorded one's self-actions.
 
@@ -753,6 +793,8 @@ def check(a):
         raise ValueError(f'--at {a.at}: x,y,z or x,y,z,rotation')
     if a.hour is not None:
         parse_hour(a.hour)
+    for n in a.npc or []:
+        parse_npc(n)
     if a.mob_spells_every <= 0:
         raise ValueError('--mob-spells-every: seconds, more than 0')
 
@@ -802,6 +844,9 @@ def transform(s, a, base):
                 names = sorted(SELF_SPELLS) if a.echo_spells == 'all' else a.echo_spells.split(',')
                 spells = [spell(n, SELF_SPELLS) for n in names]
             notes.append(f'{_echo(s, a.echo_spread, spells)} actions echoed' + (f' ({len(spells)} spells)' if spells else ''))
+    for n in a.npc or []:
+        _npc(s, *parse_npc(n))
+        notes.append(f'NPC {n.split(",")[0]} spawned')
     if a.hour is not None:
         _hour(s, parse_hour(a.hour))
         notes.append(f'arrives at {a.hour}')
