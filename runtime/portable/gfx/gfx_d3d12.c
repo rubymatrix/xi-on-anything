@@ -662,8 +662,10 @@ static void frame_begin(void)
 	if (g_frame_open)
 		return;
 	Frame *f = &g_frames[g_frame];
-	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+	uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 	wait_fence(f->fence);
+	if (gfx_tracing)
+		gfx_trace.gpu_wait_ns += gfx_now_ns() - t0;
 	if (gfx_profiling) {
 		g_prof.sem_ns += gfx_now_ns() - t0;
 		if (f->timed && g_query_cpu && g_ts_freq) {
@@ -6952,6 +6954,28 @@ void gfx_scene_done(GfxTex *color, const GfxScene *s)
 		g_prof.draw_ns += gfx_now_ns() - t0;
 }
 
+/*
+ * For a frame trace: how long Present took, and which refresh the display
+ * last showed a frame at. A gap of more than one refresh between shown
+ * frames is a frame the display repeated.
+ */
+static void trace_present(uint64_t t0)
+{
+	DXGI_FRAME_STATISTICS st;
+	LARGE_INTEGER freq;
+
+	gfx_trace.present_ns += gfx_now_ns() - t0;
+	if (FAILED(IDXGISwapChain3_GetFrameStatistics(g_swap, &st)) ||
+	    !QueryPerformanceFrequency(&freq) ||
+	    st.PresentCount == gfx_trace.shown)
+		return;
+	gfx_trace.shown_ns = (uint64_t)((double)st.SyncQPCTime.QuadPart * 1e9 /
+					(double)freq.QuadPart);
+	gfx_trace.vblank = st.SyncRefreshCount;
+	gfx_trace.shown =
+		st.PresentCount; /* counts presents, not shown frames */
+}
+
 void gfx_present(GfxTex *bb)
 {
 	if (!g_dev)
@@ -7000,12 +7024,14 @@ void gfx_present(GfxTex *bb)
 	fsr_sdk_frame();
 	frame_end();
 	if (presented) {
-		uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+		uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
 		HRESULT hr = IDXGISwapChain3_Present(
 			g_swap, g_vsync ? 1 : 0,
 			!g_vsync && g_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 		if (gfx_profiling)
 			g_prof.drawable_ns += gfx_now_ns() - t0;
+		if (gfx_tracing)
+			trace_present(t0);
 		if (hr == DXGI_ERROR_DEVICE_REMOVED ||
 		    hr == DXGI_ERROR_DEVICE_RESET) {
 			static int told;

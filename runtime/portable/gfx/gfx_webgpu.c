@@ -2036,7 +2036,8 @@ void gfx_present(GfxTex *backbuffer)
 {
 	if (!g_dev || g_init_state != 4)
 		return;
-	uint64_t t0 = gfx_now_ns();
+	uint64_t t0 = gfx_now_ns(), acquire = 0;
+
 	if (g_hud_last_ns) {
 		uint32_t us = (uint32_t)((t0 - g_hud_last_ns) / 1000u);
 		if (us > g_hud_worst_us)
@@ -2054,7 +2055,10 @@ void gfx_present(GfxTex *backbuffer)
 	if (backbuffer && backbuffer->rtv) {
 		surface_size(backbuffer->w, backbuffer->h);
 		WGPUSurfaceTexture st = { 0 };
+		uint64_t t1 = gfx_now_ns();
+
 		wgpuSurfaceGetCurrentTexture(g_surface, &st);
+		acquire = gfx_now_ns() - t1;
 		if (st.texture &&
 		    (st.status ==
 			     WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal ||
@@ -2094,6 +2098,10 @@ void gfx_present(GfxTex *backbuffer)
 			wgpuTextureRelease(st.texture);
 	}
 	submit();
+	if (gfx_tracing) {
+		gfx_trace.acquire_ns += acquire;
+		gfx_trace.present_ns += gfx_now_ns() - t0 - acquire;
+	}
 	if (gfx_profiling) {
 		g_present_thread = plat_thread_id();
 		prof_frame(t0);

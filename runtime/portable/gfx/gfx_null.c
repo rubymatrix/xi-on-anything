@@ -15,6 +15,9 @@
 
 /* --- frame profile --- */
 int gfx_profiling;
+/* gfx.h's frame trace, which gfx_fx.c holds in other builds */
+int gfx_tracing;
+struct gfx_trace gfx_trace;
 
 typedef struct Prof {
 	uint64_t frames, draws, bytes, front_ns, present_ns, since_ns, shim_ns;

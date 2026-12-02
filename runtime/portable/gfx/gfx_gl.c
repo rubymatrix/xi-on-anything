@@ -1628,6 +1628,8 @@ static void ring_next(void)
 		gl.DeleteSync(g_seg_fence[g_seg]);
 		g_seg_fence[g_seg] = NULL;
 		rp_add(&g_rp.wait_ns, tw);
+		if (gfx_tracing)
+			gfx_trace.gpu_wait_ns += gfx_now_ns() - tw;
 	}
 }
 
@@ -2880,6 +2882,8 @@ void gfx_present(GfxTex *backbuffer)
 	if (!g_up)
 		return;
 	uint64_t t0 = gfx_now_ns();
+	uint64_t gpu_wait = gfx_trace.gpu_wait_ns;
+
 	if (++g_serial % 30 == 0)
 		fx_reload();
 	int dw, dh;
@@ -2959,6 +2963,9 @@ void gfx_present(GfxTex *backbuffer)
 		ring_next();
 		rp_add(&g_rp.fence_ns, tf);
 	}
+	if (gfx_tracing)
+		gfx_trace.present_ns +=
+			gfx_now_ns() - t0 - (gfx_trace.gpu_wait_ns - gpu_wait);
 	if (gfx_profiling)
 		prof_frame(t0);
 }

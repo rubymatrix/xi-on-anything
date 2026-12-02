@@ -499,7 +499,10 @@ void begin_frame()
 	if (g.frameOpen)
 		return;
 	auto &f = g.frames[g.frame];
+	uint64_t waited = gfx_tracing ? gfx_now_ns() : 0;
 	VK_CHECK(vkWaitForFences(g.device, 1, &f.fence, VK_TRUE, UINT64_MAX));
+	if (gfx_tracing)
+		gfx_trace.gpu_wait_ns += gfx_now_ns() - waited;
 	g.completedSerial = std::max(g.completedSerial, f.lastSerial);
 	collect();
 	VK_CHECK(vkResetCommandPool(g.device, f.commands, 0));
@@ -3116,6 +3119,31 @@ void fit_swap()
 	fit_swap_current();
 }
 #endif
+// VK_GOOGLE_display_timing: when each present reached the display, for
+// frame traces (host/frametrace.c).
+PFN_vkGetPastPresentationTimingGOOGLE pastTiming;
+uint32_t presentId;
+bool has_display_timing(VkPhysicalDevice physical)
+{
+	uint32_t n = 0;
+	vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
+	std::vector<VkExtensionProperties> all(n);
+	vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, all.data());
+	for (auto &e : all)
+		if (!std::strcmp(e.extensionName,
+				 VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME))
+			return true;
+	return false;
+}
+void trace_shown()
+{
+	VkPastPresentationTimingGOOGLE past[8];
+	uint32_t n = 8;
+	if (pastTiming(g.device, g.swap, &n, past) < 0)
+		return;
+	for (uint32_t i = 0; i < n; ++i)
+		gfx_trace_shown(past[i].actualPresentTime, 0);
+}
 void init(void *window, int vsync)
 {
 #if defined(FFXI_ANDROID_VULKAN)
@@ -3246,19 +3274,25 @@ void init(void *window, int vsync)
 	qi.queueFamilyIndex = g.family;
 	qi.queueCount = 1;
 	qi.pQueuePriorities = &priority;
-	const char *extensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+	const char *extensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+				     VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME };
 	VkDeviceCreateInfo dci{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
 	dci.queueCreateInfoCount = 1;
 	dci.pQueueCreateInfos = &qi;
 	dci.pEnabledFeatures = &g.features;
-	dci.enabledExtensionCount =
 #if defined(FFXI_ANDROID_VULKAN)
-		g.window ? 1 : 0;
+	bool onscreen = g.window != nullptr;
 #else
-		g.surface ? 1 : 0;
+	bool onscreen = g.surface != VK_NULL_HANDLE;
 #endif
+	bool timing = onscreen && has_display_timing(g.physical);
+	dci.enabledExtensionCount = onscreen ? (timing ? 2 : 1) : 0;
 	dci.ppEnabledExtensionNames = extensions;
 	VK_CHECK(vkCreateDevice(g.physical, &dci, nullptr, &g.device));
+	if (timing)
+		pastTiming = (PFN_vkGetPastPresentationTimingGOOGLE)
+			vkGetDeviceProcAddr(
+				g.device, "vkGetPastPresentationTimingGOOGLE");
 	vkGetDeviceQueue(g.device, g.family, 0, &g.queue);
 	VkDescriptorSetLayoutBinding bindings[8]{};
 	for (unsigned i = 0; i < 4; ++i) {
@@ -3381,6 +3415,9 @@ uint64_t gfx_window_flags(void)
 	return SDL_WINDOW_VULKAN;
 }
 int gfx_profiling = 0;
+// gfx.h's frame trace, which gfx_fx.c holds in other builds
+int gfx_tracing;
+struct gfx_trace gfx_trace;
 uint64_t gfx_now_ns(void)
 {
 	return uint64_t(
@@ -3781,6 +3818,7 @@ void gfx_present(GfxTex *backbuffer)
 		trace_present();
 		probe_diag_present();
 		uint64_t started = gfx_now_ns();
+		uint64_t acquire = 0, gpuWait = gfx_trace.gpu_wait_ns;
 #if defined(FFXI_ANDROID_VULKAN)
 		if (!g.window || !backbuffer) {
 			submit(false, true);
@@ -3800,9 +3838,11 @@ void gfx_present(GfxTex *backbuffer)
 			// A lifecycle change can race the ready check. A finite
 			// wait keeps the race from blocking the Android thread
 			// forever.
+			uint64_t a0 = gfx_now_ns();
 			result = vkAcquireNextImageKHR(g.device, g.swap,
 						       100000000ull, acquired,
 						       VK_NULL_HANDLE, &index);
+			acquire += gfx_now_ns() - a0;
 			if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
 				break;
 			if (result == VK_ERROR_SURFACE_LOST_KHR) {
@@ -3845,6 +3885,7 @@ void gfx_present(GfxTex *backbuffer)
 		begin_frame();
 		auto &f = g.frames[g.frame];
 		uint32_t index = 0;
+		uint64_t a0 = gfx_now_ns();
 		VkResult result = vkAcquireNextImageKHR(g.device, g.swap,
 							UINT64_MAX, f.acquired,
 							VK_NULL_HANDLE, &index);
@@ -3855,6 +3896,7 @@ void gfx_present(GfxTex *backbuffer)
 						       UINT64_MAX, f.acquired,
 						       VK_NULL_HANDLE, &index);
 		}
+		acquire += gfx_now_ns() - a0;
 		if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
 			check(result, "vkAcquireNextImageKHR");
 		if (result == VK_SUBOPTIMAL_KHR)
@@ -3930,7 +3972,22 @@ void gfx_present(GfxTex *backbuffer)
 		present.swapchainCount = 1;
 		present.pSwapchains = &g.swap;
 		present.pImageIndices = &index;
+		VkPresentTimeGOOGLE when{ ++presentId, 0 };
+		VkPresentTimesInfoGOOGLE times{
+			VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1,
+			&when
+		};
+		if (pastTiming && gfx_tracing)
+			present.pNext = &times;
 		result = vkQueuePresentKHR(g.queue, &present);
+		if (gfx_tracing) {
+			gfx_trace.acquire_ns += acquire;
+			gfx_trace.present_ns +=
+				gfx_now_ns() - started - acquire -
+				(gfx_trace.gpu_wait_ns - gpuWait);
+			if (pastTiming)
+				trace_shown();
+		}
 #if defined(FFXI_ANDROID_VULKAN)
 		if (result == VK_ERROR_SURFACE_LOST_KHR) {
 			// Even a failed Present enqueues its rendered-semaphore

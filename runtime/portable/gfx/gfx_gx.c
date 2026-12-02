@@ -64,6 +64,9 @@
 
 /* --- the frame profile (as gfx_null.c's) */
 int gfx_profiling;
+/* gfx.h's frame trace, which gfx_fx.c holds in other builds */
+int gfx_tracing;
+struct gfx_trace gfx_trace;
 uint64_t gfx_now_ns(void)
 {
 	return rt_monotonic_ns();
@@ -8564,7 +8567,11 @@ void gfx_present(GfxTex *backbuffer)
 		/* present resets this frame's draws */
 		wl_d3d8_stats(g_dev, &zone_stats);
 #endif
+	const uint64_t shown_at = gfx_tracing ? gfx_now_ns() : 0;
+
 	wl_d3d8_present(g_dev);
+	if (gfx_tracing)
+		gfx_trace.present_ns += gfx_now_ns() - shown_at;
 #if defined(__wii__)
 	if (timing_zone)
 		xi_zone_time_present((uint32_t)g_frames_total,
