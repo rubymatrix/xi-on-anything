@@ -223,9 +223,10 @@ def report_hitches(frames, say, findings):
     for r in longest:
         parts = ', '.join(f'{p[:-3]} {num(r, p) or 0:.1f}'
                           for p in PARTS + tuple(BACKEND))
-        say(f'    frame {r["frame"]} at {num(r, "t_ms") / 1000:.1f} s: '
-            f'{num(r, "interval_ms"):.1f} ms ({parts}) '
-            f'[{r.get("flags", "")}]')
+        frame, flags = r['frame'], r.get('flags', '')
+        at, iv = num(r, 't_ms') / 1000, num(r, 'interval_ms')
+        say(f'    frame {frame} at {at:.1f} s: {iv:.1f} ms ({parts}) '
+            f'[{flags}]')
     if blame and len(hitches) > 3:
         top = max(blame, key=blame.get)
         if blame[top] > 0.5 * len(hitches):
