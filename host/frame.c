@@ -688,6 +688,33 @@ static void frame_vstep(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_REMOTE1) && \
+	defined(FFXI_HOOK_FRAME_REMOTE2)
+#define HAVE_REMOTE 1
+extern GuestFn rt_hook_frame_remote1, rt_hook_frame_remote2;
+
+/*
+ * Another actor moves toward where the server says it is by (target -
+ * position) / R each sixtieth, R the sixtieths left. R drops by whole
+ * sixtieths, so above 60 fps it stays the same for a few frames, and a
+ * move that should end in this sixtieth ends short of the target (or
+ * jumps the rest). After fild R: R less the part of a sixtieth already
+ * spent, at least this frame's delta, so the move ends on the target.
+ */
+static void frame_remote(Guest *g)
+{
+	if (!g_on || g_mode != MODE_SPLIT)
+		return;
+	double spent = g_whole + g_carry - g_dt; /* before this frame */
+
+	if (spent < 0.0)
+		spent = 0.0;
+	double left = ST(0) - spent;
+
+	ST(0) = left > g_dt ? left : g_dt;
+}
+#endif
+
 int frame_supported(void)
 {
 #if HAVE_FRAME
@@ -746,6 +773,9 @@ void frame_setup(void)
 		frame_gate;
 	rt_hook_frame_gate7 = frame_gate;
 	rt_hook_frame_gate_back = frame_gate_back;
+#endif
+#if HAVE_REMOTE
+	rt_hook_frame_remote1 = rt_hook_frame_remote2 = frame_remote;
 #endif
 #if HAVE_LOOPS
 	rt_hook_frame_kmul1 = frame_kmul1, rt_hook_frame_kmul2 = frame_kmul2;

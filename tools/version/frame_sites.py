@@ -67,6 +67,10 @@ needs:
                       two velocity moves). The host runs each once a frame,
                       its step made one for the frame's length. Optional, as
                       a group
+  frame_remote1..2    (hooks) other actors' moves toward the server's
+                      position, (target - position) / R a sixtieth: after
+                      fild R, the host takes off the part of a sixtieth
+                      already spent, so the move ends on the target. Optional
   frame_int_sites     the getters' return addresses whose caller truncates the delta (or a value
                       made from it: t = (int)(t - dt), n = (int)dt, i += (int)(dt * k)) into
                       integer state. A fraction there would round every frame's step to the same
@@ -194,6 +198,16 @@ VEC_SCALE = pat('8b442404 d9442408 d808 d918 d9442408 d84804 d95804 d9442408'
 VEC_ADD = pat('8b442404 8b4c2408 d900 d801 d918 d94104 d84004 d95804 d94108'
               ' d84008 d95808 c3')
 VEC_LERP = pat('d905 k d8642410 8b44240c 8b4c2408 8b542404')
+# Other actors' moves toward the server's position: a step of (target -
+# position) / R a sixtieth, R the sixtieths left (a short at +0xf0, down by
+# whole sixtieths). Hooked after each fild R.
+# movsx ebp,[esi+0xf0]; mov [esp+0x18],ebp; call getter; call ftol;
+# cmp ebp,eax; jle; fild [esp+0x18]
+REMOTE1 = pat('0fbfaef0000000 896c2418 e8 ? ? ? ? e8 ? ? ? ? 3be8 7e ?'
+              ' db442418')
+# movsx ecx,ax; mov [esp+0x18],ecx; fild [esp+0x18]; fld [esi+0x24];
+# fsub [esi+4]
+REMOTE2 = pat('0fbfc8 894c2418 db442418 d94624 d86604')
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -379,6 +393,11 @@ def optional_hooks(img, lo, hi, base):
         for i, a in enumerate(gates + keeps):
             out[f'frame_gate{i + 1}'] = a
         out['frame_gate_back'] = keeps[0] + 6
+
+    remotes = hits(REMOTE1, 0x1d) + hits(REMOTE2, 0xb)
+    if want('actor moves', remotes, 2, 'frame_remote*'):
+        for i, a in enumerate(remotes):
+            out[f'frame_remote{i + 1}'] = a
 
     return {k: f'0x{v:08x}' for k, v in out.items()}
 

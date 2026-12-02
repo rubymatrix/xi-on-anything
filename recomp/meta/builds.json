@@ -1930,7 +1930,9 @@
         "frame_vcount1": "0x100aab9d",
         "frame_vstep1": "0x100aac24",
         "frame_vcount2": "0x100aae1b",
-        "frame_vstep2": "0x100aae43"
+        "frame_vstep2": "0x100aae43",
+        "frame_remote1": "0x1008d35d",
+        "frame_remote2": "0x1008d5cd"
       },
       "wraps": {
         "parse_input": "0x10080dc0",
