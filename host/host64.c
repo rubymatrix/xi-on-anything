@@ -698,6 +698,7 @@ static int parse_hex(const char *s, uint8_t *out, size_t n)
  *  - the content ID list (slots 175/176): loaded again in the game
  *  - the in-game message client (slots 278/275/280): list, read and delete
  *    the member's messages
+ *  - the settings backup at character select (slots 464/465/1535/1536)
  *
  * Each request is one line out on stdout and one back on stdin:
  *     [pol-req] begin <id> <verb> <data: hex>
