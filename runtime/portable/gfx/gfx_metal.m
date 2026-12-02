@@ -6773,7 +6773,10 @@ static void shadow_bind(id<MTLRenderCommandEncoder> e)
 
 #include "gfx_gi_metal.inc"
 
-/* 2D distance-field glyphs (GfxStage.tex 3): the fixed-function shader cuts their edges (gfx_msl.c) */
+/*
+ * 2D distance-field glyphs (GfxStage.tex 3 and 4): the fixed-function
+ * shader cuts their edges (gfx_msl.c).
+ */
 int gfx_sdf_supported(void)
 {
 	return 1;

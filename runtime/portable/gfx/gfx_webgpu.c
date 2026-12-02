@@ -2133,9 +2133,10 @@ int gfx_rt_supported(void)
 {
 	return 0;
 }
+/* No distance-field glyphs here: texture packs' _sdf entries are not used. */
 int gfx_sdf_supported(void)
 {
-	return 0; /* no distance-field glyphs: texture packs' _sdf entries are not used */
+	return 0;
 }
 
 int gfx_world_supported(void)

@@ -102,7 +102,11 @@ typedef struct GfxVsKey {
 
 typedef struct GfxStage {
 	uint8_t cop, ca1, ca2, ca0, aop, aa1, aa2, aa0, result;
-	uint8_t tex; /* 0 none bound, 1 2D, 2 cube, 3 2D distance-field glyphs (gfx_sdf_supported), 4 the same premultiplied */
+	/*
+	 * 0 none bound, 1 2D, 2 cube, 3 2D distance-field glyphs
+	 * (gfx_sdf_supported), 4 the same premultiplied
+	 */
+	uint8_t tex;
 	uint8_t projected; /* divide the coordinates by their last component */
 	uint8_t ncoord; /* components the vertex function writes for this stage: 2, 3 or 4 */
 } GfxStage;
@@ -563,7 +567,10 @@ typedef struct GfxWorldFrame {
 } GfxWorldFrame;
 /* Whether this back end has the scene renderer (asked once, before the game's draws are dropped). */
 int gfx_world_supported(void);
-/* Whether its fixed-function shader draws GfxStage.tex 3: a texture pack's distance-field glyphs. */
+/*
+ * Whether its fixed-function shader draws GfxStage.tex 3 and 4: a texture
+ * pack's distance-field glyphs.
+ */
 int gfx_sdf_supported(void);
 /* Draws one batch into the current targets; 0 when it drew nothing (no target). */
 int gfx_world_draw(const GfxWorldFrame *f);

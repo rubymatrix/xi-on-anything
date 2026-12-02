@@ -110,8 +110,11 @@ int d3d8_disint_capturing(uint32_t palette);
  * until set.
  */
 void d3d8_set_occlusion(int mode);
-/* High Res Glyphs: the texture pack's glyph entries (distance-field fonts, _hr.dds) drawn, or the
- * game's own font images. On unless FFXI_HIRES_GLYPHS=0; takes at each texture's next draw. */
+/*
+ * High Res Glyphs: the texture pack's glyph entries (distance-field fonts,
+ * _hr.dds) drawn, or the game's own font images. On unless
+ * FFXI_HIRES_GLYPHS=0; takes at each texture's next draw.
+ */
 void d3d8_set_hires_glyphs(int on);
 int d3d8_hires_glyphs(void);
 /* the game's occlusion test of a character's rectangle (character != 0) or the sun's, run as orig: with occlusion 0

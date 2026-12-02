@@ -5580,7 +5580,7 @@ void modern_init(const ModernSetup *setup)
 	if (cfg_value(path, "cmd_ctrl", buf, sizeof buf))
 		user32_set_cmd_as_ctrl(atoi(buf) != 0);
 	/* FFXI_HIRES_GLYPHS=0 wins over the file, for a run */
-	if (cfg_value(path, "hires_glyphs", buf, sizeof buf) &&
+	if (cfg_value(path, "hires_glyphs", buf, sizeof(buf)) &&
 	    !getenv("FFXI_HIRES_GLYPHS"))
 		d3d8_set_hires_glyphs(atoi(buf) != 0);
 	if (cfg_value(path, "addon_scale", buf, sizeof buf)) {
