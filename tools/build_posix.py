@@ -10,6 +10,7 @@
   python3 tools/build_posix.py vfstest                   the game's paths to host paths (runtime/portable/vfs.c),
         without the game (tests/runtime/vfs_test.c)
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
+  python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
   python3 tools/build_posix.py datuitest --game <folder>  the game's UI art read from its DATs (host/ui/datui.c):
         parse checks, and renders in build/datui/ (tests/host/datui_test.c)
@@ -426,6 +427,14 @@ def vfstest():
     run(['build/vfs_test'])
 
 
+def grasstest():
+    """runtime/portable/gfx/gfx_grass.h on this host: tests/gfx/grass_test.c."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/grass_test', 'tests/gfx/grass_test.c',
+                       '-lm'])
+    run(['build/grass_test'])
+
+
 def keytest():
     """runtime/portable/gfx/gfx_key.h on this host: tests/gfx/gfx_key_test.c."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -627,7 +636,9 @@ APP_INFO_PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('target', choices=['prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest', 'datuitest', 'app', 'kit', 'desktop'])
+    ap.add_argument('target', choices=[
+        'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
+        'grasstest', 'datuitest', 'app', 'kit', 'desktop'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
     ap.add_argument('--kit')  # host64: build from this kit
     ap.add_argument('--game', default=os.path.expanduser('~/SquareEnix/FINAL FANTASY XI'))
@@ -653,6 +664,8 @@ def main():
         return vfstest()
     if args.target == 'keytest':
         return keytest()
+    if args.target == 'grasstest':
+        return grasstest()
     if args.target == 'kit':
         return kit(args.out)
     game = os.path.abspath(args.game)

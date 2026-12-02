@@ -1,10 +1,11 @@
 /*
- * HLSL (Shader Model 5.1) for a draw's keys (gfx.h). The Direct3D 12 back end's
- * counterpart of gfx_msl.c, with the same fixed function pipeline (transform,
- * lighting, fog, texture coordinate generation and transforms, the texture
- * stage cascade, alpha test) as one vertex and one pixel function per key pair,
- * plus translated vs.1.x and ps.1.x shaders (gfx_hlsl_shaders.c). Pure C:
- * gfx_d3d12.c compiles the text and caches the result by key.
+ * HLSL (Shader Model 5.1, or 5.0 for Direct3D 11) for a draw's keys (gfx.h).
+ * The Direct3D back ends' counterpart of gfx_msl.c, with the same fixed
+ * function pipeline (transform, lighting, fog, texture coordinate generation
+ * and transforms, the texture stage cascade, alpha test) as one vertex and one
+ * pixel function per key pair, plus translated vs.1.x and ps.1.x shaders
+ * (gfx_hlsl_shaders.c). Pure C:
+ * gfx_d3d12.c and gfx_d3d11.c compile the text and cache the result by key.
  *
  * Conventions (gfx_d3d12.c owns the root signature):
  *   - Matrices are D3D's bytes in a column_major float4x4, so `mul(m, v)`
@@ -17,7 +18,8 @@
  *     function serves any offsets and strides.
  *   - The uniforms are b0 in both stages. Textures and samplers are
  *     indices into the descriptor heaps (b1): Texture2D in space1,
- *     TextureCube in space2.
+ *     TextureCube in space2. Direct3D 11 binds them by stage instead
+ *     (BIND_SLOTS).
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -62,19 +64,40 @@ static const char PRELUDE[] =
 	"  float4 psc[8];\n"
 	"};\n"
 	"cbuffer CU : register(b0) { U u; };\n"
-	"cbuffer Bind : register(b1) { uint4 ti[2]; uint4 si[2]; };\n"
 	"ByteAddressBuffer s0 : register(t0);\n"
 	"ByteAddressBuffer s1 : register(t1);\n"
 	"ByteAddressBuffer s2 : register(t2);\n"
 	"ByteAddressBuffer s3 : register(t3);\n"
-	"Texture2D tx2[] : register(t0, space1);\n"
-	"TextureCube txc[] : register(t0, space2);\n"
-	"SamplerState smp[] : register(s0);\n"
 	"cbuffer SM : register(b2) { float4x4 sm; };\n" /* drawn from the sun: the camera's clip space to the map */
 	"float4 ld_color(ByteAddressBuffer b, int a) { uint c = b.Load(a); return float4((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24) / 255.0; }\n"
 	"float4 ld_ubyte4(ByteAddressBuffer b, int a) { uint c = b.Load(a); return float4(c & 255, (c >> 8) & 255, (c >> 16) & 255, c >> 24); }\n"
 	"float4 ld_short2(ByteAddressBuffer b, int a) { int c = asint(b.Load(a)); return float4((c << 16) >> 16, c >> 16, 0, 1); }\n"
 	"float4 ld_short4(ByteAddressBuffer b, int a) { int2 c = asint(b.Load2(a)); return float4((c.x << 16) >> 16, c.x >> 16, (c.y << 16) >> 16, c.y >> 16); }\n";
+
+/*
+ * How a stage's texture and sampler are found, and where a stream's bytes
+ * start. Direct3D 12 indexes the descriptor heaps with root constants (b1).
+ * Direct3D 11 (SM 5.0) has no unbounded arrays, so each stage has its own
+ * slots, and a stream's start is in b1 since one buffer holds many draws.
+ */
+static const char BIND_HEAP[] =
+	"cbuffer Bind : register(b1) { uint4 ti[2]; uint4 si[2]; };\n"
+	"Texture2D tx2[] : register(t0, space1);\n"
+	"TextureCube txc[] : register(t0, space2);\n"
+	"SamplerState smp[] : register(s0);\n"
+	"#define TX2(i) tx2[ti[(i) >> 2][(i) & 3]]\n"
+	"#define TXC(i) txc[ti[(i) >> 2][(i) & 3]]\n"
+	"#define SMP(i) smp[si[(i) >> 2][(i) & 3]]\n"
+	"#define VB(s) 0\n";
+
+static const char BIND_SLOTS[] = "cbuffer Bind : register(b1) { int4 vb; };\n"
+				 "Texture2D tx2[8] : register(t4);\n"
+				 "TextureCube txc[8] : register(t12);\n"
+				 "SamplerState smp[8] : register(s0);\n"
+				 "#define TX2(i) tx2[i]\n"
+				 "#define TXC(i) txc[i]\n"
+				 "#define SMP(i) smp[i]\n"
+				 "#define VB(s) vb[s]\n";
 
 /*
  * Per-pixel lighting, as in gfx_msl.c. The vertex function passes on the
@@ -128,8 +151,10 @@ void gfx_hlsl_fetch(Sb *b, const GfxVsKey *k, int reg)
 		sb_printf(b, "  float4 v%d = float4(0, 0, 0, 1);\n", reg);
 		return;
 	}
-	sb_printf(b, "  int ad%d = vi * u.stride[%d] + u.offset[%d][%d];\n",
-		  reg, e->stream, reg >> 2, reg & 3);
+	sb_printf(
+		b,
+		"  int ad%d = vi * u.stride[%d] + u.offset[%d][%d] + VB(%d);\n",
+		reg, e->stream, reg >> 2, reg & 3, e->stream);
 	int s = e->stream;
 	switch (e->type) {
 	case GFX_FLOAT1:
@@ -601,16 +626,13 @@ static void op_expr(char *out, size_t n, int op, const char *a1, const char *a2,
 	}
 }
 
-/*
- * texture slot i sampled at coord; the slot's heap indices are root constants
- */
+/* texture stage i sampled at coord (BIND_HEAP, BIND_SLOTS) */
 void gfx_hlsl_sample(Sb *b, const char *dst, int i, int cube,
 		     const char *coord);
 void gfx_hlsl_sample(Sb *b, const char *dst, int i, int cube, const char *coord)
 {
-	char c = "xyzw"[i & 3];
-	sb_printf(b, "  %s = %s[ti[%d].%c].Sample(smp[si[%d].%c], %s);\n", dst,
-		  cube ? "txc" : "tx2", i >> 2, c, i >> 2, c, coord);
+	sb_printf(b, "  %s = %s(%d).Sample(SMP(%d), %s);\n", dst,
+		  cube ? "TXC" : "TX2", i, i, coord);
 }
 
 static void emit_fs_signature(Sb *b, const GfxVsKey *vk)
@@ -713,10 +735,12 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 }
 
 char *gfx_hlsl_generate(const GfxVsKey *vk, const GfxFsKey *fk,
-			const uint32_t *vs_tokens, const uint32_t *ps_tokens)
+			const uint32_t *vs_tokens, const uint32_t *ps_tokens,
+			int slots)
 {
 	Sb b = { 0 };
-	sb_printf(&b, "%s", PRELUDE);
+
+	sb_printf(&b, "%s%s", PRELUDE, slots ? BIND_SLOTS : BIND_HEAP);
 	emit_vout(&b, vk);
 	if (vk->prog) {
 		if (!gfx_hlsl_vs1(&b, vk, vs_tokens))
@@ -736,7 +760,7 @@ fail:
 	return NULL;
 }
 
-/* --- device functions: back buffer to window, frame-rate overlay --- */
+/* --- device functions: back buffer to window --- */
 const char gfx_hlsl_util[] =
 	"cbuffer Bind : register(b1) { uint4 ti[2]; uint4 si[2]; };\n"
 	"Texture2D tx2[] : register(t0, space1);\n"
@@ -766,8 +790,10 @@ const char gfx_hlsl_util[] =
 	"  float3 amp = sqrt(saturate(min(mn, 2.0 - mx) / max(mx, 1e-4)));\n"
 	"  float3 lobe = -amp * lerp(0.125, 0.2, saturate(k));\n"
 	"  return float4(saturate((c + (n + so + we + e) * lobe) / (1.0 + 4.0 * lobe)), 1.0);\n"
-	"}\n"
-	/* frame-rate overlay: a 5x7 bitmap font drawn per pixel, no texture */
+	"}\n";
+
+/* frame-rate overlay: a 5x7 bitmap font drawn per pixel, no texture */
+const char gfx_hlsl_overlay[] =
 	"cbuffer OU : register(b0) { float4 rect; float scale; uint n; float2 size; uint4 text[8]; };\n"
 	"static const uint FONT[17 * 7] = {\n"
 	"  0x0E,0x11,0x13,0x15,0x19,0x11,0x0E, 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E, 0x0E,0x11,0x01,0x02,0x04,0x08,0x1F,\n"

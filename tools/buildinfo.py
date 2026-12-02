@@ -80,6 +80,7 @@ def current(required=True):
         'patches': b.get('patches', {}),
         'frame_int_sites': b.get('frame_int_sites', []),
         'frame_wait_sites': b.get('frame_wait_sites', []),
+        'frame_once_sites': b.get('frame_once_sites', []),
         'frame_cam_once': b.get('frame_cam_once', []),
         'frame_look_once': b.get('frame_look_once', []),
         'frame_net_clock': b.get('frame_net_clock'),

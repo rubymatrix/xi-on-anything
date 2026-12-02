@@ -89,8 +89,10 @@ build/host64 --game ~/SquareEnix/"FINAL FANTASY XI" \
 | `--cexi off\|items\|full` | A CatsEyeXI-style server's custom item and gear ids (`items`), and its spells and abilities too (`full`). Off by default. |
 | `--addon-harness <script>` | Developers: run addons with this script, without the game (`host/addons/harness.c`). |
 
-The game writes its `USER` folder in the install unless `--user-dir` moves it. Nothing else there
-is written. The registry's install paths are set to where the game is. An install with no
+The game writes its `USER` folder in the install unless `--user-dir` moves it. If host64 can't
+write there (a retail install in Program Files), `USER` moves to `<data dir>/USER`. The first time,
+it copies the install's `USER` there, and on Windows the VirtualStore's copy over it. Nothing else
+in the install is written. The registry's install paths are set to where the game is. An install with no
 `patch.ver` (common for private servers) gets `patch.<version>.ver` for its build's version, in the
 data folder, else next to `host64`.
 
@@ -125,6 +127,7 @@ overlay (`ROM255` above) work too. Overlays are indexed once at start-up, and th
 | `FFXI_PROFILE=1` | Every 2 seconds, log a frame breakdown (game code, API calls, draws, GPU time) and the most-called APIs. |
 | `FFXI_FPS=0` | Hide the frame-rate overlay. A saved fps setting from Config > Advanced has the last word. |
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |
+| `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |
 | `FFXI_FX_FILE=<file>` | The saved graphics settings file, in place of `fx.txt` in the cache folder. |
 | `FFXI_ADDONS=0` | No addons. |
 | `FFXI_BUNDLED_TEXTURES=0` | Skip the bundled texture packs. |

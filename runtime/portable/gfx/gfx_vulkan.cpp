@@ -3752,6 +3752,10 @@ int gfx_sun_shadows_on(void)
 {
 	return 0;
 }
+void gfx_set_sun_shadows_unseen(int unseen)
+{
+	(void)unseen;
+}
 void gfx_set_present_rect(int x, int y, int w, int h)
 {
 	std::lock_guard<std::mutex> lock(presentRectLock);

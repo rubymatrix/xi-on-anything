@@ -374,10 +374,9 @@ FFXiMain: config-backup menu (FFXiMain 0x1023c550 vtable method; 0x10244980 "net
   progress bar, "FFXI%d.DAT"): 1023c594 / 1024498d call 464, then poll 465; 1023d12d and the
   tail-jump 10164566 call 463 to reset (live: at 10163bba during startup, and at 1023d132).
   When 465 reports 100 with *out == 0 the UI shows "NO DATA!" / "---".
-Native     : 463 -> no-op (return 0). 464 -> DESIGN DECISION: no account storage server exists for
-             the host. Simplest faithful "nothing stored": 464 sets *out = 0 and returns 0, and
-             465(0) returns 100 -> the menu shows NO DATA. (If 464 returns < 0 instead, FFXI
-             just retries on its next update; also safe.)
+Native     : the backup lives in a local file, pub\home00\settings_backup.bin. 463 frees the
+             job. 464 opens a query job; 465(0) then fills *out from the file (all zero when
+             there is none, so the menu shows NO DATA) and returns 100.
 
 -------------------------------------------------------------------------------------------------
 Screenshots: slots 1134, 1135, 1136                                          confidence HIGH

@@ -437,8 +437,8 @@ static void hunlock(void)
 {
 	if (!g_heap_mt)
 		return;
-	if (plat_atomic_add32(&g_hlock, (uint32_t)-1) != 1) {
-		plat_atomic_cas32(&g_hlock, 1, 0);
+	if (plat_atomic_cas32(&g_hlock, 1, 0) != 1) {
+		plat_atomic_add32(&g_hlock, (uint32_t)-2);
 		plat_wake_all32(&g_hlock);
 	}
 }

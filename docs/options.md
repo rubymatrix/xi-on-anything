@@ -40,7 +40,7 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | UI scale | Display › [Scaling] UI Scale | | | `FFXIMenuResolution` | list |
 | Interface shape | Display › [Scaling] Interface Shape | | `--ui-aspect` | `FFXIUIAspect` | off; Full / 16:9 / 4:3 |
 | Background (render) resolution | Display › [Scaling] Background Resolution | | | `FFXIBackground` | 2048 / 4096 / 6144 / 8192, next start |
-| Frame rate | Display › [Performance] Frame Rate | | `--fps-divisor`, `--fps-limit` | | 30 (as shipped), 60 (default), 120, 144 or Uncapped (the last three only in game builds with frame sites in `recomp/meta/builds.json`, from `tools/version/frame_sites.py`; in others `--fps-divisor 0` is the game's own uncapped pacing, the world as fast as the frames). 120 and 144 run uncapped held to that rate (`--fps-limit n`; `FFXI_FPS_LIMIT=n` overrides); uncapped keeps the world at its speed. `FFXI_VSYNC=0` lets it past the display. The menus before the game keep the pace they have at 30 fps |
+| Frame rate | Display › [Performance] Frame Rate | | `--fps-divisor`, `--fps-limit` | | 30 (as shipped), 60 (default), 120, 144 or Uncapped (the last three only in game builds with frame sites in `recomp/meta/builds.json`, from `tools/version/frame_sites.py`; in others `--fps-divisor 0` is the game's own uncapped pacing, the world as fast as the frames). 60, 120 and 144 run uncapped held to that rate (60 only in those builds; in others it is the game's own pacing) (`--fps-limit n`; `FFXI_FPS_LIMIT=n` overrides); uncapped keeps the world at its speed. `FFXI_VSYNC=0` lets it past the display. Behind another app, uncapped is held to 30 (`FFXI_BG_FPS`). The menus before the game keep the pace they have at 30 fps |
 | FPS counter | Display › [Performance] FPS Counter | `fps` | | | 1 shown |
 | GPU pick (Vulkan) | | | | | `FFXI_GPU` env |
 
@@ -118,28 +118,43 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | Lamps (scene 2, Metal and Vulkan): every lit lamp per pixel, faded at its range / reach / glow sprite and size | | `scene_lamps`, `scene_lamp_far`, `scene_lamp_glow`, `scene_lamp_glow_size` | 0 off (1: the game's strength) / 120 / 0 / 0.6 |
 | Lamps: on/off fade (seconds) / fire flicker / character shadows from the nearest lamps (0-4) and cube size / shadow debug | | `scene_lamp_fade`, `scene_lamp_flicker`, `scene_lamp_shadows`, `scene_lamp_shadow_size`, `scene_lamp_debug` | 1.5 / 0.06 / 4 / 256 / 0 |
 | Lamps: the zone casts in those lamps' cubes too (what the game drew that frame; drawn again when the lamps change or every 600 frames) | Shadows › [Lamps] Walls Cast | `scene_lamp_zone` | 1 on (0: characters only) |
+| Low sun (scene renderer): the shadows' light never falls lower than this many degrees over the horizon, bearing kept / turned this many degrees south, so north and south walls don't stand edge-on to an east-west sun. Shadows also dip out for a few seconds as the game turns its light between sun and moon. 0: as the game has it | | `scene_shadow_low`, `scene_shadow_tilt` | 17 / 15 |
 | Night (scene renderer, eased through dusk and dawn by the sun's height): the moon's shadows' strength as a share of the sun's / their penumbra's width / the sun, moon and ambient light at midnight / a cool grey shift on them; lamps untouched | | `moon_shadow`, `moon_soft`, `night_exposure`, `night_tint` | 0.7 / 1.5 / 0.6 / 0.35 |
 | Lamps fill the sun's and moon's shadows: gone where lamp light is at least 1/n of the sun's or moon's | Shadows › [Night] Lamp Fill | `shadow_fill` | 0.5 (0: never) |
 | Soft shadows (scene renderer: sun and moon cascades, characters' layers, lamp cubes), hard at contact and softer away from the caster: how soft (0: the fixed filter) / the sun's angular size in degrees (tripled toward the horizon) / the moon's / a lamp's in units / 1 Low, 2 High taps | | `shadow_softness`, `sun_size`, `moon_size`, `lamp_size`, `shadow_soft_q` | 1 / 2 / 3 / 0.3 / 2 |
 | Modern fog (scene renderer) in place of the game's fade to grey: on / density next to the game's fog end (1: 4% of a point's light left there) / thinning with height per unit risen / lamp halos and how far above the game's light their lanterns hang / debug (1 how much it takes, 2 what it adds) | Atmosphere › [Fog] Modern Fog, Density, Ground Fog, Lamp Halos | `fog_modern`, `fog_density`, `fog_thin`, `fog_lamps`, `fog_lamp_lift`, `fog_debug` | 0 / 1 / 0.03 / 1.5 / 1.5 / 0 |
 | Modern fog as one volume with the sun shafts (the shafts' march: shadowed sun, the air's own light, lamp halos, ground mist; over frames) / drifting mist's strength (a layer some 1.5 units deep over level ground, wherever it lies; thicker in fog, rain and snow, thinner and faster in wind), size (units), drift (units a second) | Atmosphere › [Fog] Volume, Drifting Mist | `fog_volume`, `fog_ground`, `fog_ground_size`, `fog_drift` | 1 / 0.5 / 8 / 0.6 |
 | How much of the fog volume's sky light a sun shadow takes away (0 none, 1 all): the haze in an arch's or cliff's shadow darker than in the open, so thick fog (Qufim) doesn't lift shadows to the lit rock's level | — | `fog_shade` | 0.4 |
-| Testing: the sun held low ahead of the camera (degrees up, degrees turned); the shafts alone | | `scene_sun_test`, `scene_sun_test_turn`, `shafts_debug` | 0 / 0 / 0 |
+| Testing: the shadows' light held low ahead of the camera (degrees up, degrees turned; the draws keep the game's light); the shafts alone | | `scene_sun_test`, `scene_sun_test_turn`, `shafts_debug` | 0 / 0 / 0 |
 
 ## 6. Water
 
 | Setting | Menu | fx | Default / range |
 |---|---|---|---|
-| Modern water on/off | Atmosphere › [Water] Modern Water | `water` | 1 |
-| Sky reflection | Atmosphere › [Water] Reflection | `water_reflect` | 0.6 (0–1) |
-| Sun highlight | Atmosphere › [Water] Sun Highlight | `water_spec` | 2.0 (0–4) |
-| Foam amount | Atmosphere › [Water] Foam | `water_foam` | 0.6 (0–1) |
+| Modern water on/off | Nature › [Water] Modern Water | `water` | 1 |
+| Sky reflection | Nature › [Water] Reflection | `water_reflect` | 0.6 (0–1) |
+| Sun highlight | Nature › [Water] Sun Highlight | `water_spec` | 2.0 (0–4) |
+| Foam amount | Nature › [Water] Foam | `water_foam` | 0.6 (0–1) |
 | Foam depth | | `water_foam_width` | 0.8 |
 | Refraction | | `water_refract` | 0.015 |
 | Clarity depth | | `water_clarity` | 3.0 |
 | Soft edge | | `water_soft` | 0.15 |
 | Ripple tilt / density | | `water_ripple`, `water_scale` | 0.25 / 0.6 |
 | Port Bastok's sea keeps its tint near the camera: its ripple layer drawn after the tint, as the PS2 does (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | `fix_water_layers` | 1 PS2; 0 as the PC draws it (black close up) |
+
+### Grass
+
+Tufts on grassy ground around the player, on every platform but the Wii. Ground counts as grass
+when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture and the verdict.
+
+| Setting | Menu | fx | Default / range |
+|---|---|---|---|
+| Grass on/off | Nature › [Grass] Grass | `grass` | 0 |
+| Tufts per square yalm near the player | Nature › [Grass] Density | `grass_density` | 4 (1–16 menu) |
+| How far it grows, in yalms | Nature › [Grass] Distance | `grass_radius` | 40 (10–100 menu) |
+| Tuft height, in yalms | Nature › [Grass] Height | `grass_height` | 0.5 (0.2–1.5 menu) |
+| Wind sway, as a share of the height | Nature › [Grass] Wind | `grass_wind` | 0.15 (0–0.5) |
+| Tuft width / steepest ground in degrees | | `grass_width`, `grass_slope` | 0.6 / 35 |
 
 ## 7. World detail and distance
 

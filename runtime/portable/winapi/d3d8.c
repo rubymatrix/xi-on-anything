@@ -499,6 +499,9 @@ typedef struct Obj {
 	uint8_t shrunk;
 #endif
 	uint8_t water; /* vertex buffers: made while the game loaded a water model (d3d8_water_loading) */
+	/* textures: 0 not looked at, 1 not grass, 2 grass (d3d8_grass.inc) */
+	uint8_t grass;
+	uint32_t grass_tint; /* ... its average colour, 0x00RRGGBB */
 	uint8_t unread; /* render-target textures: drawn into since last cleared or sampled (d3d8_probe_test) */
 	uint8_t wr_track,
 		wr_known; /* render-target textures composited as a whole: what was drawn is followed (wr) */
@@ -785,9 +788,11 @@ static uint32_t obj_new(int kind)
 			if (!g_obj_pages[k / OBJ_PAGE])
 				g_obj_pages[k / OBJ_PAGE] =
 					(Obj *)calloc(OBJ_PAGE, sizeof(Obj));
-		if (!g_nobjs)
-			OBJ_AT(g_nobjs++)->kind =
-				O_FREE; /* index 0 is never an object */
+		if (!g_nobjs) {
+			/* index 0 is never an object */
+			OBJ_AT(0)->kind = O_FREE;
+			g_nobjs = 1;
+		}
 		i = g_nobjs++;
 	}
 	g_free_hint = i + 1;
@@ -8060,6 +8065,10 @@ static void scene_forget(GfxTex *t)
 			g_scene.tally[i].t = NULL, g_scene.tally[i].n = 0;
 }
 
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+#include "d3d8_grass.inc"
+#endif
+
 static void scene_finish(const char *why)
 {
 	if (g_cap && g_scene.draws && !g_scene.done) {
@@ -8124,6 +8133,9 @@ static void scene_finish(const char *why)
 				memcpy(sc->sun_color, g_sunv.c[sun].color, 16);
 			}
 		}
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+		grass_flush();
+#endif
 		gfx_scene_done(g_scene.rt, &g_scene.s);
 		g_scene.world_done = 1;
 		g_scene.tr_why = why[0] == 's' && why[1] == 'w' ? 'w' : why[0],
@@ -9158,6 +9170,9 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 #endif
 		return;
 	scene_note(d);
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	grass_note(d, prim, count, first, indices, up_data);
+#endif
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_cap && !native)
 #else

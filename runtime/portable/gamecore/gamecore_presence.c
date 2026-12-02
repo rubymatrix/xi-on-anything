@@ -4,7 +4,7 @@
  * runtime/specs/gamecore-slots.presence.txt, whose section 3 is the summary
  * this file implements. All cdecl (RETC).
  *
- * The online client features (friends, mail, FAQ, server-side settings) are
+ * The online client features (friends, mail, FAQ) are
  * off, as slot 836 says. Every async request FFXiMain can still start finishes
  * at once with an empty result. What world entry needs is real: a valid handle
  * record 0 (173), the presence values 195 sets (189/190/204/206/207), and slot
@@ -840,11 +840,6 @@ static void s1483_mail_text(Guest *g)
 	RETC(0);
 }
 
-static void s_settings_fail(Guest *g)
-{
-	RETC(0xFFFFFF00u);
-} /* 1535/1536: no server-side settings */
-
 #define SLOT(n, f) { 4 * (n), f }
 static const GamecoreSlot PRESENCE[] = {
 	SLOT(165, s_start),
@@ -960,8 +955,6 @@ static const GamecoreSlot PRESENCE[] = {
 	SLOT(1132, s1132_text_input),
 	SLOT(1152, s_zero),
 	SLOT(1483, s1483_mail_text),
-	SLOT(1535, s_settings_fail),
-	SLOT(1536, s_settings_fail),
 	{ 0, NULL },
 };
 

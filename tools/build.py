@@ -113,6 +113,11 @@ def write_build_h():
     once = BUILD.get('frame_cam_once', []) + BUILD.get('frame_look_once', [])
     if len(once) == 4:
         lines.append('#define FFXI_FRAME_CAM_ONCE ' + ', '.join('0x%08xu' % int(v, 16) for v in once))
+    once = BUILD.get('frame_once_sites', [])
+    if once:
+        lines.append(f'#define FFXI_FRAME_ONCE_SITE_COUNT {len(once)}')
+        lines.append('#define FFXI_FRAME_ONCE_SITES ' +
+                     ', '.join(f'0x{int(v, 16):08x}u' for v in once))
     waits = BUILD.get('frame_wait_sites', [])
     if waits:
         lines.append('#define FFXI_FRAME_WAIT_SITE_COUNT %d' % len(waits))
@@ -321,6 +326,12 @@ GFX_SOURCES = ['runtime\\portable\\gfx\\gfx_fx.c',
                'runtime\\portable\\gfx\\gfx_hlsl.c',
                'runtime\\portable\\gfx\\gfx_hlsl_shaders.c',
                'runtime\\portable\\gfx\\gfx_d3d12.c']
+# Direct3D 11 (gfx_d3d11.c) beside Direct3D 12 in one host, for adapters
+# Direct3D 12 cannot use. --gfx picks one, and gfx_select.c falls back to the
+# other when the first fails.
+MULTI_SOURCES = ['runtime\\portable\\gfx\\gfx_d3d11.c',
+                 'runtime\\portable\\gfx\\gfx_select.c']
+MULTI_CFLAGS = ['/DGFX_MULTI']
 # gfx_rt.hlsl's entry points and their targets. Ray tracing (inline ray
 # queries, the heap read directly) needs shader model 6.6 and the Windows
 # SDK's dxc at build time. The other shaders are built at run time
@@ -363,7 +374,8 @@ def rt_shaders(env):
             for name in ('gfx_d3d12.obj', 'gfx_d3d12.o'):  # build.py's, build_mingw.py's
                 if name in files:
                     os.remove(os.path.join(d, name))
-GFX_LIBS = ['d3d12.lib', 'dxgi.lib', 'd3dcompiler.lib', 'dxguid.lib']
+GFX_LIBS = ['d3d12.lib', 'd3d11.lib', 'dxgi.lib', 'd3dcompiler.lib',
+            'dxguid.lib']
 # the OpenGL 4.3 back end (the Switch's, docs/platforms/switch-dev.md), built here to be tested without one: SDL3's GL
 # context, its functions loaded through SDL (no GL library to link)
 GL_SOURCES = ['runtime\\portable\\gfx\\gfx_gl.c', 'runtime\\portable\\gfx\\gfx_msl.c', 'runtime\\portable\\gfx\\gfx_msl_shaders.c',
@@ -532,7 +544,9 @@ def host64(env):
     objs = game_objects(env)
     sdl_inc, sdl_lib = sdl3()
     rt_shaders(env)
-    objs += compile_stale(env, PORTABLE + HOST_SOURCES, 'build\\host64', sdl_inc + HOST_INCLUDES, CFLAGS64)
+    objs += compile_stale(env, PORTABLE + HOST_SOURCES + MULTI_SOURCES,
+                          'build\\host64', sdl_inc + HOST_INCLUDES,
+                          CFLAGS64 + MULTI_CFLAGS)
     objs += addon_objects(env, CFLAGS64, 'build\\host64')
     # Addons' ffi.C looks in the exe's own exports first, then the CRT,
     # kernel32, user32 and gdi32. The D3DX and gdifonts stand-ins
@@ -639,6 +653,16 @@ def gfxtest_gl(env):
     run(['build\\gfx_test_gl.exe'] + sys.argv[2:], env)
 
 
+def heaptest(env):
+    """Tests contended guest heap allocation without game data."""
+    sources = ['runtime\\portable\\plat_win.c',
+               'runtime\\portable\\gwin.c', 'tests\\runtime\\heap_lock_test.c']
+    objs = compile_stale(env, sources, 'build\\heaptest', [], CFLAGS64)
+    run(['link', '/nologo', '/OUT:build\\heap_lock_test.exe',
+         '/MACHINE:X64', 'synchronization.lib'] + objs, env)
+    run(['build\\heap_lock_test.exe'], env)
+
+
 def sdltest(env):
     """Tests Xbox SDL focus, ticks and events without starting the app."""
     sdl_inc, _ = sdl3()
@@ -655,13 +679,13 @@ def main():
     targets = {'difftest': difftest, 'host': host, 'boot64': boot64, 'host64': host64, 'host64-gl': host64_gl,
                'host64-headless': host64_headless, 'uwp-lib': uwp_lib,
                'gfxtest': gfxtest, 'gfxtest-gl': gfxtest_gl,
-               'sdltest': sdltest}
+               'heaptest': heaptest, 'sdltest': sdltest}
     if what not in targets:
         raise SystemExit('targets: ' + ', '.join(targets))
     env = msvc_env('x64' if what in ('boot64', 'host64', 'host64-gl', 'host64-headless', 'uwp-lib', 'gfxtest',
-                                     'gfxtest-gl', 'sdltest') else 'x86')
+                                     'gfxtest-gl', 'heaptest', 'sdltest') else 'x86')
     # the others translate the game: they need the build prepare.py chose
-    if what not in ('gfxtest', 'gfxtest-gl', 'sdltest'):
+    if what not in ('gfxtest', 'gfxtest-gl', 'heaptest', 'sdltest'):
         if BUILD is None:
             buildinfo.current()  # exits: run tools/prepare.py first
         write_build_h()

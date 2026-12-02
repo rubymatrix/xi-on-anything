@@ -142,6 +142,7 @@
 #include "../runtime/portable/winapi/user32.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
+#include "../runtime/portable/gfx/gfx_select.h"
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "../runtime/portable/winapi/dsound.h"
 #include "../runtime/portable/winapi/dinput.h"
@@ -216,6 +217,14 @@ static void print_features(void)
 		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\", \"on\": %s, \"why\": \"%s\"}",
 		       i ? "," : "", g_features[i].id, g_features[i].title,
 		       g_features[i].on ? "true" : "false", g_features[i].why);
+	/* the graphics back ends --gfx takes, the default first */
+	const struct gfx_backend_info *gfx;
+	int ngfx = gfx_backends(&gfx);
+
+	printf("\n], \"gfx\": [");
+	for (int i = 0; i < ngfx; ++i)
+		printf("%s\n  {\"id\": \"%s\", \"title\": \"%s\"}",
+		       i ? "," : "", gfx[i].id, gfx[i].title);
 	printf("\n]}\n");
 }
 
@@ -335,6 +344,21 @@ static uint32_t g_fps_divisor = 1, g_fps_global;
 static uint32_t
 	g_fps_limit; /* uncapped, held to this many frames a second (Frame Rate 120, 144); 0 none */
 static int g_fps_addon = -1; /* an addon's divisor (fps_request); -1 none */
+
+/* FFXI_BG_FPS: the cap while another app has the focus; 30, 0 none */
+static uint32_t bg_fps(void)
+{
+	static int n = -1;
+
+	if (n < 0) {
+		const char *s = getenv("FFXI_BG_FPS");
+
+		n = s ? atoi(s) : 30;
+		if (n < 0 || n > 1000)
+			n = 30;
+	}
+	return (uint32_t)n;
+}
 
 static void find_fps_global(void)
 {
@@ -674,6 +698,7 @@ static int parse_hex(const char *s, uint8_t *out, size_t n)
  *  - the content ID list (slots 175/176): loaded again in the game
  *  - the in-game message client (slots 278/275/280): list, read and delete
  *    the member's messages
+ *  - the settings backup at character select (slots 464/465/1535/1536)
  *
  * Each request is one line out on stdout and one back on stdin:
  *     [pol-req] begin <id> <verb> <data: hex>
@@ -1341,6 +1366,9 @@ static void focus_weather_set(const void *data)
 {
 	const FocusWeather *f = (const FocusWeather *)data;
 	gfx_set_focus(f->has_p ? f->p : NULL);
+#if !defined(FFXI_WII)
+	d3d8_grass_focus(f->has_p ? f->p : NULL);
+#endif
 	if (f->set_weather)
 		gfx_set_weather(f->weather);
 }
@@ -1863,6 +1891,19 @@ static void present_hook(void)
 	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
 					   g_fps_divisor;
+	/*
+	 * The game's own 60 waits on a millisecond clock, so a frame lasts at
+	 * least 17 ms: under 59 fps, unevenly. Where the build allows it,
+	 * 60 runs uncapped at the world's own speed and frame.c holds it to
+	 * 60 a second.
+	 */
+	uint32_t limit = g_fps_addon < 0 ? g_fps_limit : 0;
+
+	if (g_fps_addon < 0 && want == 1 && frame_supported())
+		want = 0, limit = 60;
+	/* uncapped behind another app: held lower, so it costs less */
+	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
+		limit = bg_fps();
 	uint32_t object = rd32(g_fps_global);
 	if (object && rd32(object + 0x30) != want)
 		wr32(object + 0x30, want);
@@ -1875,7 +1916,7 @@ static void present_hook(void)
 	frame_present(object && g_fps_addon < 0 && want == 0,
 		      object && g_fps_addon < 0 && want < 2 &&
 			      xi_game_login_status() != 2,
-		      g_fps_addon < 0 ? g_fps_limit : 0, want == 0);
+		      limit, want == 0);
 }
 
 /*
@@ -1943,8 +1984,8 @@ static int stand_in(const char *data_dir, const char *argv0, const char *name,
 	return 1;
 }
 
+#include <SDL3/SDL.h> /* pref_migrate and main, Windows too */
 #ifndef _WIN32
-#include <SDL3/SDL.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -2036,6 +2077,121 @@ static void pref_migrate(void)
 	else
 		fprintf(stderr, "could not move %s to %s: %s\n", old, root,
 			SDL_GetError());
+}
+
+/* Whether a file can be made in dir, which is made if missing. */
+static int dir_writable(const char *dir)
+{
+	char probe[1100];
+	PlatStat st;
+
+	if (!plat_stat(dir, &st) && !plat_mkdir(dir))
+		return 0;
+	snprintf(probe, sizeof(probe), "%s%cxi-write-test.tmp", dir,
+		 plat_path_sep);
+	PlatFile *f =
+		plat_file_open(probe, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
+	if (!f)
+		return 0;
+	plat_file_close(f);
+	plat_unlink(probe);
+	return 1;
+}
+
+/* Copies the files under from into to, over any already there. */
+static void copy_tree(const char *from, const char *to, int depth)
+{
+	PlatDir *d = depth < 8 ? plat_dir_open(from) : NULL;
+	const char *name;
+
+	if (!d)
+		return;
+	plat_mkdir(to);
+	while ((name = plat_dir_next(d))) {
+		char a[1100], b[1100];
+		PlatStat st;
+		size_t size;
+
+		snprintf(a, sizeof(a), "%s%c%s", from, plat_path_sep, name);
+		snprintf(b, sizeof(b), "%s%c%s", to, plat_path_sep, name);
+		if (!plat_stat(a, &st))
+			continue;
+		if (st.is_dir) {
+			copy_tree(a, b, depth + 1);
+			continue;
+		}
+		unsigned char *data = plat_read_file(a, &size);
+		PlatFile *f =
+			data ? plat_file_open(b, PLAT_WRITE | PLAT_CREATE |
+							 PLAT_TRUNCATE) :
+			       NULL;
+		if (f) {
+			plat_file_write(f, data, (uint32_t)size);
+			plat_file_close(f);
+		}
+		free(data);
+	}
+	plat_dir_close(d);
+}
+
+/*
+ * A USER folder the game can write, when the install's is not one.
+ *
+ * The game saves cnf.dat (Config) at every zone change and reads it back. If
+ * the save fails, Config goes back to what the file held. A retail install on
+ * Windows sits in Program Files, which only administrators can write. The
+ * retail client is 32-bit, so Windows sends its writes to the VirtualStore
+ * instead. host64 is 64-bit and gets no such help.
+ *
+ * Then USER moves to the data folder. Its first use takes a copy of the
+ * install's USER, with the VirtualStore's files over it, as retail sees them.
+ * Returns the folder (malloc'd), or NULL to keep the install's.
+ */
+static char *user_fallback(const char *host_game, const char *data_dir)
+{
+	char user[1100], virt[1100], *out;
+	PlatStat st;
+
+	snprintf(user, sizeof(user), "%s%cUSER", host_game, plat_path_sep);
+	if (dir_writable(user))
+		return NULL;
+	char *pref = data_dir ? NULL :
+				SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+	const char *base = data_dir ? data_dir : pref;
+
+	if (!base) {
+		rt_log("[recomp] USER: %s can't be written, and there is no data folder: Config changes will not be saved\n",
+		       user);
+		return NULL;
+	}
+	size_t n = strlen(base);
+	int sep = n && (base[n - 1] == '/' || base[n - 1] == '\\');
+
+	out = malloc(1100);
+	snprintf(out, 1100, "%s%sUSER", base, sep ? "" : "/");
+	SDL_free(pref);
+	if (plat_path_sep == '\\')
+		for (char *c = out; *c; ++c)
+			if (*c == '/')
+				*c = '\\';
+	if (!plat_stat(out, &st)) {
+		copy_tree(user, out, 0);
+		const char *local = getenv("LOCALAPPDATA");
+
+		/* "C:\Program Files (x86)\..." -> "<local>\VirtualStore\Program Files (x86)\..." */
+		if (local && host_game[0] && host_game[1] == ':') {
+			snprintf(virt, sizeof(virt), "%s\\VirtualStore%s\\USER",
+				 local, host_game + 2);
+			copy_tree(virt, out, 0);
+		}
+		plat_mkdir(out);
+		rt_log("[recomp] USER: %s can't be written, so it moves to %s (copied once from the install)\n",
+		       user, out);
+	} else {
+		rt_log("[recomp] USER: %s can't be written, so it is %s\n",
+		       user, out);
+	}
+	return out;
 }
 #endif
 
@@ -2139,7 +2295,12 @@ int main(int argc, char **argv)
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--game"))
 			game = argv[i + 1];
-		else if (!strcmp(argv[i], "--reg") && nregs < 8)
+		else if (!strcmp(argv[i], "--gfx")) {
+			/* before the sign-in screen makes the window */
+			if (!gfx_select(argv[i + 1]))
+				rt_log("[recomp] gfx: --gfx %s is not in this build; using the default\n",
+				       argv[i + 1]);
+		} else if (!strcmp(argv[i], "--reg") && nregs < 8)
 			regs[nregs++] = argv[i + 1];
 		else if (!strcmp(argv[i], "--reg-overlay"))
 			overlay = argv[i + 1];
@@ -2716,6 +2877,10 @@ int main(int argc, char **argv)
 			"1000", p);
 	}
 	vfs_init(game);
+#if !defined(FFXI_UWP) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+	if (!user_dir)
+		user_dir = user_fallback(host_game, data_dir);
+#endif
 	if (user_dir) {
 		char guest_user[760];
 		snprintf(guest_user, sizeof guest_user, "%s\\USER", game);

@@ -531,8 +531,8 @@ slot 465 (+0x744) -> 0x100482a0                                                 
   cdecl, a0 = handle from slot 464 / 1535 / 1536 (server-side settings backup "FFXI%d.DAT",
   FFXiMain: 0x10244a90 loops (drawing the "netwait/netbar" progress bar) until 100 or <0;
   0x1023c550 polls per frame (<0 -> stores error; <100 -> shows "*-0").
-  Native: handles that the native 464/1535/1536 never issue cannot arrive if those fail; if the
-  native 464 (other group) hands out a handle, return 100 for it. Otherwise return -1.
+  Native: gamecore_files.c keeps the backup in a local file (pub\home00\settings_backup.bin)
+  and finishes the job in one poll: 100 for handle 0 while a job is open, else 0xffffebf0.
 
 --- 638..669: Help Desk FAQ search (kb_faq.pib) ---
 All cdecl. None is reached unless 667 succeeds (1d). Retail bodies hold a mutex
@@ -677,14 +677,14 @@ slot 1535 (+0x17fc) -> 0x10048060                                               
   cdecl, 4 args (a0 = data, a1 = size, a2 = 0, a3 = name "%s-%d"). Starts the upload of a
   FFXiMain: 0x10244b50 (config menu "save settings to server"): <0 -> returns -2 (the menu shows
   its failure message).
-  Native: return 0xffffff00 (fail). There is no server-side settings storage.
+  Native: gamecore_files.c writes the data to the local backup file; see 465.
 
 slot 1536 (+0x1800) -> 0x100481d0                                                 conf: HIGH
   cdecl, a0 = buffer, a1 = size, a2 = info* (FFXiMain reads byte +0x15 afterwards). Starts the
   download (request type 9). a0 or a1 == 0 -> 0xffffec00; no free slot -> 0xffffff00; else handle.
   FFXiMain: 0x10244980 ("load settings from server", after 464): <0 -> -2 (failure message).
-  Native: return 0xffffff00 (fail). (If instead a handle is returned, 465 must reach 100 and the
-  buffer and a2 must hold a valid FFXI%d.DAT image; do not do that.)
+  Native: gamecore_files.c reads the local backup file into the buffer at 465; see 465.
+  a2 is the 0x110-byte info block (+0 size, +4 time, +8 arg, +0xc 1, +0xd format, +0x10 name).
 
 ===================================================================================================
 3. NATIVE SUMMARY TABLE (all cdecl)
@@ -698,9 +698,9 @@ slot 1536 (+0x1800) -> 0x100481d0                                               
   exact reimplementation: 258 (sprintf-like), 282 (bit), 283 (u64 id), 288 (store, return a0),
                          297, 299, 1132 (text input conversion, LATIN=1)
   fail on purpose:       836 -> 0 (service client off), 667 -> 0 (FAQ off), 921/922/924..929 ->
-                         0xffffd800, 1535/1536 -> 0xffffff00, 291 -> 0xffffec00, 270 (zero hdr)
-  text:                  271/272/284..287 -> empty string, 1004/1005 -> short text, 1006 -> a0,
-                         465 -> 100 for a native handle else -1
+                         0xffffd800, 291 -> 0xffffec00, 270 (zero hdr)
+  local file:            463/464/465/1535/1536 (settings backup, gamecore_files.c)
+  text:                  271/272/284..287 -> empty string, 1004/1005 -> short text, 1006 -> a0
 
 ===================================================================================================
 NOT DETERMINED / CAVEATS

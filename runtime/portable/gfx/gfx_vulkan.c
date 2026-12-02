@@ -6312,7 +6312,7 @@ int gfx_rt_supported(void)
  */
 #define SHADOW_GLSL                                                                                                                                                      \
 	"layout(std140, set = 0, binding = 6) uniform SHB { mat4 m[4]; vec4 cas[4]; vec4 cbox[4]; vec4 dir; vec4 cam; vec4 info;\n"                                      \
-	"  mat4 cm[4]; vec4 ctx; vec4 pk; } S;\n"                                                                                                                        \
+	"  mat4 cm[4]; vec4 ctx; vec4 pk; vec4 sdir; } S;\n"                                                                                                             \
 	"#ifdef GFX_FS\n"                                                                                                                                                \
 	"layout(set = 0, binding = 7) uniform texture2DArray zm;\n"                                                                                                      \
 	"layout(set = 0, binding = 8) uniform texture2DArray cm;\n"                                                                                                      \
@@ -6356,7 +6356,7 @@ int gfx_rt_supported(void)
 	"  float off = 1.0 + 4.0 * sqrt(1.0 - nl * nl);\n"                                                                                                               \
 	"  float t = S.ctx.x;\n" /* the fitted layer, when there is one and the point is in it */                                                                        \
 	"  if (t > 0.0) {\n"                                                                                                                                             \
-	"    vec4 h = S.cm[0] * vec4(wp + n * (t * off) + S.dir.xyz * t, 1.0);\n"                                                                                        \
+	"    vec4 h = S.cm[0] * vec4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                       \
 	"    vec2 u0 = vec2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                        \
 	"    if (all(lessThan(abs(h.xy), vec2(0.995))))\n"                                                                                                               \
 	"      return soft && S.pk.x > 0.0 ? sh_pcss(ct, S.cm[0], 0u, u0, h.z, S.ctx.y, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl)\n"            \
@@ -6364,7 +6364,7 @@ int gfx_rt_supported(void)
 	"  }\n"                                                                                                                                                          \
 	"  if (c >= uint(S.info.y)) return 1.0;\n" /* the cascade's characters' layer, half size, only round them */                                                     \
 	"  t = 2.0 * S.cas[c].y;\n"                                                                                                                                      \
-	"  vec4 h = S.cm[1u + c] * vec4(wp + n * (t * off) + S.dir.xyz * t, 1.0);\n"                                                                                     \
+	"  vec4 h = S.cm[1u + c] * vec4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                    \
 	"  vec4 b = S.cbox[c];\n"                                                                                                                                        \
 	"  if (any(greaterThan(abs(h.xy), vec2(0.995))) || any(lessThan(h.xy, b.xy)) || any(greaterThan(h.xy, b.zw))) return 1.0;\n"                                     \
 	"  vec2 u1 = vec2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                          \
@@ -6372,8 +6372,8 @@ int gfx_rt_supported(void)
 	"  return sh_cpcf(cm, u1, c, h.z, 2.0 * S.info.w * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                                         \
 	"}\n"                                                                                                                                                            \
 	"float sh_at(uint c, vec3 wp, vec3 n, bool soft) {\n"                                                                                                            \
-	"  float nl = sat(dot(n, S.dir.xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                           \
-	"  vec4 h = S.m[c] * vec4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.dir.xyz * t, 1.0);\n"                                                             \
+	"  float nl = sat(dot(n, S.sdir.xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                          \
+	"  vec4 h = S.m[c] * vec4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.sdir.xyz * t, 1.0);\n"                                                            \
 	"  if (abs(h.x) > 0.995 || abs(h.y) > 0.995) return -1.0;\n"                                                                                                     \
 	"  vec2 uv = vec2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                          \
 	"  float v;\n"                                                                                                                                                   \
@@ -6382,6 +6382,12 @@ int gfx_rt_supported(void)
 	"    v = sh_pcss(zm, S.m[c], c, uv, h.z, S.info.w, S.pk.x, max(int(S.pk.y) / k, 1), max(int(S.pk.z) / k, 4), sh_turn(wp), nl);\n"                                \
 	"  } else\n"                                                                                                                                                     \
 	"    v = soft && S.ctx.z > 1.01 && c < 2u ? sh_cpcf(zm, uv, c, h.z, S.info.w * S.ctx.z) : sh_pcf(zm, uv, c, h.z, S.info.w);\n" /* the moon's wider */            \
+	"  if (nl < 0.15 && abs(n.y) < 0.5) {\n" /* a wall edge-on to the light, as gfx_metal.m's */                                                                     \
+	"    vec2 e = vec2(2.0 * S.info.w, -2.0 * S.info.w);\n"                                                                                                          \
+	"    float w = 0.25 * (sh_cmp(zm, uv + e.xx, c, h.z) + sh_cmp(zm, uv + e.xy, c, h.z) +\n"                                                                        \
+	"                      sh_cmp(zm, uv + e.yx, c, h.z) + sh_cmp(zm, uv + e.yy, c, h.z));\n"                                                                        \
+	"    v = mix(v, 1.0, (1.0 - nl / 0.15) * (1.0 - abs(2.0 * w - 1.0)));\n"                                                                                         \
+	"  }\n"                                                                                                                                                          \
 	"  if (v > 0.0 && S.info.y > 0.0) v = min(v, sh_char(c, wp, n, nl, soft));\n"                                                                                    \
 	"  return v;\n"                                                                                                                                                  \
 	"}\n"                                                                                                                                                            \
@@ -7508,6 +7514,8 @@ typedef struct ShU {
 	 * search's taps, the filter's
 	 */
 	float pk[4];
+	/* toward the light the maps are drawn from (dir: the light itself) */
+	float sdir[4];
 } ShU;
 
 /*
@@ -8082,6 +8090,7 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 		u->cas[i][3] = f->c[i].valid ? 1.0f : 0.0f;
 	}
 	memcpy(u->dir, f->dir, 16), memcpy(u->cam, f->cam, 16);
+	memcpy(u->sdir, f->sdir, 16);
 	uint32_t nch = f->chars && f->chars->nitem && f->chars->nbones &&
 				       f->c[0].valid ?
 			       (f->nchar < nc ? f->nchar : nc) :
@@ -9920,7 +9929,7 @@ static const char GI_KERNELS_GLSL[] =
 	"layout(set = 0, binding = 6) uniform accelerationStructureEXT gas;\n"
 	/* The shadows' uniforms (SHADOW_GLSL's SH) and their zone layer */
 	"layout(std140, set = 0, binding = 7) uniform SHB { mat4 m[4]; vec4 cas[4]; vec4 cbox[4]; vec4 dir; vec4 cam; vec4 info;\n"
-	"  mat4 cm[4]; vec4 ctx; vec4 pk; } S;\n"
+	"  mat4 cm[4]; vec4 ctx; vec4 pk; vec4 sdir; } S;\n"
 	"layout(set = 0, binding = 14) uniform sampler2DArray zm;\n"
 	/*
 	 * The sun's or moon's shadow at X (normal n) from the zone's cascades,
@@ -9932,7 +9941,7 @@ static const char GI_KERNELS_GLSL[] =
 	"  for (uint c = 0u; c < uint(S.info.x); ++c) {\n"
 	"    if (S.cas[c].w == 0.0 || d > S.cas[c].x) continue;\n"
 	"    float t = S.cas[c].y;\n"
-	"    vec4 h = S.m[c] * vec4(X + n * (2.0 * t) + S.dir.xyz * t, 1.0);\n"
+	"    vec4 h = S.m[c] * vec4(X + n * (2.0 * t) + S.sdir.xyz * t, 1.0);\n"
 	"    if (abs(h.x) > 0.99 || abs(h.y) > 0.99) continue;\n"
 	"    float w = float(textureSize(zm, 0).x);\n"
 	"    ivec2 px = ivec2(clamp(vec2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5) * w, 0.0, w - 1.0));\n"

@@ -198,6 +198,18 @@ static const struct {
 	{ "scene_shadow_step", offsetof(GfxFxSettings, scene_shadow_step),
 	  0.25f },
 	/*
+	 * The shadows' light never falls lower than scene_shadow_low degrees
+	 * over the horizon. It keeps its bearing, so dawn and dusk shadows stay
+	 * long but don't drown the ground. scene_shadow_tilt turns it that many
+	 * degrees south, as a sun at a latitude: the game's sun and moon run
+	 * exactly east to west, so north and south walls stood edge-on to them
+	 * and flickered. 0 for either: as the game has it.
+	 */
+	{ "scene_shadow_low", offsetof(GfxFxSettings, scene_shadow_low),
+	  17.0f },
+	{ "scene_shadow_tilt", offsetof(GfxFxSettings, scene_shadow_tilt),
+	  15.0f },
+	/*
 	 * 1: the zone shows only the shadow, tinted by cascade (red, green,
 	 * blue, yellow from the camera out)
 	 */
@@ -397,9 +409,9 @@ static const struct {
 	/* debug: shafts alone instead of the scene, times this (0 off) */
 	{ "shafts_debug", offsetof(GfxFxSettings, shafts_debug), 0.0f },
 	/*
-	 * Testing (host/scene.c): hold the sun this many degrees above the
-	 * horizon ahead of the camera (0 off), turned scene_sun_test_turn
-	 * degrees from there.
+	 * Testing (host/scene.c): hold the shadows' light this many degrees
+	 * above the horizon ahead of the camera (0 off), turned
+	 * scene_sun_test_turn degrees from there. The draws keep the game's.
 	 */
 	{ "scene_sun_test", offsetof(GfxFxSettings, scene_sun_test), 0.0f },
 	{ "scene_sun_test_turn", offsetof(GfxFxSettings, scene_sun_test_turn),
@@ -508,6 +520,20 @@ static const struct {
 	{ "upscale", offsetof(GfxFxSettings, upscale), 0.0f },
 	{ "upscale_scale", offsetof(GfxFxSettings, upscale_scale), 0.67f },
 	{ "upscale_sharpen", offsetof(GfxFxSettings, upscale_sharpen), 0.25f },
+	/*
+	 * Not an effect: grass on the zone's grassy ground (d3d8_grass.inc), on
+	 * every back end but the Wii's. On or off; how far from the player it
+	 * grows; tufts per square unit near the player; a tuft's height and
+	 * width; the steepest ground in degrees; how far tips sway as a share
+	 * of the height.
+	 */
+	{ "grass", offsetof(GfxFxSettings, grass), 0.0f },
+	{ "grass_radius", offsetof(GfxFxSettings, grass_radius), 40.0f },
+	{ "grass_density", offsetof(GfxFxSettings, grass_density), 4.0f },
+	{ "grass_height", offsetof(GfxFxSettings, grass_height), 0.5f },
+	{ "grass_width", offsetof(GfxFxSettings, grass_width), 0.6f },
+	{ "grass_slope", offsetof(GfxFxSettings, grass_slope), 35.0f },
+	{ "grass_wind", offsetof(GfxFxSettings, grass_wind), 0.15f },
 };
 
 /*
@@ -554,14 +580,22 @@ float gfx_fx_get(const char *key)
 	return p ? *p : 0.0f;
 }
 
+static int g_sun_unseen;
+
+void gfx_set_sun_shadows_unseen(int unseen)
+{
+	g_sun_unseen = unseen != 0;
+}
+
 /*
  * Sun shadows are on: effects on, a sun strength, and characters among the
- * casters.
+ * casters. Not while characters' sun shadows can't be seen
+ * (gfx_set_sun_shadows_unseen).
  */
 int gfx_sun_shadows_on(void)
 {
 	if (g_fxs.scene >= 0.5f && g_fxs.scene_shadows > 0.0f &&
-	    gfx_world_supported())
+	    gfx_world_supported() && !g_sun_unseen)
 		return 1; /* the scene renderer's own, characters casting */
 	return g_fxs.fx != 0.0f && g_fxs.sun > 0.0f &&
 	       g_fxs.sun_casters != 2.0f;

@@ -43,6 +43,7 @@ def main():
         for name, schema in [('geometry_guest_test', 1), ('geometry_hooks_test', 1), ('geometry_hooks_test', 0)]:
             build.BUILD = dict(configuration, build='2025-11-12')
             build.BUILD.setdefault('modern_keys', [])
+            build.BUILD.setdefault('features', buildinfo.features('2025-11-12'))
             if not schema:
                 build.BUILD['geometry'] = {}
             build.BUILD_H = str(tmp / 'build.h')

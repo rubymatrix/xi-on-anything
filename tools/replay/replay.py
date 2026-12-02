@@ -156,6 +156,8 @@ def launch(a, data, log_path, login, env=None):
     """host64 started with the control port on, and connected to: the process and its Control."""
     wait_port_free(a.control_port)
     env = dict(os.environ, FFXI_CONTROL=str(a.control_port), FFXI_DISCORD='0', **(env or {}))
+    # a test's window is often behind another app
+    env.setdefault('FFXI_BG_FPS', '0')
     cmd = [a.client, '--game', a.game, '--data-dir', data] + login + a.client_args
     with open(log_path, 'w') as log:
         client = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,

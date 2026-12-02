@@ -41,7 +41,10 @@ typedef struct GfxFxSettings {
 		fog_ground_size, fog_drift, fog_shade, scene_gi, scene_gi_q,
 		scene_gi_sky, scene_gi_bounce, scene_gi_debug, scene_ao,
 		scene_ao_q, scene_ao_radius, scene_ao_chars, scene_ao_debug,
-		upscale, upscale_scale, upscale_sharpen;
+		upscale, upscale_scale, upscale_sharpen, grass, grass_radius,
+		grass_density, grass_height, grass_width, grass_slope,
+		grass_wind;
+	float scene_shadow_low, scene_shadow_tilt;
 } GfxFxSettings;
 
 extern GfxFxSettings g_fxs;
