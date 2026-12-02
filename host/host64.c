@@ -345,6 +345,21 @@ static uint32_t
 	g_fps_limit; /* uncapped, held to this many frames a second (Frame Rate 120, 144); 0 none */
 static int g_fps_addon = -1; /* an addon's divisor (fps_request); -1 none */
 
+/* FFXI_BG_FPS: the cap while another app has the focus; 30, 0 none */
+static uint32_t bg_fps(void)
+{
+	static int n = -1;
+
+	if (n < 0) {
+		const char *s = getenv("FFXI_BG_FPS");
+
+		n = s ? atoi(s) : 30;
+		if (n < 0 || n > 1000)
+			n = 30;
+	}
+	return (uint32_t)n;
+}
+
 static void find_fps_global(void)
 {
 	if (!FFXI_FEATURE_FRAME_DIVISOR) {
@@ -1875,6 +1890,19 @@ static void present_hook(void)
 	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
 					   g_fps_divisor;
+	/*
+	 * The game's own 60 waits on a millisecond clock, so a frame lasts at
+	 * least 17 ms: under 59 fps, unevenly. Where the build allows it,
+	 * 60 runs uncapped at the world's own speed and frame.c holds it to
+	 * 60 a second.
+	 */
+	uint32_t limit = g_fps_addon < 0 ? g_fps_limit : 0;
+
+	if (g_fps_addon < 0 && want == 1 && frame_supported())
+		want = 0, limit = 60;
+	/* uncapped behind another app: held lower, so it costs less */
+	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
+		limit = bg_fps();
 	uint32_t object = rd32(g_fps_global);
 	if (object && rd32(object + 0x30) != want)
 		wr32(object + 0x30, want);
@@ -1887,7 +1915,7 @@ static void present_hook(void)
 	frame_present(object && g_fps_addon < 0 && want == 0,
 		      object && g_fps_addon < 0 && want < 2 &&
 			      xi_game_login_status() != 2,
-		      g_fps_addon < 0 ? g_fps_limit : 0, want == 0);
+		      limit, want == 0);
 }
 
 /*

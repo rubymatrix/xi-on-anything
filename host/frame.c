@@ -22,9 +22,9 @@
  *
  * The pacer still stores the delta for code that reads +0x28 directly (its
  * 60 / delta, the frame rate it keeps). The hook stores the real one there.
- * While uncapped, the player's cap (Frame Rate 120, 144) or FFXI_FPS_LIMIT=n
- * waits out each frame to an even pace. Vsync (on unless FFXI_VSYNC=0)
- * already holds it to the display.
+ * While uncapped, the player's cap (Frame Rate 60, 120, 144) or
+ * FFXI_FPS_LIMIT=n waits out each frame to an even pace. Vsync (on unless
+ * FFXI_VSYNC=0) already holds it to the display.
  *
  * At any divisor of 0, the player's or an addon's, the wait for the server
  * steps once per sixtieth of wall clock (frame_net_wait). It steps once a
@@ -73,6 +73,10 @@ extern GuestFn rt_hook_frame_pace, rt_hook_frame_ease, rt_wrap_frame_dt,
 extern const GuestFn rt_orig_frame_dt, rt_orig_frame_dt2, rt_orig_frame_count,
 	rt_orig_frame_yield;
 static const uint32_t INT_SITES[] = { FFXI_FRAME_INT_SITES }; /* ascending */
+#ifdef FFXI_FRAME_ONCE_SITE_COUNT
+/* loops that step once per sixtieth, run once a frame instead (frame_loop) */
+static const uint32_t ONCE_SITES[] = { FFXI_FRAME_ONCE_SITES };
+#endif
 static const uint32_t WAIT_SITES[] = {
 	FFXI_FRAME_WAIT_SITES
 }; /* the lobby's counted waits */
@@ -268,6 +272,15 @@ static void frame_dt_value(Guest *g, const GuestFn orig)
 		rt_return(g, g->eax, 0);
 		return;
 	}
+#ifdef FFXI_FRAME_ONCE_SITE_COUNT
+	for (unsigned int i = 0;
+	     g_mode == MODE_SPLIT && i < FFXI_FRAME_ONCE_SITE_COUNT; ++i)
+		if (ret == ONCE_SITES[i]) {
+			fpush(g, 1.0);
+			rt_return(g, g->eax, 0);
+			return;
+		}
+#endif
 	int whole = g_mode == MODE_WHOLE ||
 		    (g_mode == MODE_SPLIT && int_site(ret));
 	if (g_nflip && flipped(ret))
@@ -541,6 +554,363 @@ static void frame_cam_swing(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_GATE1) && \
+	defined(FFXI_HOOK_FRAME_GATE_BACK)
+#define HAVE_GATES 1
+extern GuestFn rt_hook_frame_gate1, rt_hook_frame_gate2, rt_hook_frame_gate3,
+	rt_hook_frame_gate4, rt_hook_frame_gate5, rt_hook_frame_gate6,
+	rt_hook_frame_gate7, rt_hook_frame_gate_back;
+
+/*
+ * Movement gates compare a step this frame with a fixed amount (0.01, 0.02)
+ * to tell moving from standing. The amounts suit a step of a sixtieth or
+ * more. Past 60 fps a slow walk's step falls under them, and the game
+ * treats the actor as standing (no turn to face the move, not marked as
+ * moved). Before the compare, the step on the x87 stack is scaled up to a
+ * sixtieth's worth.
+ */
+static double gate_scale(void)
+{
+	return g_on && g_mode == MODE_SPLIT && g_dt < 1.0 ? g_dt : 1.0;
+}
+
+static void frame_gate(Guest *g)
+{
+	ST(0) /= gate_scale();
+}
+
+/* The one compare that keeps the step (fcom): scaled back after it. */
+static void frame_gate_back(Guest *g)
+{
+	ST(0) *= gate_scale();
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_FRAME_ONCE_SITE_COUNT) && \
+	defined(FFXI_HOOK_FRAME_KMUL1) && defined(FFXI_HOOK_FRAME_VSTEP2)
+#define HAVE_LOOPS 1
+extern GuestFn rt_hook_frame_kmul1, rt_hook_frame_kmul2, rt_hook_frame_kmul3,
+	rt_hook_frame_karg1, rt_hook_frame_karg2, rt_hook_frame_karg3,
+	rt_hook_frame_karg4, rt_hook_frame_karg5, rt_hook_frame_kst,
+	rt_hook_frame_klerp, rt_hook_frame_vcount1, rt_hook_frame_vstep1,
+	rt_hook_frame_vcount2, rt_hook_frame_vstep2;
+
+/*
+ * Loops that step something once per sixtieth of the delta: an actor's
+ * drawn position and heading, the first-person and lock-on cameras, a
+ * model's direction, and two things moved by a velocity. A loop counting
+ * down a float delta runs once for a fraction, so above 60 fps it steps
+ * once a frame, too fast. One counting whole sixtieths steps unevenly.
+ *
+ * Uncapped, each runs once a frame (frame_once_sites, or the count set to
+ * 1 below), and its step is made one for the frame's length. A step of k
+ * of the way becomes 1 - (1 - k)^frames. A velocity's step is the frame's
+ * share of it.
+ */
+static double loop_frames(void)
+{
+	return g_on && g_mode == MODE_SPLIT ? g_dt : 0.0;
+}
+
+static double loop_k(double k)
+{
+	double f = loop_frames();
+
+	return f && k > 0.0 && k < 1.0 ? ease_step(k, f) : k;
+}
+
+/* before fmul [k], the step's other factor on the x87 stack */
+static void kmul(Guest *g, uint32_t fmul)
+{
+	double k = rdf32(rd32(fmul + 2));
+
+	if (loop_frames() && k > 0.0 && k < 1.0)
+		ST(0) *= loop_k(k) / k;
+}
+
+static void frame_kmul1(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL1);
+}
+static void frame_kmul2(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL2);
+}
+static void frame_kmul3(Guest *g)
+{
+	kmul(g, FFXI_HOOK_FRAME_KMUL3);
+}
+
+/* at a call to scale a vector by k, k its second argument */
+static void frame_karg(Guest *g)
+{
+	if (loop_frames())
+		wrf32(g->esp + 4, (float)loop_k(rdf32(g->esp + 4)));
+}
+
+/* before fmul st(1), k just loaded */
+static void frame_kst(Guest *g)
+{
+	ST(0) = loop_k(ST(0));
+}
+
+/* at a blend keeping t of its own value (its fourth argument): t^frames */
+static void frame_klerp(Guest *g)
+{
+	double f = loop_frames(), t = rdf32(g->esp + 0xc);
+
+	if (f && t > 0.0 && t < 1.0)
+		wrf32(g->esp + 0xc, (float)pow(t, f));
+}
+
+/* the velocity loops' count, about to be stored: one step */
+static void frame_vcount(Guest *g)
+{
+	if (loop_frames())
+		ST(0) = 1.0;
+}
+
+/*
+ * After the step added the velocity (the position and the velocity still
+ * the call's arguments): makes it the frame's share.
+ */
+static void frame_vstep(Guest *g)
+{
+	double f = loop_frames();
+
+	if (!f)
+		return;
+	uint32_t pos = rd32(g->esp), vel = rd32(g->esp + 4);
+
+	for (int i = 0; i < 3; ++i)
+		wrf32(pos + 4 * i, (float)(rdf32(pos + 4 * i) +
+					   rdf32(vel + 4 * i) * (f - 1.0)));
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_REMOTE1) && \
+	defined(FFXI_HOOK_FRAME_REMOTE2)
+#define HAVE_REMOTE 1
+extern GuestFn rt_hook_frame_remote1, rt_hook_frame_remote2;
+
+/*
+ * Another actor moves toward where the server says it is by (target -
+ * position) / R each sixtieth, R the sixtieths left. R drops by whole
+ * sixtieths, so above 60 fps it stays the same for a few frames, and a
+ * move that should end in this sixtieth ends short of the target (or
+ * jumps the rest). After fild R: R less the part of a sixtieth already
+ * spent, at least this frame's delta, so the move ends on the target.
+ */
+static void frame_remote(Guest *g)
+{
+	if (!g_on || g_mode != MODE_SPLIT)
+		return;
+	double spent = g_whole + g_carry - g_dt; /* before this frame */
+
+	if (spent < 0.0)
+		spent = 0.0;
+	double left = ST(0) - spent;
+
+	ST(0) = left > g_dt ? left : g_dt;
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_BLEND3) && \
+	defined(FFXI_HOOK_FRAME_EMA_TAKE)
+#define HAVE_BLENDS 1
+extern GuestFn rt_hook_frame_ema_keep, rt_hook_frame_ema_take,
+	rt_hook_frame_blend1, rt_hook_frame_blend2, rt_hook_frame_blend3;
+
+/*
+ * Blends that move k of the way a frame. Two scale k by the delta
+ * (min(dt * k, 1): the sun's light, shadow directions), which past 60 fps
+ * moves less than a 60 fps frame would in the same time. The walk
+ * animation's rate keeps a of its old value a frame, whatever its length.
+ * Uncapped, each moves as far as it would at 60 fps: 1 - (1 - k)^dt.
+ */
+static int blend_on(void)
+{
+	return g_on && g_mode == MODE_SPLIT;
+}
+
+/* before fmul [k], the delta on the x87 stack */
+static void blend(Guest *g, uint32_t fmul)
+{
+	double k = rdf32(rd32(fmul + 2));
+
+	if (blend_on() && k > 0.0 && k < 1.0 && ST(0) > 0.0)
+		ST(0) = ease_step(k, ST(0)) / k;
+}
+
+static void frame_blend1(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND1);
+}
+static void frame_blend2(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND2);
+}
+static void frame_blend3(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND3);
+}
+
+/* before fmul [a], the old value on the x87 stack */
+static void frame_ema_keep(Guest *g)
+{
+	double a = rdf32(rd32(FFXI_HOOK_FRAME_EMA_KEEP + 2));
+
+	if (blend_on() && a > 0.0)
+		ST(0) *= pow(a, g_dt) / a;
+}
+
+/* before fmul [1 - a], the new value on the x87 stack */
+static void frame_ema_take(Guest *g)
+{
+	double a = rdf32(rd32(FFXI_HOOK_FRAME_EMA_KEEP + 2));
+	double b = rdf32(rd32(FFXI_HOOK_FRAME_EMA_TAKE + 2));
+
+	if (blend_on() && b > 0.0)
+		ST(0) *= (1.0 - pow(a, g_dt)) / b;
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_TICK_MOUNT) && \
+	defined(FFXI_HOOK_FRAME_TICK_NET)
+#define HAVE_TICKS 1
+extern GuestFn rt_hook_frame_tick_mount, rt_hook_frame_tick_emote,
+	rt_hook_frame_tick_caret, rt_hook_frame_tick_menu1,
+	rt_hook_frame_tick_menu2, rt_hook_frame_tick_menu3,
+	rt_hook_frame_tick_menu4, rt_hook_frame_tick_net;
+
+/*
+ * Counters the game steps by 1 a drawn frame: a mount's load wait, a
+ * trust's emote, the chat caret's blink, the menu cursors and the network
+ * icon. Uncapped they run as fast as the frames. Each step is made the
+ * frame's whole sixtieths (none on most frames past 60 fps), the game's
+ * own 60 fps pace. Hooked with the step in a register, about to be stored.
+ */
+static uint32_t tick_more(void)
+{
+	return g_on && g_mode == MODE_SPLIT ? g_whole - 1 : 0;
+}
+
+static void frame_tick_eax(Guest *g)
+{
+	g->eax += tick_more();
+}
+
+/* a mount's wait acts on one exact count, so its step is at most 1 */
+static void frame_tick_mount(Guest *g)
+{
+	if (tick_more() == (uint32_t)-1)
+		--g->eax;
+}
+
+static void frame_tick_ecx(Guest *g)
+{
+	g->ecx += tick_more();
+}
+
+static void frame_tick_esi(Guest *g)
+{
+	g->esi += tick_more();
+}
+
+/* after inc [esi+0x1c] */
+static void frame_tick_mem(Guest *g)
+{
+	wr32(g->esi + 0x1c, rd32(g->esi + 0x1c) + tick_more());
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_QUIT1) && \
+	defined(FFXI_HOOK_FRAME_QUIT2)
+#define HAVE_QUIT 1
+extern GuestFn rt_hook_frame_quit1, rt_hook_frame_quit2;
+
+/*
+ * Each shutdown stage waits up to 900 frames, 30 s at the shipped 30 fps.
+ * Uncapped, the count (eax, before the decrement about to be stored) drops
+ * once for each 30th of a second the frame ends. It stops at 0, where the
+ * game ends the wait.
+ */
+static uint32_t quit_left(const Guest *g)
+{
+	uint32_t n = g->eax,
+		 steps = (g_ticks >> 1) - ((g_ticks - g_whole) >> 1);
+	return n > steps ? n - steps : 0;
+}
+
+static void frame_quit1(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT && (int32_t)g->eax > 0)
+		g->ecx = quit_left(g);
+}
+
+static void frame_quit2(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT && (int32_t)g->eax > 0)
+		g->edx = quit_left(g);
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_POLL1) && \
+	defined(FFXI_HOOK_FRAME_POLL2)
+#define HAVE_POLLS 1
+extern GuestFn rt_hook_frame_poll1, rt_hook_frame_poll2;
+
+/*
+ * The help desk polls (int)(dt / 2) times a frame, so never past 30 fps.
+ * After _ftol: once for each 30th of a second the frame ends.
+ */
+static void frame_poll(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT)
+		g->eax = (g_ticks >> 1) - ((g_ticks - g_whole) >> 1);
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_TURN_SUB1) && \
+	defined(FFXI_HOOK_FRAME_TURN_ADD2) && defined(FFXI_HOOK_FRAME_WIND)
+#define HAVE_STEPS 1
+extern GuestFn rt_hook_frame_turn_sub1, rt_hook_frame_turn_add1,
+	rt_hook_frame_turn_sub2, rt_hook_frame_turn_add2, rt_hook_frame_wind;
+
+/*
+ * A fixed step a drawn frame: the character preview's turn (fsub or fadd
+ * of the angle) and cloth wind's gust (fsub). Before the instruction, with
+ * its constant at the instruction plus 2: the step becomes k times the
+ * frame's delta.
+ */
+static void step(Guest *g, uint32_t at, double sign)
+{
+	if (g_on && g_mode == MODE_SPLIT)
+		ST(0) += sign * rdf32(rd32(at + 2)) * (1.0 - g_dt);
+}
+
+static void frame_turn_sub1(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_SUB1, 1.0);
+}
+static void frame_turn_add1(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_ADD1, -1.0);
+}
+static void frame_turn_sub2(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_SUB2, 1.0);
+}
+static void frame_turn_add2(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_ADD2, -1.0);
+}
+static void frame_wind(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_WIND, 1.0);
+}
+#endif
+
 int frame_supported(void)
 {
 #if HAVE_FRAME
@@ -592,6 +962,57 @@ void frame_setup(void)
 	rt_wrap_frame_count = frame_count;
 	rt_wrap_frame_yield = frame_yield;
 	rt_wrap_frame_net = frame_net;
+#if HAVE_GATES
+	rt_hook_frame_gate1 = rt_hook_frame_gate2 = rt_hook_frame_gate3 =
+		frame_gate;
+	rt_hook_frame_gate4 = rt_hook_frame_gate5 = rt_hook_frame_gate6 =
+		frame_gate;
+	rt_hook_frame_gate7 = frame_gate;
+	rt_hook_frame_gate_back = frame_gate_back;
+#endif
+#if HAVE_REMOTE
+	rt_hook_frame_remote1 = rt_hook_frame_remote2 = frame_remote;
+#endif
+#if HAVE_BLENDS
+	rt_hook_frame_blend1 = frame_blend1,
+	rt_hook_frame_blend2 = frame_blend2;
+	rt_hook_frame_blend3 = frame_blend3;
+	rt_hook_frame_ema_keep = frame_ema_keep;
+	rt_hook_frame_ema_take = frame_ema_take;
+#endif
+#if HAVE_TICKS
+	rt_hook_frame_tick_mount = frame_tick_mount;
+	rt_hook_frame_tick_caret = frame_tick_eax;
+	rt_hook_frame_tick_menu1 = rt_hook_frame_tick_menu2 = frame_tick_eax;
+	rt_hook_frame_tick_menu4 = frame_tick_eax;
+	rt_hook_frame_tick_emote = frame_tick_ecx;
+	rt_hook_frame_tick_net = frame_tick_esi;
+	rt_hook_frame_tick_menu3 = frame_tick_mem;
+#endif
+#if HAVE_QUIT
+	rt_hook_frame_quit1 = frame_quit1, rt_hook_frame_quit2 = frame_quit2;
+#endif
+#if HAVE_POLLS
+	rt_hook_frame_poll1 = rt_hook_frame_poll2 = frame_poll;
+#endif
+#if HAVE_STEPS
+	rt_hook_frame_turn_sub1 = frame_turn_sub1;
+	rt_hook_frame_turn_add1 = frame_turn_add1;
+	rt_hook_frame_turn_sub2 = frame_turn_sub2;
+	rt_hook_frame_turn_add2 = frame_turn_add2;
+	rt_hook_frame_wind = frame_wind;
+#endif
+#if HAVE_LOOPS
+	rt_hook_frame_kmul1 = frame_kmul1, rt_hook_frame_kmul2 = frame_kmul2;
+	rt_hook_frame_kmul3 = frame_kmul3;
+	rt_hook_frame_karg1 = rt_hook_frame_karg2 = rt_hook_frame_karg3 =
+		frame_karg;
+	rt_hook_frame_karg4 = rt_hook_frame_karg5 = frame_karg;
+	rt_hook_frame_kst = frame_kst;
+	rt_hook_frame_klerp = frame_klerp;
+	rt_hook_frame_vcount1 = rt_hook_frame_vcount2 = frame_vcount;
+	rt_hook_frame_vstep1 = rt_hook_frame_vstep2 = frame_vstep;
+#endif
 #else
 	rt_log("[recomp] frame: build %s has no frame delta sites (tools/version/frame_sites.py); uncapped runs as the game does\n",
 	       FFXI_BUILD);
