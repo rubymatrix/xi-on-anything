@@ -6228,7 +6228,7 @@ static void water_bind(void)
  */
 #define SHADOW_MSL                                                                                                                                                                          \
 	"struct SH { float4x4 m[4]; float4 cas[4]; float4 cbox[4]; float4 dir; float4 cam; float4 info; float4x4 cm[4];\n"                                                                  \
-	"            float4 ctx; float4 pk; };\n"                                                                                                                                           \
+	"            float4 ctx; float4 pk; float4 sdir; };\n"                                                                                                                              \
 	"static float sh_pcf(depth2d_array<float> t, sampler s, float2 uv, uint c, float z, float tx) {\n"                                                                                  \
 	"  if (c >= 2u) return t.sample_compare(s, uv, c, z);\n" /* far: the hardware's 2x2 alone */                                                                                        \
 	"  return 0.25 * (t.sample_compare(s, uv + float2(-0.5, -0.5) * tx, c, z) +\n"                                                                                                      \
@@ -6287,14 +6287,14 @@ static void water_bind(void)
 	"  float off = 1.0 + 4.0 * sqrt(1.0 - nl * nl);\n"                                                                                                                                  \
 	"  float t = S.ctx.x;\n" /* the fitted layer, when there is one and the point is in it */                                                                                           \
 	"  if (t > 0.0) {\n"                                                                                                                                                                \
-	"    float4 h = S.cm[0] * float4(wp + n * (t * off) + S.dir.xyz * t, 1.0);\n"                                                                                                       \
+	"    float4 h = S.cm[0] * float4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                                      \
 	"    float2 u0 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                       \
 	"    if (all(abs(h.xy) < 0.995)) return soft && S.pk.x > 0.0 ? sh_pcss(ct, cs, S.cm[0], 0u, u0, h.z, S.ctx.y, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl)\n" \
 	"                                                   : sh_cpcf(ct, cs, u0, 0u, h.z, S.ctx.y * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                  \
 	"  }\n"                                                                                                                                                                             \
 	"  if (c >= uint(S.info.y)) return 1.0;\n" /* the cascade's characters' layer, half size, only round them */                                                                        \
 	"  t = 2.0 * S.cas[c].y;\n"                                                                                                                                                         \
-	"  float4 h = S.cm[1u + c] * float4(wp + n * (t * off) + S.dir.xyz * t, 1.0);\n"                                                                                                    \
+	"  float4 h = S.cm[1u + c] * float4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                                   \
 	"  float4 b = S.cbox[c];\n"                                                                                                                                                         \
 	"  if (any(abs(h.xy) > 0.995) || any(h.xy < b.xy) || any(h.xy > b.zw)) return 1.0;\n"                                                                                               \
 	"  float2 u1 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                         \
@@ -6304,8 +6304,8 @@ static void water_bind(void)
 	"static float sh_at(constant SH& S, depth2d_array<float> zm, depth2d_array<float> cm, depth2d_array<float> ct,\n"                                                                   \
 	"                   sampler cs, uint c,\n"                                                                                                                                          \
 	"                   float3 wp, float3 n, bool soft) {\n"                                                                                                                            \
-	"  float nl = saturate(dot(n, S.dir.xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                                         \
-	"  float4 h = S.m[c] * float4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.dir.xyz * t, 1.0);\n"                                                                            \
+	"  float nl = saturate(dot(n, S.sdir.xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                                        \
+	"  float4 h = S.m[c] * float4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.sdir.xyz * t, 1.0);\n"                                                                           \
 	"  if (abs(h.x) > 0.995 || abs(h.y) > 0.995) return -1.0;\n"                                                                                                                        \
 	"  float2 uv = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                         \
 	"  float v;\n"                                                                                                                                                                      \
@@ -6314,6 +6314,12 @@ static void water_bind(void)
 	"    v = sh_pcss(zm, cs, S.m[c], c, uv, h.z, S.info.w, S.pk.x, max(int(S.pk.y) / k, 1), max(int(S.pk.z) / k, 4), sh_turn(wp), nl);\n"                                               \
 	"  } else\n"                                                                                                                                                                        \
 	"    v = soft && S.ctx.z > 1.01 && c < 2u ? sh_cpcf(zm, cs, uv, c, h.z, S.info.w * S.ctx.z) : sh_pcf(zm, cs, uv, c, h.z, S.info.w);\n" /* the moon's wider */                       \
+	"  if (nl < 0.15 && abs(n.y) < 0.5) {\n" /* a wall edge-on to the light: ledges stripe it; patchy there, it fades */                                                                \
+	"    float2 e = float2(2.0 * S.info.w, -2.0 * S.info.w);\n"                                                                                                                         \
+	"    float w = 0.25 * (zm.sample_compare(cs, uv + e.xx, c, h.z) + zm.sample_compare(cs, uv + e.xy, c, h.z) +\n"                                                                     \
+	"                      zm.sample_compare(cs, uv + e.yx, c, h.z) + zm.sample_compare(cs, uv + e.yy, c, h.z));\n"                                                                     \
+	"    v = mix(v, 1.0, (1.0 - nl / 0.15) * (1.0 - abs(2.0 * w - 1.0)));\n" /* a wall in shade throughout keeps it */                                                                  \
+	"  }\n"                                                                                                                                                                             \
 	"  if (v > 0.0 && S.info.y > 0.0) v = min(v, sh_char(S, cm, ct, cs, c, wp, n, nl, soft));\n"                                                                                        \
 	"  return v;\n"                                                                                                                                                                     \
 	"}\n"                                                                                                                                                                               \
@@ -6574,6 +6580,8 @@ typedef struct ShU {
 	 * search's taps, the filter's taps.
 	 */
 	float pk[4];
+	/* toward the light the maps are drawn from (dir: the light itself) */
+	float sdir[4];
 } ShU;
 static struct {
 	int on; /* this batch's draws are shadowed */
@@ -8404,6 +8412,7 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 			u->cas[i][3] = f->c[i].valid ? 1.0f : 0.0f;
 		}
 		memcpy(u->dir, f->dir, 16), memcpy(u->cam, f->cam, 16);
+		memcpy(u->sdir, f->sdir, 16);
 		uint32_t nch = f->chars && f->chars->nitem &&
 					       f->chars->nbones &&
 					       f->c[0].valid ?

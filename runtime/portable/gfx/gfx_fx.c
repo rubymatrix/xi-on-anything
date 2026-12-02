@@ -198,6 +198,18 @@ static const struct {
 	{ "scene_shadow_step", offsetof(GfxFxSettings, scene_shadow_step),
 	  0.25f },
 	/*
+	 * The shadows' light never falls lower than scene_shadow_low degrees
+	 * over the horizon. It keeps its bearing, so dawn and dusk shadows stay
+	 * long but don't drown the ground. scene_shadow_tilt turns it that many
+	 * degrees south, as a sun at a latitude: the game's sun and moon run
+	 * exactly east to west, so north and south walls stood edge-on to them
+	 * and flickered. 0 for either: as the game has it.
+	 */
+	{ "scene_shadow_low", offsetof(GfxFxSettings, scene_shadow_low),
+	  17.0f },
+	{ "scene_shadow_tilt", offsetof(GfxFxSettings, scene_shadow_tilt),
+	  15.0f },
+	/*
 	 * 1: the zone shows only the shadow, tinted by cascade (red, green,
 	 * blue, yellow from the camera out)
 	 */
@@ -397,9 +409,9 @@ static const struct {
 	/* debug: shafts alone instead of the scene, times this (0 off) */
 	{ "shafts_debug", offsetof(GfxFxSettings, shafts_debug), 0.0f },
 	/*
-	 * Testing (host/scene.c): hold the sun this many degrees above the
-	 * horizon ahead of the camera (0 off), turned scene_sun_test_turn
-	 * degrees from there.
+	 * Testing (host/scene.c): hold the shadows' light this many degrees
+	 * above the horizon ahead of the camera (0 off), turned
+	 * scene_sun_test_turn degrees from there. The draws keep the game's.
 	 */
 	{ "scene_sun_test", offsetof(GfxFxSettings, scene_sun_test), 0.0f },
 	{ "scene_sun_test_turn", offsetof(GfxFxSettings, scene_sun_test_turn),

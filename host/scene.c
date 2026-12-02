@@ -550,9 +550,10 @@ static void chars_shadow_frame(GfxCharFrame *out, const GfxCharFrame *f);
  * Four cascades round the camera, out to scene_shadow_far. Each is a square of
  * fixed size in a light space built from the main light's direction (the
  * environment's +0x14c). That is the sun while it is up, else the moon, which
- * the game eases 10% a frame. The direction is held until it turns
- * scene_shadow_step degrees or the sun and moon swap. Then every cascade is
- * redrawn.
+ * the game eases 10% a frame. The maps are drawn from that light tilted south
+ * and kept off the horizon (shadow_cast); the draws are lit by the light
+ * itself. The direction is held until it turns scene_shadow_step degrees or
+ * the sun and moon swap. Then every cascade is redrawn.
  *
  * A cascade's centre is the camera's place snapped to whole texels. It stays
  * until the camera moves a quarter of the cascade's reach. So texels never
@@ -588,7 +589,7 @@ static const float k_shadow_reach[GFX_SHADOW_CASCADES] = {
 }; /* of scene_shadow_far */
 
 static struct {
-	float L[3]; /* toward the light, as held */
+	float L[3]; /* toward the light the maps are drawn from, as held */
 	float R[3], U[3],
 		F[3]; /* the light space: across, up, away from the light */
 	uint32_t stale; /* cascades to draw again: the light stepped */
@@ -599,6 +600,7 @@ static struct {
 	uint32_t frame; /* frame the zone layer was last drawn (one a frame) */
 	int was_on;
 	int why; /* SUN_SEEN and the rest, as last told (sun_unseen) */
+	float up, turn; /* the light's own height (sine), shadow_turn's dip */
 	float *world;
 	uint32_t nworld, capworld;
 	List items;
@@ -640,6 +642,54 @@ static void shadow_basis(const float *L)
 	cross3(g_sh.R, ax, g_sh.F);
 	norm3(g_sh.R);
 	cross3(g_sh.U, g_sh.F, g_sh.R);
+}
+
+/*
+ * The light the maps are drawn from, c, for toward-light L: turned
+ * scene_shadow_tilt degrees south about the east-west axis, then lifted to at
+ * least scene_shadow_low degrees over the horizon with its bearing kept. The
+ * world's y points down and z north.
+ */
+static void shadow_cast(float *c, const float *L)
+{
+	const float rad = 3.14159265f / 180.0f;
+	float tilt = gfx_fx_get("scene_shadow_tilt") * rad,
+	      low = gfx_fx_get("scene_shadow_low") * rad;
+	float up = -L[1], north = L[2];
+
+	tilt = tilt < -0.8f ? -0.8f : tilt > 0.8f ? 0.8f : tilt;
+	c[0] = L[0];
+	c[1] = -(up * cosf(tilt) + north * sinf(tilt));
+	c[2] = north * cosf(tilt) - up * sinf(tilt);
+	if (!(low > 0.0f) || -c[1] >= sinf(low))
+		return;
+	float h = sqrtf(c[0] * c[0] + c[2] * c[2]);
+
+	if (h < 1e-4f) { /* straight below: no bearing to keep */
+		c[0] = 0.0f, c[1] = -1.0f, c[2] = 0.0f;
+		return;
+	}
+	low = low > 1.5f ? 1.5f : low;
+	float k = cosf(low) / h;
+
+	c[0] *= k, c[1] = -sinf(low), c[2] *= k;
+}
+
+/*
+ * The game turns its main light from the sun to the moon, or back, where the
+ * sun's height (the environment's +0xa4 y) crosses 0. That swings every shadow
+ * across the ground in one frame. Shadows dip out over this much height either
+ * side, some twenty seconds in all. The game's own character shadows stand in
+ * through the middle of it.
+ */
+#define SHADOW_TURN_DIP 0.02f
+
+static float shadow_turn(uint32_t env)
+{
+	float t = fabsf(rdf32(env + 0xa4 + 4)) / SHADOW_TURN_DIP;
+
+	t = t > 1.0f ? 1.0f : t;
+	return t * t * (3.0f - 2.0f * t);
 }
 
 /* The zone the cascades were drawn for: both slots' instance arrays. */
@@ -810,7 +860,7 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 	g_sh.count.casters += g_sh.nworld, g_sh.count.items += g_sh.items.n;
 }
 
-enum { SUN_SEEN = 1, SUN_FIXED, SUN_NO_DIR, SUN_LOW };
+enum { SUN_SEEN = 1, SUN_FIXED, SUN_NO_DIR, SUN_LOW, SUN_TURN };
 
 /*
  * Whether characters' sun shadows can be seen, told to the back end so the
@@ -823,6 +873,7 @@ static void sun_unseen(int why)
 		[SUN_FIXED] = "skipped: the zone's light is fixed",
 		[SUN_NO_DIR] = "skipped: no light direction",
 		[SUN_LOW] = "drawn, too low for characters' shadows to show",
+		[SUN_TURN] = "faded: the light turns between sun and moon",
 	};
 
 	if (why == g_sh.why)
@@ -863,15 +914,18 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		g_sh.was_on = 0;
 		return;
 	}
-	float L[3] = { -d[0] / n, -d[1] / n, -d[2] / n };
+	float L[3] = { -d[0] / n, -d[1] / n, -d[2] / n }, C[3];
 	float tsun = gfx_fx_get("scene_sun_test");
+
+	shadow_cast(C, L);
 	if (tsun > 0.0f) {
 		/*
-		 * For testing. scene_sun_test puts the light that many degrees
-		 * above the horizon, ahead of the camera. scene_sun_test_turn
-		 * turns it that many degrees from the camera's facing when it
-		 * was set. It is held there, so shadows and sun shafts point at
-		 * the camera wherever a replay looks.
+		 * For testing. scene_sun_test puts the shadows' light that many
+		 * degrees above the horizon, ahead of the camera, as it is.
+		 * scene_sun_test_turn turns it that many degrees from the
+		 * camera's facing when it was set. It is held there, so shadows
+		 * point at the camera wherever a replay looks. The draws are
+		 * still lit by the game's light.
 		 */
 		static float held[3];
 		static float held_at = -1.0f, held_turn;
@@ -895,17 +949,20 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 			}
 		}
 		if (held_at == tsun)
-			memcpy(L, held, sizeof L);
+			memcpy(C, held, sizeof(C));
 	}
 	/*
 	 * Within a few degrees of the horizon the terrain shades the ground
 	 * around a character, and its own shadow is lost in it. The game's
 	 * shadows come back below 5 degrees, and stand aside again above 7.
+	 * Only with scene_shadow_low under that.
 	 */
-	float up = -L[1]; /* (y down) */
+	float up = -C[1]; /* (y down) */
 	int low = g_sh.why == SUN_LOW ? up < 0.122f : up < 0.087f;
+	float turn = tsun > 0.0f ? 1.0f : shadow_turn(env);
 
-	sun_unseen(low ? SUN_LOW : SUN_SEEN);
+	g_sh.up = -L[1], g_sh.turn = turn;
+	sun_unseen(turn < 0.5f ? SUN_TURN : low ? SUN_LOW : SUN_SEEN);
 	uint32_t size = (uint32_t)gfx_fx_get("scene_shadow_size");
 	size = size < 512 ? 512 : size > 8192 ? 8192 : size;
 	float far = gfx_fx_get("scene_shadow_far");
@@ -918,7 +975,7 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	 * sin(30), at least a twentieth. The game's y points down, so the
 	 * light's height is |L.y|.
 	 */
-	float lift = fabsf(L[1]) / 0.5f;
+	float lift = fabsf(C[1]) / 0.5f;
 	float step = gfx_fx_get("scene_shadow_step") * 3.14159265f / 180.0f *
 		     (lift < 0.05f ? 0.05f :
 		      lift > 1.0f  ? 1.0f :
@@ -926,16 +983,16 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	if (!g_sh.was_on || key != g_sh.zone_key || size != g_sh.size ||
 	    far != g_sh.far) {
 		/* Redraw everything. No cascade is valid until drawn. */
-		shadow_basis(L);
+		shadow_basis(C);
 		g_sh.zone_key = key, g_sh.size = size, g_sh.far = far;
 		memset(g_sh.c, 0, sizeof g_sh.c);
 		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
 	} else if (step < 0.0f ||
-		   dot3(L, g_sh.L) <
+		   dot3(C, g_sh.L) <
 			   cosf(step)) /* step < 0: every frame, to time it */
 	{
 		shadow_basis(
-			L); /* redraw one a frame, each with its old matrix */
+			C); /* redraw one a frame, each with its old matrix */
 		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
 		++g_sh.count.steps;
 	}
@@ -977,7 +1034,10 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		++g_sh.count.redraws;
 	}
 	sf->size = size, sf->ncascades = GFX_SHADOW_CASCADES, sf->nchar = 2;
-	memcpy(sf->dir, g_sh.L, sizeof g_sh.L), sf->dir[3] = 1.0f;
+	memcpy(sf->dir, L, sizeof(L));
+	sf->dir[3] = 1.0f;
+	memcpy(sf->sdir, g_sh.L, sizeof(g_sh.L));
+	sf->sdir[3] = 1.0f;
 	memcpy(sf->cam, cam, sizeof cam),
 		sf->cam[3] = gfx_fx_get("scene_shadow_debug") > 0.0f ? 2.0f :
 								       1.0f;
@@ -987,7 +1047,8 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	 */
 	float day = scene_day(), ms = gfx_fx_get("moon_shadow"),
 	      msoft = gfx_fx_get("moon_soft");
-	sf->strength = (want > 1.0f ? 1.0f : want) * (ms + (1.0f - ms) * day);
+	sf->strength =
+		(want > 1.0f ? 1.0f : want) * (ms + (1.0f - ms) * day) * turn;
 	sf->soft = msoft > 1.0f ? msoft + (1.0f - msoft) * day : 1.0f;
 	/*
 	 * The light's size for soft shadows (shadow_softness). The sun is wider
@@ -995,7 +1056,7 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	 */
 	float soft = gfx_fx_get("shadow_softness");
 	if (soft > 0.0f) {
-		float up = -g_sh.L[1], haze = 1.0f - up / 0.35f; /* (y down) */
+		float up = -L[1], haze = 1.0f - up / 0.35f; /* (y down) */
 		haze = haze < 0.0f ? 0.0f : haze > 1.0f ? 1.0f : haze;
 		float sun = gfx_fx_get("sun_size") * (1.0f + 2.0f * haze),
 		      moon = gfx_fx_get("moon_size");
@@ -2673,9 +2734,10 @@ void scene_frame(void)
 		       (double)g_count.fx_calls / g_count.frames);
 		memset(&g_count, 0, sizeof g_count);
 		if (g_sh.was_on)
-			rt_log("[recomp] scene: shadows: light %.1f degrees up, %u light steps, %u cascades drawn again (%.0f casters, %.0f submeshes each)\n",
-			       asinf(-g_sh.L[1]) * 57.2958f, g_sh.count.steps,
-			       g_sh.count.redraws,
+			rt_log("[recomp] scene: shadows: light %.1f degrees up, drawn from %.1f, %.2f of them through the turn, %u light steps, %u cascades drawn again (%.0f casters, %.0f submeshes each)\n",
+			       asinf(g_sh.up) * 57.2958f,
+			       asinf(-g_sh.L[1]) * 57.2958f, g_sh.turn,
+			       g_sh.count.steps, g_sh.count.redraws,
 			       g_sh.count.redraws ? (double)g_sh.count.casters /
 							    g_sh.count.redraws :
 						    0.0,

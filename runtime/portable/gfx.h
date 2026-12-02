@@ -678,6 +678,7 @@ typedef struct GfxShadowFrame {
 	uint32_t ncascades,
 		nchar; /* cascades in use; how many of the first take the characters */
 	float dir[4]; /* toward the light, world; w = 1 when shadows are on this frame */
+	float sdir[4]; /* the light the maps are drawn from, world */
 	float cam[4]; /* the camera, world (the cascades are chosen by the distance from it) */
 	float strength; /* 0..1: how much of the light the shadow takes */
 	float soft; /* the penumbra's width, times the day's (1; the moon's wider) */
