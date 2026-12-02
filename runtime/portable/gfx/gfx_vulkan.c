@@ -1528,6 +1528,7 @@ static void water_forget(const GfxTex *t);
 static void fsr_forget(const GfxTex *t);
 static void sao_forget(const GfxTex *t);
 static void glows_forget(const GfxTex *t);
+static void glows_redrawn(const GfxTex *t);
 static void hdr_forget(const GfxTex *t);
 
 /*
@@ -1815,6 +1816,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	if (!src || !dst || src->vf != dst->vf || src->aspect != dst->aspect ||
 	    !w || !h)
 		return;
+	glows_redrawn(dst);
 	flush_pass();
 	gpu_sync();
 	VkImageCopy c = { 0 };
@@ -1952,6 +1954,8 @@ void gfx_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 	g_rt = color, g_rt_face = face, g_rt_level = level, g_ds = depth;
 	if (g_in_pass)
 		end_pass();
+	if (color)
+		glows_redrawn(color);
 }
 
 /*
@@ -2952,6 +2956,8 @@ typedef struct Glow {
 	VkCullModeFlags cull;
 	VkPrimitiveTopology topo;
 	uint8_t ztest, nw, indexed;
+	uint8_t stale; /* a target it sampled was drawn again */
+	const GfxTex *targets[8]; /* the render targets it sampled, else NULL */
 	int32_t zbias;
 	uint32_t bind; /* its nw bindings, from here in g_glow_binds */
 	VkBuffer ib;
@@ -2998,6 +3004,20 @@ static void glow_binds(Glow *g, const VkWriteDescriptorSet *w, uint32_t nw)
 		else
 			b->i = *w[k].pImageInfo;
 	}
+}
+
+/*
+ * The game draws some effect textures into small targets and reuses them in
+ * the frame. A glow that sampled one is drawn again only at the frame's end,
+ * when the target holds something else. Drop those once t is drawn or copied
+ * to again.
+ */
+static void glows_redrawn(const GfxTex *t)
+{
+	for (uint32_t i = 0; i < g_nglows; ++i)
+		for (int k = 0; k < 8; ++k)
+			if (g_glows[i].targets[k] == t)
+				g_glows[i].stale = 1;
 }
 
 /* When a target goes, its glows go too. */
@@ -3387,6 +3407,14 @@ static void draw_encode(const GfxDraw *d)
 		gl->topo = vk_prim(d->prim), gl->n = n,
 		gl->vstart = d->vertex_start;
 		glow_binds(gl, w, nw);
+		for (int i = 0; i < 8; ++i) {
+			const GfxTex *t = d->tex[i];
+			int wanted = d->fs.prog || i < d->fs.nstages ?
+					     d->fs.st[i].tex :
+					     0;
+			if (wanted && t && t->use != GFX_USE_SAMPLE)
+				gl->targets[i] = t;
+		}
 	}
 	if (d->prim == GFX_TRIANGLEFAN) {
 		/* A list with the same vertices, as on Metal */
@@ -12509,7 +12537,9 @@ static int post_glow(GfxTex *color)
 	VkPipeline bound = VK_NULL_HANDLE;
 	for (uint32_t i = 0; i < g_nglows; ++i) {
 		Glow *g = &g_glows[i];
-		if (g->rt != color || g->depth != depth || g->fmt != color->vf)
+
+		if (g->rt != color || g->depth != depth ||
+		    g->fmt != color->vf || g->stale)
 			continue;
 		if (g->pipe != bound)
 			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
