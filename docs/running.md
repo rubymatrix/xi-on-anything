@@ -127,6 +127,7 @@ overlay (`ROM255` above) work too. Overlays are indexed once at start-up, and th
 | `FFXI_PROFILE=1` | Every 2 seconds, log a frame breakdown (game code, API calls, draws, GPU time) and the most-called APIs. |
 | `FFXI_FPS=0` | Hide the frame-rate overlay. A saved fps setting from Config > Advanced has the last word. |
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |
+| `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |
 | `FFXI_FX_FILE=<file>` | The saved graphics settings file, in place of `fx.txt` in the cache folder. |
 | `FFXI_ADDONS=0` | No addons. |
 | `FFXI_BUNDLED_TEXTURES=0` | Skip the bundled texture packs. |

@@ -17,6 +17,8 @@ void user32_set_view(float x, float y, float w, float h);
 /* A point in the window's units -> the focused client's pixels, when a view is set: 1; else 0, the
  * point unchanged. */
 int user32_view_point(float *x, float *y);
+/* 0 while another app has the keyboard focus */
+int user32_focused(void);
 /* The SDL_Window behind a guest HWND (for the graphics layer), or NULL. */
 void *user32_sdl_window(uint32_t hwnd);
 /* A window's client size (unchanged if hwnd is not ours); the desktop's mode. */

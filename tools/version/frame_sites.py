@@ -77,6 +77,8 @@ needs:
   frame_ema_keep, frame_ema_take
                       (hooks) the walk animation's rate, old * a + new *
                       (1 - a) a frame: a made a^dt. Optional
+  frame_quit1..2      (hooks) the shutdown's waits, 900 frames a stage (30 s
+                      at 30 fps): counted in 30ths of a second. Optional
   frame_tick_*        (hooks) counters stepped once a drawn frame: a mount's
                       load wait, a trust's emote, the chat caret, four menu
                       cursors, the network icon. The host makes each step
@@ -271,6 +273,11 @@ BLENDS = pat('e8 k d80d k d95424 ? d81d k')
 # The walk animation's rate, kept as old * a + new * (1 - a) a frame:
 # fmul [a]; fxch; fmul [1 - a]; faddp
 EMA = pat('d80d k d9c9 d80d k dec1')
+# The shutdown's stages each wait up to 900 frames (30 s at 30 fps), the
+# count at +0x24 down by 1 a frame: mov eax,[esi+0x24]; test eax,eax;
+# lea ecx|edx,[eax-1]; mov [esi+0x24],ecx|edx; je. Hooked at the store.
+QUIT_WAITS = [pat('8b4624 85c0 8d48ff 894e24 74'),
+              pat('8b4624 85c0 8d50ff 895624 74')]
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -473,6 +480,11 @@ def optional_hooks(img, lo, hi, base, getters):
             if abs(f32(m.group(1)) + f32(m.group(2)) - 1.0) < 1e-6]
     if want('walk rate', emas, 1, 'frame_ema*'):
         out['frame_ema_keep'], out['frame_ema_take'] = emas[0], emas[0] + 8
+
+    quits = [hits(rx, 8) for rx in QUIT_WAITS]
+    if all(want('shutdown wait', q, 1, 'frame_quit*') for q in quits):
+        for i, q in enumerate(quits):
+            out[f'frame_quit{i + 1}'] = q[0]
 
     draws = {name: hits(rx, off) for name, rx, off in TICKS}
     if all(want(name, v, 1, 'frame_tick*') for name, v in draws.items()):

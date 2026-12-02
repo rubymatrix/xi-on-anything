@@ -824,6 +824,37 @@ static void frame_tick_mem(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_QUIT1) && \
+	defined(FFXI_HOOK_FRAME_QUIT2)
+#define HAVE_QUIT 1
+extern GuestFn rt_hook_frame_quit1, rt_hook_frame_quit2;
+
+/*
+ * Each shutdown stage waits up to 900 frames, 30 s at the shipped 30 fps.
+ * Uncapped, the count (eax, before the decrement about to be stored) drops
+ * once for each 30th of a second the frame ends. It stops at 0, where the
+ * game ends the wait.
+ */
+static uint32_t quit_left(const Guest *g)
+{
+	uint32_t n = g->eax,
+		 steps = (g_ticks >> 1) - ((g_ticks - g_whole) >> 1);
+	return n > steps ? n - steps : 0;
+}
+
+static void frame_quit1(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT && (int32_t)g->eax > 0)
+		g->ecx = quit_left(g);
+}
+
+static void frame_quit2(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT && (int32_t)g->eax > 0)
+		g->edx = quit_left(g);
+}
+#endif
+
 #if HAVE_FRAME && defined(FFXI_HOOK_FRAME_POLL1) && \
 	defined(FFXI_HOOK_FRAME_POLL2)
 #define HAVE_POLLS 1
@@ -957,6 +988,9 @@ void frame_setup(void)
 	rt_hook_frame_tick_emote = frame_tick_ecx;
 	rt_hook_frame_tick_net = frame_tick_esi;
 	rt_hook_frame_tick_menu3 = frame_tick_mem;
+#endif
+#if HAVE_QUIT
+	rt_hook_frame_quit1 = frame_quit1, rt_hook_frame_quit2 = frame_quit2;
 #endif
 #if HAVE_POLLS
 	rt_hook_frame_poll1 = rt_hook_frame_poll2 = frame_poll;

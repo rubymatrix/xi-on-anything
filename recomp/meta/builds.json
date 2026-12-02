@@ -1952,7 +1952,9 @@
         "frame_blend2": "0x10033fb0",
         "frame_blend3": "0x100cb4f2",
         "frame_ema_keep": "0x100c8b36",
-        "frame_ema_take": "0x100c8b3e"
+        "frame_ema_take": "0x100c8b3e",
+        "frame_quit1": "0x10014a65",
+        "frame_quit2": "0x10014a8f"
       },
       "wraps": {
         "parse_input": "0x10080dc0",
