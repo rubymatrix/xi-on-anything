@@ -715,6 +715,66 @@ static void frame_remote(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_BLEND3) && \
+	defined(FFXI_HOOK_FRAME_EMA_TAKE)
+#define HAVE_BLENDS 1
+extern GuestFn rt_hook_frame_ema_keep, rt_hook_frame_ema_take,
+	rt_hook_frame_blend1, rt_hook_frame_blend2, rt_hook_frame_blend3;
+
+/*
+ * Blends that move k of the way a frame. Two scale k by the delta
+ * (min(dt * k, 1): the sun's light, shadow directions), which past 60 fps
+ * moves less than a 60 fps frame would in the same time. The walk
+ * animation's rate keeps a of its old value a frame, whatever its length.
+ * Uncapped, each moves as far as it would at 60 fps: 1 - (1 - k)^dt.
+ */
+static int blend_on(void)
+{
+	return g_on && g_mode == MODE_SPLIT;
+}
+
+/* before fmul [k], the delta on the x87 stack */
+static void blend(Guest *g, uint32_t fmul)
+{
+	double k = rdf32(rd32(fmul + 2));
+
+	if (blend_on() && k > 0.0 && k < 1.0 && ST(0) > 0.0)
+		ST(0) = ease_step(k, ST(0)) / k;
+}
+
+static void frame_blend1(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND1);
+}
+static void frame_blend2(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND2);
+}
+static void frame_blend3(Guest *g)
+{
+	blend(g, FFXI_HOOK_FRAME_BLEND3);
+}
+
+/* before fmul [a], the old value on the x87 stack */
+static void frame_ema_keep(Guest *g)
+{
+	double a = rdf32(rd32(FFXI_HOOK_FRAME_EMA_KEEP + 2));
+
+	if (blend_on() && a > 0.0)
+		ST(0) *= pow(a, g_dt) / a;
+}
+
+/* before fmul [1 - a], the new value on the x87 stack */
+static void frame_ema_take(Guest *g)
+{
+	double a = rdf32(rd32(FFXI_HOOK_FRAME_EMA_KEEP + 2));
+	double b = rdf32(rd32(FFXI_HOOK_FRAME_EMA_TAKE + 2));
+
+	if (blend_on() && b > 0.0)
+		ST(0) *= (1.0 - pow(a, g_dt)) / b;
+}
+#endif
+
 #if HAVE_FRAME && defined(FFXI_HOOK_FRAME_TICK_MOUNT) && \
 	defined(FFXI_HOOK_FRAME_TICK_NET)
 #define HAVE_TICKS 1
@@ -881,6 +941,13 @@ void frame_setup(void)
 #endif
 #if HAVE_REMOTE
 	rt_hook_frame_remote1 = rt_hook_frame_remote2 = frame_remote;
+#endif
+#if HAVE_BLENDS
+	rt_hook_frame_blend1 = frame_blend1,
+	rt_hook_frame_blend2 = frame_blend2;
+	rt_hook_frame_blend3 = frame_blend3;
+	rt_hook_frame_ema_keep = frame_ema_keep;
+	rt_hook_frame_ema_take = frame_ema_take;
 #endif
 #if HAVE_TICKS
 	rt_hook_frame_tick_mount = frame_tick_mount;

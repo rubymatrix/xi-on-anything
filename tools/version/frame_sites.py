@@ -71,6 +71,12 @@ needs:
                       position, (target - position) / R a sixtieth: after
                       fild R, the host takes off the part of a sixtieth
                       already spent, so the move ends on the target. Optional
+  frame_blend1..3     (hooks) blends toward a target by min(dt * k, 1) a frame
+                      (the sun's light, shadow directions): made
+                      1 - (1 - k)^dt, as at 60 fps. Optional
+  frame_ema_keep, frame_ema_take
+                      (hooks) the walk animation's rate, old * a + new *
+                      (1 - a) a frame: a made a^dt. Optional
   frame_tick_*        (hooks) counters stepped once a drawn frame: a mount's
                       load wait, a trust's emote, the chat caret, four menu
                       cursors, the network icon. The host makes each step
@@ -258,6 +264,13 @@ TURNS = pat('d825 k eb06 d805 ? ? ? ? d95c2440')
 # Cloth wind's gust, down by 0.01 a draw: fld [esi+0x134]; fsub [k];
 # fst [esi+0x134]; fcomp
 WIND = pat('d98634010000 d825 k d99634010000 d81d')
+# Blends toward a target by min(dt * k, 1) a frame (the sun's light, two
+# shadow directions): call getter; fmul [k]; fst [esp+x]; fcomp [1.0].
+# Hooked at the fmul.
+BLENDS = pat('e8 k d80d k d95424 ? d81d k')
+# The walk animation's rate, kept as old * a + new * (1 - a) a frame:
+# fmul [a]; fxch; fmul [1 - a]; faddp
+EMA = pat('d80d k d9c9 d80d k dec1')
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -418,7 +431,7 @@ def classify(md, read, ret, ftol, getters, spills=True):
     return 'float', 'too long'
 
 
-def optional_hooks(img, lo, hi, base):
+def optional_hooks(img, lo, hi, base, getters):
     """The hooks a build can go without: each group whole, or left out."""
     def f32(raw):  # a float constant's value from its address's bytes
         va = struct.unpack('<I', raw)[0]
@@ -448,6 +461,18 @@ def optional_hooks(img, lo, hi, base):
     if want('actor moves', remotes, 2, 'frame_remote*'):
         for i, a in enumerate(remotes):
             out[f'frame_remote{i + 1}'] = a
+
+    blends = [a + 5 for a in hits(BLENDS, 0, 1.0, 3)
+              if a + 5 + struct.unpack('<i', img[a + 1 - base:a + 5 - base])[0]
+              in getters]
+    if want('blends', blends, 3, 'frame_blend*'):
+        for i, a in enumerate(blends):
+            out[f'frame_blend{i + 1}'] = a
+
+    emas = [base + lo + m.start() for m in EMA.finditer(img[lo:hi])
+            if abs(f32(m.group(1)) + f32(m.group(2)) - 1.0) < 1e-6]
+    if want('walk rate', emas, 1, 'frame_ema*'):
+        out['frame_ema_keep'], out['frame_ema_take'] = emas[0], emas[0] + 8
 
     draws = {name: hits(rx, off) for name, rx, off in TICKS}
     if all(want(name, v, 1, 'frame_tick*') for name, v in draws.items()):
@@ -715,7 +740,7 @@ def main():
     if struct.unpack('<f', read(struct.unpack('<I', read(paces[0] + 2, 4))[0], 4))[0] != 60.0:
         die('frame pacer at %#x: not 60 over the delta' % paces[0])
 
-    hooks = optional_hooks(img, lo, hi, base)
+    hooks = optional_hooks(img, lo, hi, base, getters)
     loops = smooth_loops(img, lo, hi, base, getters, ftol)
 
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)

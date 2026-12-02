@@ -1947,7 +1947,12 @@
         "frame_turn_add1": "0x1024f4fa",
         "frame_turn_sub2": "0x1024f5a8",
         "frame_turn_add2": "0x1024f5b0",
-        "frame_wind": "0x1018a0af"
+        "frame_wind": "0x1018a0af",
+        "frame_blend1": "0x10033ed6",
+        "frame_blend2": "0x10033fb0",
+        "frame_blend3": "0x100cb4f2",
+        "frame_ema_keep": "0x100c8b36",
+        "frame_ema_take": "0x100c8b3e"
       },
       "wraps": {
         "parse_input": "0x10080dc0",
