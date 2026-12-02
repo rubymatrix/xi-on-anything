@@ -1085,12 +1085,12 @@ static int gpu_owned(const Obj *s)
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * FFXI_D3D_TEX_ONCE (on; =0 off): a texture level the game wrote is held once,
- * as the PS2 holds its textures. The Wii draws only level 0, so the other levels' copies
- * are freed after their upload. Level 0's is freed once the GX back end holds
- * the only copy of it (gfx_tex_drop_guest). A freed level becomes the GPU's, as
- * a render target is: a later lock reads it back into a fresh copy and its
- * unlock uploads it and frees that copy again. Dynamic textures
- * (USAGE_DYNAMIC) keep their copies.
+ * as the PS2 holds its textures. The Wii draws only level 0, so the other
+ * levels' copies are freed after their upload. Level 0's is freed once the GX
+ * back end holds the only copy of it (gfx_tex_drop_guest). A freed level
+ * becomes the GPU's, as a render target is: a later lock reads it back into a
+ * fresh copy and its unlock uploads it and frees that copy again. Dynamic
+ * textures (USAGE_DYNAMIC) keep their copies.
  */
 static int g_tex_once = -1;
 static uint32_t g_tex_once_levels, g_tex_once_reads;
