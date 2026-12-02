@@ -24,9 +24,9 @@ void frame_setup(void);
  *   uncapped  the player's uncapped frame rate is in effect
  *   menus30   the menus out of the world keep their 30 fps pace (the
  *             player's 60 fps or uncapped there)
- *   limit     the player's cap while uncapped (Frame Rate 120, 144; 0 none).
- *             Each frame is waited out to an even pace. FFXI_FPS_LIMIT,
- *             when set, replaces it.
+ *   limit     the player's cap while uncapped (Frame Rate 60, 120, 144; 0
+ *             none). Each frame is waited out to an even pace.
+ *             FFXI_FPS_LIMIT, when set, replaces it.
  *   unpaced   the game's divisor is 0, the player's or an addon's. The wait
  *             for the server then keeps wall-clock pace (frame_net_wait).
  */

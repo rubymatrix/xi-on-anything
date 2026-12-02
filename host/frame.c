@@ -22,9 +22,9 @@
  *
  * The pacer still stores the delta for code that reads +0x28 directly (its
  * 60 / delta, the frame rate it keeps). The hook stores the real one there.
- * While uncapped, the player's cap (Frame Rate 120, 144) or FFXI_FPS_LIMIT=n
- * waits out each frame to an even pace. Vsync (on unless FFXI_VSYNC=0)
- * already holds it to the display.
+ * While uncapped, the player's cap (Frame Rate 60, 120, 144) or
+ * FFXI_FPS_LIMIT=n waits out each frame to an even pace. Vsync (on unless
+ * FFXI_VSYNC=0) already holds it to the display.
  *
  * At any divisor of 0, the player's or an addon's, the wait for the server
  * steps once per sixtieth of wall clock (frame_net_wait). It steps once a
