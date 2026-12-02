@@ -200,6 +200,7 @@
         "strpbrk": "0x10322bb0"
       },
       "wraps": {
+        "config_set": "0x10193830",
         "parse_input": "0x10080dc0",
         "write_line": "0x100767c0",
         "chat_add": "0x10127c00",
@@ -663,6 +664,7 @@
         "strpbrk": "0x10321170"
       },
       "wraps": {
+        "config_set": "0x101922f0",
         "parse_input": "0x10080bd0",
         "write_line": "0x100765d0",
         "chat_add": "0x10127740",
@@ -970,6 +972,7 @@
         "strpbrk": "0x103209f0"
       },
       "wraps": {
+        "config_set": "0x10191f60",
         "parse_input": "0x10080bd0",
         "write_line": "0x100765d0",
         "chat_add": "0x10127720",
@@ -1331,6 +1334,7 @@
         "particle_op": "0x1004a9e1"
       },
       "wraps": {
+        "config_set": "0x10193830",
         "parse_input": "0x10080dc0",
         "write_line": "0x100767c0",
         "chat_add": "0x10127c00",
@@ -1957,6 +1961,7 @@
         "frame_quit2": "0x10014a8f"
       },
       "wraps": {
+        "config_set": "0x10194e00",
         "parse_input": "0x10080dc0",
         "write_line": "0x100767c0",
         "chat_add": "0x10129090",

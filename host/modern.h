@@ -10,6 +10,8 @@
 
 #include <stdint.h>
 
+#include "guest.h"
+
 typedef struct ModernSetup {
 	const char *
 		game; /* the game folder as the game sees it: menu DAT source */
@@ -127,3 +129,7 @@ void modern_pad_record(
 	int i); /* the next button or stick push becomes row i; -1 stops */
 int modern_pad_recording(void); /* the row being recorded, or -1 */
 const char *modern_pad_device(void); /* the controller's name, NULL with none */
+
+/* The game's Config setter, wrapped to follow its volumes (modern.c). */
+extern GuestFn rt_wrap_config_set;
+extern const GuestFn rt_orig_config_set;
