@@ -46,6 +46,9 @@ return function(windower, h)
         ui.text_set(id, 'bg_visible', 0)
         ui.text_set(id, 'bg_color', argb(255, 0, 0, 0))
         ui.text_set(id, 'visible', 1)
+        -- Windower has no Shift drag of its own. The texts and images libraries
+        -- drag, and only what the addon made draggable.
+        ui.text_set(id, 'locked', 1)
     end
 
     function text.delete(name)
@@ -138,6 +141,7 @@ return function(windower, h)
         prims[name] = { id = id, w = 0, h = 0, fit = false, tw = 0, th = 0, rx = 1, ry = 1 }
         ui.prim_set(id, 'visible', 1)
         ui.prim_set(id, 'color', argb(255, 255, 255, 255))
+        ui.prim_set(id, 'locked', 1) -- like the texts above
     end
 
     function prim.delete(name)
