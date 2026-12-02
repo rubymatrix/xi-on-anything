@@ -541,6 +541,38 @@ static void frame_cam_swing(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_GATE1) && \
+	defined(FFXI_HOOK_FRAME_GATE_BACK)
+#define HAVE_GATES 1
+extern GuestFn rt_hook_frame_gate1, rt_hook_frame_gate2, rt_hook_frame_gate3,
+	rt_hook_frame_gate4, rt_hook_frame_gate5, rt_hook_frame_gate6,
+	rt_hook_frame_gate7, rt_hook_frame_gate_back;
+
+/*
+ * Movement gates compare a step this frame with a fixed amount (0.01, 0.02)
+ * to tell moving from standing. The amounts suit a step of a sixtieth or
+ * more. Past 60 fps a slow walk's step falls under them, and the game
+ * treats the actor as standing (no turn to face the move, not marked as
+ * moved). Before the compare, the step on the x87 stack is scaled up to a
+ * sixtieth's worth.
+ */
+static double gate_scale(void)
+{
+	return g_on && g_mode == MODE_SPLIT && g_dt < 1.0 ? g_dt : 1.0;
+}
+
+static void frame_gate(Guest *g)
+{
+	ST(0) /= gate_scale();
+}
+
+/* The one compare that keeps the step (fcom): scaled back after it. */
+static void frame_gate_back(Guest *g)
+{
+	ST(0) *= gate_scale();
+}
+#endif
+
 int frame_supported(void)
 {
 #if HAVE_FRAME
@@ -592,6 +624,14 @@ void frame_setup(void)
 	rt_wrap_frame_count = frame_count;
 	rt_wrap_frame_yield = frame_yield;
 	rt_wrap_frame_net = frame_net;
+#if HAVE_GATES
+	rt_hook_frame_gate1 = rt_hook_frame_gate2 = rt_hook_frame_gate3 =
+		frame_gate;
+	rt_hook_frame_gate4 = rt_hook_frame_gate5 = rt_hook_frame_gate6 =
+		frame_gate;
+	rt_hook_frame_gate7 = frame_gate;
+	rt_hook_frame_gate_back = frame_gate_back;
+#endif
 #else
 	rt_log("[recomp] frame: build %s has no frame delta sites (tools/version/frame_sites.py); uncapped runs as the game does\n",
 	       FFXI_BUILD);

@@ -52,6 +52,14 @@ needs:
   frame_look_once     the third-person camera's two eases toward the player (n = (int)dt steps of a
                       quarter / an eighth of the way): past 60 fps one step every frame
   frame_look1, frame_look2 (hooks) and their fractions (pushed for the scale), made one for the frame's length
+  frame_gate1..7      (hooks) movement gates: a step this frame compared
+                      with a fixed amount (0.01, 0.02, 0.0001) to tell
+                      moving from standing, made for steps of a sixtieth or
+                      more. Above 60 fps the host scales the step to a
+                      sixtieth's worth first, so a slow walk still counts
+                      as moving. Optional, as a group
+  frame_gate_back     (hook) after frame_gate7's fcom, which keeps the step:
+                      puts it back
   frame_int_sites     the getters' return addresses whose caller truncates the delta (or a value
                       made from it: t = (int)(t - dt), n = (int)dt, i += (int)(dt * k)) into
                       integer state. A fraction there would round every frame's step to the same
@@ -135,6 +143,39 @@ CAM_WAIT = re.compile(re.escape(bytes.fromhex('a1')) + b'(....)' + re.escape(byt
 LOOK_ONCE = [re.compile(re.escape(bytes.fromhex('e8')) + b'....\xe8....' + re.escape(bytes.fromhex('85c07e')) + b'.' +
                         re.escape(bytes.fromhex(t)), re.S) for t in ('8bd8', '8be8')]
 LOOK_K = [re.compile(re.escape(bytes.fromhex('680000803e52e8')), re.S), re.compile(re.escape(bytes.fromhex('680000003e51e8')), re.S)]
+
+
+def pat(text):
+    """A byte pattern from hex: ? any byte, k four bytes captured."""
+    out = b''
+    for tok in text.split():
+        if tok == '?':
+            out += b'.'
+        elif tok == 'k':
+            out += b'(....)'
+        else:
+            out += re.escape(bytes.fromhex(tok))
+    return re.compile(out, re.S)
+
+
+# Movement gates: a step's length compared with a fixed threshold, made for
+# steps of a whole sixtieth or more. (pattern, offset of the compare, its
+# constant). Hooked at each compare.
+GATES = [
+    # the actor's move this frame (sqrt of its length squared) against 0.01
+    (pat('d9fa 83c408 d81d k dfe0 f6c405 7a'), 5, 0.01),
+    # its speed, then the x and z of the move (made positive), against 0.01
+    (pat('d9442414 d81d k dfe0 2500010000'), 4, 0.01),
+    (pat('7a02 d9e0 d81d k dfe0 2500410000'), 4, 0.01),
+    # the walk-rate sample's length against 0.0001
+    (pat('d9542410 d81d k dfe0 f6c405 7a'), 4, 0.0001),
+    # the player's move against 0.02 before it is marked as moved (+0xf8)
+    (pat('dec1 d9fa d81d k dfe0 2500410000 ? ? c686f800000001'), 4, 0.02),
+]
+# The player's gravity walk: its move against 0.01 by fcom, which keeps it on
+# the x87 stack (hooked at the fcom and at the add after, to put it back):
+# fcom [0.01]; add esp,0x20; fnstsw ax
+GATE_KEEP = pat('d815 k 83c420 dfe0 2500410000')
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -295,6 +336,35 @@ def classify(md, read, ret, ftol, getters, spills=True):
     return 'float', 'too long'
 
 
+def optional_hooks(img, lo, hi, base):
+    """The hooks a build can go without: each group whole, or left out."""
+    def f32(raw):  # a float constant's value from its address's bytes
+        va = struct.unpack('<I', raw)[0]
+        return struct.unpack('<f', img[va - base:va - base + 4])[0]
+
+    def hits(rx, off=0, k=None, group=1):
+        return [base + lo + m.start() + off for m in rx.finditer(img[lo:hi])
+                if k is None or abs(f32(m.group(group)) - k) < 1e-6]
+
+    def want(name, found, n, hooks):
+        if len(found) == n:
+            return True
+        print(f'frame_sites: {name}: {len(found)} matches, want {n}; '
+              f'{hooks} not written')
+        return False
+
+    out = {}
+    gates = sorted(a for rx, off, k in GATES for a in hits(rx, off, k))
+    keeps = hits(GATE_KEEP, 0, 0.01)
+    if want('movement gates', gates, 6, 'frame_gate*') and \
+            want('movement gate kept', keeps, 1, 'frame_gate*'):
+        for i, a in enumerate(gates + keeps):
+            out[f'frame_gate{i + 1}'] = a
+        out['frame_gate_back'] = keeps[0] + 6
+
+    return {k: f'0x{v:08x}' for k, v in out.items()}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dry-run', action='store_true', help='print, do not write recomp/meta/builds.json')
@@ -397,6 +467,8 @@ def main():
     if struct.unpack('<f', read(struct.unpack('<I', read(paces[0] + 2, 4))[0], 4))[0] != 60.0:
         die('frame pacer at %#x: not 60 over the delta' % paces[0])
 
+    hooks = optional_hooks(img, lo, hi, base)
+
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     names = {hex(g) for g in getters}
     sites, counts, tails = [], {'int': 0, 'float': 0}, 0
@@ -446,6 +518,7 @@ def main():
         'frame_wait_sites': ['0x%08x' % s for s in waits],
         'frame_net_clock': '0x%08x' % clocks[0],
     }
+    out['hooks'].update(hooks)
     if len(net_waits) == 1:
         out['wraps']['frame_net_wait'] = '0x%08x' % net_waits[0]
     if args.dry_run:

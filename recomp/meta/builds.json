@@ -1908,7 +1908,15 @@
         "fx_draw": "0x10046070",
         "model_draw": "0x1002b6e0",
         "skin_part": "0x1002ddf4",
-        "particle_op": "0x1004a9e1"
+        "particle_op": "0x1004a9e1",
+        "frame_gate1": "0x100a5ba9",
+        "frame_gate2": "0x100c6bbc",
+        "frame_gate3": "0x100c6be2",
+        "frame_gate4": "0x100c6c08",
+        "frame_gate5": "0x100c7100",
+        "frame_gate6": "0x100c8a74",
+        "frame_gate7": "0x100a51f5",
+        "frame_gate_back": "0x100a51fb"
       },
       "wraps": {
         "parse_input": "0x10080dc0",
