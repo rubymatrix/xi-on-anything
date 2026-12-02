@@ -116,6 +116,16 @@ Uint64 SDL_GetTicks(void)
 {
 	return GetTickCount64();
 }
+Uint64 SDL_GetTicksNS(void)
+{
+	LARGE_INTEGER c, f;
+
+	QueryPerformanceCounter(&c);
+	QueryPerformanceFrequency(&f);
+	return (Uint64)(c.QuadPart / f.QuadPart) * 1000000000u +
+	       (Uint64)(c.QuadPart % f.QuadPart) * 1000000000u /
+		       (Uint64)f.QuadPart;
+}
 int SDL_GetAtomicInt(SDL_AtomicInt *a)
 {
 	return (int)InterlockedCompareExchange((volatile LONG *)&a->value, 0,
@@ -197,6 +207,15 @@ static int push(const SDL_Event *e)
 	return ok;
 }
 
+bool SDL_PushEvent(SDL_Event *event)
+{
+	if (!event)
+		return false;
+	if (!event->common.timestamp)
+		event->common.timestamp = SDL_GetTicksNS();
+	return push(event);
+}
+
 bool SDL_PollEvent(SDL_Event *e)
 {
 	AcquireSRWLockExclusive(&g_qlock);
@@ -217,6 +236,7 @@ struct SDL_Window {
 static SDL_Window g_window;
 static volatile LONG g_view_w = 1920, g_view_h = 1080;
 static int g_have_window;
+static LONG g_keyboard_focus;
 
 SDL_Window *SDL_CreateWindow(const char *title, int w, int h,
 			     SDL_WindowFlags flags)
@@ -230,6 +250,13 @@ void SDL_DestroyWindow(SDL_Window *w)
 {
 	(void)w;
 	g_have_window = 0;
+}
+SDL_Window *SDL_GetKeyboardFocus(void)
+{
+	if (!g_have_window ||
+	    !InterlockedCompareExchange(&g_keyboard_focus, 0, 0))
+		return NULL;
+	return &g_window;
 }
 SDL_WindowID SDL_GetWindowID(SDL_Window *w)
 {
@@ -667,6 +694,8 @@ void uwp_mouse_wheel(float dy)
 void uwp_focus(int on)
 {
 	SDL_Event e;
+
+	InterlockedExchange(&g_keyboard_focus, on != 0);
 	memset(&e, 0, sizeof e);
 	e.type = on ? SDL_EVENT_WINDOW_FOCUS_GAINED :
 		      SDL_EVENT_WINDOW_FOCUS_LOST;

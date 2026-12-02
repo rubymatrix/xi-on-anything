@@ -13,6 +13,7 @@ The addon host (LuaJIT) is not built: host/addons_none.c stands in for it.
 --node builds for Node.js instead of a page, to run the game headless while
 the web pieces are built. Game files are read straight from disk through
 NODERAWFS. Output: build/web-node/host64.js.
+The Node build also tests SDL focus, nanosecond ticks and event delivery.
 
 Output goes to build/web/ (or build/web-node/), never anywhere served
 publicly. The wasm is translated from the player's own FFXiMain.dll (Square
@@ -95,6 +96,14 @@ def main():
         stand_ins = sorted(set(re.findall(r'\bfunction _(SDL_\w+)\(', fh.read())))
     if stand_ins:
         sys.exit('build_web: SDL functions missing from platforms/web/sdl_web.c: ' + ' '.join(stand_ins))
+    if a.node:
+        test = os.path.join(out, 'sdl_web_test.js')
+        test_objs = bp.compile_stale(
+            ['platforms/web/sdl_web.c', 'tests/runtime/sdl_web_test.c'],
+            'build/web-obj/sdl-test', [])
+        bp.run(['emcc', '-O2', '-o', test] + test_objs
+               + ['-pthread', '-sENVIRONMENT=node', '-sEXIT_RUNTIME=1'])
+        bp.run(['node', test])
     if not a.node:
         # the build's id, in each page's ?v= (index.html's XI_BUILD): the wasm and the pages, hashed
         h = hashlib.sha1()

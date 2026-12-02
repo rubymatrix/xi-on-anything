@@ -663,18 +663,29 @@ def heaptest(env):
     run(['build\\heap_lock_test.exe'], env)
 
 
+def sdltest(env):
+    """Tests Xbox SDL focus, ticks and events without starting the app."""
+    sdl_inc, _ = sdl3()
+    objs = compile_stale(env, ['platforms\\xbox\\sdl_uwp.c',
+                               'tests\\runtime\\sdl_uwp_test.c'],
+                         'build\\sdltest', sdl_inc, CFLAGS64)
+    run(['link', '/nologo', '/OUT:build\\sdl_uwp_test.exe',
+         '/MACHINE:X64'] + objs, env)
+    run(['build\\sdl_uwp_test.exe'], env)
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else 'difftest'
     targets = {'difftest': difftest, 'host': host, 'boot64': boot64, 'host64': host64, 'host64-gl': host64_gl,
                'host64-headless': host64_headless, 'uwp-lib': uwp_lib,
                'gfxtest': gfxtest, 'gfxtest-gl': gfxtest_gl,
-               'heaptest': heaptest}
+               'heaptest': heaptest, 'sdltest': sdltest}
     if what not in targets:
         raise SystemExit('targets: ' + ', '.join(targets))
     env = msvc_env('x64' if what in ('boot64', 'host64', 'host64-gl', 'host64-headless', 'uwp-lib', 'gfxtest',
-                                     'gfxtest-gl', 'heaptest') else 'x86')
+                                     'gfxtest-gl', 'heaptest', 'sdltest') else 'x86')
     # the others translate the game: they need the build prepare.py chose
-    if what not in ('gfxtest', 'gfxtest-gl', 'heaptest'):
+    if what not in ('gfxtest', 'gfxtest-gl', 'heaptest', 'sdltest'):
         if BUILD is None:
             buildinfo.current()  # exits: run tools/prepare.py first
         write_build_h()

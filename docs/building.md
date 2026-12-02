@@ -129,6 +129,10 @@ FSR DLLs (about 57 MB); offline, it uses FSR 1.
 `python tools/build.py heaptest` checks concurrent guest heap allocations.
 It needs no game data.
 
+`python tools/build.py sdltest` checks Xbox SDL focus,
+nanosecond ticks and queued-event delivery on Windows without starting the app.
+`build_web.py --node` runs those checks for the web stand-in.
+
 ## Android (experimental)
 
 See [platforms/android-dev.md](platforms/android-dev.md).
