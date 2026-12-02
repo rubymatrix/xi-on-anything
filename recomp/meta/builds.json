@@ -1932,7 +1932,22 @@
         "frame_vcount2": "0x100aae1b",
         "frame_vstep2": "0x100aae43",
         "frame_remote1": "0x1008d35d",
-        "frame_remote2": "0x1008d5cd"
+        "frame_remote2": "0x1008d5cd",
+        "frame_tick_mount": "0x1008ba1e",
+        "frame_tick_emote": "0x1008be92",
+        "frame_tick_caret": "0x101b9638",
+        "frame_tick_menu1": "0x10217ece",
+        "frame_tick_menu2": "0x10219899",
+        "frame_tick_menu3": "0x1024081c",
+        "frame_tick_menu4": "0x10241151",
+        "frame_tick_net": "0x10202919",
+        "frame_poll1": "0x102176c3",
+        "frame_poll2": "0x10217ae3",
+        "frame_turn_sub1": "0x1024f4f2",
+        "frame_turn_add1": "0x1024f4fa",
+        "frame_turn_sub2": "0x1024f5a8",
+        "frame_turn_add2": "0x1024f5b0",
+        "frame_wind": "0x1018a0af"
       },
       "wraps": {
         "parse_input": "0x10080dc0",

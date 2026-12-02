@@ -71,6 +71,18 @@ needs:
                       position, (target - position) / R a sixtieth: after
                       fild R, the host takes off the part of a sixtieth
                       already spent, so the move ends on the target. Optional
+  frame_tick_*        (hooks) counters stepped once a drawn frame: a mount's
+                      load wait, a trust's emote, the chat caret, four menu
+                      cursors, the network icon. The host makes each step
+                      the frame's whole sixtieths, the game's 60 fps pace.
+                      Optional, as a group
+  frame_poll1..2      (hooks) the help desk's polls, (int)(dt / 2) a frame
+                      (none past 30 fps): made one for each 30th of a second
+                      the frame crosses. Optional
+  frame_turn_sub1..2, frame_turn_add1..2, frame_wind
+                      (hooks) a fixed step a drawn frame (the character
+                      preview's turn, cloth wind's gust), made k times the
+                      frame's delta. Optional
   frame_int_sites     the getters' return addresses whose caller truncates the delta (or a value
                       made from it: t = (int)(t - dt), n = (int)dt, i += (int)(dt * k)) into
                       integer state. A fraction there would round every frame's step to the same
@@ -90,6 +102,7 @@ Given a fraction, neither counts down past 60 fps (issue #98).
 """
 import argparse
 import json
+import math
 import os
 import re
 import struct
@@ -208,6 +221,43 @@ REMOTE1 = pat('0fbfaef0000000 896c2418 e8 ? ? ? ? e8 ? ? ? ? 3be8 7e ?'
 # movsx ecx,ax; mov [esp+0x18],ecx; fild [esp+0x18]; fld [esi+0x24];
 # fsub [esi+4]
 REMOTE2 = pat('0fbfc8 894c2418 db442418 d94624 d86604')
+# Counters stepped once a drawn frame (+1 each draw), hooked where the step
+# is about to be stored or masked: (hook name, pattern, offset of the hook).
+# Optional, as a group.
+TICKS = [
+    # a mount's load wait: inc eax; mov [esi+0x1cc],eax; mov ecx,[esi+0xa4]
+    ('frame_tick_mount', pat('40 8986cc010000 8b8ea4000000'), 1),
+    # a trust's emote (weapon hidden): mov ecx,[esi+0x1cc]; inc ecx;
+    # test bl,bl; mov [esi+0x1cc],ecx
+    ('frame_tick_emote', pat('8b8ecc010000 41 84db 898ecc010000'), 9),
+    # the chat caret's blink, a cycle of 26 at [esi+0x20]
+    ('frame_tick_caret', pat('8b4620 83f819 c644241000 7c09 c7462000000000'
+                             ' eb0e 83f80a 7c05 c644241001 40 894620'), 0x21),
+    # menu cursors, cycles of 24: inc ax, then and eax,0xffff (two),
+    # inc [esi+0x1c], inc eax
+    ('frame_tick_menu1', pat('668b452c c1e802 99 f7fe 8b01 8b0c90 e8 ? ? ? ?'
+                             ' 668b452c b918000000 6640'), 0x20),
+    ('frame_tick_menu2', pat('668b86c2020000 03d3 b906000000 c1e802 52 99'
+                             ' f7f9 8b07 8b0c90 e8 ? ? ? ? 668b86c2020000'
+                             ' b918000000 6640'), 0x2e),
+    ('frame_tick_menu3', pat('8b461c 83c206 bf06000000 52 33d2 c1e802 f7f7'
+                             ' 8b01 8b0c90 e8 ? ? ? ? ff461c'), 0x20),
+    ('frame_tick_menu4', pat('8b462c bf06000000 99 83e203 8b09 03c2 c1f802'
+                             ' 99 f7ff 8b0c91 e8 ? ? ? ? 8b462c 5f 40'
+                             ' 89462c'), 0x23),
+    # the network icon's frame: inc esi; mov [counter],esi
+    ('frame_tick_net', pat('c1e81f 03d0 bb0b000000 8bc6 2bda 99 f7fb 46'
+                           ' 8935'), 0x12),
+]
+# The help desk's polls: n = (int)(dt * 0.5), hooked at mov edi,eax after
+# _ftol. Two.
+POLLS = pat('515657 e8 ? ? ? ? d80d k e8 ? ? ? ? 8bf8 33f6 85ff 7e')
+# The character preview's turn, a fixed angle a draw: fsub [k]; jmp;
+# fadd [k]; fstp [esp+0x40]. Yaw and pitch.
+TURNS = pat('d825 k eb06 d805 ? ? ? ? d95c2440')
+# Cloth wind's gust, down by 0.01 a draw: fld [esi+0x134]; fsub [k];
+# fst [esi+0x134]; fcomp
+WIND = pat('d98634010000 d825 k d99634010000 d81d')
 PACE = re.compile(re.escape(bytes.fromhex('d95e2cd905')) + b'(....)' + re.escape(bytes.fromhex('d87628')), re.S)
 
 
@@ -399,6 +449,24 @@ def optional_hooks(img, lo, hi, base):
         for i, a in enumerate(remotes):
             out[f'frame_remote{i + 1}'] = a
 
+    draws = {name: hits(rx, off) for name, rx, off in TICKS}
+    if all(want(name, v, 1, 'frame_tick*') for name, v in draws.items()):
+        out.update({name: v[0] for name, v in draws.items()})
+
+    polls = hits(POLLS, 0x13, 0.5)
+    if want('help desk polls', polls, 2, 'frame_poll*'):
+        for i, a in enumerate(polls):
+            out[f'frame_poll{i + 1}'] = a
+
+    turns = hits(TURNS, 0, math.radians(6))
+    if want('preview turns', turns, 2, 'frame_turn*'):
+        for i, a in enumerate(turns):
+            out[f'frame_turn_sub{i + 1}'] = a
+            out[f'frame_turn_add{i + 1}'] = a + 8
+
+    winds = hits(WIND, 6, 0.01)
+    if want('wind gust', winds, 1, 'frame_wind'):
+        out['frame_wind'] = winds[0]
     return {k: f'0x{v:08x}' for k, v in out.items()}
 
 

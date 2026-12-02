@@ -715,6 +715,111 @@ static void frame_remote(Guest *g)
 }
 #endif
 
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_TICK_MOUNT) && \
+	defined(FFXI_HOOK_FRAME_TICK_NET)
+#define HAVE_TICKS 1
+extern GuestFn rt_hook_frame_tick_mount, rt_hook_frame_tick_emote,
+	rt_hook_frame_tick_caret, rt_hook_frame_tick_menu1,
+	rt_hook_frame_tick_menu2, rt_hook_frame_tick_menu3,
+	rt_hook_frame_tick_menu4, rt_hook_frame_tick_net;
+
+/*
+ * Counters the game steps by 1 a drawn frame: a mount's load wait, a
+ * trust's emote, the chat caret's blink, the menu cursors and the network
+ * icon. Uncapped they run as fast as the frames. Each step is made the
+ * frame's whole sixtieths (none on most frames past 60 fps), the game's
+ * own 60 fps pace. Hooked with the step in a register, about to be stored.
+ */
+static uint32_t tick_more(void)
+{
+	return g_on && g_mode == MODE_SPLIT ? g_whole - 1 : 0;
+}
+
+static void frame_tick_eax(Guest *g)
+{
+	g->eax += tick_more();
+}
+
+/* a mount's wait acts on one exact count, so its step is at most 1 */
+static void frame_tick_mount(Guest *g)
+{
+	if (tick_more() == (uint32_t)-1)
+		--g->eax;
+}
+
+static void frame_tick_ecx(Guest *g)
+{
+	g->ecx += tick_more();
+}
+
+static void frame_tick_esi(Guest *g)
+{
+	g->esi += tick_more();
+}
+
+/* after inc [esi+0x1c] */
+static void frame_tick_mem(Guest *g)
+{
+	wr32(g->esi + 0x1c, rd32(g->esi + 0x1c) + tick_more());
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_POLL1) && \
+	defined(FFXI_HOOK_FRAME_POLL2)
+#define HAVE_POLLS 1
+extern GuestFn rt_hook_frame_poll1, rt_hook_frame_poll2;
+
+/*
+ * The help desk polls (int)(dt / 2) times a frame, so never past 30 fps.
+ * After _ftol: once for each 30th of a second the frame ends.
+ */
+static void frame_poll(Guest *g)
+{
+	if (g_on && g_mode == MODE_SPLIT)
+		g->eax = (g_ticks >> 1) - ((g_ticks - g_whole) >> 1);
+}
+#endif
+
+#if HAVE_FRAME && defined(FFXI_HOOK_FRAME_TURN_SUB1) && \
+	defined(FFXI_HOOK_FRAME_TURN_ADD2) && defined(FFXI_HOOK_FRAME_WIND)
+#define HAVE_STEPS 1
+extern GuestFn rt_hook_frame_turn_sub1, rt_hook_frame_turn_add1,
+	rt_hook_frame_turn_sub2, rt_hook_frame_turn_add2, rt_hook_frame_wind;
+
+/*
+ * A fixed step a drawn frame: the character preview's turn (fsub or fadd
+ * of the angle) and cloth wind's gust (fsub). Before the instruction, with
+ * its constant at the instruction plus 2: the step becomes k times the
+ * frame's delta.
+ */
+static void step(Guest *g, uint32_t at, double sign)
+{
+	if (g_on && g_mode == MODE_SPLIT)
+		ST(0) += sign * rdf32(rd32(at + 2)) * (1.0 - g_dt);
+}
+
+static void frame_turn_sub1(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_SUB1, 1.0);
+}
+static void frame_turn_add1(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_ADD1, -1.0);
+}
+static void frame_turn_sub2(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_SUB2, 1.0);
+}
+static void frame_turn_add2(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_TURN_ADD2, -1.0);
+}
+static void frame_wind(Guest *g)
+{
+	step(g, FFXI_HOOK_FRAME_WIND, 1.0);
+}
+#endif
+
 int frame_supported(void)
 {
 #if HAVE_FRAME
@@ -776,6 +881,25 @@ void frame_setup(void)
 #endif
 #if HAVE_REMOTE
 	rt_hook_frame_remote1 = rt_hook_frame_remote2 = frame_remote;
+#endif
+#if HAVE_TICKS
+	rt_hook_frame_tick_mount = frame_tick_mount;
+	rt_hook_frame_tick_caret = frame_tick_eax;
+	rt_hook_frame_tick_menu1 = rt_hook_frame_tick_menu2 = frame_tick_eax;
+	rt_hook_frame_tick_menu4 = frame_tick_eax;
+	rt_hook_frame_tick_emote = frame_tick_ecx;
+	rt_hook_frame_tick_net = frame_tick_esi;
+	rt_hook_frame_tick_menu3 = frame_tick_mem;
+#endif
+#if HAVE_POLLS
+	rt_hook_frame_poll1 = rt_hook_frame_poll2 = frame_poll;
+#endif
+#if HAVE_STEPS
+	rt_hook_frame_turn_sub1 = frame_turn_sub1;
+	rt_hook_frame_turn_add1 = frame_turn_add1;
+	rt_hook_frame_turn_sub2 = frame_turn_sub2;
+	rt_hook_frame_turn_add2 = frame_turn_add2;
+	rt_hook_frame_wind = frame_wind;
 #endif
 #if HAVE_LOOPS
 	rt_hook_frame_kmul1 = frame_kmul1, rt_hook_frame_kmul2 = frame_kmul2;
