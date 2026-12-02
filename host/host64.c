@@ -1350,6 +1350,9 @@ static void focus_weather_set(const void *data)
 {
 	const FocusWeather *f = (const FocusWeather *)data;
 	gfx_set_focus(f->has_p ? f->p : NULL);
+#if !defined(FFXI_WII)
+	d3d8_grass_focus(f->has_p ? f->p : NULL);
+#endif
 	if (f->set_weather)
 		gfx_set_weather(f->weather);
 }
