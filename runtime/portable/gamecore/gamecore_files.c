@@ -10,8 +10,8 @@
  * Choices where the spec left a design decision (docs/client-native-arm64.md,
  * R3.1 progress): patch.ver is keyed from the Interface value of the game's
  * registry key, as retail. option.bin is read, not written back. The profanity
- * filter is off (LSB checks names server-side). There is no storage server ("NO
- * DATA"). Message lines use our own English wording.
+ * filter is off (LSB checks names server-side). The settings backup is kept in
+ * a local file. Message lines use our own English wording.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -780,9 +780,122 @@ static void s475_format_id(Guest *g)
 	RETC(buf + (uint32_t)o);
 }
 
-/* 463/464/465: the server-side config backup. There is no storage server: nothing stored. */
+/*
+ * 463-465, 1535, 1536: the config menu's "save/load settings to server".
+ * Retail POL sends the FFXI%d.DAT image to a Square Enix storage server. We
+ * keep the one stored copy in a file under pub\home00\ instead. Like retail,
+ * there is one job at a time, its handle is 0, and 465 polls it to 100.
+ *
+ * When a job ends, the info block (0x110 bytes) at its out pointer gets
+ * +0 size, +4 save time (Unix seconds), +8 1535's third argument, +0xc 1,
+ * +0xd format byte (1; FFXiMain treats 2 as an older layout), +0x10 the name.
+ * It is all zero when nothing is stored.
+ */
+#define BACKUP_MAX 0x200000u
+#define BACKUP_MAGIC 0x42534958u /* "XISB" */
+#define BACKUP_HDR 0x118u /* magic, size, time, arg, name[0x100], format */
+
+enum { JOB_FREE, JOB_QUERY, JOB_UPLOAD, JOB_DOWNLOAD };
+static struct {
+	int kind;
+	uint32_t out, buf, cap;
+	uint32_t result; /* an upload's result, set when it starts */
+} g_backup;
+
+static int backup_path(char *host, size_t n, int tmp)
+{
+	char dir[1024], path[1100];
+
+	core_path(0x11, 0, NULL, dir, sizeof(dir));
+	snprintf(path, sizeof(path), "%ssettings_backup%s", dir,
+		 tmp ? ".tmp" : ".bin");
+	return vfs_host_path(path, host, n);
+}
+
+static void le32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+	       (uint32_t)p[3] << 24;
+}
+
+/* The stored file, checked; NULL if there is none or it is damaged. */
+static uint8_t *backup_load(size_t *n)
+{
+	char host[1400];
+	uint8_t *f = backup_path(host, sizeof(host), 0) ?
+			     plat_read_file(host, n) :
+			     NULL;
+	if (f && (*n < BACKUP_HDR || get_le32(f) != BACKUP_MAGIC ||
+		  get_le32(f + 4) > BACKUP_MAX ||
+		  get_le32(f + 4) != *n - BACKUP_HDR)) {
+		rt_log("[recomp] gamecore: %s is damaged, ignoring it\n", host);
+		free(f);
+		f = NULL;
+	}
+	return f;
+}
+
+static void backup_info(uint32_t out, const uint8_t *f)
+{
+	if (!out)
+		return;
+	memset(GUEST_PTR(out), 0, 0x110);
+	if (!f)
+		return;
+	wr32(out, get_le32(f + 4));
+	wr32(out + 4, get_le32(f + 8));
+	wr32(out + 8, get_le32(f + 12));
+	wr8(out + 0xc, 1);
+	wr8(out + 0xd, f[0x114]);
+	memcpy(GUEST_PTR(out + 0x10), f + 0x10, 0xff);
+}
+
+static uint32_t backup_save(uint32_t data, uint32_t size, uint32_t arg,
+			    uint32_t name)
+{
+	char tmp[1400], host[1400];
+	uint8_t hdr[BACKUP_HDR] = { 0 };
+
+	le32(hdr, BACKUP_MAGIC);
+	le32(hdr + 4, size);
+	le32(hdr + 8, (uint32_t)(plat_wall_ms() / 1000));
+	le32(hdr + 12, arg);
+	if (name)
+		strncpy((char *)hdr + 0x10, (const char *)GUEST_PTR(name),
+			0xff);
+	hdr[0x114] = 1;
+	if (!backup_path(tmp, sizeof(tmp), 1) ||
+	    !backup_path(host, sizeof(host), 0))
+		return 0xFFFFE3E2u;
+	PlatFile *f =
+		plat_file_open(tmp, PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE);
+	if (!f) {
+		rt_log("[recomp] gamecore: cannot write %s\n", tmp);
+		return 0xFFFFE3E2u;
+	}
+	int ok = plat_file_write(f, hdr, BACKUP_HDR) == BACKUP_HDR &&
+		 (!size ||
+		  plat_file_write(f, GUEST_PTR(data), size) == (int64_t)size);
+	plat_file_close(f);
+	if (!ok || !plat_rename(tmp, host)) {
+		rt_log("[recomp] gamecore: cannot save %s\n", host);
+		plat_unlink(tmp);
+		return 0xFFFFE3E2u;
+	}
+	return 100;
+}
+
 static void s463_backup_cancel(Guest *g)
 {
+	g_backup.kind = JOB_FREE;
 	RETC(0);
 }
 
@@ -790,12 +903,65 @@ static void s464_backup_query(Guest *g)
 {
 	if (!ARG(0))
 		RETC(0xFFFFEC00u);
-	wr32(ARG(0), 0);
+	if (g_backup.kind != JOB_FREE)
+		RETC(0xFFFFFF00u);
+	g_backup.kind = JOB_QUERY;
+	g_backup.out = ARG(0);
 	RETC(0);
 }
 
+/* (data, size, arg, name "%s-%d") */
+static void s1535_backup_upload(Guest *g)
+{
+	if (ARG(1) > BACKUP_MAX)
+		RETC(0xFFFFE3E1u);
+	if (!ARG(0) && ARG(1))
+		RETC(0xFFFFEC00u);
+	if (g_backup.kind != JOB_FREE)
+		RETC(0xFFFFFF00u);
+	g_backup.kind = JOB_UPLOAD;
+	g_backup.result = backup_save(ARG(0), ARG(1), ARG(2), ARG(3));
+	RETC(0);
+}
+
+/* (buffer, size, info) */
+static void s1536_backup_download(Guest *g)
+{
+	if (!ARG(0) || !ARG(1))
+		RETC(0xFFFFEC00u);
+	if (g_backup.kind != JOB_FREE)
+		RETC(0xFFFFFF00u);
+	g_backup.kind = JOB_DOWNLOAD;
+	g_backup.buf = ARG(0);
+	g_backup.cap = ARG(1);
+	g_backup.out = ARG(2);
+	RETC(0);
+}
+
+/* The work happens here, in one poll: 100 done, < 0 error. */
 static void s465_backup_poll(Guest *g)
 {
+	int kind = g_backup.kind;
+
+	if (ARG(0) != 0 || kind == JOB_FREE)
+		RETC(0xFFFFEBF0u);
+	g_backup.kind = JOB_FREE;
+	if (kind == JOB_UPLOAD)
+		RETC(g_backup.result);
+	size_t n = 0;
+	uint8_t *f = backup_load(&n);
+
+	if (kind == JOB_DOWNLOAD && f) {
+		uint32_t size = get_le32(f + 4);
+
+		if (size > g_backup.cap) {
+			free(f);
+			RETC(0xFFFFEBFDu);
+		}
+		memcpy(GUEST_PTR(g_backup.buf), f + BACKUP_HDR, size);
+	}
+	backup_info(g_backup.out, f);
+	free(f);
 	RETC(100);
 }
 
@@ -1157,6 +1323,8 @@ static const GamecoreSlot FILES_SLOTS[] = {
 	{ 0x73c, s463_backup_cancel },
 	{ 0x740, s464_backup_query },
 	{ 0x744, s465_backup_poll },
+	{ 0x17fc, s1535_backup_upload },
+	{ 0x1800, s1536_backup_download },
 	{ 0x11c0, s1136_valid_name },
 	{ 0x1438, s1136_valid_name }, /* 1294: the same body */
 	{ 0x11bc, s1135_shot_scan },
