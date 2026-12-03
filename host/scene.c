@@ -501,8 +501,8 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	if (day < 1.0f)
 		night_grade(e->sun_col, day), night_grade(e->sun2_col, day),
 			night_grade(e->ambient, day);
-	if (env)
-		sky_colours(env, e->ambient, e->sun_col);
+	/* no env: the manager's defaults, keyed by 1, never a guest pointer */
+	sky_colours(env ? env : 1, e->ambient, e->sun_col);
 	e->fog[0] = fstart, e->fog[1] = fend > fstart ? fend : fstart + 1.0f;
 	e->fog[2] =
 		gfx_fx_get("fog_modern") > 0.0f ?
