@@ -625,19 +625,26 @@ static int quality_now(void)
 	return NQUALITY;
 }
 
+static void fx_put(const char *key, float v);
+
 /*
  * Once the renderer is up: a settings file at a level gets that level's
  * tuning for the keys it does not name. An older file's Medium takes
- * today's Medium.
+ * today's Medium. The file keeps its old values until the next save.
  */
 static void quality_fill(void)
 {
 	int q = quality_now();
 
 	if (q == NQUALITY && quality_is(OLD_MEDIUM)) {
+		int was = g_fx_touched;
+
 		q = 1;
 		for (int i = 0; i < NQUALITY_KEYS; ++i)
-			gfx_fx_set(QUALITY_KEYS[i], QUALITY[q][i]);
+			if (fabsf(gfx_fx_get(QUALITY_KEYS[i]) - QUALITY[q][i]) >
+			    1e-3f)
+				fx_put(QUALITY_KEYS[i], QUALITY[q][i]);
+		g_fx_touched = was;
 		fprintf(stderr,
 			"[modern] Overall Quality: an older Medium, set to today's\n");
 	}
@@ -1812,9 +1819,10 @@ static void save_display(void)
 
 static void save(void)
 {
+	/* keys put without a touch (quality_fill) wait for the next save */
 	if (g_fx_touched)
-		save_fx();
-	g_fx_touched = 0, g_nfx_keys = 0;
+		save_fx(), g_nfx_keys = 0;
+	g_fx_touched = 0;
 	if (g_host_touched && g_data_dir[0]) {
 		char path[1100];
 		join(g_data_dir, "modern.cfg", path, sizeof path);
