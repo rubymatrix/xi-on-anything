@@ -1671,22 +1671,35 @@ static void sh_LoadCursorFromFileA(Guest *g)
 {
 	RET(0x00030002u, 1);
 }
+/*
+ * The system pointer shows, as on Windows, while ShowCursor's count is at
+ * least 0 and the cursor set is not NULL. The game's window class has no
+ * cursor, and with the Hardware Mouse off (0021 = 0, the default) the game
+ * draws its own and hides the system one with SetCursor(NULL); before, that
+ * was ignored and both pointers showed, one over the other.
+ */
+static void cursor_apply(void)
+{
+	if (!g_sdl_up)
+		return;
+	if (g_cursor_count >= 0 && g_cursor)
+		SDL_ShowCursor();
+	else
+		SDL_HideCursor();
+}
+
 static void sh_SetCursor(Guest *g)
 {
 	uint32_t old = g_cursor;
 	g_cursor = ARG(0);
+	cursor_apply();
 	RET(old, 1);
 }
 
 static void sh_ShowCursor(Guest *g)
 {
 	g_cursor_count += ARG(0) ? 1 : -1;
-	if (g_sdl_up) {
-		if (g_cursor_count >= 0)
-			SDL_ShowCursor();
-		else
-			SDL_HideCursor();
-	}
+	cursor_apply();
 	RET((uint32_t)g_cursor_count, 1);
 }
 
