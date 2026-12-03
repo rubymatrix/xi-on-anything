@@ -663,8 +663,6 @@ static float get(const Row *r)
 	const List *l = list_of(r->key);
 	if (l)
 		return (float)list_at(l);
-	if (!strcmp(r->key, "@bg"))
-		return (float)g_bg;
 	if (!strcmp(r->key, "@mode"))
 		return (float)g_mode;
 	if (!strcmp(r->key,
@@ -728,8 +726,6 @@ static void set(const Row *r, float v)
 	else if (l || !strcmp(r->key, "@mode")) {
 		if (l)
 			list_set(l, (int)v);
-		else if (!strcmp(r->key, "@bg"))
-			g_bg = (int)v;
 		else
 			g_mode = (int)v;
 		if (l || !strcmp(r->key, "@mode"))
@@ -889,15 +885,19 @@ static const Row DISPLAY_ROWS[] = {
 	  0,
 	  0,
 	  "Keeps the menus in a box of this shape on a wide screen." },
-	{ "Background Resolution",
-	  "@bg",
+	{ "Render Scale",
+	  "render_scale",
 	  CHOICE,
-	  4,
-	  { "2048", "4096", "6144", "8192" },
-	  { 2048, 4096, 6144, 8192 },
+	  5,
+	  { "50%", "67%", "85%", "100%", "150%" },
+	  { 0.5f, 0.67f, 0.85f, 1.0f, 1.5f },
 	  0,
 	  0,
-	  "The size the world is drawn at before it fits the window. From the next start." },
+#ifdef __APPLE__
+	  "How many pixels the world is drawn with, against the window. Lower is faster. The menus stay sharp." },
+#else
+	  "How many pixels the world is drawn with, against the window. Lower is faster. The menus stay sharp. From the next start." },
+#endif
 	HEADER_ROW("Performance"),
 	{ "Frame Rate",
 	  "@fps",
@@ -950,7 +950,7 @@ static const Row GRAPHICS_ROWS[] = {
 	  { 0, 1 },
 	  0,
 	  0,
-	  "Smooths the world's jagged edges." },
+	  "Smooths the world's jagged edges. Skipped while Temporal upscaling runs; it anti-aliases itself." },
 	{ "Texture Filtering",
 	  "aniso",
 	  CHOICE,
@@ -984,11 +984,11 @@ static const Row GRAPHICS_ROWS[] = {
 	  "upscale",
 	  CHOICE,
 	  3,
-	  { "Off", "Spatial", "Temporal" },
+	  { "Off", "Spatial", "Temporal (beta)" },
 	  { 0, 1, 2 },
 	  0,
 	  0,
-	  "Draws the world at fewer pixels and makes it up to the window's with MetalFX. Temporal is sharper and smooths edges too." },
+	  "Draws the world at fewer pixels and fills in the rest with MetalFX. Works when Render Scale is under 100%. Temporal is sharper but new: thin posts can show dark specks." },
 #elif defined(_WIN32)
 	{ "Upscaling",
 	  "upscale",
@@ -1000,21 +1000,15 @@ static const Row GRAPHICS_ROWS[] = {
 	  0,
 	  "Draws the world at fewer pixels and makes it up to the window's. FSR 4 on a Radeon RX 6000 or later, FSR 3.1 on other GPUs. From the next start." },
 #else
-    { "Upscaling", "upscale", CHOICE, 2, { "Off", "FSR 1" }, { 0, 1 }, 0, 0,
-        "Draws the world at fewer pixels and makes it up to the window's with FSR 1. From the next start." },
-#endif
-	{ "Render Scale",
-	  "upscale_scale",
+	{ "Upscaling",
+	  "upscale",
 	  CHOICE,
-	  3,
-	  { "Quality", "Balanced", "Performance" },
-	  { 0.77f, 0.67f, 0.5f },
+	  2,
+	  { "Off", "FSR 1" },
+	  { 0, 1 },
 	  0,
 	  0,
-#ifdef __APPLE__
-	  "How many pixels the world is drawn at before upscaling: Quality the most, Performance the fewest." },
-#else
-	  "How many pixels the world is drawn at before upscaling: Quality the most, Performance the fewest. From the next start." },
+	  "Draws the world at fewer pixels and makes it up to the window's with FSR 1. From the next start." },
 #endif
 	{ "Upscale Sharpening",
 	  "upscale_sharpen",
@@ -1760,7 +1754,9 @@ static void save_fx(void)
 
 /*
  * Writes the display values into the settings file. Their lines are rewritten
- * in place, the rest kept, and any missing ones added.
+ * in place, the rest kept, and any missing ones added. The background's
+ * lines (0003, 0004) are kept as they are and never added: the host sizes
+ * the world from the window (host64.c world_size), and never saves it.
  */
 static void save_display(void)
 {
@@ -1792,7 +1788,7 @@ static void save_display(void)
 			if (line[0] == '"' && !strncmp(line + 1, NAMES[i], 4) &&
 			    line[5] == '"')
 				k = i;
-		if (k < 0)
+		if (k < 0 || k == 2 || k == 3)
 			fputs(line, out);
 		else if (!written[k]) {
 			fprintf(out, "\"%s\"=dword:%08x%s", NAMES[k],
@@ -1806,7 +1802,7 @@ static void save_display(void)
 		fprintf(out,
 			"REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI]\r\n");
 	for (int i = 0; i < 7; ++i)
-		if (!written[i])
+		if (!written[i] && i != 2 && i != 3)
 			fprintf(out, "\"%s\"=dword:%08x%s", NAMES[i],
 				(unsigned)v[i], crlf ? "\r\n" : "\n");
 	if (fclose(out) || !SDL_RenamePath(tmp, g_settings_reg))

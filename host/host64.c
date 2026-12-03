@@ -1404,7 +1404,7 @@ static void shadow_focus(void)
 #include "cachedir.h"
 /*
  * Reads an fx setting before the back end does, in gfx_fx.c's order:
- * fx.txt's line, else FFXI_FX_<KEY>, else def.
+ * FFXI_FX_<KEY>, else fx.txt's line, else def.
  */
 static float fx_peek(const char *key, float def)
 {
@@ -1414,7 +1414,10 @@ static float fx_peek(const char *key, float def)
 		if (*c >= 'a' && *c <= 'z')
 			*c -= 32;
 	const char *e = getenv(name);
-	float v = e && *e ? (float)atof(e) : def;
+
+	if (e && *e)
+		return (float)atof(e);
+	float v = def;
 	const char *file = getenv("FFXI_FX_FILE");
 	char path[1024], dir[900];
 	if (file && *file)
@@ -1436,39 +1439,73 @@ static float fx_peek(const char *key, float def)
 	return v;
 }
 
+#endif
+#if !defined(FFXI_WII) && !defined(__SWITCH__)
 /*
- * FSR 1 (upscale), on Direct3D 12 and Linux's Vulkan.
+ * The world's size. The game draws its 3D into a background of 0003 x
+ * 0004 pixels, then copies it onto the window (0001 x 0002). The settings
+ * file's background (2048 to 8192 square) draws far more pixels than the
+ * window shows. This makes it the window's size instead. It is read by
+ * the game but never saved, so the player's file keeps its own value.
  *
- * The game draws its world into a background of the back buffer's size
- * times upscale_scale. This replaces its Background Resolution (2048 to
- * 8192 across, drawn larger than the screen and shrunk). The back end
- * scales it to the screen through EASU and RCAS.
+ * Metal scales the world itself, live (render_scale, gfx_metal.m up_sync).
+ * On Windows and Linux the world is the window's size times render_scale,
+ * set here at start.
+ * With upscale on (FSR) it is at most 1.
  *
- * The override is read by the game but never saved. With upscale off, the
- * next run has the player's own setting again.
- *
- * Metal's MetalFX draws the world smaller itself. Android's Vulkan and
- * WebGPU have no upscaler, so their background stays as it is.
+ * FFXI_WORLD_SIZE=<w>x<h> (or <n> for a square) sets another size, and
+ * FFXI_WORLD_SIZE=config keeps the settings file's.
  */
-static void upscale_background(void)
+static void world_size(void)
 {
-	if (fx_peek("upscale", 0.0f) < 0.5f)
-		return;
 	static const char KEY[] =
 		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
-	uint32_t w = 0, h = 0;
-	if (!reg_get_dword(KEY, "0001", &w) ||
-	    !reg_get_dword(KEY, "0002", &h) || w < 320 || h < 240)
+	const char *env = getenv("FFXI_WORLD_SIZE");
+	uint32_t w = 0, h = 0, bw, bh;
+	float scale = 1.0f;
+	const char *why = "the window's size";
+
+	if (env && !strcmp(env, "config")) {
+		fprintf(stderr,
+			"[recomp] world: the settings file's size (FFXI_WORLD_SIZE)\n");
 		return;
-	float scale = fx_peek("upscale_scale", 0.67f);
-	scale = scale < 0.5f ? 0.5f : scale > 1.0f ? 1.0f : scale;
-	uint32_t bw = (uint32_t)(w * scale + 0.5f) & ~1u,
-		 bh = (uint32_t)(h * scale + 0.5f) & ~1u;
+	}
+	if (!reg_get_dword(KEY, "0001", &w) || !reg_get_dword(KEY, "0002", &h))
+		w = h = 0;
+	if (env && *env) {
+		if (sscanf(env, "%ux%u", &bw, &bh) < 2)
+			bh = bw = (uint32_t)strtoul(env, NULL, 10);
+		why = "FFXI_WORLD_SIZE";
+	} else {
+		if (w < 320 || h < 240)
+			return;
+#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+		int up = fx_peek("upscale", 0.0f) >= 0.5f;
+
+		/* upscale_scale: render_scale's old name (gfx_render_scale) */
+		scale = fx_peek("render_scale", -1.0f);
+		if (scale < 0.0f)
+			scale = up ? fx_peek("upscale_scale", 1.0f) : 1.0f;
+		scale = scale < 0.33f ? 0.33f : scale > 2.0f ? 2.0f : scale;
+		if (up && scale > 1.0f)
+			scale = 1.0f;
+		if (scale != 1.0f)
+			why = "the window's size x render_scale";
+#endif
+		bw = (uint32_t)(w * scale + 0.5f);
+		bh = (uint32_t)(h * scale + 0.5f);
+	}
+	if (bw < 256 || bh < 256 || bw > 8192 || bh > 8192) {
+		fprintf(stderr,
+			"[recomp] world: %s out of range, the settings file's size kept\n",
+			why);
+		return;
+	}
+	bw &= ~1u, bh &= ~1u;
 	reg_override_dword(KEY, "0003", bw);
 	reg_override_dword(KEY, "0004", bh);
-	fprintf(stderr,
-		"[recomp] upscaling: the world drawn at %ux%u and made up to %ux%u (FSR 1)\n",
-		bw, bh, w, h);
+	fprintf(stderr, "[recomp] world %ux%u for a window of %ux%u (%s)\n", bw,
+		bh, w, h, why);
 }
 #endif
 #ifdef FFXI_WII
@@ -2808,9 +2845,6 @@ int main(int argc, char **argv)
 #if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	reg_env_overrides();
 #endif
-#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-	upscale_background();
-#endif
 #ifdef FFXI_MOBILE
 #ifdef FFXI_SAVE_USER_DATA
 	user32_background_hook = save_user_data;
@@ -2876,6 +2910,9 @@ int main(int argc, char **argv)
 		g_switch_menu_w = (int)v[4],
 		g_switch_menu_h = (int)v[5]; /* switch_fit keeps them */
 	}
+#endif
+#if !defined(FFXI_WII) && !defined(__SWITCH__)
+	world_size(); /* after display_fit_start, which sizes a phone */
 #endif
 	{
 		/*

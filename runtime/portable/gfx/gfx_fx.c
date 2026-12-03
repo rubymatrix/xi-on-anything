@@ -168,9 +168,11 @@ static const struct {
 	{ "lod", offsetof(GfxFxSettings, lod), 0.0f },
 	/*
 	 * Not an effect: anti-aliasing of the finished scene, 0 none, 1 FXAA
-	 * (scene_aa). Works with or without the effects.
+	 * (scene_aa; Metal, Direct3D 12, Vulkan). Works with or without the
+	 * effects. Metal with MetalFX takes temporal AA instead by default
+	 * (upscale 2, gfx_fx_default).
 	 */
-	{ "aa", offsetof(GfxFxSettings, aa), 0.0f },
+	{ "aa", offsetof(GfxFxSettings, aa), 1.0f },
 	/*
 	 * Sun bounce light: strength (0 none), how far a lit surface throws it,
 	 * and how far from the camera it is gathered (the gather map's extent).
@@ -579,9 +581,8 @@ static const struct {
 	 *   1 spatial (MetalFX spatial scaler: one frame at a time)
 	 *   2 temporal (MetalFX temporal scaler: uses past frames through
 	 *     jittered pixels, depth and camera motion; also anti-aliases)
-	 * upscale_scale: world pixels across over back buffer pixels, 0.5 to 1
-	 * (1 is anti-aliasing alone, temporal only). 0.67 is MetalFX's quality
-	 * ratio; below it the picture softens, the spatial scaler most.
+	 * upscale_scale: the old name of render_scale, read when the settings
+	 * have it and not render_scale, with upscale on (gfx_render_scale).
 	 * Temporal samples world textures at the back buffer size's mips (a
 	 * negative mip bias). upscale_sharpen is contrast-adaptive sharpening
 	 * of the output (0 none; the spatial scaler sharpens on its own).
@@ -589,7 +590,7 @@ static const struct {
 	 * Back ends:
 	 *   Metal: MetalFX (gfx_metal.m up_*).
 	 *   Direct3D 12 and Linux Vulkan: the host draws the world smaller
-	 *     (host64.c upscale_background, reads upscale_scale at start) and
+	 *     (host64.c world_size, reads render_scale at start) and
 	 *     the back end upscales where the game puts it on screen. 1 is
 	 *     FSR 1 (EASU, then RCAS at upscale_sharpen: fsr_view / fsr_srv).
 	 *     2 on Direct3D 12 is AMD's FSR SDK (FSR 4 on Radeon RX 6000 or
@@ -598,6 +599,19 @@ static const struct {
 	 *   Android Vulkan and WebGPU: none yet.
 	 */
 	{ "upscale", offsetof(GfxFxSettings, upscale), 0.0f },
+	/*
+	 * World pixels across over window pixels, 0.33 to 2. Lower is faster;
+	 * the menus stay at the window's size. Metal changes it live (up_sync:
+	 * MetalFX when upscale is on and the scale is 0.5 to 1, else
+	 * bilinear). Elsewhere the host sizes the world at start (world_size).
+	 */
+	{ "render_scale", offsetof(GfxFxSettings, render_scale), 1.0f },
+	/*
+	 * Metal: 1 runs MetalFX's temporal AA at render scale 1 too. 0 gives
+	 * FXAA there (aa), and temporal only below 1, where it replaces pixels.
+	 * Temporal at 1 cost about 3 ms over FXAA on an M1 Max.
+	 */
+	{ "upscale_native", offsetof(GfxFxSettings, upscale_native), 0.0f },
 	{ "upscale_scale", offsetof(GfxFxSettings, upscale_scale), 0.67f },
 	{ "upscale_sharpen", offsetof(GfxFxSettings, upscale_sharpen), 0.25f },
 	/*
