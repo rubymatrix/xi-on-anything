@@ -466,6 +466,10 @@ void gfx_fx_set(const char *key, float v);
  * unknown key.
  */
 float gfx_fx_get(const char *key);
+/* World pixels across over window pixels (render_scale, 0.33 to 2). */
+float gfx_render_scale(void);
+/* A back end's own default for key, unless the environment or fx file has it */
+void gfx_fx_default(const char *key, float v);
 /* The scene effects' last frames (what the shadows were drawn from), one line each, to a file. */
 void gfx_trace_dump(const char *path);
 /* The local player's place in the world (world units, as the game's entity holds it), for effects
@@ -681,6 +685,7 @@ typedef struct GfxShadowCascade {
 	float texel; /* world units a texel */
 	float depth; /* world units over z 0..1 */
 	uint32_t valid; /* drawn at least once */
+	float sdir[4]; /* the light it was drawn from; w 0: the frame's sdir */
 } GfxShadowCascade;
 typedef struct GfxShadowFrame {
 	uint32_t size; /* texels across each map */
@@ -694,6 +699,13 @@ typedef struct GfxShadowFrame {
 	float soft_tan; /* contact-hardening soft shadows: tan of the light's angular radius (0: off, the fixed filter) */
 	GfxShadowCascade c[GFX_SHADOW_CASCADES];
 	int32_t redraw; /* the zone's layer of this cascade drawn again from the items below; -1 none */
+	/*
+	 * With gfx_shadow_multi: every cascade drawn again (redraw is the
+	 * lowest), each from its own run of the items, item_at[c] on for
+	 * item_n[c]. 0 or one bit: redraw alone, from all the items.
+	 */
+	uint32_t redraw_mask;
+	uint32_t item_at[GFX_SHADOW_CASCADES], item_n[GFX_SHADOW_CASCADES];
 	const float
 		*world; /* 16 floats an instance (the items' inst indexes it) */
 	uint32_t nworld;
@@ -704,6 +716,12 @@ typedef struct GfxShadowFrame {
 } GfxShadowFrame;
 /* Before the batch's gfx_world_draw: the shadows' layers drawn as the frame says; f NULL or dir.w 0 ends them. */
 void gfx_shadow_begin(const GfxShadowFrame *f);
+/*
+ * The back end draws several cascades in one gfx_shadow_begin (redraw_mask).
+ * Set by it at start.
+ */
+extern int gfx_shadow_multi;
+
 /*
  * FFXI_FRAME_DUMP (Metal): one frame in gfx_dump_every is dumped (0 off).
  * Frames written and dropped (the writers fell behind) so far.

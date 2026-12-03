@@ -533,10 +533,16 @@ static void list_set(List *l, int i)
  * Graphics' Overall Quality: the scene renderer's settings at each level. The
  * older effects' lighting is off under it.
  * - Low: lit per vertex; no shadows, lamps, occlusion or post effects.
- * - Medium: lit per pixel into a float target, soft sun shadows (Low taps),
- *   lamps with two shadowed, occlusion low, highlights, shafts and bloom.
+ * - Medium: lit per pixel into a float target, hard sun shadows (3 x 1536,
+ *   no character layers), lamps with two shadowed, occlusion low,
+ *   highlights, shafts and bloom.
  * - Max: everything at its highest, as in tools/replay/showcase-fx.txt.
  * Any other mix is Custom.
+ *
+ * QUALITY_KEYS are compared to find the level. TUNING_KEYS are set by a level
+ * but not compared: they have no row, and an older settings file may not
+ * name them. quality_fill gives a matched level's tuning to the keys the file
+ * leaves out.
  */
 static const char *const QUALITY_KEYS[] = { "scene",
 					    "scene_hdr",
@@ -563,32 +569,82 @@ static const char *const QUALITY_KEYS[] = { "scene",
 					    "shadow",
 					    "rays",
 					    "bloom" };
+enum { NTUNING_KEYS = 8 };
+static const char *const TUNING_KEYS[NTUNING_KEYS] = {
+	"scene_shadow_cascades", "scene_shadow_chars", "scene_shadow_band",
+	"scene_shadow_roll",	 "scene_shadow_fine",  "scene_ao_res",
+	"scene_gi_rate",	 "upscale_native"
+};
 enum {
 	NQUALITY_KEYS = sizeof QUALITY_KEYS / sizeof QUALITY_KEYS[0],
 	NQUALITY = 3,
+	TUNING_ROLL = 3,
 };
 static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	{ 1, 0, 0, 0, 0, 1, 2048, 0, 0, 0, 2, 0, 1,
 	  0, 0, 0, 0, 0, 0, 0,	  0, 0, 0, 0, 0 }, /* Low */
-	{ 2, 1, 1, 1, 1, 1, 2048, 1, 2, 0, 2, 1, 1,
+	{ 2, 1, 1, 1, 1, 0, 1536, 1, 2, 0, 2, 1, 1,
 	  1, 1, 1, 0, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Medium */
 	{ 2, 1, 1, 1, 1, 2, 2048, 1, 4, 1, 2, 1, 2,
 	  1, 1, 1, 1, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Max */
 };
+static const float TUNING[NQUALITY][NTUNING_KEYS] = {
+	{ 4, 1, 1, 0, 0.004f, 2, 0, 0 }, /* Low */
+	{ 3, 0, 0, 3, 0.008f, 2, 0, 0 }, /* Medium */
+	{ 4, 1, 1, 3, 0.004f, 2, 0, 0 }, /* Max */
+};
+
+/* Medium as older builds saved it: 4 x 2048 maps, Low soft taps. */
+static const float OLD_MEDIUM[NQUALITY_KEYS] = { 2, 1, 1, 1, 1, 1, 2048, 1, 2,
+						 0, 2, 1, 1, 1, 1, 1,	 0, 1,
+						 0, 0, 0, 0, 0, 0, 0 };
+
+/* Roll 3 needs every cascade drawable in one frame; elsewhere roll 0. */
+static float tuning(int q, int i)
+{
+	if (i == TUNING_ROLL && !gfx_shadow_multi)
+		return 0.0f;
+	return TUNING[q][i];
+}
+
+static int quality_is(const float *v)
+{
+	for (int i = 0; i < NQUALITY_KEYS; ++i)
+		if (fabsf(gfx_fx_get(QUALITY_KEYS[i]) - v[i]) >
+		    1e-3f * (v[i] > 1 ? v[i] : 1))
+			return 0;
+	return 1;
+}
 
 /* The level the settings are at, or NQUALITY (Custom) for none. */
 static int quality_now(void)
 {
-	for (int q = 0; q < NQUALITY; ++q) {
-		int i = 0;
-		while (i < NQUALITY_KEYS &&
-		       fabsf(gfx_fx_get(QUALITY_KEYS[i]) - QUALITY[q][i]) <=
-			       1e-3f * (QUALITY[q][i] > 1 ? QUALITY[q][i] : 1))
-			++i;
-		if (i == NQUALITY_KEYS)
+	for (int q = 0; q < NQUALITY; ++q)
+		if (quality_is(QUALITY[q]))
 			return q;
-	}
 	return NQUALITY;
+}
+
+/*
+ * Once the renderer is up: a settings file at a level gets that level's
+ * tuning for the keys it does not name. An older file's Medium takes
+ * today's Medium.
+ */
+static void quality_fill(void)
+{
+	int q = quality_now();
+
+	if (q == NQUALITY && quality_is(OLD_MEDIUM)) {
+		q = 1;
+		for (int i = 0; i < NQUALITY_KEYS; ++i)
+			gfx_fx_set(QUALITY_KEYS[i], QUALITY[q][i]);
+		fprintf(stderr,
+			"[modern] Overall Quality: an older Medium, set to today's\n");
+	}
+	if (q == NQUALITY)
+		return;
+	for (int i = 0; i < NTUNING_KEYS; ++i)
+		gfx_fx_default(TUNING_KEYS[i], tuning(q, i));
 }
 
 static float get(const Row *r)
@@ -662,7 +718,7 @@ static void set(const Row *r, float v)
 		padmap_set(pmap_ctl(r->key), (int)v);
 	else if (l == &g_pad)
 		pad_set(atoi(r->key + 4), (int)v);
-	else if (l || !strcmp(r->key, "@bg") || !strcmp(r->key, "@mode")) {
+	else if (l || !strcmp(r->key, "@mode")) {
 		if (l)
 			list_set(l, (int)v);
 		else if (!strcmp(r->key, "@bg"))
@@ -699,9 +755,12 @@ static void set(const Row *r, float v)
 	} else if (!strcmp(r->key, "@renderer")) {
 		fx_put("scene", v);
 	} else if (!strcmp(r->key, "@quality")) {
-		if ((int)v < NQUALITY) /* Custom: the settings as they are */
+		if ((int)v < NQUALITY) { /* Custom: the settings as they are */
 			for (int i = 0; i < NQUALITY_KEYS; ++i)
 				fx_put(QUALITY_KEYS[i], QUALITY[(int)v][i]);
+			for (int i = 0; i < NTUNING_KEYS; ++i)
+				fx_put(TUNING_KEYS[i], tuning((int)v, i));
+		}
 	} else if (!strcmp(r->key, "@nameplates") ||
 		   !strcmp(r->key, "@nameplate_size")) {
 		if (r->key[10] == 's' && g_setup.nameplate_fix)
@@ -1067,18 +1126,18 @@ static const Row SHADOWS_ROWS[] = {
 	{ "Soft Quality",
 	  "shadow_soft_q",
 	  CHOICE,
-	  2,
-	  { "Low", "High" },
-	  { 1, 2 },
+	  3,
+	  { "Hard", "Low", "High" },
+	  { 0, 1, 2 },
 	  0,
 	  0,
-	  "How many samples a soft edge takes. Low is lightest on the GPU." },
+	  "How many samples a soft edge takes. Hard takes one and is lightest on the GPU." },
 	{ "Detail",
 	  "scene_shadow_size",
 	  CHOICE,
-	  3,
-	  { "Normal", "High", "Ultra" },
-	  { 2048, 4096, 8192 },
+	  5,
+	  { "Low", "Medium", "Normal", "High", "Ultra" },
+	  { 1024, 1536, 2048, 4096, 8192 },
 	  0,
 	  0,
 	  "Sharper shadows close up. Higher uses more video memory." },
@@ -5577,6 +5636,8 @@ void modern_frame(void)
 	if (!g_scratch)
 		g_scratch = gheap_alloc(64, 1);
 #endif
+	if (frames == 30)
+		quality_fill();
 	if (state == 0) {
 		/*
 		 * Without this build's addresses there is nothing to call. A

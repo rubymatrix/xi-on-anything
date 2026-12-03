@@ -44,7 +44,13 @@ typedef struct GfxFxSettings {
 		upscale, upscale_scale, upscale_sharpen, grass, grass_radius,
 		grass_density, grass_height, grass_width, grass_slope,
 		grass_wind;
-	float scene_shadow_low, scene_shadow_tilt;
+	float scene_shadow_low, scene_shadow_tilt, sky_chase, scene_veil;
+	float layers;
+	float scene_shadow_cascades, scene_ao_res, scene_gi_rate;
+	float scene_shadow_probe, render_scale, upscale_native;
+	float sky_clock_scale, sky_clock_offset, sky_clock_game;
+	float scene_shadow_chars, scene_shadow_band, scene_shadow_roll;
+	float scene_shadow_fine;
 } GfxFxSettings;
 
 extern GfxFxSettings g_fxs;

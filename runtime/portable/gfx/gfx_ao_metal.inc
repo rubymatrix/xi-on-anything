@@ -8,7 +8,8 @@
  * AO is made once a frame at half size when the scene is done (gfx_scene_done,
  * before post effects). It uses the depth the zone and characters drew with, so
  * a character darkens the ground at its feet. Steps:
- *   ao_prep     half-size depth: nearest of each 2x2, as view distance
+ *   ao_prep     half-size depth: nearest of each 2x2 (4x4 at quarter
+ *               size, scene_ao_res), as view distance
  *               (0 is sky).
  *   ao_gtao     ground-truth AO (Jimenez et al. 2016, as XeGTAO). Per
  *               pixel, slices around the view find the horizon each way
@@ -77,9 +78,10 @@ static const char AO_KERNELS_MSL[] =
 	"                    texture2d<float, access::write> hz [[texture(1)]], uint2 p [[thread_position_in_grid]]) {\n"
 	"  if (p.x >= uint(U.hs.x) || p.y >= uint(U.hs.y)) return;\n"
 	"  uint2 b = uint2(U.vp.xy + floor(float2(p) * U.vp.zw * U.hs.zw)), hi = uint2(dt.get_width(), dt.get_height()) - 1u;\n"
+	"  uint2 n = uint2(clamp(ceil(U.vp.zw * U.hs.zw), 1.0, 4.0));\n" /* 2x2 at half size, 4x4 at quarter */
 	"  float z = 1e30;\n"
-	"  for (uint k = 0; k < 4u; ++k) {\n"
-	"    float d = dt.read(min(b + uint2(k & 1u, k >> 1), hi));\n"
+	"  for (uint k = 0; k < n.x * n.y; ++k) {\n"
+	"    float d = dt.read(min(b + uint2(k % n.x, k / n.x), hi));\n"
 	/*
 	 * sky, or nothing drawn irradiance map texels across, inside the border
 	 * distance map texels across
@@ -358,12 +360,14 @@ static void ao_make(GfxTex *color)
 	@autoreleasepool {
 		flush_pass();
 		/*
-		 * Half the viewport wide, and as tall as keeps texels square on
-		 * screen. The scene target can be a square stretched to the
-		 * window; the projection gives the window's shape.
+		 * Half (or a quarter, scene_ao_res) the viewport wide, and
+		 * as tall as keeps texels square on screen. The scene target
+		 * can be a square stretched to the window; the projection
+		 * gives the window's shape.
 		 */
 		const float *P = g_ao.proj;
-		uint32_t hw = (g_ao.vp[2] + 1) / 2;
+		uint32_t div = g_fxs.scene_ao_res >= 3.0f ? 4 : 2;
+		uint32_t hw = (g_ao.vp[2] + div - 1) / div;
 		float sq = P[5] != 0.0f ? fabsf(P[0] / P[5]) : 1.0f;
 		uint32_t hh = (uint32_t)((float)hw * sq + 0.5f);
 		if (hh > g_ao.vp[3])

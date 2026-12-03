@@ -6764,124 +6764,132 @@ static void water_bind(void)
  * is pushed a texel toward the light and one to five texels along its normal,
  * more as the surface turns from the light. Otherwise long grazing faces shade
  * themselves in stripes. The two near cascades take four compares a texel
- * apart, the rest one; each is the hardware's 2x2 filter. Returns 1 lit, 0 in
- * shadow, with strength applied.
+ * apart, the rest one; each is the hardware's 2x2 filter. k_soft 0
+ * takes one everywhere. Returns 1 lit, 0 in shadow, with strength applied.
  */
-#define SHADOW_MSL                                                                                                                                                                          \
-	"struct SH { float4x4 m[4]; float4 cas[4]; float4 cbox[4]; float4 dir; float4 cam; float4 info; float4x4 cm[4];\n"                                                                  \
-	"            float4 ctx; float4 pk; float4 sdir; };\n"                                                                                                                              \
-	"static float sh_pcf(depth2d_array<float> t, sampler s, float2 uv, uint c, float z, float tx) {\n"                                                                                  \
-	"  if (c >= 2u) return t.sample_compare(s, uv, c, z);\n" /* far: the hardware's 2x2 alone */                                                                                        \
-	"  return 0.25 * (t.sample_compare(s, uv + float2(-0.5, -0.5) * tx, c, z) +\n"                                                                                                      \
-	"                 t.sample_compare(s, uv + float2(0.5, -0.5) * tx, c, z) +\n"                                                                                                       \
-	"                 t.sample_compare(s, uv + float2(-0.5, 0.5) * tx, c, z) +\n"                                                                                                       \
-	"                 t.sample_compare(s, uv + float2(0.5, 0.5) * tx, c, z));\n"                                                                                                        \
+#define SHADOW_MSL                                                                                                                                                                                         \
+	"struct SH { float4x4 m[4]; float4 cas[4]; float4 cbox[4]; float4 dir; float4 cam; float4 info; float4x4 cm[4];\n"                                                                                 \
+	"            float4 ctx; float4 pk; float4 sdir; float4 sdirc[4]; };\n"                                                                                                                            \
+	"static float sh_pcf(depth2d_array<float> t, sampler s, float2 uv, uint c, float z, float tx) {\n"                                                                                                 \
+	"  if (c >= 2u) return t.sample_compare(s, uv, c, z);\n" /* far: the hardware's 2x2 alone */                                                                                                       \
+	"  return 0.25 * (t.sample_compare(s, uv + float2(-0.5, -0.5) * tx, c, z) +\n"                                                                                                                     \
+	"                 t.sample_compare(s, uv + float2(0.5, -0.5) * tx, c, z) +\n"                                                                                                                      \
+	"                 t.sample_compare(s, uv + float2(-0.5, 0.5) * tx, c, z) +\n"                                                                                                                      \
+	"                 t.sample_compare(s, uv + float2(0.5, 0.5) * tx, c, z));\n"                                                                                                                       \
 	"}\n" /* the characters' layers: the fitted one when the point is in it (round the characters near the camera, a   \
      * texel some millimetres), else the cascade's own; nine of the hardware's 2x2 compares a texel apart (a 4x4    \
-     * footprint, smooth edges), the normal offset scaled to the layer's texel */                                                                \
-	"static float sh_cpcf(depth2d_array<float> t, sampler s, float2 uv, uint l, float z, float tx) {\n"                                                                                 \
-	"  float v = 0.0;\n"                                                                                                                                                                \
-	"  for (int y = -1; y <= 1; ++y)\n"                                                                                                                                                 \
-	"    for (int x = -1; x <= 1; ++x) v += t.sample_compare(s, uv + float2(x, y) * tx, l, z);\n"                                                                                       \
-	"  return v * (1.0 / 9.0);\n"                                                                                                                                                       \
+     * footprint, smooth edges), the normal offset scaled to the layer's texel */                                                                               \
+	"static float sh_cpcf(depth2d_array<float> t, sampler s, float2 uv, uint l, float z, float tx) {\n"                                                                                                \
+	"  float v = 0.0;\n"                                                                                                                                                                               \
+	"  for (int y = -1; y <= 1; ++y)\n"                                                                                                                                                                \
+	"    for (int x = -1; x <= 1; ++x) v += t.sample_compare(s, uv + float2(x, y) * tx, l, z);\n"                                                                                                      \
+	"  return v * (1.0 / 9.0);\n"                                                                                                                                                                      \
 	"}\n" /* contact-hardening soft shadows (shadow_softness; pk: the light's tan(angular radius), the blocker search's  \
      * gathers, the filter's taps): the blockers' mean depth round the point (gathers on a disc), then that   \
      * far from them times the light's size wide, in hardware 2x2 compares on a disc turned by a hash of the place \
      * (world-locked: still under a moving camera). A map's texel and depth in world units come from its matrix;  \
      * the depths are lowered along the receiver's slope by the disc's reach (no acne at grazing angles, the slope  \
-     * no blocker of itself); no blocker: lit, no filter; all blockers and a narrow penumbra: one compare */                                                              \
-	"static float2 sh_turn(float3 p) {\n"                                                                                                                                               \
-	"  float a = 6.2831853 * fract(52.9829189 * fract(dot(floor(p * 40.0), float3(0.06711056, 0.00583715, 0.1234567))));\n"                                                             \
-	"  return float2(cos(a), sin(a));\n"                                                                                                                                                \
-	"}\n"                                                                                                                                                                               \
-	"constant float2 sh_disc[16] = { float2(0.1768, 0.0000), float2(-0.2258, 0.2068), float2(0.0346, -0.3938), float2(0.2846, 0.3712),\n"                                               \
-	"  float2(-0.5222, -0.0924), float2(0.4947, -0.3147), float2(-0.1655, 0.6155), float2(-0.3156, -0.6076),\n"                                                                         \
-	"  float2(0.6846, 0.2500), float2(-0.7123, 0.2940), float2(0.3434, -0.7337), float2(0.2537, 0.8089),\n"                                                                             \
-	"  float2(-0.7647, -0.4432), float2(0.8971, -0.1972), float2(-0.5475, 0.7788), float2(-0.1265, -0.9761) };\n"                                                                       \
-	"static float2 sh_vogel(int i, int n, float2 r) {\n"                                                                                                                                \
-	"  float2 q = sh_disc[i * (16 / n) + (16 / n - 1)];\n"                                                                                                                              \
-	"  return float2(q.x * r.x - q.y * r.y, q.x * r.y + q.y * r.x);\n"                                                                                                                  \
-	"}\n"                                                                                                                                                                               \
-	"static float sh_pcss(depth2d_array<float> t, sampler cs, float4x4 M, uint l, float2 uv, float z, float tx, float tl,\n"                                                            \
-	"                     int nb, int nf, float2 rot, float nl) {\n"                                                                                                                    \
-	"  constexpr sampler ps(coord::normalized, filter::nearest, address::clamp_to_edge);\n"                                                                                             \
-	"  float wpt = 2.0 * tx / length(float3(M[0][0], M[1][0], M[2][0]));\n"                                                                                                             \
-	"  float wpd = 1.0 / length(float3(M[0][2], M[1][2], M[2][2]));\n"                                                                                                                  \
-	"  float rs = clamp(tl * 6.0 / wpt, 1.0, 12.0);\n"                                                                                                                                  \
-	"  float sl = sqrt(1.0 - nl * nl) / max(nl, 0.2), zs = z - min(rs * wpt * sl, 1.0) / wpd;\n" /* the slope's own fall */                                                             \
-	"  float sum = 0.0, n = 0.0;\n"                                                                                                                                                     \
-	"  for (int i = 0; i < nb; ++i) {\n"                                                                                                                                                \
-	"    float4 d = t.gather(ps, uv + sh_vogel(i, 4, rot) * (rs * tx), l);\n"                                                                                                           \
-	"    float4 b = select(float4(0.0), float4(1.0), d < zs);\n"                                                                                                                        \
-	"    sum += dot(d, b), n += b.x + b.y + b.z + b.w;\n"                                                                                                                               \
-	"  }\n"                                                                                                                                                                             \
-	"  if (n == 0.0) return 1.0;\n"                                                                                                                                                     \
-	"  float pen = clamp((z - sum / n) * wpd * tl / wpt, 0.5, 12.0);\n"                                                                                                                 \
-	"  float zb = z - min(pen * wpt * sl, 0.5) / wpd;\n"                                                                                                                                \
-	"  if (n == 4.0 * float(nb) && pen < 1.5) return t.sample_compare(cs, uv, l, zb);\n"                                                                                                \
-	"  float v = 0.0;\n"                                                                                                                                                                \
-	"  for (int i = 0; i < nf; ++i) v += t.sample_compare(cs, uv + sh_vogel(i, nf, rot) * (pen * tx), l, zb);\n"                                                                        \
-	"  return v / float(nf);\n"                                                                                                                                                         \
-	"}\n"                                                                                                                                                                               \
-	"static float sh_char(constant SH& S, depth2d_array<float> cm, depth2d_array<float> ct, sampler cs, uint c, float3 wp,\n"                                                           \
-	"                     float3 n, float nl, bool soft) {\n"                                                                                                                           \
-	"  float off = 1.0 + 4.0 * sqrt(1.0 - nl * nl);\n"                                                                                                                                  \
-	"  float t = S.ctx.x;\n" /* the fitted layer, when there is one and the point is in it */                                                                                           \
-	"  if (t > 0.0) {\n"                                                                                                                                                                \
-	"    float4 h = S.cm[0] * float4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                                      \
-	"    float2 u0 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                       \
-	"    if (all(abs(h.xy) < 0.995)) return soft && S.pk.x > 0.0 ? sh_pcss(ct, cs, S.cm[0], 0u, u0, h.z, S.ctx.y, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl)\n" \
-	"                                                   : sh_cpcf(ct, cs, u0, 0u, h.z, S.ctx.y * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                  \
-	"  }\n"                                                                                                                                                                             \
-	"  if (c >= uint(S.info.y)) return 1.0;\n" /* the cascade's characters' layer, half size, only round them */                                                                        \
-	"  t = 2.0 * S.cas[c].y;\n"                                                                                                                                                         \
-	"  float4 h = S.cm[1u + c] * float4(wp + n * (t * off) + S.sdir.xyz * t, 1.0);\n"                                                                                                   \
-	"  float4 b = S.cbox[c];\n"                                                                                                                                                         \
-	"  if (any(abs(h.xy) > 0.995) || any(h.xy < b.xy) || any(h.xy > b.zw)) return 1.0;\n"                                                                                               \
-	"  float2 u1 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                         \
-	"  if (soft && S.pk.x > 0.0) return sh_pcss(cm, cs, S.cm[1u + c], c, u1, h.z, 2.0 * S.info.w, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl);\n"                \
-	"  return sh_cpcf(cm, cs, u1, c, h.z, 2.0 * S.info.w * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                                                        \
-	"}\n"                                                                                                                                                                               \
-	"static float sh_at(constant SH& S, depth2d_array<float> zm, depth2d_array<float> cm, depth2d_array<float> ct,\n"                                                                   \
-	"                   sampler cs, uint c,\n"                                                                                                                                          \
-	"                   float3 wp, float3 n, bool soft) {\n"                                                                                                                            \
-	"  float nl = saturate(dot(n, S.sdir.xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                                        \
-	"  float4 h = S.m[c] * float4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.sdir.xyz * t, 1.0);\n"                                                                           \
-	"  if (abs(h.x) > 0.995 || abs(h.y) > 0.995) return -1.0;\n"                                                                                                                        \
-	"  float2 uv = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                         \
-	"  float v;\n"                                                                                                                                                                      \
-	"  if (soft && S.pk.x > 0.0) {\n" /* soft: all the taps in the nearest cascade, half in the next, a quarter beyond */                                                               \
-	"    int k = c == 0u ? 1 : c == 1u ? 2 : 4;\n"                                                                                                                                      \
-	"    v = sh_pcss(zm, cs, S.m[c], c, uv, h.z, S.info.w, S.pk.x, max(int(S.pk.y) / k, 1), max(int(S.pk.z) / k, 4), sh_turn(wp), nl);\n"                                               \
-	"  } else\n"                                                                                                                                                                        \
-	"    v = soft && S.ctx.z > 1.01 && c < 2u ? sh_cpcf(zm, cs, uv, c, h.z, S.info.w * S.ctx.z) : sh_pcf(zm, cs, uv, c, h.z, S.info.w);\n" /* the moon's wider */                       \
-	"  if (nl < 0.15 && abs(n.y) < 0.5) {\n" /* a wall edge-on to the light: ledges stripe it; patchy there, it fades */                                                                \
-	"    float2 e = float2(2.0 * S.info.w, -2.0 * S.info.w);\n"                                                                                                                         \
-	"    float w = 0.25 * (zm.sample_compare(cs, uv + e.xx, c, h.z) + zm.sample_compare(cs, uv + e.xy, c, h.z) +\n"                                                                     \
-	"                      zm.sample_compare(cs, uv + e.yx, c, h.z) + zm.sample_compare(cs, uv + e.yy, c, h.z));\n"                                                                     \
-	"    v = mix(v, 1.0, (1.0 - nl / 0.15) * (1.0 - abs(2.0 * w - 1.0)));\n" /* a wall in shade throughout keeps it */                                                                  \
-	"  }\n"                                                                                                                                                                             \
-	"  if (v > 0.0 && S.info.y > 0.0) v = min(v, sh_char(S, cm, ct, cs, c, wp, n, nl, soft));\n"                                                                                        \
-	"  return v;\n"                                                                                                                                                                     \
-	"}\n"                                                                                                                                                                               \
-	"static float shadow(constant SH& S, depth2d_array<float> zm, depth2d_array<float> cm, depth2d_array<float> ct,\n"                                                                  \
-	"                    sampler cs, float3 wp,\n"                                                                                                                                      \
-	"                    float3 n, bool soft) {\n" /* soft: PCSS (the zone); a character's own the fixed filter */                                                                      \
-	"  float3 e = wp - S.cam.xyz;\n"                                                                                                                                                    \
-	"  float d = length(e);\n"                                                                                                                                                          \
-	"  uint nc = uint(S.info.x);\n"                                                                                                                                                     \
-	"  for (uint c = 0; c < nc; ++c) {\n"                                                                                                                                               \
-	"    if (S.cas[c].w == 0.0 || d > S.cas[c].x) continue;\n"                                                                                                                          \
-	"    float v = sh_at(S, zm, cm, ct, cs, c, wp, n, soft);\n"                                                                                                                         \
-	"    if (v < 0.0) continue;\n"                                                                                                                                                      \
-	"    float r = S.cas[c].x, f = saturate((d - 0.9 * r) / (0.1 * r));\n"                                                                                                              \
-	"    if (f > 0.0) {\n"                                                                                                                                                              \
-	"      float w = c + 1 < nc && S.cas[c + 1].w != 0.0 ? sh_at(S, zm, cm, ct, cs, c + 1, wp, n, soft) : 1.0;\n"                                                                       \
-	"      v = mix(v, w < 0.0 ? 1.0 : w, f);\n"                                                                                                                                         \
-	"    }\n"                                                                                                                                                                           \
-	"    return mix(1.0, v, S.info.z);\n"                                                                                                                                               \
-	"  }\n"                                                                                                                                                                             \
-	"  return 1.0;\n"                                                                                                                                                                   \
+     * no blocker of itself); no blocker: lit, no filter; all blockers and a narrow penumbra: one compare */                                                                             \
+	"static float2 sh_turn(float3 p) {\n"                                                                                                                                                              \
+	"  float a = 6.2831853 * fract(52.9829189 * fract(dot(floor(p * 40.0), float3(0.06711056, 0.00583715, 0.1234567))));\n"                                                                            \
+	"  return float2(cos(a), sin(a));\n"                                                                                                                                                               \
+	"}\n"                                                                                                                                                                                              \
+	"constant float2 sh_disc[16] = { float2(0.1768, 0.0000), float2(-0.2258, 0.2068), float2(0.0346, -0.3938), float2(0.2846, 0.3712),\n"                                                              \
+	"  float2(-0.5222, -0.0924), float2(0.4947, -0.3147), float2(-0.1655, 0.6155), float2(-0.3156, -0.6076),\n"                                                                                        \
+	"  float2(0.6846, 0.2500), float2(-0.7123, 0.2940), float2(0.3434, -0.7337), float2(0.2537, 0.8089),\n"                                                                                            \
+	"  float2(-0.7647, -0.4432), float2(0.8971, -0.1972), float2(-0.5475, 0.7788), float2(-0.1265, -0.9761) };\n"                                                                                      \
+	"static float2 sh_vogel(int i, int n, float2 r) {\n"                                                                                                                                               \
+	"  float2 q = sh_disc[i * (16 / n) + (16 / n - 1)];\n"                                                                                                                                             \
+	"  return float2(q.x * r.x - q.y * r.y, q.x * r.y + q.y * r.x);\n"                                                                                                                                 \
+	"}\n"                                                                                                                                                                                              \
+	"static float sh_pcss(depth2d_array<float> t, sampler cs, float4x4 M, uint l, float2 uv, float z, float tx, float tl,\n"                                                                           \
+	"                     int nb, int nf, float2 rot, float nl) {\n"                                                                                                                                   \
+	"  constexpr sampler ps(coord::normalized, filter::nearest, address::clamp_to_edge);\n"                                                                                                            \
+	"  float wpt = 2.0 * tx / length(float3(M[0][0], M[1][0], M[2][0]));\n"                                                                                                                            \
+	"  float wpd = 1.0 / length(float3(M[0][2], M[1][2], M[2][2]));\n"                                                                                                                                 \
+	"  float rs = clamp(tl * 6.0 / wpt, 1.0, 12.0);\n"                                                                                                                                                 \
+	"  float sl = sqrt(1.0 - nl * nl) / max(nl, 0.2), zs = z - min(rs * wpt * sl, 1.0) / wpd;\n" /* the slope's own fall */                                                                            \
+	"  float sum = 0.0, n = 0.0;\n"                                                                                                                                                                    \
+	"  for (int i = 0; i < nb; ++i) {\n"                                                                                                                                                               \
+	"    float4 d = t.gather(ps, uv + sh_vogel(i, 4, rot) * (rs * tx), l);\n"                                                                                                                          \
+	"    float4 b = select(float4(0.0), float4(1.0), d < zs);\n"                                                                                                                                       \
+	"    sum += dot(d, b), n += b.x + b.y + b.z + b.w;\n"                                                                                                                                              \
+	"  }\n"                                                                                                                                                                                            \
+	"  if (n == 0.0) return 1.0;\n"                                                                                                                                                                    \
+	"  float pen = clamp((z - sum / n) * wpd * tl / wpt, 0.5, 12.0);\n"                                                                                                                                \
+	"  float zb = z - min(pen * wpt * sl, 0.5) / wpd;\n"                                                                                                                                               \
+	"  if (n == 4.0 * float(nb) && pen < 1.5) return t.sample_compare(cs, uv, l, zb);\n"                                                                                                               \
+	"  float v = 0.0;\n"                                                                                                                                                                               \
+	"  for (int i = 0; i < nf; ++i) v += t.sample_compare(cs, uv + sh_vogel(i, nf, rot) * (pen * tx), l, zb);\n"                                                                                       \
+	"  return v / float(nf);\n"                                                                                                                                                                        \
+	"}\n"                                                                                                                                                                                              \
+	"static float sh_char(constant SH& S, depth2d_array<float> cm, depth2d_array<float> ct, sampler cs, uint c, float3 wp,\n"                                                                          \
+	"                     float3 n, float nl, bool soft) {\n"                                                                                                                                          \
+	"  float off = 1.0 + 4.0 * sqrt(1.0 - nl * nl);\n"                                                                                                                                                 \
+	"  float t = S.ctx.x;\n" /* the fitted layer, when there is one and the point is in it */                                                                                                          \
+	"  if (t > 0.0) {\n"                                                                                                                                                                               \
+	"    float4 h = S.cm[0] * float4(wp + n * (t * off) + S.sdirc[0].xyz * t, 1.0);\n"                                                                                                                 \
+	"    float2 u0 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                                      \
+	"    if (all(abs(h.xy) < 0.995) && k_soft == 0) return ct.sample_compare(cs, u0, 0u, h.z);\n"                                                                                                      \
+	"    if (all(abs(h.xy) < 0.995)) return k_soft == 2 && soft && S.pk.x > 0.0 ? sh_pcss(ct, cs, S.cm[0], 0u, u0, h.z, S.ctx.y, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl)\n" \
+	"                                                   : sh_cpcf(ct, cs, u0, 0u, h.z, S.ctx.y * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                                 \
+	"  }\n"                                                                                                                                                                                            \
+	"  if (c >= uint(S.info.y)) return 1.0;\n" /* the cascade's characters' layer, half size, only round them */                                                                                       \
+	"  t = 2.0 * S.cas[c].y;\n"                                                                                                                                                                        \
+	"  float4 h = S.cm[1u + c] * float4(wp + n * (t * off) + S.sdirc[c].xyz * t, 1.0);\n"                                                                                                              \
+	"  float4 b = S.cbox[c];\n"                                                                                                                                                                        \
+	"  if (any(abs(h.xy) > 0.995) || any(h.xy < b.xy) || any(h.xy > b.zw)) return 1.0;\n"                                                                                                              \
+	"  float2 u1 = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                                        \
+	"  if (k_soft == 2 && soft && S.pk.x > 0.0) return sh_pcss(cm, cs, S.cm[1u + c], c, u1, h.z, 2.0 * S.info.w, S.pk.x, max(int(S.pk.y) / 2, 1), int(S.pk.z) / 2, sh_turn(wp), nl);\n"                \
+	"  if (k_soft == 0) return cm.sample_compare(cs, u1, c, h.z);\n"                                                                                                                                   \
+	"  return sh_cpcf(cm, cs, u1, c, h.z, 2.0 * S.info.w * (soft ? max(S.ctx.z, 1.0) : 1.0));\n"                                                                                                       \
+	"}\n"                                                                                                                                                                                              \
+	"static float sh_at(constant SH& S, depth2d_array<float> zm, depth2d_array<float> cm, depth2d_array<float> ct,\n"                                                                                  \
+	"                   sampler cs, uint c,\n"                                                                                                                                                         \
+	"                   float3 wp, float3 n, bool soft) {\n"                                                                                                                                           \
+	"  float nl = saturate(dot(n, S.sdirc[c].xyz)), t = S.cas[c].y;\n" /* more the more the surface turns from it */                                                                                   \
+	"  float4 h = S.m[c] * float4(wp + n * (t * (1.0 + 4.0 * sqrt(1.0 - nl * nl))) + S.sdirc[c].xyz * t, 1.0);\n"                                                                                      \
+	"  if (abs(h.x) > 0.995 || abs(h.y) > 0.995) return -1.0;\n"                                                                                                                                       \
+	"  float2 uv = float2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5);\n"                                                                                                                                        \
+	"  float v;\n"                                                                                                                                                                                     \
+	"  if (k_soft == 2 && soft && S.pk.x > 0.0) {\n" /* soft: all the taps in the nearest cascade, half in the next, a quarter beyond */                                                               \
+	"    int k = c == 0u ? 1 : c == 1u ? 2 : 4;\n"                                                                                                                                                     \
+	"    v = sh_pcss(zm, cs, S.m[c], c, uv, h.z, S.info.w, S.pk.x, max(int(S.pk.y) / k, 1), max(int(S.pk.z) / k, 4), sh_turn(wp), nl);\n"                                                              \
+	"  } else\n"                                                                                                                                                                                       \
+	"    v = k_soft == 0 ? zm.sample_compare(cs, uv, c, h.z)\n" /* shadow_soft_q 0: hard */                                                                                                            \
+	"      : soft && S.ctx.z > 1.01 && c < 2u ? sh_cpcf(zm, cs, uv, c, h.z, S.info.w * S.ctx.z) : sh_pcf(zm, cs, uv, c, h.z, S.info.w);\n" /* the moon's wider */                                      \
+	"  if (nl < 0.15 && abs(n.y) < 0.5) {\n" /* a wall edge-on to the light: ledges stripe it; patchy there, it fades */                                                                               \
+	"    float2 e = float2(2.0 * S.info.w, -2.0 * S.info.w);\n"                                                                                                                                        \
+	"    float w = 0.25 * (zm.sample_compare(cs, uv + e.xx, c, h.z) + zm.sample_compare(cs, uv + e.xy, c, h.z) +\n"                                                                                    \
+	"                      zm.sample_compare(cs, uv + e.yx, c, h.z) + zm.sample_compare(cs, uv + e.yy, c, h.z));\n"                                                                                    \
+	"    v = mix(v, 1.0, (1.0 - nl / 0.15) * (1.0 - abs(2.0 * w - 1.0)));\n" /* a wall in shade throughout keeps it */                                                                                 \
+	"  }\n"                                                                                                                                                                                            \
+	"  if (k_charsh && v > 0.0 && S.info.y > 0.0) v = min(v, sh_char(S, cm, ct, cs, c, wp, n, nl, soft));\n"                                                                                           \
+	"  return v;\n"                                                                                                                                                                                    \
+	"}\n"                                                                                                                                                                                              \
+	"static float shadow(constant SH& S, depth2d_array<float> zm, depth2d_array<float> cm, depth2d_array<float> ct,\n"                                                                                 \
+	"                    sampler cs, float3 wp,\n"                                                                                                                                                     \
+	"                    float3 n, bool soft) {\n" /* soft: PCSS (the zone); a character's own the fixed filter */                                                                                     \
+	"  float3 e = wp - S.cam.xyz;\n"                                                                                                                                                                   \
+	"  float d = length(e);\n"                                                                                                                                                                         \
+	"  uint nc = uint(S.info.x);\n"                                                                                                                                                                    \
+	"  for (uint c = 0; c < nc; ++c) {\n"                                                                                                                                                              \
+	"    if (S.cas[c].w == 0.0 || d > S.cas[c].x) continue;\n"                                                                                                                                         \
+	"    if (k_probe == 1) return 1.0;\n" /* scene_shadow_probe: the cascade picked, no fetch */                                                                                                       \
+	"    if (k_probe == 2) {\n" /* one compare, nothing else */                                                                                                                                        \
+	"      float4 q = S.m[c] * float4(wp, 1.0);\n"                                                                                                                                                     \
+	"      return mix(1.0, zm.sample_compare(cs, float2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5), c, q.z), S.info.z);\n"                                                                                      \
+	"    }\n"                                                                                                                                                                                          \
+	"    float v = sh_at(S, zm, cm, ct, cs, c, wp, n, soft);\n"                                                                                                                                        \
+	"    if (v < 0.0) continue;\n"                                                                                                                                                                     \
+	"    float r = S.cas[c].x, f = saturate((d - 0.9 * r) / (0.1 * r));\n"                                                                                                                             \
+	"    if (k_band && f > 0.0) {\n"                                                                                                                                                                   \
+	"      float w = c + 1 < nc && S.cas[c + 1].w != 0.0 ? sh_at(S, zm, cm, ct, cs, c + 1, wp, n, soft) : 1.0;\n"                                                                                      \
+	"      v = mix(v, w < 0.0 ? 1.0 : w, f);\n"                                                                                                                                                        \
+	"    }\n"                                                                                                                                                                                          \
+	"    return mix(1.0, v, S.info.z);\n"                                                                                                                                                              \
+	"  }\n"                                                                                                                                                                                            \
+	"  return 1.0;\n"                                                                                                                                                                                  \
 	"}\n"
 
 static const char WORLD_MSL[] =
@@ -6893,7 +6901,11 @@ static const char WORLD_MSL[] =
 	"constant bool k_gi [[function_constant(3)]];\n"
 	"constant bool k_ao [[function_constant(4)]];\n"
 	"constant bool k_spec [[function_constant(5)]];\n"
-	"constant bool k_lamps [[function_constant(6)]];\n" SHADOW_MSL SPEC_MSL
+	"constant bool k_lamps [[function_constant(6)]];\n"
+	"constant int k_soft [[function_constant(7)]];\n" /* sh_variant */
+	"constant int k_probe [[function_constant(8)]];\n"
+	"constant bool k_charsh [[function_constant(9)]];\n"
+	"constant bool k_band [[function_constant(10)]];\n" SHADOW_MSL SPEC_MSL
 		LAMP_MSL GI_MSL AO_MSL
 	"struct WF { float4x4 vp; float4 params; };\n" /* params: alpha reference 0..255, the pixel-centre fixup */
 	"struct WL { float4 pos, diffuse, ambient, att; };\n"
@@ -7086,9 +7098,9 @@ static struct {
 	id<MTLLibrary> lib;
 	MTLVertexDescriptor *vd;
 	struct {
-		uint32_t key;
+		uint64_t key;
 		id<MTLRenderPipelineState> p;
-	} pipe[64];
+	} pipe[128];
 	uint32_t npipe;
 	id<MTLDepthStencilState> ds[2]; /* opaque (depth written), blended */
 } g_world;
@@ -7123,6 +7135,7 @@ typedef struct ShU {
 	float pk[4];
 	/* toward the light the maps are drawn from (dir: the light itself) */
 	float sdir[4];
+	float sdirc[GFX_SHADOW_CASCADES][4]; /* each cascade's own */
 } ShU;
 static struct {
 	int on; /* this batch's draws are shadowed */
@@ -7587,18 +7600,73 @@ static int spec_bind(id<MTLRenderCommandEncoder> e, int can)
 	return 1;
 }
 
+/*
+ * The sun's shadow lookup, built into the world and character pipelines:
+ * k_soft (0 one hard compare, 1 the fixed filter, 2 PCSS) in bits 0-1,
+ * k_probe in bits 2-3, then k_charsh (characters' layers looked up) and
+ * k_band (the blend into the next cascade). A new value of any builds new
+ * pipelines.
+ *
+ * scene_shadow_probe 3, 4 and 5 are the hard filter without the characters'
+ * layers, without the band, or without both. The character pipeline always
+ * looks up the characters' layers: it is how characters shade each other.
+ */
+enum { SV_CHARSH = 1 << 4, SV_BAND = 1 << 5 };
+
+static int32_t sh_variant(int chars)
+{
+	int32_t soft = g_fxs.shadow_soft_q < 0.5f   ? 0 :
+		       g_fxs.shadow_softness > 0.0f ? 2 :
+						      1;
+	int probe = (int)(g_fxs.scene_shadow_probe + 0.5f);
+	int32_t sv = g_fxs.scene_shadow_chars > 0.0f ? SV_CHARSH : 0;
+
+	if (g_fxs.scene_shadow_band > 0.0f)
+		sv |= SV_BAND;
+	if (probe == 1 || probe == 2)
+		sv |= probe << 2;
+	if (probe >= 3 && probe <= 5) {
+		soft = 0;
+		if (probe != 4)
+			sv &= ~SV_CHARSH;
+		if (probe != 3)
+			sv &= ~SV_BAND;
+	}
+	if (chars)
+		sv |= SV_CHARSH;
+	return sv | soft;
+}
+
+static void sh_constants(MTLFunctionConstantValues *fc, int32_t sv, int at)
+{
+	int32_t soft = sv & 3, probe = (sv >> 2) & 3;
+	bool charsh = (sv & SV_CHARSH) != 0, band = (sv & SV_BAND) != 0;
+
+	[fc setConstantValue:&soft type:MTLDataTypeInt atIndex:(NSUInteger)at];
+	[fc setConstantValue:&probe
+			type:MTLDataTypeInt
+		     atIndex:(NSUInteger)at + 1];
+	[fc setConstantValue:&charsh
+			type:MTLDataTypeBool
+		     atIndex:(NSUInteger)at + 2];
+	[fc setConstantValue:&band
+			type:MTLDataTypeBool
+		     atIndex:(NSUInteger)at + 3];
+}
+
 static id<MTLRenderPipelineState>
 world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 	       int spec, int lamps, MTLPixelFormat color, MTLPixelFormat depth,
 	       MTLPixelFormat stencil)
 {
-	uint32_t key = (uint32_t)pixel | (uint32_t)atest << 1 |
-		       (uint32_t)blend << 2 | (uint32_t)color << 3 |
-		       (uint32_t)depth << 13 |
-		       (uint32_t)(stencil != MTLPixelFormatInvalid) << 23 |
-		       (uint32_t)shadow << 24 | (uint32_t)gi << 25 |
-		       (uint32_t)ao << 26 | (uint32_t)spec << 27 |
-		       (uint32_t)lamps << 28;
+	int32_t sv = shadow ? sh_variant(0) : 0;
+	uint64_t key = (uint64_t)pixel | (uint64_t)atest << 1 |
+		       (uint64_t)blend << 2 | (uint64_t)color << 3 |
+		       (uint64_t)depth << 13 |
+		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 23 |
+		       (uint64_t)shadow << 24 | (uint64_t)gi << 25 |
+		       (uint64_t)ao << 26 | (uint64_t)spec << 27 |
+		       (uint64_t)lamps << 28 | (uint64_t)sv << 29;
 	for (uint32_t i = 0; i < g_world.npipe; ++i)
 		if (g_world.pipe[i].key == key)
 			return g_world.pipe[i].p;
@@ -7618,6 +7686,7 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 		[fc setConstantValue:&bo type:MTLDataTypeBool atIndex:4];
 		[fc setConstantValue:&bsp type:MTLDataTypeBool atIndex:5];
 		[fc setConstantValue:&bl type:MTLDataTypeBool atIndex:6];
+		sh_constants(fc, sv, 7);
 		NSError *err = nil;
 		id<MTLFunction> vf = [g_world.lib
 			newFunctionWithName:@"world_vs"
@@ -8046,7 +8115,11 @@ static const char CHARS_MSL[] =
 	"constant bool k_gi [[function_constant(1)]];\n"
 	"constant bool k_ao [[function_constant(2)]];\n"
 	"constant bool k_spec [[function_constant(3)]];\n"
-	"constant bool k_lamps [[function_constant(4)]];\n" SHADOW_MSL SPEC_MSL
+	"constant bool k_lamps [[function_constant(4)]];\n"
+	"constant int k_soft [[function_constant(5)]];\n" /* sh_variant */
+	"constant int k_probe [[function_constant(6)]];\n"
+	"constant bool k_charsh [[function_constant(7)]];\n"
+	"constant bool k_band [[function_constant(8)]];\n" SHADOW_MSL SPEC_MSL
 		LAMP_MSL GI_MSL AO_MSL
 	"struct CF { float4 params; };\n" /* alpha reference 0..255, the pixel-centre fixup */
 	"struct CL { float4 pos, dir, diffuse, ambient, att; };\n"
@@ -8213,9 +8286,9 @@ static struct {
 	id<MTLLibrary> lib;
 	MTLVertexDescriptor *vd;
 	struct {
-		uint32_t key;
+		uint64_t key;
 		id<MTLRenderPipelineState> p;
-	} pipe[16];
+	} pipe[48];
 	uint32_t npipe;
 	id<MTLDepthStencilState> ds;
 } g_chars;
@@ -8256,11 +8329,12 @@ static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
 						 MTLPixelFormat depth,
 						 MTLPixelFormat stencil)
 {
-	uint32_t key = (uint32_t)color | (uint32_t)depth << 10 |
-		       (uint32_t)(stencil != MTLPixelFormatInvalid) << 20 |
-		       (uint32_t)shadow << 21 | (uint32_t)gi << 22 |
-		       (uint32_t)ao << 23 | (uint32_t)spec << 24 |
-		       (uint32_t)lamps << 25;
+	int32_t sv = shadow ? sh_variant(1) : 0;
+	uint64_t key = (uint64_t)color | (uint64_t)depth << 10 |
+		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 20 |
+		       (uint64_t)shadow << 21 | (uint64_t)gi << 22 |
+		       (uint64_t)ao << 23 | (uint64_t)spec << 24 |
+		       (uint64_t)lamps << 25 | (uint64_t)sv << 26;
 	for (uint32_t i = 0; i < g_chars.npipe; ++i)
 		if (g_chars.pipe[i].key == key)
 			return g_chars.pipe[i].p;
@@ -8277,6 +8351,7 @@ static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
 		[fc setConstantValue:&bo type:MTLDataTypeBool atIndex:2];
 		[fc setConstantValue:&bsp type:MTLDataTypeBool atIndex:3];
 		[fc setConstantValue:&bl type:MTLDataTypeBool atIndex:4];
+		sh_constants(fc, sv, 5);
 		NSError *err = nil;
 		id<MTLFunction> vf = [g_chars.lib newFunctionWithName:@"char_vs"
 						       constantValues:fc
@@ -8479,6 +8554,7 @@ shadow_pipeline(id<MTLLibrary> lib, NSString *vs, NSString *fs,
 
 static int shadow_init(uint32_t size)
 {
+	gfx_shadow_multi = 1;
 	if (!world_init() || !chars_init())
 		return 0;
 	if (!g_shd.tried) {
@@ -8552,10 +8628,13 @@ static int shadow_init(uint32_t size)
 	return g_shd.zmap && g_shd.cmap && g_shd.cmt;
 }
 
-/* Redraw one cascade of the zone's layer. */
-static uint32_t shadow_zone(id<MTLCommandBuffer> cb, const GfxShadowFrame *f)
+/*
+ * Redraw cascade c of the zone's layer, from items first to first + n (all of
+ * them with n 0).
+ */
+static uint32_t shadow_zone(id<MTLCommandBuffer> cb, const GfxShadowFrame *f,
+			    int c, uint32_t first, uint32_t n)
 {
-	int c = f->redraw;
 	MTLRenderPassDescriptor *rp =
 		[MTLRenderPassDescriptor renderPassDescriptor];
 	rp.depthAttachment.texture = g_shd.zmap;
@@ -8586,7 +8665,11 @@ static uint32_t shadow_zone(id<MTLCommandBuffer> cb, const GfxShadowFrame *f)
 		[e setVertexBytes:f->c[c].lmat length:64 atIndex:1];
 		[e setVertexBuffer:wb offset:wo atIndex:2];
 		int cur = -1;
-		for (uint32_t i = 0; i < f->nitem; ++i) {
+		uint32_t end = n ? first + n : f->nitem;
+
+		if (end > f->nitem)
+			end = f->nitem;
+		for (uint32_t i = n ? first : 0; i < end; ++i) {
 			const GfxWorldItem *it = &f->item[i];
 			if (!it->vb || !it->count || it->inst >= f->nworld)
 				continue;
@@ -8995,6 +9078,9 @@ static void shadow_begin(const GfxShadowFrame *f)
 			u->cas[i][1] = f->c[i].texel,
 			u->cas[i][2] = f->c[i].depth;
 			u->cas[i][3] = f->c[i].valid ? 1.0f : 0.0f;
+			memcpy(u->sdirc[i],
+			       f->c[i].sdir[3] > 0.0f ? f->c[i].sdir : f->sdir,
+			       16);
 		}
 		memcpy(u->dir, f->dir, 16), memcpy(u->cam, f->cam, 16);
 		memcpy(u->sdir, f->sdir, 16);
@@ -9076,16 +9162,31 @@ static void shadow_begin(const GfxShadowFrame *f)
 			g_shd.lf.chars = &g_shd.lc, g_shd.lnch = nch,
 			g_shd.lserial = g_serial;
 		}
-		if (f->redraw >= 0 && f->redraw < (int32_t)nc) {
+		uint32_t mask = f->redraw_mask & ((1u << nc) - 1);
+
+		if (!(mask & (mask - 1)))
+			mask = f->redraw >= 0 && f->redraw < (int32_t)nc ?
+				       1u << f->redraw :
+				       0;
+		if (mask) {
 			/*
 			 * Its own command buffer, committed now. The GPU runs
 			 * it before the rest of the frame, which is not
 			 * committed yet, so the game's render pass is not split
 			 * around it.
 			 */
+			int several = (mask & (mask - 1)) != 0;
+
 			frame_begin();
 			id<MTLCommandBuffer> cb = [g_queue commandBuffer];
-			shadow_zone(cb, f);
+			ts_apart(1);
+			for (uint32_t c = 0; c < nc; ++c)
+				if (mask >> c & 1)
+					shadow_zone(cb, f, (int)c,
+						    several ? f->item_at[c] : 0,
+						    several ? f->item_n[c] : 0);
+			ts_apart(0);
+			gt_count(cb, 1);
 			if (gfx_pass_timing_on())
 				[cb addCompletedHandler:^(
 					    id<MTLCommandBuffer> done) {
@@ -9114,10 +9215,12 @@ static void shadow_begin(const GfxShadowFrame *f)
 		u->ctx[1] = 1.0f / (float)g_shd.fsize,
 		u->ctx[2] = f->soft > 1.0f ? f->soft : 1.0f;
 		u->ctx[3] = fmaxf(g_fxs.shadow_fill, 0.0f);
-		int hq = g_fxs.shadow_soft_q >= 1.5f;
-		u->pk[0] = f->soft_tan, u->pk[1] = hq ? 4.0f : 2.0f,
-		u->pk[2] = hq ? 16.0f : 8.0f,
-		u->pk[3] = 0.0f; /* gathers, compares */
+		int hq = g_fxs.shadow_soft_q >= 1.5f,
+		    hard = g_fxs.shadow_soft_q < 0.5f;
+		/* the light's size, gathers, compares (the filter: sh_variant) */
+		u->pk[0] = hard ? 0.0f : f->soft_tan,
+		u->pk[1] = hq ? 4.0f : 2.0f, u->pk[2] = hq ? 16.0f : 8.0f,
+		u->pk[3] = 0.0f;
 		u->info[0] = (float)nc, u->info[2] = f->strength,
 		u->info[3] = 1.0f / (float)f->size;
 		g_shd.on = 1;
@@ -11570,6 +11673,84 @@ static void up_post(GfxTex *color, const GfxScene *fs, const GfxScene *ls)
 	color->used = g_serial;
 }
 
+/*
+ * The zone-in veil (host/scene.c veil_frame): the finished 3D scene scaled by
+ * scene_veil, 0 black to 1 as drawn, before glows and the interface. It hides
+ * the frames before the zone's light is ready.
+ */
+static void scene_veil(GfxTex *color, const GfxScene *s)
+{
+	float k = g_fxs.scene_veil;
+
+	if (!(k < 1.0f))
+		return;
+	static const char src[] =
+		"#include <metal_stdlib>\n"
+		"using namespace metal;\n"
+		"vertex float4 veil_vs(uint v [[vertex_id]]) {\n"
+		"  float2 p = float2(float((v << 1) & 2), float(v & 2));\n"
+		"  return float4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+		"}\n"
+		"fragment float4 veil_fs(constant float& k [[buffer(0)]]) {\n"
+		"  return float4(0.0, 0.0, 0.0, 1.0 - k);\n"
+		"}\n";
+	static id<MTLLibrary> lib;
+	static int tried;
+	static id<MTLRenderPipelineState> pipe[2];
+	id<MTLTexture> ct = color->tex;
+	int hdr = ct.pixelFormat == MTLPixelFormatRGBA16Float;
+
+	if (!tried)
+		tried = 1, lib = compile(src);
+	if (!lib)
+		return;
+	if (!pipe[hdr]) {
+		MTLRenderPipelineDescriptor *pd =
+			[[MTLRenderPipelineDescriptor alloc] init];
+		id<MTLFunction> vf = [lib newFunctionWithName:@"veil_vs"],
+				ff = [lib newFunctionWithName:@"veil_fs"];
+		pd.vertexFunction = vf, pd.fragmentFunction = ff;
+		MTLRenderPipelineColorAttachmentDescriptor *ca =
+			pd.colorAttachments[0];
+		ca.pixelFormat = ct.pixelFormat;
+		ca.blendingEnabled = YES;
+		ca.rgbBlendOperation = ca.alphaBlendOperation =
+			MTLBlendOperationAdd;
+		ca.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha,
+		ca.destinationRGBBlendFactor =
+			MTLBlendFactorOneMinusSourceAlpha;
+		ca.sourceAlphaBlendFactor = MTLBlendFactorZero,
+		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
+		NSError *err = nil;
+		pipe[hdr] = [g_dev newRenderPipelineStateWithDescriptor:pd
+								  error:&err];
+		if (!pipe[hdr])
+			fprintf(stderr,
+				"[recomp] gfx: zone-in veil failed: %s\n",
+				err ? [[err localizedDescription] UTF8String] :
+				      "?");
+		[vf release], [ff release], [pd release];
+		if (!pipe[hdr])
+			return;
+	}
+	k = k < 0.0f ? 0.0f : k;
+	flush_pass();
+	MTLRenderPassDescriptor *rp =
+		[MTLRenderPassDescriptor renderPassDescriptor];
+	rp.colorAttachments[0].texture = ct;
+	rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
+	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+	id<MTLRenderCommandEncoder> e =
+		[cmd() renderCommandEncoderWithDescriptor:rp];
+	[e setRenderPipelineState:pipe[hdr]];
+	[e setViewport:(MTLViewport){ (double)s->vp[0], (double)s->vp[1],
+				      (double)s->vp[2], (double)s->vp[3], 0,
+				      1 }];
+	[e setFragmentBytes:&k length:sizeof k atIndex:0];
+	[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+	[e endEncoding];
+}
+
 static void scene_done(GfxTex *color, const GfxScene *s);
 
 void gfx_scene_done(GfxTex *color, const GfxScene *s)
@@ -11617,6 +11798,8 @@ static void scene_done(GfxTex *color, const GfxScene *s)
 	if (g_fxs.fx != 0.0f)
 		scene_fx(color, s, ahead);
 	scene_fog(color, s);
+	luma_mark(color, s);
+	scene_veil(color, s);
 	if (ahead) {
 		up_run(color, s);
 		up_post(color, fs, s);
@@ -13611,6 +13794,9 @@ int gfx_init(void *window, int vsync)
 		const char *prof = getenv("FFXI_PROFILE");
 		gfx_profiling = prof && prof[0] && prof[0] != '0';
 		fx_config();
+		/* Every cascade can be drawn in one frame here, so roll 3. */
+		gfx_shadow_multi = 1;
+		gfx_fx_default("scene_shadow_roll", 3.0f);
 		const char *show = getenv("FFXI_FPS");
 		if (show && show[0] == '0')
 			g_fxs.fps = 0.0f;

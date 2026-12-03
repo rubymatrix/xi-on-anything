@@ -30,7 +30,8 @@
  * The grid follows the camera in whole cells. Each probe's storage slot is
  * fixed by its world cell (mod grid size), so a probe that stays in the grid is
  * never moved or retraced. Incoming cells are cleared (gi_scroll) and unused
- * until first traced.
+ * until first traced. Each frame traces up to twice the round robin's share of
+ * untraced probes before it, so a new area lights within a few frames.
  *
  * The zone and characters add probe irradiance where they add ambient (times
  * vertex color). With scene_gi_sky they also darken the ambient by the sky
@@ -49,7 +50,7 @@ static const char GI_KERNELS_MSL[] =
 	"struct GL { float4 pos, diffuse, ambient, att; };\n" /* GfxWorldLight */
 	/* shadow uniforms (ShU, SH in SHADOW_MSL) */
 	"struct SH { float4x4 m[4]; float4 cas[4]; float4 cbox[4]; float4 dir; float4 cam; float4 info; float4x4 cm[4];\n"
-	"            float4 ctx; };\n"
+	"            float4 ctx; float4 pk; float4 sdir; };\n"
 	/*
 	 * Sun or moon shadow at X (normal n) from the zone's cascades, one
 	 * texel read. 1 lit, 0 shadowed, -1 outside the cascades (use a ray).
@@ -127,24 +128,42 @@ static const char GI_KERNELS_MSL[] =
 	"  float ph = 6.2831853 * fract(float(r) * 0.6180340);\n"
 	"  return normalize((G.rot * float4(cos(ph) * s, sin(ph) * s, z, 0.0)).xyz);\n"
 	"}\n"
-	/* cells new to the grid: cleared, unused until traced */
+	/*
+	 * Cells new to the grid: cleared, unused until traced. Every untraced
+	 * probe goes on the new-probe list (NL, see gi_new_args).
+	 */
 	"kernel void gi_scroll(constant GU& G [[buffer(0)]], device uint* PS [[buffer(1)]], device int4* PC [[buffer(2)]],\n"
-	"                      uint l [[thread_position_in_grid]]) {\n"
+	"                      device atomic_uint* NL [[buffer(8)]], uint l [[thread_position_in_grid]]) {\n"
 	"  if (l >= uint(G.dims.w)) return;\n"
 	"  int3 c = gi_cell(G, l);\n"
 	"  if (any(PC[l].xyz != c) || PC[l].w == 0) { PC[l] = int4(c, 1); PS[l] = 0u; }\n"
+	"  if ((PS[l] & 1u) == 0u) {\n"
+	"    uint i = atomic_fetch_add_explicit(NL, 1u, memory_order_relaxed);\n"
+	"    atomic_store_explicit(NL + 16u + i, l, memory_order_relaxed);\n"
+	"  }\n"
 	"}\n"
 	/*
-	 * Ray id.x of this update's probe id.y. Returns light (rgb) and
-	 * distance (a; < 0 for a backface, 1e4 for sky).
+	 * After gi_scroll: takes up to X.y probes from the list for this
+	 * frame, writes the indirect arguments for their trace (X.z groups of
+	 * rays a probe) and maps, and empties the list for the next frame.
+	 * NL words: 0 the count, 1 last frame's count (the CPU reads it), 2
+	 * probes taken, 4-6 and 8-10 the arguments, 16 on the list.
 	 */
-	"kernel void gi_trace(constant GU& G [[buffer(0)]], const device uint* PS [[buffer(1)]],\n"
-	"                     device const uint2* attr [[buffer(2)]], constant GL* LT [[buffer(3)]], device float4* RB [[buffer(4)]],\n"
-	"                     primitive_acceleration_structure as [[buffer(5)]], constant SH& S [[buffer(6)]],\n"
-	"                     texture2d<float> ir [[texture(0)]], texture2d<float> ds [[texture(1)]],\n"
-	"                     depth2d_array<float> zm [[texture(2)]], uint2 id [[thread_position_in_grid]]) {\n"
-	"  uint r = id.x, u = id.y, l = u * G.n.y + G.n.z;\n"
-	"  if (r >= G.n.x || l >= uint(G.dims.w)) return;\n"
+	"kernel void gi_new_args(constant uint4& X [[buffer(7)]], device uint* NL [[buffer(8)]],\n"
+	"                        uint t [[thread_position_in_grid]]) {\n"
+	"  if (t != 0u) return;\n"
+	"  uint n = NL[0], m = min(n, X.y);\n"
+	"  NL[0] = 0u; NL[1] = n; NL[2] = m;\n"
+	"  NL[4] = X.z; NL[5] = m; NL[6] = 1u;\n"
+	"  NL[8] = m; NL[9] = 1u; NL[10] = 1u;\n"
+	"}\n"
+	/*
+	 * Ray r of probe l. Returns light (rgb) and distance (a; < 0 for a
+	 * backface, 1e4 for sky).
+	 */
+	"static float4 gi_shoot(constant GU& G, const device uint* PS, device const uint2* attr, constant GL* LT,\n"
+	"                       primitive_acceleration_structure as, constant SH& S, texture2d<float> ir,\n"
+	"                       texture2d<float> ds, depth2d_array<float> zm, uint r, uint l) {\n"
 	"  float3 o = float3(gi_cell(G, l)) * G.org.w, d = gi_ray(G, r);\n"
 	"  intersector<triangle_data> is;\n"
 	"  is.assume_geometry_type(geometry_type::triangle);\n"
@@ -188,7 +207,28 @@ static const char GI_KERNELS_MSL[] =
 	"      res = float4(alb.rgb * E, t);\n"
 	"    }\n"
 	"  }\n"
-	"  RB[u * G.n.x + r] = res;\n"
+	"  return res;\n"
+	"}\n"
+	/* ray id.x of this update's probe id.y */
+	"kernel void gi_trace(constant GU& G [[buffer(0)]], const device uint* PS [[buffer(1)]],\n"
+	"                     device const uint2* attr [[buffer(2)]], constant GL* LT [[buffer(3)]], device float4* RB [[buffer(4)]],\n"
+	"                     primitive_acceleration_structure as [[buffer(5)]], constant SH& S [[buffer(6)]],\n"
+	"                     texture2d<float> ir [[texture(0)]], texture2d<float> ds [[texture(1)]],\n"
+	"                     depth2d_array<float> zm [[texture(2)]], uint2 id [[thread_position_in_grid]]) {\n"
+	"  uint r = id.x, u = id.y, l = u * G.n.y + G.n.z;\n"
+	"  if (r >= G.n.x || l >= uint(G.dims.w)) return;\n"
+	"  RB[u * G.n.x + r] = gi_shoot(G, PS, attr, LT, as, S, ir, ds, zm, r, l);\n"
+	"}\n"
+	/* ray id.x of the new-probe list's probe id.y */
+	"kernel void gi_trace_new(constant GU& G [[buffer(0)]], const device uint* PS [[buffer(1)]],\n"
+	"                         device const uint2* attr [[buffer(2)]], constant GL* LT [[buffer(3)]],\n"
+	"                         device float4* RB [[buffer(4)]], primitive_acceleration_structure as [[buffer(5)]],\n"
+	"                         constant SH& S [[buffer(6)]], device const uint* NL [[buffer(8)]],\n"
+	"                         texture2d<float> ir [[texture(0)]], texture2d<float> ds [[texture(1)]],\n"
+	"                         depth2d_array<float> zm [[texture(2)]], uint2 id [[thread_position_in_grid]]) {\n"
+	"  uint r = id.x, u = id.y;\n"
+	"  if (r >= G.n.x || u >= NL[2]) return;\n"
+	"  RB[u * G.n.x + r] = gi_shoot(G, PS, attr, LT, as, S, ir, ds, zm, r, NL[16u + u]);\n"
 	"}\n"
 	/*
 	 * Builds a probe's map (TS texels a side, plus a one-texel border) from
@@ -198,16 +238,31 @@ static const char GI_KERNELS_MSL[] =
 	 * irradiance (cosine-weighted, plus sky share). The irradiance pass
 	 * also marks the probe traced, and marks it inside geometry when a
 	 * quarter of its rays hit backfaces.
+	 *
+	 * PS bits 8 up count a probe's updates. A probe with none takes its
+	 * rays as they are. After that the blend is a plain mean of its
+	 * updates until that mean weighs the past less than the hysteresis
+	 * does, so a new probe settles in a few updates, not dozens. The
+	 * warm-up's early passes (org.z) leave the count at 0.
+	 *
+	 * Where an irradiance texel's brightness changes more than 2x either
+	 * way, it moves at least halfway (X.x 1). A lamp lit or a door opened
+	 * then shows in an update or two, while small noise stays damped.
+	 *
+	 * lst takes the probes from the new-probe list instead of the phase.
 	 */
-	"template <int TS, bool dis>\n"
-	"static void gi_blend(constant GU& G, device uint* PS, device const float4* RB,\n"
-	"                     texture2d<float, access::read_write> m, uint2 tid, uint2 gid, threadgroup float4* tg) {\n"
+	"template <int TS, bool dis, bool lst>\n"
+	"static void gi_blend(constant GU& G, device uint* PS, device const float4* RB, constant uint4& X,\n"
+	"                     device const uint* NL, texture2d<float, access::read_write> m, uint2 tid, uint2 gid,\n"
+	"                     threadgroup float4* tg) {\n"
 	"  const int N = TS - 2;\n"
 	"  uint u = gid.x, l = u * G.n.y + G.n.z;\n"
+	"  if (lst) l = u < NL[2] ? NL[16u + u] : 0xffffffffu;\n"
 	"  if (l >= uint(G.dims.w)) return;\n"
 	"  int3 s = int3(int(l) % G.dims.x, (int(l) / G.dims.x) % G.dims.y, int(l) / (G.dims.x * G.dims.y));\n"
 	"  uint2 org = uint2(uint(s.x + G.dims.x * s.y), uint(s.z)) * uint(TS);\n"
-	"  bool fresh = (PS[l] & 1u) == 0u;\n"
+	"  uint cnt = PS[l] >> 8;\n"
+	"  float h = min(G.tr.y, float(cnt) / float(cnt + 1u));\n"
 	"  if (tid.x >= 1u && tid.y >= 1u && tid.x <= uint(N) && tid.y <= uint(N)) {\n"
 	"    float3 dir = gi_unoct(((float2(tid) - 0.5) / float(N)) * 2.0 - 1.0);\n"
 	"    float4 sum = float4(0.0);\n"
@@ -227,7 +282,13 @@ static const char GI_KERNELS_MSL[] =
 	"    }\n"
 	"    float4 nv = ws > 1e-6 ? sum / ws : float4(0.0);\n"
 	"    float4 old = m.read(org + tid);\n"
-	"    tg[tid.y * TS + tid.x] = fresh ? nv : mix(nv, old, G.tr.y);\n"
+	"    float hh = h;\n"
+	"    if (!dis && (X.x & 1u) != 0u) {\n"
+	"      const float3 lw = float3(0.2126, 0.7152, 0.0722);\n"
+	"      float a = dot(nv.rgb, lw) + 0.01, b = dot(old.rgb, lw) + 0.01;\n"
+	"      if (max(a, b) > 2.0 * min(a, b)) hh = min(h, 0.5);\n"
+	"    }\n"
+	"    tg[tid.y * TS + tid.x] = cnt == 0u ? nv : mix(nv, old, hh);\n"
 	"  }\n"
 	"  threadgroup_barrier(mem_flags::mem_threadgroup);\n"
 	"  uint x = tid.x, y = tid.y, e = uint(TS - 1);\n"
@@ -239,27 +300,29 @@ static const char GI_KERNELS_MSL[] =
 	"  if (!dis && x == 0u && y == 0u) {\n"
 	"    uint bf = 0u;\n"
 	"    for (uint r = 0; r < G.n.x; ++r) bf += RB[u * G.n.x + r].w < 0.0 ? 1u : 0u;\n"
-	"    PS[l] = 1u | (bf * 4u > G.n.x ? 2u : 0u);\n"
+	"    uint nc = min(cnt + (G.org.z > 0.5 ? 0u : 1u), 255u);\n"
+	"    PS[l] = 1u | (bf * 4u > G.n.x ? 2u : 0u) | (nc << 8);\n"
 	"  }\n"
 	"}\n"
-	"kernel void gi_blend_irr(constant GU& G [[buffer(0)]], device uint* PS [[buffer(1)]], device const float4* RB [[buffer(4)]],\n"
-	"                         texture2d<float, access::read_write> m [[texture(0)]], uint2 tid [[thread_position_in_threadgroup]],\n"
-	"                         uint2 gid [[threadgroup_position_in_grid]]) {\n"
-	"  threadgroup float4 tg[8 * 8];\n"
-	"  gi_blend<8, false>(G, PS, RB, m, tid, gid, tg);\n"
+	"#define GI_BLEND(name, TS, dis, lst)\\\n"
+	"kernel void name(constant GU& G [[buffer(0)]], device uint* PS [[buffer(1)]], device const float4* RB [[buffer(4)]],\\\n"
+	"                 constant uint4& X [[buffer(7)]], device const uint* NL [[buffer(8)]],\\\n"
+	"                 texture2d<float, access::read_write> m [[texture(0)]], uint2 tid [[thread_position_in_threadgroup]],\\\n"
+	"                 uint2 gid [[threadgroup_position_in_grid]]) {\\\n"
+	"  threadgroup float4 tg[TS * TS];\\\n"
+	"  gi_blend<TS, dis, lst>(G, PS, RB, X, NL, m, tid, gid, tg);\\\n"
 	"}\n"
-	"kernel void gi_blend_dis(constant GU& G [[buffer(0)]], device uint* PS [[buffer(1)]], device const float4* RB [[buffer(4)]],\n"
-	"                         texture2d<float, access::read_write> m [[texture(0)]], uint2 tid [[thread_position_in_threadgroup]],\n"
-	"                         uint2 gid [[threadgroup_position_in_grid]]) {\n"
-	"  threadgroup float4 tg[16 * 16];\n"
-	"  gi_blend<16, true>(G, PS, RB, m, tid, gid, tg);\n"
-	"}\n";
+	"GI_BLEND(gi_blend_irr, 8, false, false)\n"
+	"GI_BLEND(gi_blend_dis, 16, true, false)\n"
+	"GI_BLEND(gi_blend_irr_new, 8, false, true)\n"
+	"GI_BLEND(gi_blend_dis_new, 16, true, true)\n";
 
 /* GU of GI_MSL */
 typedef struct GiU {
 	/*
 	 * org: x 1 for per-pixel lookup (scene 2), y 1 when the shadows' zone
-	 * layer exists, w world units between probes.
+	 * layer exists, z 1 for a warm-up pass that does not count, w world
+	 * units between probes.
 	 */
 	float org[4];
 	int32_t base[4]; /* lowest cell (world cells); w 1 if grid exists */
@@ -276,6 +339,7 @@ static struct {
 	int tried;
 	id<MTLLibrary> lib;
 	id<MTLComputePipelineState> flatten, scroll, trace, birr, bdis;
+	id<MTLComputePipelineState> args, trace_new, birr_new, bdis_new;
 	/* the zone */
 	id<MTLBuffer> pos, attr;
 	id<MTLAccelerationStructure> as;
@@ -283,13 +347,57 @@ static struct {
 	/* the probes */
 	id<MTLTexture> irr, dis;
 	id<MTLBuffer> ps, pc, rb;
-	uint32_t quality;
+	id<MTLBuffer> nl; /* the new-probe list (gi_new_args) */
+	int clear; /* clear PS and PC on the GPU in the next update */
+	uint32_t quality, stride;
 	uint64_t updated; /* frame each was last traced */
 	uint32_t phase;
 	uint32_t seed;
+	int warm; /* trace every probe before the next frame draws */
+	int32_t last[3]; /* the grid's lowest cell when last traced */
 	int on; /* this batch's zone and characters use bounce light */
 	GiU u;
 } g_gi;
+
+/* new-probe list words (gi_new_args): trace and map arguments, the list */
+#define GI_NL_TRACE 4
+#define GI_NL_MAPS 8
+#define GI_NL_LIST 16
+
+/* Debug switches that turn a fix off for A/B checks. Each is off unless set. */
+enum {
+	GI_CPU_CLEAR = 1, /* FFXI_GI_CPU_CLEAR: clear the probes on the CPU */
+	GI_NO_NEW_FIRST = 2, /* FFXI_GI_NO_NEW_FIRST: no new-probe pass */
+	GI_FIXED_HYST = 4, /* FFXI_GI_FIXED_HYST: hysteresis not by rate */
+	GI_NO_FAST_BLEND = 8, /* FFXI_GI_NO_FAST_BLEND: no cap on big changes */
+	GI_NO_GAP_WARM = 16, /* FFXI_GI_NO_GAP_WARM: no warm-up after a gap */
+};
+
+static unsigned gi_off(void)
+{
+	static const char *const names[] = {
+		"FFXI_GI_CPU_CLEAR",   "FFXI_GI_NO_NEW_FIRST",
+		"FFXI_GI_FIXED_HYST",  "FFXI_GI_NO_FAST_BLEND",
+		"FFXI_GI_NO_GAP_WARM",
+	};
+	static int got;
+	static unsigned m;
+
+	if (got)
+		return m;
+	got = 1;
+	for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+		const char *v = getenv(names[i]);
+
+		if (v && *v && strcmp(v, "0")) {
+			m |= 1u << i;
+			fprintf(stderr,
+				"[recomp] gfx: scene bounce light: %s set\n",
+				names[i]);
+		}
+	}
+	return m;
+}
 
 static int gi_init(void)
 {
@@ -306,12 +414,17 @@ static int gi_init(void)
 	g_gi.lib = compile(GI_KERNELS_MSL);
 	if (!g_gi.lib)
 		return 0;
-	id<MTLComputePipelineState> *pp[5] = { &g_gi.flatten, &g_gi.scroll,
-					       &g_gi.trace, &g_gi.birr,
-					       &g_gi.bdis };
-	NSString *names[5] = { @"gi_flatten", @"gi_scroll", @"gi_trace",
-			       @"gi_blend_irr", @"gi_blend_dis" };
-	for (int i = 0; i < 5; ++i) {
+	id<MTLComputePipelineState> *pp[9] = { &g_gi.flatten,	&g_gi.scroll,
+					       &g_gi.trace,	&g_gi.birr,
+					       &g_gi.bdis,	&g_gi.args,
+					       &g_gi.trace_new, &g_gi.birr_new,
+					       &g_gi.bdis_new };
+	NSString *names[9] = { @"gi_flatten",	   @"gi_scroll",
+			       @"gi_trace",	   @"gi_blend_irr",
+			       @"gi_blend_dis",	   @"gi_new_args",
+			       @"gi_trace_new",	   @"gi_blend_irr_new",
+			       @"gi_blend_dis_new" };
+	for (int i = 0; i < 9; ++i) {
 		NSError *err = nil;
 		id<MTLFunction> fn = [g_gi.lib newFunctionWithName:names[i]];
 		*pp[i] = fn ? [g_dev newComputePipelineStateWithFunction:fn
@@ -346,7 +459,35 @@ static void gi_ts_mark(MTLComputePassDescriptor *cp, int pass)
 	a.sampleBuffer = b;
 	a.startOfEncoderSampleIndex = 2 * g_ts_n;
 	a.endOfEncoderSampleIndex = 2 * g_ts_n + 1;
+	g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
 	g_ts_pass[g_frame][g_ts_n++] = (uint8_t)pass;
+}
+
+/* An acceleration structure encoder on cb, timed as pass when it can be. */
+static id<MTLAccelerationStructureCommandEncoder>
+gi_as_enc(id<MTLCommandBuffer> cb, int pass)
+{
+	id<MTLCounterSampleBuffer> b;
+
+	frame_begin();
+	b = g_ts_n < TS_MAX ? ts_buffer() : nil;
+	if (!b)
+		return [cb accelerationStructureCommandEncoder];
+	if (@available(macOS 13.0, iOS 16.0, *)) {
+		MTLAccelerationStructurePassDescriptor *d =
+			[MTLAccelerationStructurePassDescriptor
+				accelerationStructurePassDescriptor];
+
+		d.sampleBufferAttachments[0].sampleBuffer = b;
+		d.sampleBufferAttachments[0].startOfEncoderSampleIndex =
+			2 * g_ts_n;
+		d.sampleBufferAttachments[0].endOfEncoderSampleIndex =
+			2 * g_ts_n + 1;
+		g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
+		g_ts_pass[g_frame][g_ts_n++] = (uint8_t)pass;
+		return [cb accelerationStructureCommandEncoderWithDescriptor:d];
+	}
+	return [cb accelerationStructureCommandEncoder];
 }
 
 void gfx_gi_zone(const GfxGiZone *z)
@@ -357,9 +498,16 @@ void gfx_gi_zone(const GfxGiZone *z)
 		[g_gi.as release], [g_gi.pos release], [g_gi.attr release];
 		g_gi.as = nil, g_gi.pos = g_gi.attr = nil, g_gi.ntri = 0;
 		g_gi.updated = 0;
-		if (g_gi.ps) /* retrace every probe */
+		/*
+		 * Retrace every probe. The clear goes in the next update's
+		 * command buffer, so frames in flight still read whole probes.
+		 */
+		if (g_gi.ps && (gi_off() & GI_CPU_CLEAR))
 			memset([g_gi.ps contents], 0, [g_gi.ps length]),
 				memset([g_gi.pc contents], 0, [g_gi.pc length]);
+		else
+			g_gi.clear = 1;
+		g_gi.warm = 1;
 		if (!z || !z->nitem || !gi_init())
 			return;
 		uint64_t t0 = gfx_now_ns();
@@ -378,7 +526,12 @@ void gfx_gi_zone(const GfxGiZone *z)
 		if (!g_gi.pos || !g_gi.attr)
 			return;
 		id<MTLCommandBuffer> cb = [g_queue commandBuffer];
-		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		MTLComputePassDescriptor *fp =
+			[MTLComputePassDescriptor computePassDescriptor];
+		ts_apart(1); /* until the end: it waits for both buffers */
+		gi_ts_mark(fp, GFX_PASS_GI);
+		id<MTLComputeCommandEncoder> e =
+			[cb computeCommandEncoderWithDescriptor:fp];
 		[e setComputePipelineState:g_gi.flatten];
 		[e setBuffer:g_gi.pos offset:0 atIndex:2];
 		[e setBuffer:g_gi.attr offset:0 atIndex:3];
@@ -444,6 +597,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 			newBufferWithLength:sz.buildScratchBufferSize
 				    options:MTLResourceStorageModePrivate];
 		if (!g_gi.as || !scratch) {
+			ts_apart(0);
 			[scratch release];
 			[cb commit];
 			[g_gi.as release], g_gi.as = nil;
@@ -456,7 +610,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 			newBufferWithLength:4
 				    options:MTLResourceStorageModeShared];
 		id<MTLAccelerationStructureCommandEncoder> ae =
-			[cb accelerationStructureCommandEncoder];
+			gi_as_enc(cb, GFX_PASS_GI);
 		[ae buildAccelerationStructure:g_gi.as
 				    descriptor:pd
 				 scratchBuffer:scratch
@@ -481,7 +635,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 		if (small) {
 			id<MTLCommandBuffer> cc = [g_queue commandBuffer];
 			id<MTLAccelerationStructureCommandEncoder> ce =
-				[cc accelerationStructureCommandEncoder];
+				gi_as_enc(cc, GFX_PASS_GI);
 			[ce copyAndCompactAccelerationStructure:g_gi.as
 					toAccelerationStructure:small];
 			[ce endEncoding];
@@ -491,6 +645,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 			[g_gi.as release];
 			g_gi.as = small;
 		}
+		ts_apart(0);
 		[g_gi.pos release], g_gi.pos = nil;
 		g_gi.ntri = ntri;
 		fprintf(stderr,
@@ -507,31 +662,45 @@ void gfx_gi_zone(const GfxGiZone *z)
 
 /*
  * Grid for quality q: cells each way, world units between probes, rays per
- * probe, 1 in how many traced per frame, hysteresis.
+ * probe, 1 in how many traced per frame, hysteresis. The hysteresis is set
+ * for the preset's own rate and scaled for another, so light responds in the
+ * same time at every rate.
  */
 static void gi_preset(uint32_t q, int32_t d[3], float *sp, uint32_t *rays,
 		      uint32_t *stride, float *hyst)
 {
+	uint32_t base;
+
 	if (q >= 2)
 		d[0] = 32, d[1] = 12, d[2] = 32, *sp = 3.0f, *rays = 64,
 		*stride = 12, *hyst = 0.9f;
 	else
 		d[0] = 24, d[1] = 8, d[2] = 24, *sp = 4.0f, *rays = 32,
 		*stride = 16, *hyst = 0.85f;
+	base = *stride;
+	if (g_fxs.scene_gi_rate >= 1.0f) /* the rate key wins */
+		*stride = g_fxs.scene_gi_rate > 64.0f ?
+				  64 :
+				  (uint32_t)g_fxs.scene_gi_rate;
+	if (!(gi_off() & GI_FIXED_HYST))
+		*hyst = powf(*hyst, (float)*stride / (float)base);
 }
 
 static int gi_probes(uint32_t q)
 {
-	if (g_gi.irr && g_gi.quality == q)
-		return 1;
-	[g_gi.irr release], [g_gi.dis release], [g_gi.ps release],
-		[g_gi.pc release], [g_gi.rb release];
-	g_gi.irr = g_gi.dis = nil, g_gi.ps = g_gi.pc = g_gi.rb = nil;
 	int32_t d[3];
 	float sp, hyst;
 	uint32_t rays, stride;
 	gi_preset(q, d, &sp, &rays, &stride, &hyst);
+	if (g_gi.irr && g_gi.quality == q && g_gi.stride == stride)
+		return 1;
+	[g_gi.irr release], [g_gi.dis release], [g_gi.ps release],
+		[g_gi.pc release], [g_gi.rb release], [g_gi.nl release];
+	g_gi.irr = g_gi.dis = nil, g_gi.ps = g_gi.pc = g_gi.rb = nil;
+	g_gi.nl = nil;
 	uint32_t np = (uint32_t)(d[0] * d[1] * d[2]);
+	/* the new-probe pass traces up to twice the round robin's share */
+	uint32_t nrb = 2 * ((np + stride - 1) / stride);
 	for (int k = 0; k < 2; ++k) {
 		uint32_t ts = k ? GI_DIS + 2 : GI_IRR + 2;
 		MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -553,21 +722,24 @@ static int gi_probes(uint32_t q)
 				     options:MTLResourceStorageModeShared];
 	g_gi.pc = [g_dev newBufferWithLength:np * 16
 				     options:MTLResourceStorageModeShared];
-	g_gi.rb = [g_dev
-		newBufferWithLength:(NSUInteger)((np + stride - 1) / stride) *
-				    rays * 16
-			    options:MTLResourceStorageModePrivate];
-	if (!g_gi.irr || !g_gi.dis || !g_gi.ps || !g_gi.pc || !g_gi.rb)
+	g_gi.rb = [g_dev newBufferWithLength:(NSUInteger)nrb * rays * 16
+				     options:MTLResourceStorageModePrivate];
+	g_gi.nl = [g_dev newBufferWithLength:(GI_NL_LIST + np) * 4
+				     options:MTLResourceStorageModeShared];
+	if (!g_gi.irr || !g_gi.dis || !g_gi.ps || !g_gi.pc || !g_gi.rb ||
+	    !g_gi.nl)
 		return 0;
 	memset([g_gi.ps contents], 0, np * 4),
 		memset([g_gi.pc contents], 0, np * 16);
-	g_gi.quality = q, g_gi.updated = 0, g_gi.phase = 0;
+	memset([g_gi.nl contents], 0, (GI_NL_LIST + np) * 4);
+	g_gi.quality = q, g_gi.stride = stride, g_gi.updated = 0,
+	g_gi.phase = 0, g_gi.warm = 1;
 	fprintf(stderr,
 		"[recomp] gfx: scene bounce light: %dx%dx%d probes %.1f apart, %u rays, 1 in %u a frame, %.1f MB\n",
 		d[0], d[1], d[2], (double)sp, rays, stride,
 		(double)((d[0] * d[1] * 8) * (d[2] * 8) * 8 +
-			 (d[0] * d[1] * 16) * (d[2] * 16) * 4 + np * 20 +
-			 (np + stride - 1) / stride * rays * 16) /
+			 (d[0] * d[1] * 16) * (d[2] * 16) * 4 + np * 24 +
+			 nrb * rays * 16) /
 			1048576.0);
 	return 1;
 }
@@ -600,6 +772,126 @@ static void gi_rotation(float *m)
 	m[15] = 1.0f;
 }
 
+/*
+ * Passes over every probe when they start over (a new zone, a new grid, or a
+ * jump of half the grid or more). Each pass adds a bounce, so the first frame
+ * drawn has settled light instead of light that builds up over seconds. Only
+ * the last pass counts as an update.
+ */
+#define GI_WARM 4
+
+/* groups as given, or from the new-probe list's arguments at word at */
+static void gi_dispatch(id<MTLComputeCommandEncoder> e, int list, int at,
+			MTLSize groups, MTLSize tg)
+{
+	if (list)
+		[e dispatchThreadgroupsWithIndirectBuffer:g_gi.nl
+				     indirectBufferOffset:(NSUInteger)at * 4
+				    threadsPerThreadgroup:tg];
+	else
+		[e dispatchThreadgroups:groups threadsPerThreadgroup:tg];
+	[e memoryBarrierWithScope:MTLBarrierScopeBuffers |
+				  MTLBarrierScopeTextures];
+}
+
+/*
+ * One update of the probes in phase u->n[2], or of those taken from the
+ * new-probe list: trace, then the distance and irradiance maps. Buffers 1 to 8
+ * and texture 2 are bound already.
+ */
+static void gi_update(id<MTLComputeCommandEncoder> e, const GiU *u,
+		      uint32_t slots, int list)
+{
+	uint32_t rays = u->n[0], tw = rays < 64 ? rays : 64;
+
+	[e setBytes:u length:sizeof *u atIndex:0];
+	[e setComputePipelineState:list ? g_gi.trace_new : g_gi.trace];
+	[e setTexture:g_gi.irr atIndex:0];
+	[e setTexture:g_gi.dis atIndex:1];
+	gi_dispatch(e, list, GI_NL_TRACE,
+		    MTLSizeMake((rays + tw - 1) / tw, slots, 1),
+		    MTLSizeMake(tw, 1, 1));
+	/* irradiance last: its pass marks the probes traced */
+	[e setComputePipelineState:list ? g_gi.bdis_new : g_gi.bdis];
+	[e setTexture:g_gi.dis atIndex:0];
+	gi_dispatch(e, list, GI_NL_MAPS, MTLSizeMake(slots, 1, 1),
+		    MTLSizeMake(GI_DIS + 2, GI_DIS + 2, 1));
+	[e setComputePipelineState:list ? g_gi.birr_new : g_gi.birr];
+	[e setTexture:g_gi.irr atIndex:0];
+	gi_dispatch(e, list, GI_NL_MAPS, MTLSizeMake(slots, 1, 1),
+		    MTLSizeMake(GI_IRR + 2, GI_IRR + 2, 1));
+}
+
+/*
+ * For a frame trace: the probes in the grid's inner half (a quarter of it in
+ * from each side) not traced for their cell, and those with fewer than 3
+ * updates. PS and PC are shared; the GPU may be writing them.
+ */
+static void gi_trace_count(const GiU *u)
+{
+	const uint32_t *ps = (const uint32_t *)[g_gi.ps contents];
+	const int32_t *pc = (const int32_t *)[g_gi.pc contents];
+	const int32_t *d = u->dims, *b = u->base;
+	uint32_t cold = 0, young = 0;
+
+	for (int32_t z = d[2] / 4; z < d[2] - d[2] / 4; ++z)
+		for (int32_t y = d[1] / 4; y < d[1] - d[1] / 4; ++y)
+			for (int32_t x = d[0] / 4; x < d[0] - d[0] / 4; ++x) {
+				int32_t c[3] = { b[0] + x, b[1] + y, b[2] + z };
+				uint32_t l = 0;
+
+				for (int a = 2; a >= 0; --a)
+					l = l * (uint32_t)d[a] +
+					    (uint32_t)(((c[a] % d[a]) + d[a]) %
+						       d[a]);
+				const int32_t *p = pc + 4 * l;
+
+				if (p[0] != c[0] || p[1] != c[1] ||
+				    p[2] != c[2] || !p[3] || !(ps[l] & 1u))
+					++cold;
+				else if (ps[l] >> 8 < 3)
+					++young;
+			}
+	gfx_trace.scene.gi_cold = (float)cold;
+	gfx_trace.scene.gi_young = (float)young;
+}
+
+/* frames without an update after which the probes are too old to blend into */
+#define GI_GAP 30
+
+/*
+ * Sets g_gi.warm when the grid at base jumped half its size, or a quarter
+ * with more new probes than the new-probe pass takes in two frames, or when
+ * the probes were not updated for GI_GAP frames (GI off, or no zone).
+ */
+static void gi_need_warm(const int32_t *base, const int32_t d[3],
+			 uint32_t stride)
+{
+	uint32_t np = (uint32_t)(d[0] * d[1] * d[2]);
+	uint32_t slots = (np + stride - 1) / stride, kept = 1;
+	int quarter = 0;
+
+	for (int a = 0; a < 3; ++a) {
+		int32_t s = abs(base[a] - g_gi.last[a]);
+
+		if (s * 2 >= d[a])
+			g_gi.warm = 1;
+		quarter |= s * 4 >= d[a];
+		kept *= s < d[a] ? (uint32_t)(d[a] - s) : 0;
+	}
+	if (quarter && !(gi_off() & GI_NO_NEW_FIRST)) {
+		/* last frame's list, less what that frame traced */
+		uint32_t left = ((const uint32_t *)[g_gi.nl contents])[1];
+
+		left = left > 2 * slots ? left - 2 * slots : 0;
+		if (np - kept + left > 4 * slots)
+			g_gi.warm = 1;
+	}
+	if (g_gi.updated && g_gi.updated + GI_GAP < g_serial &&
+	    !(gi_off() & GI_NO_GAP_WARM))
+		g_gi.warm = 1;
+}
+
 void gfx_gi_frame(const GfxGiFrame *f)
 {
 	g_gi.on = 0;
@@ -621,6 +913,7 @@ void gfx_gi_frame(const GfxGiFrame *f)
 			u->base[a] = (int32_t)floorf(f->cam[a] / sp + 0.5f) -
 				     d[a] / 2;
 		u->base[3] = 1, u->dims[3] = d[0] * d[1] * d[2];
+		gi_need_warm(u->base, d, stride);
 		u->k[0] = f->strength, u->k[1] = f->sky, u->k[2] = f->debug,
 		u->k[3] = 0.25f * sp;
 		u->inv[0] = 1.0f / (float)(d[0] * d[1] * (GI_IRR + 2)),
@@ -648,6 +941,11 @@ void gfx_gi_frame(const GfxGiFrame *f)
 			gi_rotation(u->rot);
 			g_gi.phase = (g_gi.phase + 1) % stride;
 			g_gi.updated = g_serial;
+			memcpy(g_gi.last, u->base, sizeof g_gi.last);
+			if (gfx_tracing)
+				gi_trace_count(u);
+			int warm = g_gi.warm;
+			g_gi.warm = 0;
 			static uint32_t told;
 			if (++told % 2000 == 1)
 				fprintf(stderr,
@@ -678,11 +976,37 @@ void gfx_gi_frame(const GfxGiFrame *f)
 			 * frame's draws (like the shadows' zone layer).
 			 */
 			id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+			if (g_gi.clear) {
+				id<MTLBlitCommandEncoder> be =
+					[cb blitCommandEncoder];
+				[be fillBuffer:g_gi.ps
+					 range:NSMakeRange(0, [g_gi.ps length])
+					 value:0];
+				[be fillBuffer:g_gi.pc
+					 range:NSMakeRange(0, [g_gi.pc length])
+					 value:0];
+				[be endEncoding];
+				g_gi.clear = 0;
+			}
 			MTLComputePassDescriptor *cp =
 				[MTLComputePassDescriptor computePassDescriptor];
+			ts_apart(1);
 			gi_ts_mark(cp, GFX_PASS_GI);
+			ts_apart(0);
 			id<MTLComputeCommandEncoder> e =
 				[cb computeCommandEncoderWithDescriptor:cp];
+			/*
+			 * X: x 1 for the cap on big changes, y how many new
+			 * probes to take, z trace groups a probe.
+			 */
+			uint32_t tw = rays < 64 ? rays : 64, X[4] = { 0 };
+
+			X[0] = gi_off() & GI_NO_FAST_BLEND ? 0 : 1;
+			if (!warm && !(gi_off() & GI_NO_NEW_FIRST))
+				X[1] = 2 * slots;
+			X[2] = (rays + tw - 1) / tw;
+			[e setBytes:X length:sizeof X atIndex:7];
+			[e setBuffer:g_gi.nl offset:0 atIndex:8];
 			[e setBytes:u length:sizeof *u atIndex:0];
 			[e setBuffer:g_gi.ps offset:0 atIndex:1];
 			[e setBuffer:g_gi.pc offset:0 atIndex:2];
@@ -690,38 +1014,44 @@ void gfx_gi_frame(const GfxGiFrame *f)
 			[e dispatchThreads:MTLSizeMake(np, 1, 1)
 				threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 			[e memoryBarrierWithScope:MTLBarrierScopeBuffers];
-			[e setComputePipelineState:g_gi.trace];
+			[e setComputePipelineState:g_gi.args];
+			[e dispatchThreads:MTLSizeMake(1, 1, 1)
+				threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+			[e memoryBarrierWithScope:MTLBarrierScopeBuffers];
 			[e setBuffer:g_gi.attr offset:0 atIndex:2];
 			[e setBuffer:lb offset:lo atIndex:3];
 			[e setBuffer:g_gi.rb offset:0 atIndex:4];
 			[e setAccelerationStructure:g_gi.as atBufferIndex:5];
-			[e setTexture:g_gi.irr atIndex:0];
-			[e setTexture:g_gi.dis atIndex:1];
 			[e setBytes:&g_shd.u length:sizeof g_shd.u atIndex:6];
 			[e setTexture:g_shd.zmap atIndex:2];
-			[e dispatchThreads:MTLSizeMake(rays, slots, 1)
-				threadsPerThreadgroup:MTLSizeMake(rays < 64 ?
-									  rays :
-									  64,
-								  1, 1)];
-			[e memoryBarrierWithScope:MTLBarrierScopeBuffers |
-						  MTLBarrierScopeTextures];
-			/* irradiance first: its pass marks the probes traced */
-			[e setComputePipelineState:g_gi.bdis];
-			[e setTexture:g_gi.dis atIndex:0];
-			[e dispatchThreadgroups:MTLSizeMake(slots, 1, 1)
-				threadsPerThreadgroup:MTLSizeMake(GI_DIS + 2,
-								  GI_DIS + 2,
-								  1)];
-			[e memoryBarrierWithScope:MTLBarrierScopeBuffers |
-						  MTLBarrierScopeTextures];
-			[e setComputePipelineState:g_gi.birr];
-			[e setTexture:g_gi.irr atIndex:0];
-			[e dispatchThreadgroups:MTLSizeMake(slots, 1, 1)
-				threadsPerThreadgroup:MTLSizeMake(GI_IRR + 2,
-								  GI_IRR + 2,
-								  1)];
+			if (warm) {
+				uint32_t ph = u->n[2];
+				for (int p = 0; p < GI_WARM; ++p) {
+					u->org[2] = p < GI_WARM - 1 ? 1.0f :
+								      0.0f;
+					for (uint32_t k = 0; k < stride; ++k)
+						u->n[2] = k,
+						gi_update(e, u, slots, 0);
+					gi_rotation(u->rot);
+				}
+				u->org[2] = 0.0f, u->n[2] = ph;
+			} else {
+				/* new probes first: new areas light at once */
+				if (X[1])
+					gi_update(e, u, slots, 1);
+				gi_update(e, u, slots, 0);
+			}
 			[e endEncoding];
+			if (warm)
+				[cb addCompletedHandler:^(
+					    id<MTLCommandBuffer> done) {
+					fprintf(stderr,
+						"[recomp] gfx: scene bounce light: traced every probe %d times, GPU %.1f ms\n",
+						GI_WARM,
+						(done.GPUEndTime -
+						 done.GPUStartTime) *
+							1e3);
+				}];
 			if (gfx_pass_timing_on())
 				[cb addCompletedHandler:^(
 					    id<MTLCommandBuffer> done) {
@@ -732,6 +1062,7 @@ void gfx_gi_frame(const GfxGiFrame *f)
 					atomic_fetch_add(&g_gpu_ns, ns);
 					gfx_pass_gpu(ns);
 				}];
+			gt_count(cb, 1);
 			[cb commit];
 		}
 		g_gi.on = 1;
