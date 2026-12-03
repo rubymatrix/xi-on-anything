@@ -669,9 +669,9 @@ static float get(const Row *r)
 		    "@fps")) /* 2 is 30 fps, 1 is 60, else the cap; 0 none */
 	{
 		uint32_t d = g_setup.fps_divisor ? *g_setup.fps_divisor : 1u;
-		return d		 ? (float)d :
-		       g_setup.fps_limit ? (float)*g_setup.fps_limit :
-					   0.0f;
+		uint32_t n = g_setup.fps_limit ? *g_setup.fps_limit : 0u;
+		/* a cap of 60 (--fps-limit 60) shows as the 60 choice */
+		return d ? (float)d : n == 60u ? 1.0f : (float)n;
 	}
 	if (!strcmp(r->key, "@ui"))
 		return g_ui_aspect;
