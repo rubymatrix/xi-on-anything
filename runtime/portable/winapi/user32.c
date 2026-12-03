@@ -814,6 +814,7 @@ int (*user32_event_hook)(const void *sdl_event, int window_w, int window_h);
 int (*user32_key_filter)(int scancode, int down);
 void (*user32_background_hook)(void);
 void (*user32_pump_hook)(void);
+int (*user32_overlay_pointer)(void);
 void (*user32_quit_hook)(void);
 
 static uint32_t mouse_keys(SDL_MouseButtonFlags b)
@@ -939,6 +940,8 @@ static void menu_keys(int clear)
  * overlay's too, and the game's window is not told they are down while they are. */
 static SDL_MouseButtonFlags g_overlay_buttons;
 
+static void cursor_overlay(int on);
+
 /* Pumps SDL on the window's thread and turns its events into queued messages. */
 static void pump(void)
 {
@@ -949,6 +952,8 @@ static void pump(void)
 #endif
 	if (user32_pump_hook)
 		user32_pump_hook();
+	if (user32_overlay_pointer)
+		cursor_overlay(user32_overlay_pointer());
 	SDL_Event e;
 	while (SDL_PollEvent(&e)) {
 		/* SDL handles Android's pause on this thread and returns once to have these handled before it
@@ -1671,22 +1676,48 @@ static void sh_LoadCursorFromFileA(Guest *g)
 {
 	RET(0x00030002u, 1);
 }
+/*
+ * The system pointer shows, as on Windows, while ShowCursor's count is at
+ * least 0 and the cursor set is not NULL. The game's window class has no
+ * cursor, and with the Hardware Mouse off (0021 = 0, the default) the game
+ * draws its own and hides the system one with SetCursor(NULL); before, that
+ * was ignored and both pointers showed, one over the other. Over the
+ * addons' overlay, which covers the game's cursor, the system pointer
+ * shows anyway (user32_overlay_pointer).
+ */
+static int g_cursor_overlay;
+
+static void cursor_apply(void)
+{
+	if (!g_sdl_up)
+		return;
+	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor))
+		SDL_ShowCursor();
+	else
+		SDL_HideCursor();
+}
+
+static void cursor_overlay(int on)
+{
+	on = on != 0;
+	if (on == g_cursor_overlay)
+		return;
+	g_cursor_overlay = on;
+	cursor_apply();
+}
+
 static void sh_SetCursor(Guest *g)
 {
 	uint32_t old = g_cursor;
 	g_cursor = ARG(0);
+	cursor_apply();
 	RET(old, 1);
 }
 
 static void sh_ShowCursor(Guest *g)
 {
 	g_cursor_count += ARG(0) ? 1 : -1;
-	if (g_sdl_up) {
-		if (g_cursor_count >= 0)
-			SDL_ShowCursor();
-		else
-			SDL_HideCursor();
-	}
+	cursor_apply();
 	RET((uint32_t)g_cursor_count, 1);
 }
 

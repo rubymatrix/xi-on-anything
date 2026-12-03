@@ -53,6 +53,13 @@ extern int (*user32_event_hook)(const void *sdl_event, int window_w,
 				int window_h);
 /* Called on the window's thread each time it pumps (dsound.c's report) */
 extern void (*user32_pump_hook)(void);
+/*
+ * Set by the addon host: 1 while the pointer is over one of the overlay's
+ * windows, or the overlay holds it. The overlay draws over the game's own
+ * cursor, so the system pointer shows there even when the game hides it.
+ * Asked on the window's thread each time it pumps.
+ */
+extern int (*user32_overlay_pointer)(void);
 /* Set by host64: the app is going to the background (SDL_EVENT_WILL_ENTER_BACKGROUND: Android, iOS),
  * called from the pump on the game's thread before SDL pauses it, where Android may then end the app
  * without a logout: the game's own save of the character's files. */

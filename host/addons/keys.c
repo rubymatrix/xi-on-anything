@@ -572,6 +572,7 @@ void xi_input_init(void)
 	if (SDL_getenv("FFXI_TEST_PAD")) /* pad present before the game looks */
 		test_pad_attach();
 	user32_event_hook = hook;
+	user32_overlay_pointer = xi_gui_wants_mouse;
 	user32_quit_hook = quit;
 	dinput_xpad_hook = xpad;
 	(void)name_of_dik;
