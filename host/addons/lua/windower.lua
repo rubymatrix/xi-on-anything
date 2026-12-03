@@ -416,7 +416,32 @@ end
 
 local on = xi.events.on
 
-on('load', function() fire('load') end)
+-- Fixes for addon bugs that Windower has too, applied after the addon's
+-- file runs.
+local fixes = {}
+
+-- DressUp sets a player's settings to a plain {} on first use and on
+-- "clear self". Loading a profile then calls :update on it and fails
+-- until the addon is reloaded. Give the table Windower's table methods.
+function fixes.dressup()
+    local load_profile = rawget(_G, 'load_profile')
+    if type(load_profile) ~= 'function' then return end
+    _G.load_profile = function(...)
+        local p = windower.ffxi.get_player()
+        local s = rawget(_G, 'settings')
+        local t = p and type(s) == 'table' and s[p.name:lower()]
+        if type(t) == 'table' and getmetatable(t) == nil then
+            setmetatable(t, _meta and _meta.T or { __index = table })
+        end
+        return load_profile(...)
+    end
+end
+
+on('load', function()
+    local fix = type(_addon.name) == 'string' and fixes[_addon.name:lower()]
+    if fix then fix() end
+    fire('load')
+end)
 on('unload', function() fire('unload') end)
 on('present', function() fire('prerender') end)
 on('postrender', function() fire('postrender') end)
