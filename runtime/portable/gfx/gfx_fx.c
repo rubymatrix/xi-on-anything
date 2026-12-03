@@ -23,10 +23,16 @@
 
 GfxFxSettings g_fxs;
 /*
- * gfx.h's frame trace. Here because the back ends that share a build (Windows)
- * share it. Builds without this file define it in their back end.
+ * gfx.h's frame trace and frame pacing. Here because the back ends that share
+ * a build (Windows) share them. Builds without this file define them in
+ * their back end.
  */
 int gfx_tracing;
+uint32_t gfx_present_tag;
+uint64_t gfx_present_at_ns;
+int gfx_present_holds;
+struct gfx_shown gfx_shown[GFX_SHOWN_RING];
+uint32_t gfx_shown_made;
 struct gfx_trace gfx_trace;
 
 /*
