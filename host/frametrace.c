@@ -313,6 +313,10 @@ static void header(FILE *f)
 		gfx_trace.world_w, gfx_trace.world_h, gfx_trace.out_w,
 		gfx_trace.out_h,
 		g_gpu_asked ? "on (its first second untimed)" : "off");
+	if (gfx_trace.scaler)
+		fprintf(f,
+			"# world drawn at %ux%u, then %s (later changes: the log's \"the world drawn at\" lines)\n",
+			gfx_trace.drawn_w, gfx_trace.drawn_h, gfx_trace.scaler);
 	if (gfx_dump_every)
 		fprintf(f,
 			"# frame dump: one frame in %d; written and dropped at the end\n",

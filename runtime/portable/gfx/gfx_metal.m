@@ -13952,6 +13952,12 @@ void gfx_present(GfxTex *bb)
 	}
 	gfx_pass_tick();
 	gfx_trace.world_w = g_up.world_w, gfx_trace.world_h = g_up.world_h;
+	gfx_trace.drawn_w = g_up.mode ? g_up.in_w : 0;
+	gfx_trace.drawn_h = g_up.mode ? g_up.in_h : 0;
+	gfx_trace.scaler = g_up.mode == 2 ? "MetalFX temporal" :
+			   g_up.mode == 1 ? "MetalFX spatial" :
+			   g_up.mode	  ? "bilinear" :
+					    NULL;
 	gfx_cpu_leave(GFX_CPU_PRESENT);
 	if (gfx_tracing)
 		gfx_trace.present_ns += gfx_now_ns() - present_start -
