@@ -92,6 +92,7 @@ enum {
 	GFX_PASS_GAME_WORLD, /* into a large target before the scene is done */
 	GFX_PASS_GAME_UI, /* after the scene is done: the interface */
 	GFX_PASS_GAME_OTHER, /* the rest: small targets, probes */
+	GFX_PASS_POST_FOG, /* modern fog, and the fog volume with shafts off */
 	GFX_NPASSES
 };
 /* timing is on: FFXI_PROFILE=1, or /fx prof */

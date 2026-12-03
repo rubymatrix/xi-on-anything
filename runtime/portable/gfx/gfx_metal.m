@@ -9937,6 +9937,9 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 			 fmaxf(g_fxs.shafts_density, 0.0f),
 		u.p[1] = fmaxf(g_fxs.fog_thin, 0.0f);
 	int vol = fog_volume_on();
+	/* with the shafts off, the march is the fog volume alone */
+	int tag = g_fxs.post_shafts > 0.0f ? GFX_PASS_POST_SHAFTS :
+					     GFX_PASS_POST_FOG;
 	if (vol) {
 		/*
 		 * The fog volume: the air's own light, the ground fog's drift
@@ -10026,7 +10029,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 		rp.colorAttachments[1].texture = g_post.sht;
 		rp.colorAttachments[1].loadAction = MTLLoadActionDontCare;
 		rp.colorAttachments[1].storeAction = MTLStoreActionStore;
-		ts_mark(rp, GFX_PASS_POST_SHAFTS);
+		ts_mark(rp, tag);
 		id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 		[e setRenderPipelineState:g_post.smarch];
 		[e setViewport:lv];
@@ -10047,7 +10050,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 		[e endEncoding];
 	}
 	post_pass_n(out, MTLLoadActionDontCare, g_post.sresolve, lv, &u,
-		    sizeof u, g_post.sh, prev, depth, GFX_PASS_POST_SHAFTS);
+		    sizeof u, g_post.sh, prev, depth, tag);
 	u.hist[3] = color->tex.pixelFormat == MTLPixelFormatRGBA16Float ? 1.0f :
 									  0.0f;
 	post_pass_n(color->tex, MTLLoadActionLoad,
@@ -10056,7 +10059,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 		    u.hist[3] > 0.0f  ? g_post.scomp_add :
 					g_post.scomp,
 		    (MTLViewport){ vx, vy, vw, vh, 0, 1 }, &u, sizeof u, out,
-		    depth, g_post.sht, GFX_PASS_POST_SHAFTS);
+		    depth, g_post.sht, tag);
 	g_post.shist_at ^= 1, g_post.sh_serial = g_serial;
 	memcpy(g_post.sh_pvp, VP, 64), memcpy(g_post.sh_pcam, u.cam, 12);
 }
@@ -10202,7 +10205,7 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	rp.colorAttachments[0].texture = ct;
 	rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-	ts_mark(rp, GFX_PASS_POST_SHAFTS);
+	ts_mark(rp, GFX_PASS_POST_FOG);
 	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:pipe[hdr]];
 	[e setViewport:(MTLViewport){ vx, vy, vw, vh, 0, 1 }];

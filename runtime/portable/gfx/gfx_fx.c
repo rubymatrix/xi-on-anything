@@ -704,12 +704,14 @@ void fx_config(void)
 
 /* --- GPU time per pass --- */
 static const char *const k_pass_name[GFX_NPASSES] = {
-	"sun maps",	"linz/zmip",  "ao",	  "ao rays",   "blur",
-	"temporal",	"gi",	      "bloom",	  "rays",      "comp",
-	"fxaa",		"present",    "world",	  "chars",     "shadow zone",
-	"shadow chars", "post bloom", "post dof", "scene ao",  "scene ao trace",
-	"post shafts",	"hdr",	      "lamps",	  "upscale",   "up wait",
-	"other",	"game world", "game ui",  "game other"
+	"sun maps",    "linz/zmip", "ao",	   "ao rays",
+	"blur",	       "temporal",  "gi",	   "bloom",
+	"rays",	       "comp",	    "fxaa",	   "present",
+	"world",       "chars",	    "shadow zone", "shadow chars",
+	"post bloom",  "post dof",  "scene ao",	   "scene ao trace",
+	"post shafts", "hdr",	    "lamps",	   "upscale",
+	"up wait",     "other",	    "game world",  "game ui",
+	"game other",  "post fog"
 };
 _Static_assert(GFX_NPASSES <= GFX_TRACE_PASSES, "gfx.h's trace holds them");
 static _Atomic uint64_t g_pass_ns[GFX_NPASSES], g_pass_gpu_ns, g_pass_frames;
