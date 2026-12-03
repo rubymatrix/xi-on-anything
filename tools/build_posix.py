@@ -84,7 +84,10 @@ if sys.platform == 'darwin':
                    'runtime/portable/gfx/gfx_metal.m']
     GFX_LIBS = ['-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'Foundation',
                 '-weak_framework', 'MetalFX',  # MetalFX: the upscaler (macOS 13 on)
-                '-framework', 'Security']  # Security: the sign-in screen's saved passwords
+                # Security: the sign-in screen's saved passwords
+                '-framework', 'Security',
+                # zlib: FFXI_FRAME_DUMP's PNGs
+                '-lz']
 else:
     # Vulkan 1.3 (gfx_vulkan.c), its shaders compiled with glslang, memory through VMA (third_party/vma)
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',

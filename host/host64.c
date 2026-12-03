@@ -1827,7 +1827,9 @@ static void present_hook(void)
 	fix_aspect();
 	fix_draw_distance();
 	lod_frame();
+	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
+	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
 #ifdef FFXI_WII
 	gxzone_frame();
 	kzpose_frame();
@@ -1843,11 +1845,16 @@ static void present_hook(void)
 	gxworld_frame();
 	gxshadow_frame();
 #endif
+	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
 	modern_frame();
+	gfx_cpu_leave(GFX_CPU_HOOK_MODERN);
 	cexi_frame();
 	shadow_focus();
-	if (g_addons_on)
+	if (g_addons_on) {
+		gfx_cpu_enter(GFX_CPU_HOOK_ADDONS);
 		addons_frame();
+		gfx_cpu_leave(GFX_CPU_HOOK_ADDONS);
+	}
 	discord_frame();
 	watermark_frame();
 #ifdef FFXI_WII

@@ -37,6 +37,9 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <CoreText/CoreText.h> /* the touch controls' labels */
+#else
+#import <AppKit/AppKit.h> /* FFXI_BENCH_OFFSCREEN's covered window */
+#include <zlib.h> /* FFXI_FRAME_DUMP's PNGs */
 #endif
 #include <limits.h>
 #include <mach/mach_time.h>
@@ -245,7 +248,7 @@ static _Atomic uint64_t
  * its start and end into the frame's counter sample buffer. Read back when the
  * frame completes.
  */
-enum { TS_MAX = 128 }; /* timed passes a frame; past them the rest go untimed */
+enum { TS_MAX = 512 }; /* timed passes a frame; past them the rest go untimed */
 static id<MTLCounterSampleBuffer> g_ts[FRAMES];
 static int g_ts_ok =
 	-1; /* -1 not looked at, 0 the GPU cannot, 1 g_ts[] are there */
@@ -253,9 +256,40 @@ static uint8_t
 	g_ts_pass[FRAMES]
 		 [TS_MAX]; /* each frame's timed passes' GFX_PASS_* in order */
 static uint32_t g_ts_n; /* this frame's so far */
+/* the shadow cascade each shadow zone pass drew (sh_ms0-3) */
+static uint8_t g_ts_casc[FRAMES][TS_MAX];
+/*
+ * Which command buffer each timed pass went into: 0 the frame's own, else
+ * one committed apart. Passes are clamped only against earlier passes in the
+ * same buffer, since a buffer committed apart runs ahead of the frame's.
+ */
+enum { TS_CBS = 8 };
+static uint8_t g_ts_cb[FRAMES][TS_MAX];
+static uint8_t g_ts_cbid; /* the buffer passes marked now go into */
+static uint8_t g_ts_ncb; /* this frame's buffers committed apart so far */
+static uint32_t g_ts_dropped; /* this frame's past TS_MAX */
+/*
+ * A frame trace's GPU time for each frame in flight: its command buffers'
+ * GPU time summed, each one's start and end (GT_IV of them), and the first
+ * one's start and the last one's end, ns. Their completed handlers add to
+ * it; the frame's last one publishes it (gt_publish) to gfx_trace.gpu.
+ * Buffers overlap on the GPU, so busy is the union of the intervals.
+ */
+enum { GT_IV = 64 };
+static struct {
+	_Atomic uint64_t busy, first, last, own;
+	_Atomic uint64_t up_a, up_z; /* the upscaler's buffer, ns */
+	_Atomic uint32_t niv;
+	uint64_t iv[GT_IV][2];
+} g_gt[FRAMES];
+static int g_frame_ending; /* frame_end commits the frame's last buffer */
+static uint32_t g_frame_blits; /* this frame's blit encoders (untimed) */
+static uint64_t g_scene_done_serial; /* gfx_scene_done ran in this frame + 1 */
 static int g_pass =
 	GFX_PASS_COMP; /* what the next fx_pass or rt_pass times as */
 static double g_ts_scale; /* ns per GPU timestamp tick */
+/* A GPU tick and the host time at it, ns, the clock of GPUStartTime */
+static MTLTimestamp g_ts_gpu0, g_ts_cpu0;
 
 static GfxTex *g_rt;
 static uint32_t g_rt_face, g_rt_level;
@@ -513,11 +547,20 @@ static void frame_begin(void)
 	if (g_frame_open)
 		return;
 	uint64_t t0 = gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
+	gfx_cpu_enter(GFX_CPU_GPU_WAIT);
 	dispatch_semaphore_wait(g_frames_sem, DISPATCH_TIME_FOREVER);
+	gfx_cpu_leave(GFX_CPU_GPU_WAIT);
 	if (gfx_profiling)
 		g_prof.sem_ns += gfx_now_ns() - t0;
 	if (gfx_tracing)
 		gfx_trace.gpu_wait_ns += gfx_now_ns() - t0;
+	atomic_store(&g_gt[g_frame].busy, 0);
+	atomic_store(&g_gt[g_frame].first, UINT64_MAX);
+	atomic_store(&g_gt[g_frame].last, 0);
+	atomic_store(&g_gt[g_frame].own, 0);
+	atomic_store(&g_gt[g_frame].up_a, 0);
+	atomic_store(&g_gt[g_frame].up_z, 0);
+	atomic_store(&g_gt[g_frame].niv, 0);
 	g_frame_open = 1;
 	Frame *f = &g_frames[g_frame];
 	for (uint32_t i = 0; i < f->nchunks; ++i)
@@ -531,6 +574,75 @@ static id<MTLCommandBuffer> cmd(void)
 	if (!g_cmd)
 		g_cmd = [[g_queue commandBuffer] retain];
 	return g_cmd;
+}
+
+/* A frame trace's tag for one of the game's own passes. */
+static int game_pass(void)
+{
+	if (g_scene_done_serial == g_serial + 1)
+		return GFX_PASS_GAME_UI;
+	return g_rt->w >= 512 && g_rt->h >= 512 ? GFX_PASS_GAME_WORLD :
+						  GFX_PASS_GAME_OTHER;
+}
+
+/* A render pass begun, counted for a frame trace. */
+static id<MTLRenderCommandEncoder> render_enc(id<MTLCommandBuffer> cb,
+					      MTLRenderPassDescriptor *rp)
+{
+	gfx_trace.passes++;
+	return [cb renderCommandEncoderWithDescriptor:rp];
+}
+
+static id<MTLCounterSampleBuffer> ts_buffer(void);
+
+/*
+ * A blit encoder begun, counted for a frame trace. While passes are timed it
+ * is timed too, as GFX_PASS_OTHER.
+ */
+static id<MTLBlitCommandEncoder> blit_enc(id<MTLCommandBuffer> cb)
+{
+	gfx_trace.blits++;
+	id<MTLCounterSampleBuffer> b =
+		cb == g_cmd && g_ts_n < TS_MAX ? ts_buffer() : nil;
+
+	if (!b) {
+		g_frame_blits++;
+		return [cb blitCommandEncoder];
+	}
+	MTLBlitPassDescriptor *d = [MTLBlitPassDescriptor blitPassDescriptor];
+	MTLBlitPassSampleBufferAttachmentDescriptor *a =
+		d.sampleBufferAttachments[0];
+
+	a.sampleBuffer = b;
+	a.startOfEncoderSampleIndex = 2 * g_ts_n;
+	a.endOfEncoderSampleIndex = 2 * g_ts_n + 1;
+	g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
+	g_ts_pass[g_frame][g_ts_n++] = GFX_PASS_OTHER;
+	return [cb blitCommandEncoderWithDescriptor:d];
+}
+
+/*
+ * A compute encoder in the frame's buffer, timed as pass while passes are
+ * timed.
+ */
+static id<MTLComputeCommandEncoder> compute_enc(int pass)
+{
+	id<MTLCommandBuffer> cb = cmd();
+	id<MTLCounterSampleBuffer> b = g_ts_n < TS_MAX ? ts_buffer() : nil;
+
+	if (!b)
+		return [cb computeCommandEncoder];
+	MTLComputePassDescriptor *d =
+		[MTLComputePassDescriptor computePassDescriptor];
+	MTLComputePassSampleBufferAttachmentDescriptor *a =
+		d.sampleBufferAttachments[0];
+
+	a.sampleBuffer = b;
+	a.startOfEncoderSampleIndex = 2 * g_ts_n;
+	a.endOfEncoderSampleIndex = 2 * g_ts_n + 1;
+	g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
+	g_ts_pass[g_frame][g_ts_n++] = (uint8_t)pass;
+	return [cb computeCommandEncoderWithDescriptor:d];
 }
 
 /*
@@ -559,6 +671,7 @@ static void *ring(size_t n, size_t align, id<MTLBuffer> *buf, NSUInteger *off)
 		if (at + n <= c->size) {
 			c->used = at + (uint32_t)n;
 			g_prof.bytes += n;
+			gfx_trace.up_bytes += n;
 			*buf = c->buf;
 			*off = at;
 			return (uint8_t *)[c->buf contents] + at;
@@ -580,8 +693,14 @@ static void flush_pass(void)
 	end_pass();
 }
 
+static void gt_count(id<MTLCommandBuffer> cb, int apart);
+
 static void commit_cmd(int wait)
 {
+	if (!g_frame_ending)
+		gt_count(g_cmd, 0);
+	else
+		gfx_trace.cmdbufs++;
 	if (gfx_pass_timing_on())
 		[g_cmd addCompletedHandler:^(id<MTLCommandBuffer> done) {
 			uint64_t ns = (uint64_t)((done.GPUEndTime -
@@ -591,8 +710,12 @@ static void commit_cmd(int wait)
 			gfx_pass_gpu(ns);
 		}];
 	[g_cmd commit];
-	if (wait)
+	if (wait) {
+		gfx_trace.syncs++;
+		gfx_cpu_enter(GFX_CPU_SYNC);
 		[g_cmd waitUntilCompleted];
+		gfx_cpu_leave(GFX_CPU_SYNC);
+	}
 	[g_cmd release];
 	g_cmd = nil;
 	g_cmd_draws = 0;
@@ -1131,8 +1254,7 @@ void gfx_tex_upload_rect(GfxTex *t, uint32_t face, uint32_t level, uint32_t x,
 					       data + (size_t)r * pitch,
 					       row_bytes);
 			flush_pass();
-			id<MTLBlitCommandEncoder> blit =
-				[cmd() blitCommandEncoder];
+			id<MTLBlitCommandEncoder> blit = blit_enc(cmd());
 			[blit copyFromBuffer:buf
 				       sourceOffset:off
 				  sourceBytesPerRow:row_bytes
@@ -1198,7 +1320,7 @@ static void queue_readback(GfxTex *t, uint32_t face, uint32_t level, uint32_t w,
 			   uint32_t h, uint32_t row, id<MTLBuffer> buf)
 {
 	flush_pass();
-	id<MTLBlitCommandEncoder> blit = [cmd() blitCommandEncoder];
+	id<MTLBlitCommandEncoder> blit = blit_enc(cmd());
 	[blit copyFromTexture:t->tex
 			     sourceSlice:face
 			     sourceLevel:level
@@ -1360,7 +1482,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 			if (!w || !h)
 				return;
 		}
-		id<MTLBlitCommandEncoder> blit = [cmd() blitCommandEncoder];
+		id<MTLBlitCommandEncoder> blit = blit_enc(cmd());
 		[blit copyFromTexture:st
 			      sourceSlice:sface
 			      sourceLevel:slevel
@@ -1517,6 +1639,8 @@ static int begin_pass(void)
 		[MTLRenderPassDescriptor renderPassDescriptor];
 	if (g_pass_next >= 0)
 		ts_mark(p, g_pass_next), g_pass_next = -1;
+	else if (gfx_tracing && gfx_pass_timing_on())
+		ts_mark(p, game_pass());
 	p.colorAttachments[0].texture = rt_target();
 	p.colorAttachments[0].slice = g_rt_face;
 	p.colorAttachments[0].level = g_rt_level;
@@ -1554,7 +1678,7 @@ static int begin_pass(void)
 	if (g_rt->world_seen && g_ds && !g_ds->world_seen &&
 	    g_ds->w == g_rt->w && g_ds->h == g_rt->h)
 		g_ds->world_seen = 1;
-	g_enc = [[cmd() renderCommandEncoderWithDescriptor:p] retain];
+	g_enc = [render_enc(cmd(), p) retain];
 	bound_forget();
 	/*
 	 * D3D front faces are clockwise. CULL_CCW (the default) culls back
@@ -2499,7 +2623,7 @@ static void scene_mips(const GfxDraw *d)
 		if (t->tex.width <= tw && t->tex.height <= th)
 			continue; /* not made smaller */
 		flush_pass();
-		id<MTLBlitCommandEncoder> b = [cmd() blitCommandEncoder];
+		id<MTLBlitCommandEncoder> b = blit_enc(cmd());
 		[b generateMipmapsForTexture:t->tex];
 		[b endEncoding];
 		t->scene = g_serial;
@@ -2511,15 +2635,18 @@ void gfx_draw(const GfxDraw *d)
 	if (!g_dev || !d->count)
 		return;
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
+	gfx_cpu_enter(GFX_CPU_ENCODE);
 	scene_mips(d);
 	draw_encode(d);
 	g_cmd_draws++;
+	gfx_trace.draws++;
 	/*
 	 * A long pass (the 3D scene) also goes to the GPU in pieces. End it
 	 * here and commit. The next draw resumes it with its contents loaded.
 	 */
 	if (g_cmd_draws >= SPLIT_DRAWS && g_enc)
-		end_pass();
+		end_pass(), gfx_trace.splits++;
+	gfx_cpu_leave(GFX_CPU_ENCODE);
 	if (gfx_profiling)
 		g_prof.draw_ns += gfx_now_ns() - t0, g_prof.draws++;
 }
@@ -4465,6 +4592,8 @@ static id<MTLCounterSampleBuffer> ts_buffer(void)
 		if (ns0 && gpu > gpu0)
 			g_ts_scale = (double)(now - ns0) / (double)(gpu - gpu0);
 		gpu0 = gpu, ns0 = now;
+		g_ts_gpu0 = gpu;
+		g_ts_cpu0 = cpu;
 	}
 	return g_ts_scale > 0.0 ? g_ts[g_frame] : nil;
 }
@@ -4473,11 +4602,13 @@ static id<MTLCounterSampleBuffer> ts_buffer(void)
 static void ts_mark(MTLRenderPassDescriptor *rp, int pass)
 {
 	frame_begin(); /* (g_frame is the frame the pass goes into) */
-	if (g_ts_n >= TS_MAX)
-		return;
 	id<MTLCounterSampleBuffer> b = ts_buffer();
 	if (!b)
 		return;
+	if (g_ts_n >= TS_MAX) {
+		g_ts_dropped++;
+		return;
+	}
 	MTLRenderPassSampleBufferAttachmentDescriptor *a =
 		rp.sampleBufferAttachments[0];
 	a.sampleBuffer = b;
@@ -4485,53 +4616,385 @@ static void ts_mark(MTLRenderPassDescriptor *rp, int pass)
 	a.endOfVertexSampleIndex = MTLCounterDontSample;
 	a.startOfFragmentSampleIndex = MTLCounterDontSample;
 	a.endOfFragmentSampleIndex = 2 * g_ts_n + 1;
+	g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
 	g_ts_pass[g_frame][g_ts_n++] = (uint8_t)pass;
 }
 
+/* Passes marked from now go into a command buffer committed apart (or not). */
+static void ts_apart(int on)
+{
+	if (!on)
+		g_ts_cbid = 0;
+	else if (g_ts_ncb < TS_CBS - 1)
+		g_ts_cbid = ++g_ts_ncb;
+	else
+		g_ts_cbid = TS_CBS - 1;
+}
+
+/* A command buffer's GPU time, added to frame slot's (g_gt). */
+static void gt_add(int slot, id<MTLCommandBuffer> d)
+{
+	uint64_t a = (uint64_t)(d.GPUStartTime * 1e9),
+		 z = (uint64_t)(d.GPUEndTime * 1e9), x;
+
+	if (!a || z <= a)
+		return;
+	atomic_fetch_add(&g_gt[slot].busy, z - a);
+	uint32_t i = atomic_fetch_add(&g_gt[slot].niv, 1);
+
+	if (i < GT_IV)
+		g_gt[slot].iv[i][0] = a, g_gt[slot].iv[i][1] = z;
+	x = atomic_load(&g_gt[slot].first);
+	while (a < x && !atomic_compare_exchange_weak(&g_gt[slot].first, &x, a))
+		;
+	x = atomic_load(&g_gt[slot].last);
+	while (z > x && !atomic_compare_exchange_weak(&g_gt[slot].last, &x, z))
+		;
+}
+
 /*
- * At the frame's end. When it completes, add its passes' times to the profile.
+ * While a frame trace runs: count cb's GPU time to this frame. apart: it is
+ * committed apart from the frame's buffer (also counted as own_ns).
+ */
+static void gt_count(id<MTLCommandBuffer> cb, int apart)
+{
+	if (!gfx_tracing || !cb)
+		return;
+	int slot = g_frame;
+
+	gfx_trace.cmdbufs++;
+	[cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+		gt_add(slot, done);
+		if (apart && done.GPUEndTime > done.GPUStartTime)
+			atomic_fetch_add(&g_gt[slot].own,
+					 (uint64_t)((done.GPUEndTime -
+						     done.GPUStartTime) *
+						    1e9));
+	}];
+}
+
+/*
+ * A frame trace's scene_luma: the lit world's mean luminance before the veil,
+ * from every 16th pixel each way. Summed on the GPU into the frame slot's
+ * buffer (x 1024, and a count), read when the frame completes.
+ */
+static const char LUMA_MSL[] =
+	"#include <metal_stdlib>\n"
+	"using namespace metal;\n"
+	"kernel void luma_sum(texture2d<float> t [[texture(0)]], device atomic_uint* o [[buffer(0)]],\n"
+	"                     constant uint4& r [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {\n"
+	"  uint2 p = r.xy + id * 16u + 8u;\n"
+	"  if (p.x >= r.x + r.z || p.y >= r.y + r.w) return;\n"
+	"  float y = clamp(dot(t.read(p).rgb, float3(0.2126, 0.7152, 0.0722)), 0.0, 64.0);\n"
+	"  atomic_fetch_add_explicit(&o[0], uint(y * 1024.0 + 0.5), memory_order_relaxed);\n"
+	"  atomic_fetch_add_explicit(&o[1], 1u, memory_order_relaxed);\n"
+	"}\n";
+static struct {
+	int tried;
+	id<MTLComputePipelineState> pipe;
+	id<MTLBuffer> sum[FRAMES];
+	uint64_t serial[FRAMES]; /* the frame each slot's sum is for */
+} g_luma;
+
+static void luma_mark(GfxTex *color, const GfxScene *s)
+{
+	if (!gfx_tracing || g_luma.serial[g_frame] == g_serial)
+		return;
+	if (!g_luma.tried) {
+		id<MTLLibrary> lib = compile(LUMA_MSL);
+		id<MTLFunction> fn =
+			lib ? [lib newFunctionWithName:@"luma_sum"] : nil;
+
+		g_luma.tried = 1;
+		g_luma.pipe =
+			fn ? [g_dev newComputePipelineStateWithFunction:fn
+								  error:NULL] :
+			     nil;
+		for (int i = 0; i < FRAMES && g_luma.pipe; ++i)
+			g_luma.sum[i] = [g_dev
+				newBufferWithLength:8
+					    options:MTLResourceStorageModeShared];
+		[fn release];
+		[lib release];
+	}
+	if (!g_luma.pipe || !g_luma.sum[g_frame])
+		return;
+	id<MTLTexture> t = color->tex;
+	uint32_t r[4] = { s->vp[0], s->vp[1], s->vp[2], s->vp[3] };
+
+	if (!r[2] || !r[3] || r[0] + r[2] > t.width || r[1] + r[3] > t.height)
+		r[0] = r[1] = 0, r[2] = (uint32_t)t.width,
+		r[3] = (uint32_t)t.height;
+	memset([g_luma.sum[g_frame] contents], 0, 8);
+	g_luma.serial[g_frame] = g_serial;
+	flush_pass();
+	id<MTLComputeCommandEncoder> e = compute_enc(GFX_PASS_OTHER);
+
+	[e setComputePipelineState:g_luma.pipe];
+	[e setTexture:t atIndex:0];
+	[e setBuffer:g_luma.sum[g_frame] offset:0 atIndex:0];
+	[e setBytes:r length:16 atIndex:1];
+	[e dispatchThreads:MTLSizeMake((r[2] + 15) / 16, (r[3] + 15) / 16, 1)
+		threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+	[e endEncoding];
+}
+
+static int gt_by_start(const void *x, const void *y)
+{
+	uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y;
+
+	return a < b ? -1 : a > b;
+}
+
+/*
+ * The length of the union of slot's intervals. Past GT_IV of them, the rest
+ * count as summed.
+ */
+static uint64_t gt_union(int slot, uint64_t sum)
+{
+	uint32_t n = atomic_load(&g_gt[slot].niv);
+	uint64_t (*iv)[2] = g_gt[slot].iv, u = 0, a = 0, z = 0;
+
+	if (n > GT_IV) {
+		for (uint32_t i = 0; i < GT_IV; ++i)
+			sum -= iv[i][1] - iv[i][0];
+		u = sum, n = GT_IV;
+	}
+	qsort(iv, n, sizeof(iv[0]), gt_by_start);
+	for (uint32_t i = 0; i < n; ++i) {
+		if (i && iv[i][0] <= z) {
+			z = iv[i][1] > z ? iv[i][1] : z;
+			continue;
+		}
+		u += z - a;
+		a = iv[i][0], z = iv[i][1];
+	}
+	return u + (z - a);
+}
+
+/* Sorts n intervals by start and merges the overlaps. Returns the count. */
+static uint32_t iv_merge(uint64_t (*v)[2], uint32_t n)
+{
+	uint32_t m = 0;
+
+	qsort(v, n, sizeof(v[0]), gt_by_start);
+	for (uint32_t i = 0; i < n; ++i) {
+		if (m && v[i][0] <= v[m - 1][1]) {
+			if (v[i][1] > v[m - 1][1])
+				v[m - 1][1] = v[i][1];
+			continue;
+		}
+		v[m][0] = v[i][0];
+		v[m++][1] = v[i][1];
+	}
+	return m;
+}
+
+/*
+ * The frame's GPU busy time outside every tagged pass: busy minus the part
+ * of the buffers' union that some pass covers. Passes in different command
+ * buffers run at once, so their sum can pass the union; this cannot go
+ * below 0.
+ */
+static uint64_t gt_outside(int slot, uint64_t busy, uint64_t (*tv)[2],
+			   uint32_t ntv)
+{
+	uint64_t cb[GT_IV][2], in = 0;
+	uint32_t n = atomic_load(&g_gt[slot].niv), i = 0, j = 0;
+
+	if (n > GT_IV)
+		n = GT_IV;
+	memcpy(cb, g_gt[slot].iv, n * sizeof(cb[0]));
+	n = iv_merge(cb, n);
+	ntv = iv_merge(tv, ntv);
+	while (i < n && j < ntv) {
+		uint64_t a = cb[i][0] > tv[j][0] ? cb[i][0] : tv[j][0];
+		uint64_t z = cb[i][1] < tv[j][1] ? cb[i][1] : tv[j][1];
+
+		if (z > a)
+			in += z - a;
+		if (cb[i][1] < tv[j][1])
+			++i;
+		else
+			++j;
+	}
+	return busy > in ? busy - in : 0;
+}
+
+/*
+ * The upscaler's own time. Its buffer can start on the GPU while the
+ * buffers before it still run, and that wait is not its work. So it counts
+ * from the latest end of the buffers that started before it, the same rule
+ * as for passes in one buffer.
+ */
+static uint64_t gt_up(int slot)
+{
+	uint64_t a0 = atomic_load(&g_gt[slot].up_a),
+		 z = atomic_load(&g_gt[slot].up_z), a = a0;
+	uint32_t n = atomic_load(&g_gt[slot].niv);
+
+	if (z <= a)
+		return 0;
+	if (n > GT_IV)
+		n = GT_IV;
+	for (uint32_t i = 0; i < n; ++i) {
+		const uint64_t *v = g_gt[slot].iv[i];
+
+		if (v[0] < a0 && v[1] > a)
+			a = v[1] < z ? v[1] : z;
+	}
+	return z - a;
+}
+
+/* The frame's last command buffer finished: its GPU time to gfx_trace. */
+static void gt_publish(int slot, uint32_t serial, id<MTLCommandBuffer> done,
+		       uint64_t *pass_ns, const uint64_t *sh_ns,
+		       uint64_t (*tv)[2], uint32_t ntv, uint32_t untagged,
+		       uint32_t dropped)
+{
+	uint64_t up = gt_up(slot), up_z = atomic_load(&g_gt[slot].up_z);
+
+	struct gfx_trace_gpu *g = &gfx_trace.gpu[serial % GFX_TRACE_GPU];
+	uint64_t first, last, sum;
+
+	gt_add(slot, done);
+	first = atomic_load(&g_gt[slot].first);
+	last = atomic_load(&g_gt[slot].last);
+	sum = atomic_load(&g_gt[slot].busy);
+	GFX_SHOWN_SET(&g->seq, 0);
+	pass_ns[GFX_PASS_UPSCALE] += up;
+	g->busy_ns = gt_union(slot, sum);
+	if (up) {
+		tv[ntv][0] = up_z - up;
+		tv[ntv++][1] = up_z;
+	}
+	g->gap_ns = gt_outside(slot, g->busy_ns, tv, ntv);
+	g->overlap_ns = sum > g->busy_ns ? sum - g->busy_ns : 0;
+	g->span_ns = last > first ? last - first : 0;
+	g->own_ns = atomic_load(&g_gt[slot].own);
+	g->luma = NAN;
+	if ((uint32_t)g_luma.serial[slot] == serial && g_luma.sum[slot]) {
+		const uint32_t *v =
+			(const uint32_t *)[g_luma.sum[slot] contents];
+
+		if (v[1])
+			g->luma = (float)v[0] / 1024.0f / (float)v[1];
+	}
+	g->untagged = untagged;
+	g->dropped = dropped;
+	memcpy(g->pass_ns, pass_ns, GFX_NPASSES * sizeof(*pass_ns));
+	memcpy(g->sh_ns, sh_ns, sizeof(g->sh_ns));
+	GFX_SHOWN_SET(&g->seq, serial + 1);
+}
+
+/*
+ * The passes' indices in the order they started on the GPU, by command
+ * buffer. A pass marked later may start earlier.
+ */
+static void ts_order(uint32_t *order, const MTLCounterResultTimestamp *t,
+		     const uint8_t *bufid, uint32_t n)
+{
+	for (uint32_t i = 0; i < n; ++i) {
+		uint32_t j = i;
+		MTLTimestamp a = t[2 * i].timestamp;
+
+		while (j && (bufid[order[j - 1]] > bufid[i] ||
+			     (bufid[order[j - 1]] == bufid[i] &&
+			      t[2 * order[j - 1]].timestamp > a))) {
+			order[j] = order[j - 1];
+			--j;
+		}
+		order[j] = i;
+	}
+}
+
+/*
+ * At the frame's end. When it completes, add its passes' times to the profile,
+ * and the frame's GPU time to a frame trace.
  * The frame's g_ts_pass row stays valid until then: the next frame in its slot
  * waits on g_frames_sem, which is signaled by a handler added after this one.
  */
 static void ts_frame_end(id<MTLCommandBuffer> c)
 {
-	uint32_t n = g_ts_n;
+	uint32_t n = g_ts_n, dropped = g_ts_dropped;
 	g_ts_n = 0;
-	if (g_ts_ok <= 0 || !n)
+	g_ts_dropped = 0;
+	g_ts_ncb = 0;
+	int timed = g_ts_ok > 0 && n, traced = gfx_tracing;
+	gfx_trace.pass_timed = g_ts_ok > 0 && gfx_pass_timing_on();
+	if (!timed && !traced)
 		return;
-	id<MTLCounterSampleBuffer> b = g_ts[g_frame];
-	const uint8_t *pass = g_ts_pass[g_frame];
+	id<MTLCounterSampleBuffer> b = timed ? g_ts[g_frame] : nil;
+	const uint8_t *pass = g_ts_pass[g_frame], *bufid = g_ts_cb[g_frame],
+		      *casc = g_ts_casc[g_frame];
 	double scale = g_ts_scale;
+	MTLTimestamp gpu0 = g_ts_gpu0, cpu0 = g_ts_cpu0;
+	int slot = g_frame;
+	uint32_t serial = (uint32_t)g_serial;
+	uint32_t untagged = gfx_pass_timing_on() ? g_frame_blits : 0;
+	g_frame_blits = 0;
 	[c addCompletedHandler:^(id<MTLCommandBuffer> done) {
-		(void)done;
-		NSData *d = [b resolveCounterRange:NSMakeRange(0, 2 * n)];
-		if (!d || d.length < 2 * n * sizeof(MTLCounterResultTimestamp))
-			return;
-		const MTLCounterResultTimestamp *t =
-			(const MTLCounterResultTimestamp *)d.bytes;
-		/*
-		 * Time a pass from its start, or from the last pass's end if it
-		 * started earlier. Apple GPUs start a pass's vertices while the
-		 * last pass's fragments still run, and a full-screen pass then
-		 * waits for them. Its time would count the wait.
-		 */
-		MTLTimestamp last = 0;
-		for (uint32_t i = 0; i < n; ++i) {
-			MTLTimestamp a = t[2 * i].timestamp,
-				     z = t[2 * i + 1].timestamp;
-			if (a == MTLCounterErrorValue ||
-			    z == MTLCounterErrorValue)
-				continue;
-			if (a < last)
-				a = last;
-			if (z > a)
-				gfx_pass_add(
-					pass[i],
-					(uint64_t)((double)(z - a) * scale));
-			if (z > last)
-				last = z;
+		uint64_t pass_ns[GFX_NPASSES] = { 0 };
+		uint64_t sh_ns[GFX_SHADOW_CASCADES] = { 0 };
+		static uint64_t tv[FRAMES][TS_MAX + 1][2];
+		uint32_t ntv = 0;
+		NSData *d =
+			timed ? [b resolveCounterRange:NSMakeRange(0, 2 * n)] :
+				nil;
+		if (d &&
+		    d.length >= 2 * n * sizeof(MTLCounterResultTimestamp)) {
+			const MTLCounterResultTimestamp *t =
+				(const MTLCounterResultTimestamp *)d.bytes;
+			/*
+			 * Time a pass from its start, or from the last pass's
+			 * end if it started earlier. Apple GPUs start a pass's
+			 * vertices while the last pass's fragments still run,
+			 * and a full-screen pass then waits for them. Its time
+			 * would count the wait. Only passes in the same
+			 * command buffer: one committed apart runs ahead.
+			 */
+			MTLTimestamp lasts[TS_CBS] = { 0 }, *last;
+			uint32_t order[TS_MAX];
+
+			ts_order(order, t, bufid, n);
+			for (uint32_t k = 0; k < n; ++k) {
+				uint32_t i = order[k];
+				MTLTimestamp a = t[2 * i].timestamp,
+					     z = t[2 * i + 1].timestamp;
+				if (a == MTLCounterErrorValue ||
+				    z == MTLCounterErrorValue)
+					continue;
+				if (z > a) {
+					double h = (double)cpu0 +
+						   ((double)a - (double)gpu0) *
+							   scale;
+
+					tv[slot][ntv][0] = (uint64_t)h;
+					tv[slot][ntv++][1] =
+						(uint64_t)(h + (double)(z - a) *
+								       scale);
+				}
+				last = &lasts[bufid[i]];
+				if (a < *last)
+					a = *last;
+				if (z > a) {
+					uint64_t ns =
+						(uint64_t)((double)(z - a) *
+							   scale);
+					gfx_pass_add(pass[i], ns);
+					pass_ns[pass[i]] += ns;
+					if (pass[i] == GFX_PASS_SHADOW_ZONE &&
+					    casc[i] < GFX_SHADOW_CASCADES)
+						sh_ns[casc[i]] += ns;
+				}
+				if (z > *last)
+					*last = z;
+			}
+			gfx_pass_frame();
 		}
-		gfx_pass_frame();
+		if (traced)
+			gt_publish(slot, serial, done, pass_ns, sh_ns, tv[slot],
+				   ntv, untagged, dropped);
 	}];
 }
 
@@ -4546,8 +5009,7 @@ static void fx_pass(id<MTLTexture> target, MTLLoadAction load,
 	rp.colorAttachments[0].loadAction = load;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	ts_mark(rp, g_pass);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:p];
 	[e setViewport:vp];
 	[e setFragmentBytes:u length:sizeof *u atIndex:0];
@@ -5202,8 +5664,7 @@ static uint32_t sun_draw(id<MTLTexture> target, id<MTLTexture> col,
 	rp.colorAttachments[0].storeAction = col ? MTLStoreActionStore :
 						   MTLStoreActionDontCare;
 	ts_mark(rp, GFX_PASS_SUN);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setViewport:(MTLViewport){ 0, 0, (double)k->size, (double)k->size, 0,
 				      1 }];
 	[e setDepthStencilState:g_fx.sdepth];
@@ -5438,8 +5899,7 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 		if (g_fx.gicol &&
 		    sun_draw(g_fx.gimap, g_fx.gicol, invP, invV, &gk, 0) &&
 		    gfx_mat_inverse(inv, gk.lmat)) {
-			id<MTLBlitCommandEncoder> b =
-				[cmd() blitCommandEncoder];
+			id<MTLBlitCommandEncoder> b = blit_enc(cmd());
 			[b generateMipmapsForTexture:g_fx.gicol];
 			[b endEncoding];
 			float r = fmaxf(g_fxs.gi_radius, 0.5f);
@@ -5730,8 +6190,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		[MTLRenderPassDescriptor renderPassDescriptor];
 	rp.renderTargetWidth = 1, rp.renderTargetHeight = 1,
 	rp.defaultRasterSampleCount = 1;
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setVertexBuffer:g_ray.tri offset:0 atIndex:6];
 	uint64_t vsolid = 0, valpha = 0;
 	uint32_t first = 0, live_m = 0;
@@ -5943,7 +6402,7 @@ static int rt_capture(const float *invP, const float *view, const float *cam)
 		return 0;
 	uint32_t nc[4] = { (uint32_t)(verts / 3), slots - 1, (uint32_t)verts,
 			   0 };
-	id<MTLComputeCommandEncoder> ce = [cmd() computeCommandEncoder];
+	id<MTLComputeCommandEncoder> ce = compute_enc(GFX_PASS_OTHER);
 	[ce setBytes:nc length:16 atIndex:0];
 	[ce setBuffer:g_ray.table offset:0 atIndex:1];
 	[ce setBuffer:g_ray.tri offset:0 atIndex:2];
@@ -5978,8 +6437,7 @@ static void rt_pass(id<MTLTexture> target, MTLLoadAction load,
 	rp.colorAttachments[0].loadAction = load;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	ts_mark(rp, g_pass);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:p];
 	[e setViewport:vp];
 	[e setFragmentBytes:u length:sizeof *u atIndex:0];
@@ -6110,7 +6568,7 @@ static int water_capture(void)
 	    !fx_tex(&g_fx.wdep, depth.pixelFormat, ct.width, ct.height))
 		return 0;
 	flush_pass();
-	id<MTLBlitCommandEncoder> b = [cmd() blitCommandEncoder];
+	id<MTLBlitCommandEncoder> b = blit_enc(cmd());
 	[b copyFromTexture:ct
 		     sourceSlice:0
 		     sourceLevel:0
@@ -7313,8 +7771,7 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 		rp.depthAttachment.clearDepth = 1.0;
 		rp.depthAttachment.storeAction = MTLStoreActionStore;
 		ts_mark(rp, GFX_PASS_LAMPS);
-		id<MTLRenderCommandEncoder> e =
-			[cb renderCommandEncoderWithDescriptor:rp];
+		id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 		[e setViewport:(MTLViewport){ 0, 0, (double)size, (double)size,
 					      0, 1 }];
 		[e setDepthStencilState:g_shd.ds];
@@ -7354,7 +7811,18 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 	g_lamps.zn = g_lamps.nsh, g_lamps.z_serial = g_serial;
 }
 
+static int world_draw(const GfxWorldFrame *f);
+
 int gfx_world_draw(const GfxWorldFrame *f)
+{
+	gfx_cpu_enter(GFX_CPU_WORLD);
+	int drew = world_draw(f);
+
+	gfx_cpu_leave(GFX_CPU_WORLD);
+	return drew;
+}
+
+static int world_draw(const GfxWorldFrame *f)
 {
 	if (!g_dev || !f->nitem || !world_init())
 		return 0;
@@ -7789,7 +8257,18 @@ int gfx_chars_env(void)
 {
 	return 0;
 } /* (its environment-mapped meshes the game's) */
+static int chars_draw(const GfxCharFrame *f);
+
 int gfx_chars_draw(const GfxCharFrame *f)
+{
+	gfx_cpu_enter(GFX_CPU_WORLD);
+	int drew = chars_draw(f);
+
+	gfx_cpu_leave(GFX_CPU_WORLD);
+	return drew;
+}
+
+static int chars_draw(const GfxCharFrame *f)
 {
 	if (!g_dev || !f->nitem || !f->nbones || !chars_init())
 		return 0;
@@ -8024,9 +8503,12 @@ static uint32_t shadow_zone(id<MTLCommandBuffer> cb, const GfxShadowFrame *f)
 	rp.depthAttachment.loadAction = MTLLoadActionClear;
 	rp.depthAttachment.clearDepth = 1.0;
 	rp.depthAttachment.storeAction = MTLStoreActionStore;
+	uint32_t at = g_ts_n;
+
 	ts_mark(rp, GFX_PASS_SHADOW_ZONE);
-	id<MTLRenderCommandEncoder> e =
-		[cb renderCommandEncoderWithDescriptor:rp];
+	if (g_ts_n == at + 1)
+		g_ts_casc[g_frame][at] = (uint8_t)c;
+	id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 	[e setViewport:(MTLViewport){ 0, 0, (double)f->size, (double)f->size, 0,
 				      1 }];
 	[e setDepthStencilState:g_shd.ds];
@@ -8093,8 +8575,7 @@ static void shadow_chars_pass(id<MTLCommandBuffer> cb, const GfxCharFrame *cf,
 	rp.depthAttachment.storeAction = MTLStoreActionStore;
 	rp.renderTargetArrayLength = nmat;
 	ts_mark(rp, GFX_PASS_SHADOW_CHARS);
-	id<MTLRenderCommandEncoder> e =
-		[cb renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 	[e setViewport:(MTLViewport){ 0, 0, side, side, 0, 1 }];
 	[e setRenderPipelineState:g_shd.chars];
 	[e setDepthStencilState:g_shd.ds];
@@ -8309,8 +8790,7 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 	rp.depthAttachment.storeAction = MTLStoreActionStore;
 	rp.renderTargetArrayLength = 24;
 	ts_mark(rp, GFX_PASS_LAMPS);
-	id<MTLRenderCommandEncoder> e =
-		[cb renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 	[e setViewport:(MTLViewport){ 0, 0, (double)size, (double)size, 0, 1 }];
 	[e setRenderPipelineState:g_shd.chars];
 	[e setDepthStencilState:g_shd.ds];
@@ -8424,7 +8904,16 @@ static void shadow_frame_end(void)
 	shadow_items_clear(); /* (the command buffer holds what it draws) */
 }
 
+static void shadow_begin(const GfxShadowFrame *f);
+
 void gfx_shadow_begin(const GfxShadowFrame *f)
+{
+	gfx_cpu_enter(GFX_CPU_WORLD);
+	shadow_begin(f);
+	gfx_cpu_leave(GFX_CPU_WORLD);
+}
+
+static void shadow_begin(const GfxShadowFrame *f)
 {
 	g_shd.on = 0;
 	if (!g_dev || !f || f->dir[3] <= 0.0f || !f->size || !f->ncascades)
@@ -8612,7 +9101,7 @@ static void scene_aa(GfxTex *color, const GfxScene *s, int force)
 		if (!g_fx.aa_pipe ||
 		    !fx_tex(&g_fx.aa_src, ct.pixelFormat, ct.width, ct.height))
 			return;
-		id<MTLBlitCommandEncoder> b = [cmd() blitCommandEncoder];
+		id<MTLBlitCommandEncoder> b = blit_enc(cmd());
 		[b copyFromTexture:ct
 			     sourceSlice:0
 			     sourceLevel:0
@@ -9329,8 +9818,7 @@ static void post_pass_n(id<MTLTexture> target, MTLLoadAction load,
 	rp.colorAttachments[0].loadAction = load;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	ts_mark(rp, pass);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:p];
 	[e setViewport:vp];
 	[e setFragmentBytes:u length:un atIndex:0];
@@ -9539,8 +10027,7 @@ static void post_shafts(GfxTex *color, const GfxScene *s, id<MTLTexture> depth,
 		rp.colorAttachments[1].loadAction = MTLLoadActionDontCare;
 		rp.colorAttachments[1].storeAction = MTLStoreActionStore;
 		ts_mark(rp, GFX_PASS_POST_SHAFTS);
-		id<MTLRenderCommandEncoder> e =
-			[cmd() renderCommandEncoderWithDescriptor:rp];
+		id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 		[e setRenderPipelineState:g_post.smarch];
 		[e setViewport:lv];
 		[e setFragmentBytes:&u length:sizeof u atIndex:0];
@@ -9716,8 +10203,7 @@ static void scene_fog(GfxTex *color, const GfxScene *s)
 	rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	ts_mark(rp, GFX_PASS_POST_SHAFTS);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:pipe[hdr]];
 	[e setViewport:(MTLViewport){ vx, vy, vw, vh, 0, 1 }];
 	[e setFragmentBytes:&u length:sizeof u atIndex:0];
@@ -9795,8 +10281,7 @@ static void post_lamp_glows(GfxTex *color, const GfxScene *s,
 	rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	ts_mark(rp, GFX_PASS_LAMPS);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:pipe[hdr]];
 	[e setViewport:(MTLViewport){ vx, vy, vw, vh, 0, 1 }];
 	[e setVertexBytes:&u length:sizeof u atIndex:0];
@@ -9856,8 +10341,7 @@ static int post_glow(GfxTex *color)
 		}
 	}
 	ts_mark(rp, GFX_PASS_POST_BLOOM);
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	for (uint32_t i = 0; i < g_nglows; ++i) {
 		Glow *g = &g_glows[i];
 		if (g->rt != color || g->depth != depth ||
@@ -10258,8 +10742,7 @@ static void hdr_tone(GfxTex *color, const GfxScene *s)
 		rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
 		rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 		ts_mark(rp, GFX_PASS_HDR);
-		id<MTLRenderCommandEncoder> e =
-			[cmd() renderCommandEncoderWithDescriptor:rp];
+		id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 		[e setRenderPipelineState:g_hdr.tone];
 		[e setViewport:(MTLViewport){ vx, vy, vw, vh, 0, 1 }];
 		[e setFragmentBytes:k
@@ -10550,8 +11033,7 @@ static void up_promote(GfxTex *t)
 	rp.colorAttachments[0].texture = t->up;
 	rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
 	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:g_up.copy_pipe];
 	[e setFragmentTexture:t->view atIndex:0];
 	[e setFragmentSamplerState:g_up_samp atIndex:0];
@@ -10579,8 +11061,7 @@ static void up_depth_pass(id<MTLTexture> src, id<MTLTexture> dst,
 		rp.stencilAttachment.clearStencil = 0;
 		rp.stencilAttachment.storeAction = MTLStoreActionStore;
 	}
-	id<MTLRenderCommandEncoder> e =
-		[cmd() renderCommandEncoderWithDescriptor:rp];
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
 	[e setRenderPipelineState:pipe];
 	[e setDepthStencilState:g_up.depth_always];
 	[e setFragmentTexture:src atIndex:0];
@@ -10840,9 +11321,8 @@ static void up_run(GfxTex *color, const GfxScene *s)
 						MTLClearColorMake(0, 0, 0, 0);
 					rp.colorAttachments[0].storeAction =
 						MTLStoreActionStore;
-					id<MTLRenderCommandEncoder> e = [cmd()
-						renderCommandEncoderWithDescriptor:
-							rp];
+					id<MTLRenderCommandEncoder> e =
+						render_enc(cmd(), rp);
 					[e setRenderPipelineState:
 							g_up.motion_pipe];
 					[e setViewport:(MTLViewport){ s->vp[0],
@@ -10910,11 +11390,15 @@ static void up_run(GfxTex *color, const GfxScene *s)
 			up_depth(depth);
 		flush_pass();
 		if (timed && g_cmd) {
+			int slot = g_frame;
+
 			[g_cmd addCompletedHandler:^(id<MTLCommandBuffer> d) {
-				gfx_pass_add(GFX_PASS_UPSCALE,
-					     (uint64_t)((d.GPUEndTime -
-							 d.GPUStartTime) *
-							1e9));
+				uint64_t a = (uint64_t)(d.GPUStartTime * 1e9),
+					 z = (uint64_t)(d.GPUEndTime * 1e9);
+
+				gfx_pass_add(GFX_PASS_UPSCALE, z - a);
+				atomic_store(&g_gt[slot].up_a, a);
+				atomic_store(&g_gt[slot].up_z, z);
 			}];
 			commit_cmd(0);
 		}
@@ -11021,7 +11505,16 @@ static void up_post(GfxTex *color, const GfxScene *fs, const GfxScene *ls)
 	color->used = g_serial;
 }
 
+static void scene_done(GfxTex *color, const GfxScene *s);
+
 void gfx_scene_done(GfxTex *color, const GfxScene *s)
+{
+	scene_done(color, s);
+	/* the game's passes from here on are its interface's */
+	g_scene_done_serial = g_serial + 1;
+}
+
+static void scene_done(GfxTex *color, const GfxScene *s)
 {
 	if (!g_dev || !color || color->type != GFX_TEX_2D)
 		return;
@@ -11171,7 +11664,7 @@ static void scene_fx_post(const GfxScene *s, id<MTLTexture> ct,
 		}
 		if (!g_fx.comp_pipe)
 			return;
-		id<MTLBlitCommandEncoder> b = [cmd() blitCommandEncoder];
+		id<MTLBlitCommandEncoder> b = blit_enc(cmd());
 		[b copyFromTexture:ct
 			     sourceSlice:0
 			     sourceLevel:0
@@ -11667,7 +12160,7 @@ static void scene_fx(GfxTex *color, const GfxScene *s, int defer)
 				}
 				if (g_fx.comp_pipe) {
 					id<MTLBlitCommandEncoder> b =
-						[cmd() blitCommandEncoder];
+						blit_enc(cmd());
 					[b copyFromTexture:ct
 						     sourceSlice:0
 						     sourceLevel:0
@@ -12011,10 +12504,13 @@ static void frame_end(void)
 		atomic_store(&g_completed, serial);
 		dispatch_semaphore_signal(sem);
 	}];
+	g_frame_ending = 1;
 	submit(0);
+	g_frame_ending = 0;
 	g_frame_open = 0;
 	g_frame = (g_frame + 1) % FRAMES;
 	g_serial++;
+	gfx_trace.serial = (uint32_t)g_serial;
 }
 
 /*
@@ -12312,6 +12808,402 @@ static void present_at(id<CAMetalDrawable> drawable, uint64_t at)
 }
 #endif
 
+#if !TARGET_OS_IPHONE
+/*
+ * Test options for runs in a window the player cannot see. macOS slows a
+ * covered window's nextDrawable to 2-6 ms, which spoils uncapped timing.
+ *
+ * FFXI_BENCH_OFFSCREEN=1: while the window is fully covered, the present
+ * pass draws into a texture of the drawable's size and no drawable is asked
+ * for, so the frame costs the same GPU work without the wait. One frame a
+ * second is still shown, so the window is never left black. While any of
+ * the window shows, frames are presented as usual.
+ *
+ * FFXI_FRAME_DUMP=<dir>,<every>[,trace]: writes every nth presented frame
+ * to <dir>/f<serial>-t<ms>.png and a line to <dir>/index.csv. serial is the
+ * frame trace's serial column, ms the monotonic clock. With trace, only
+ * while a frame trace runs.
+ */
+static struct {
+	int every; /* 0 off */
+	_Atomic int covered; /* the window is fully covered (main thread) */
+	_Atomic int asking; /* a look is queued on the main thread */
+	uint64_t looked_at;
+	uint64_t shown_at; /* the last frame shown while covered */
+	id<MTLTexture> tex;
+} g_bench;
+
+/* Reads the window's occlusion. AppKit wants this on the main thread. */
+static void bench_read(void)
+{
+	SDL_PropertiesID props = SDL_GetWindowProperties(g_window);
+	NSWindow *w = (NSWindow *)SDL_GetPointerProperty(
+		props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL);
+	int covered;
+
+	atomic_store(&g_bench.asking, 0);
+	if (!w)
+		return;
+	covered = !(w.occlusionState & NSWindowOcclusionStateVisible);
+	if (atomic_exchange(&g_bench.covered, covered) != covered)
+		fprintf(stderr, "[recomp] gfx: bench: window %s\n",
+			covered ? "covered, drawing offscreen" : "visible");
+}
+
+/*
+ * Looks at the window four times a second. The present runs on the main
+ * thread, so this reads at once; any other thread queues the read there.
+ */
+static void bench_look(void)
+{
+	uint64_t now = mono_ns();
+
+	if (now - g_bench.looked_at < 250000000ull)
+		return;
+	g_bench.looked_at = now;
+	if (pthread_main_np()) {
+		bench_read();
+		return;
+	}
+	if (atomic_exchange(&g_bench.asking, 1))
+		return;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		bench_read();
+	});
+}
+
+/* Whether this frame skips the drawable: covered, and shown a second ago. */
+static int bench_skip(void)
+{
+	uint64_t now = mono_ns();
+
+	if (!g_bench.every)
+		return 0;
+	bench_look();
+	if (!atomic_load(&g_bench.covered))
+		return 0;
+	if (now - g_bench.shown_at < 1000000000ull)
+		return 1;
+	g_bench.shown_at = now;
+	return 0;
+}
+
+/*
+ * The frame dump's writers. Each frame is copied into a shared buffer on the
+ * GPU, then queued for DUMP_WRITERS threads. When the queue is full the oldest
+ * frame is dropped and counted, so a slow disk never holds the game back.
+ * The PNGs are written by hand: RGB, the Up filter, zlib at its fastest.
+ */
+#define DUMP_QUEUE 12
+#define DUMP_WRITERS 4
+
+typedef struct DumpJob {
+	id<MTLBuffer> b;
+	NSUInteger w, h;
+	uint64_t serial;
+	double t_ms;
+} DumpJob;
+
+static struct {
+	int every; /* 0 off */
+	int trace_only; /* only while a frame trace runs */
+	uint32_t n;
+	char dir[1024];
+	FILE *index;
+	pthread_mutex_t mu;
+	pthread_cond_t more, idle;
+	DumpJob q[DUMP_QUEUE];
+	int head, queued, busy;
+} g_dump = { .mu = PTHREAD_MUTEX_INITIALIZER,
+	     .more = PTHREAD_COND_INITIALIZER,
+	     .idle = PTHREAD_COND_INITIALIZER };
+
+static void png_chunk(FILE *f, const char *type, const uint8_t *d, uint32_t n)
+{
+	uint8_t be[4] = { n >> 24, n >> 16, n >> 8, n };
+	uLong crc = crc32(0, (const Bytef *)type, 4);
+
+	if (n)
+		crc = crc32(crc, d, n);
+	fwrite(be, 1, 4, f);
+	fwrite(type, 1, 4, f);
+	if (n)
+		fwrite(d, 1, n, f);
+	be[0] = crc >> 24, be[1] = crc >> 16, be[2] = crc >> 8, be[3] = crc;
+	fwrite(be, 1, 4, f);
+}
+
+/* bgra, w x h, tightly packed, to an RGB PNG. Returns 0 on success. */
+static int png_write(const char *path, const uint8_t *bgra, uint32_t w,
+		     uint32_t h)
+{
+	size_t row = 1 + (size_t)w * 3, raw_n = row * h;
+	uint8_t *raw = malloc(raw_n);
+	uLongf out_n = compressBound((uLong)raw_n);
+	uint8_t *out = malloc(out_n);
+	int bad = 1;
+
+	if (!raw || !out)
+		goto done;
+	for (uint32_t y = 0; y < h; ++y) {
+		const uint8_t *s = bgra + (size_t)y * w * 4;
+		uint8_t *d = raw + y * row;
+
+		d[0] = 2; /* Up: each byte less the one above */
+		for (uint32_t x = 0; x < w; ++x) {
+			const uint8_t *p = s + x * 4, *u = p - (size_t)w * 4;
+
+			d[1 + x * 3] = p[2] - (y ? u[2] : 0);
+			d[2 + x * 3] = p[1] - (y ? u[1] : 0);
+			d[3 + x * 3] = p[0] - (y ? u[0] : 0);
+		}
+	}
+	if (compress2(out, &out_n, raw, (uLong)raw_n, Z_BEST_SPEED) != Z_OK)
+		goto done;
+	FILE *f = fopen(path, "wb");
+
+	if (!f)
+		goto done;
+	static const uint8_t sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+	uint8_t ihdr[13] = { w >> 24, w >> 16, w >> 8, w, h >> 24,
+			     h >> 16, h >> 8,  h,      8, 2,
+			     0,	      0,       0 };
+
+	fwrite(sig, 1, 8, f);
+	png_chunk(f, "IHDR", ihdr, 13);
+	png_chunk(f, "IDAT", out, (uint32_t)out_n);
+	png_chunk(f, "IEND", NULL, 0);
+	bad = fclose(f) != 0;
+done:
+	free(raw);
+	free(out);
+	return bad;
+}
+
+static void dump_write(const DumpJob *j)
+{
+	char name[64], path[1100];
+
+	snprintf(name, sizeof name, "f%07llu-t%.1f.png",
+		 (unsigned long long)j->serial, j->t_ms);
+	snprintf(path, sizeof path, "%s/%s", g_dump.dir, name);
+	if (png_write(path, j->b.contents, (uint32_t)j->w, (uint32_t)j->h))
+		return;
+	pthread_mutex_lock(&g_dump.mu);
+	fprintf(g_dump.index, "%s,%llu,%.3f,%lu,%lu\n", name,
+		(unsigned long long)j->serial, j->t_ms, (unsigned long)j->w,
+		(unsigned long)j->h);
+	pthread_mutex_unlock(&g_dump.mu);
+	__atomic_fetch_add(&gfx_dump_written, 1, __ATOMIC_RELAXED);
+}
+
+static void *dump_writer(void *arg)
+{
+	(void)arg;
+	pthread_mutex_lock(&g_dump.mu);
+	for (;;) {
+		while (!g_dump.queued)
+			pthread_cond_wait(&g_dump.more, &g_dump.mu);
+		DumpJob j = g_dump.q[g_dump.head];
+
+		g_dump.head = (g_dump.head + 1) % DUMP_QUEUE;
+		--g_dump.queued, ++g_dump.busy;
+		pthread_mutex_unlock(&g_dump.mu);
+		@autoreleasepool {
+			dump_write(&j);
+			[j.b release];
+		}
+		pthread_mutex_lock(&g_dump.mu);
+		if (!--g_dump.busy && !g_dump.queued) {
+			fflush(g_dump.index);
+			pthread_cond_broadcast(&g_dump.idle);
+		}
+	}
+	return NULL;
+}
+
+/* Queues a frame, dropping the oldest if full. From any thread. */
+static void dump_push(DumpJob j)
+{
+	pthread_mutex_lock(&g_dump.mu);
+	if (g_dump.queued == DUMP_QUEUE) {
+		[g_dump.q[g_dump.head].b release];
+		g_dump.head = (g_dump.head + 1) % DUMP_QUEUE;
+		--g_dump.queued;
+		__atomic_fetch_add(&gfx_dump_dropped, 1, __ATOMIC_RELAXED);
+	}
+	g_dump.q[(g_dump.head + g_dump.queued) % DUMP_QUEUE] = j;
+	++g_dump.queued;
+	pthread_cond_signal(&g_dump.more);
+	pthread_mutex_unlock(&g_dump.mu);
+}
+
+/* Waits up to ms for the queue to be written out. */
+static void dump_flush(int ms)
+{
+	struct timespec until;
+
+	if (!g_dump.every)
+		return;
+	clock_gettime(CLOCK_REALTIME, &until);
+	until.tv_sec += ms / 1000;
+	until.tv_nsec += (long)(ms % 1000) * 1000000L;
+	if (until.tv_nsec >= 1000000000L)
+		until.tv_sec++, until.tv_nsec -= 1000000000L;
+	pthread_mutex_lock(&g_dump.mu);
+	while (g_dump.queued || g_dump.busy)
+		if (pthread_cond_timedwait(&g_dump.idle, &g_dump.mu, &until))
+			break;
+	if (g_dump.index)
+		fflush(g_dump.index);
+	pthread_mutex_unlock(&g_dump.mu);
+}
+
+static void dump_at_exit(void)
+{
+	dump_flush(10000);
+}
+
+/* Makes dir and every missing folder above it. */
+static void dump_mkdirs(const char *dir)
+{
+	char p[sizeof g_dump.dir];
+
+	snprintf(p, sizeof p, "%s", dir);
+	for (char *c = p + 1; *c; ++c) {
+		if (*c != '/')
+			continue;
+		*c = 0;
+		mkdir(p, 0755);
+		*c = '/';
+	}
+	mkdir(p, 0755);
+}
+
+static void dump_setup(const char *d)
+{
+	const char *comma = strchr(d, ',');
+	size_t len = comma ? (size_t)(comma - d) : strlen(d);
+
+	if (!len || len >= sizeof g_dump.dir)
+		return;
+	memcpy(g_dump.dir, d, len);
+	g_dump.dir[len] = 0;
+	g_dump.every = comma ? atoi(comma + 1) : 1;
+	if (g_dump.every < 1)
+		g_dump.every = 1;
+	g_dump.trace_only = comma && strstr(comma + 1, ",trace") != NULL;
+	dump_mkdirs(g_dump.dir);
+	char path[1100];
+
+	snprintf(path, sizeof path, "%s/index.csv", g_dump.dir);
+	g_dump.index = fopen(path, "w");
+	if (!g_dump.index) {
+		fprintf(stderr, "[recomp] gfx: frame dump: cannot write %s\n",
+			path);
+		g_dump.every = 0;
+		return;
+	}
+	fputs("file,serial,t_ms,w,h\n", g_dump.index);
+	for (int i = 0; i < DUMP_WRITERS; ++i) {
+		pthread_t t;
+
+		if (!pthread_create(&t, NULL, dump_writer, NULL))
+			pthread_detach(t);
+	}
+	atexit(dump_at_exit);
+	gfx_dump_flush = dump_flush;
+	gfx_dump_every = g_dump.every;
+	if (g_layer)
+		g_layer.framebufferOnly = NO;
+	fprintf(stderr,
+		"[recomp] gfx: frame dump: one frame in %d to %s%s, %d writers, %d queued at most\n",
+		g_dump.every, g_dump.dir,
+		g_dump.trace_only ? " while a trace runs" : "", DUMP_WRITERS,
+		DUMP_QUEUE);
+}
+
+static void bench_setup(void)
+{
+	static int done;
+
+	if (done)
+		return;
+	done = 1;
+	const char *b = getenv("FFXI_BENCH_OFFSCREEN");
+
+	g_bench.every = b && *b ? atoi(b) : 0;
+	if (g_bench.every < 0)
+		g_bench.every = 0;
+	if (g_bench.every) {
+		fprintf(stderr,
+			"[recomp] gfx: bench: frames drawn offscreen while the window is covered, one a second shown\n");
+	}
+	const char *d = getenv("FFXI_FRAME_DUMP");
+
+	if (d && *d)
+		dump_setup(d);
+}
+
+/* The present pass's target in bench mode, made again at a new size. */
+static id<MTLTexture> bench_target(void)
+{
+	NSUInteger w = (NSUInteger)g_layer.drawableSize.width,
+		   h = (NSUInteger)g_layer.drawableSize.height;
+
+	if (!w || !h)
+		return nil;
+	if (g_bench.tex && g_bench.tex.width == w && g_bench.tex.height == h)
+		return g_bench.tex;
+	[g_bench.tex release];
+	MTLTextureDescriptor *d = [MTLTextureDescriptor
+		texture2DDescriptorWithPixelFormat:g_layer.pixelFormat
+					     width:w
+					    height:h
+					 mipmapped:NO];
+
+	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+	d.storageMode = MTLStorageModePrivate;
+	g_bench.tex = [g_dev newTextureWithDescriptor:d];
+	return g_bench.tex;
+}
+
+/* Copies the presented frame out for FFXI_FRAME_DUMP, written off-thread. */
+static void frame_dump(id<MTLTexture> t)
+{
+	if (!g_dump.every || (g_dump.trace_only && !gfx_tracing) ||
+	    g_dump.n++ % (uint32_t)g_dump.every)
+		return;
+	if (t.framebufferOnly)
+		return; /* the first frame, before the layer was changed */
+	NSUInteger w = t.width, h = t.height;
+	id<MTLBuffer> b = [g_dev
+		newBufferWithLength:w * h * 4
+			    options:MTLResourceStorageModeShared];
+
+	if (!b)
+		return;
+	id<MTLBlitCommandEncoder> bl = blit_enc(cmd());
+
+	[bl copyFromTexture:t
+			     sourceSlice:0
+			     sourceLevel:0
+			    sourceOrigin:MTLOriginMake(0, 0, 0)
+			      sourceSize:MTLSizeMake(w, h, 1)
+				toBuffer:b
+		       destinationOffset:0
+		  destinationBytesPerRow:w * 4
+		destinationBytesPerImage:w * h * 4];
+	[bl endEncoding];
+	DumpJob j = { b, w, h, g_serial, (double)mono_ns() * 1e-6 };
+
+	[cmd() addCompletedHandler:^(id<MTLCommandBuffer> done) {
+		(void)done;
+		dump_push(j);
+	}];
+}
+#endif
+
 void gfx_present(GfxTex *bb)
 {
 	if (!g_dev)
@@ -12319,6 +13211,7 @@ void gfx_present(GfxTex *bb)
 	uint64_t present_start = gfx_profiling || gfx_tracing ? gfx_now_ns() :
 								0;
 	uint64_t acquired = gfx_tracing ? gfx_trace.acquire_ns : 0;
+	gfx_cpu_enter(GFX_CPU_PRESENT);
 	g_present_thread = pthread_self();
 	@autoreleasepool {
 		flush_pass();
@@ -12330,21 +13223,45 @@ void gfx_present(GfxTex *bb)
 			    (g_layer.drawableSize.width != pw ||
 			     g_layer.drawableSize.height != ph))
 				g_layer.drawableSize = CGSizeMake(pw, ph);
-			uint64_t t0 =
-				gfx_profiling || gfx_tracing ? gfx_now_ns() : 0;
-			uint64_t asked = mono_ns();
-			id<CAMetalDrawable> drawable = [g_layer nextDrawable];
-			if (gfx_profiling)
-				g_prof.drawable_ns += gfx_now_ns() - t0;
-			if (gfx_tracing)
-				gfx_trace.acquire_ns += gfx_now_ns() - t0;
-			tell_shown(drawable, asked);
-			if (drawable) {
+			id<CAMetalDrawable> drawable = nil;
+			id<MTLTexture> out = nil;
+#if !TARGET_OS_IPHONE
+			bench_setup();
+			int covered_shown = 0;
+
+			if (bench_skip()) {
+				out = bench_target();
+				gfx_present_holds = 0;
+			} else {
+				covered_shown = g_bench.every &&
+						atomic_load(&g_bench.covered);
+			}
+#endif
+			if (!out) {
+				uint64_t t0 = gfx_profiling || gfx_tracing ?
+						      gfx_now_ns() :
+						      0;
+				uint64_t asked = mono_ns();
+
+				gfx_cpu_enter(GFX_CPU_ACQUIRE);
+				++gfx_trace.presented;
+				drawable = [g_layer nextDrawable];
+				gfx_cpu_leave(GFX_CPU_ACQUIRE);
+				if (gfx_profiling)
+					g_prof.drawable_ns += gfx_now_ns() - t0;
+				if (gfx_tracing)
+					gfx_trace.acquire_ns +=
+						gfx_now_ns() - t0;
+				tell_shown(drawable, asked);
+				out = drawable.texture;
+			}
+			gfx_trace.out_w = (uint32_t)g_layer.drawableSize.width;
+			gfx_trace.out_h = (uint32_t)g_layer.drawableSize.height;
+			if (out) {
 				MTLRenderPassDescriptor *p =
 					[MTLRenderPassDescriptor
 						renderPassDescriptor];
-				p.colorAttachments[0].texture =
-					drawable.texture;
+				p.colorAttachments[0].texture = out;
 				/* into a rectangle, black around it */
 				int boxed = g_present_rect.w > 0;
 				p.colorAttachments[0].loadAction =
@@ -12355,13 +13272,12 @@ void gfx_present(GfxTex *bb)
 				p.colorAttachments[0].storeAction =
 					MTLStoreActionStore;
 				ts_mark(p, GFX_PASS_PRESENT);
-				id<MTLRenderCommandEncoder> e = [cmd()
-					renderCommandEncoderWithDescriptor:p];
+				id<MTLRenderCommandEncoder> e =
+					render_enc(cmd(), p);
 #if TARGET_OS_IPHONE
 				if (boxed)
-					draw_wallpaper(e,
-						       drawable.texture.width,
-						       drawable.texture.height);
+					draw_wallpaper(e, out.width,
+						       out.height);
 #endif
 				if (boxed)
 					[e setViewport:(MTLViewport){
@@ -12400,10 +13316,8 @@ void gfx_present(GfxTex *bb)
 					if (boxed)
 						[e setViewport:(MTLViewport){
 								       0, 0,
-								       drawable.texture
-									       .width,
-								       drawable.texture
-									       .height,
+								       out.width,
+								       out.height,
 								       0, 1 }];
 					int gx = boxed ? g_present_rect.x : 0,
 					    gy = boxed ? g_present_rect.y : 0;
@@ -12424,15 +13338,16 @@ void gfx_present(GfxTex *bb)
 								   g_touch[i]
 									   .hw);
 					pthread_mutex_unlock(&g_touch_lock);
-					draw_overlay(e, drawable.texture.width,
-						     drawable.texture.height,
+					draw_overlay(e, out.width, out.height,
 						     gx, gy);
 				}
 #if TARGET_OS_IPHONE
-				draw_touch(e, drawable.texture.width,
-					   drawable.texture.height);
+				draw_touch(e, out.width, out.height);
 #endif
 				[e endEncoding];
+#if !TARGET_OS_IPHONE
+				frame_dump(out);
+#endif
 #if TARGET_OS_IPHONE
 				/*
 				 * Cap at FFXI_MAX_FPS frames a second (60
@@ -12468,7 +13383,10 @@ void gfx_present(GfxTex *bb)
 				} else
 					[cmd() presentDrawable:drawable];
 #else
-				present_at(drawable, gfx_present_at_ns);
+				if (drawable && covered_shown)
+					[cmd() presentDrawable:drawable];
+				else if (drawable)
+					present_at(drawable, gfx_present_at_ns);
 #endif
 				bb->used = g_serial;
 			}
@@ -12479,6 +13397,8 @@ void gfx_present(GfxTex *bb)
 		frame_end();
 	}
 	gfx_pass_tick();
+	gfx_trace.world_w = g_up.world_w, gfx_trace.world_h = g_up.world_h;
+	gfx_cpu_leave(GFX_CPU_PRESENT);
 	if (gfx_tracing)
 		gfx_trace.present_ns += gfx_now_ns() - present_start -
 					(gfx_trace.acquire_ns - acquired);
@@ -12571,6 +13491,8 @@ int gfx_init(void *window, int vsync)
 			return 0;
 		}
 		g_queue = [g_dev newCommandQueue];
+		snprintf(gfx_trace.gpu_name, sizeof gfx_trace.gpu_name, "%s",
+			 g_dev.name.UTF8String);
 		const char *bc = getenv(
 			"FFXI_BC"); /* 0: decode DXT as an iPhone must (to test that on a Mac) */
 		g_bc = g_dev.supportsBCTextureCompression &&

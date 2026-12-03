@@ -39,6 +39,11 @@ Commands:
                            distance, hp%
   target {index}           targets an entity as the game does
   wait {ms | frames}       returns after that long
+  warp {x, y, z, yaw} or {dx, dy, dz}
+                           moves the player inside the zone at once, to a
+                           place (as `state` gives it, z up) or by an offset.
+                           The camera follows, so the next frame is a
+                           camera jump. Returns the new position.
   lua {code}               runs Lua in this addon (xi.* available) and
                            returns its result as JSON
 --]==]
@@ -403,6 +408,34 @@ local function capture(a)
     error('no frame was drawn')
 end
 
+-- The player's position lives in the entity and in its actor (+0x34: x, up,
+-- y, as the entity's). Both are written, and the entity's last position too,
+-- so the game takes it as a warp, not a walk.
+local function warp(a)
+    local pi = game.player_index()
+    local p = pi and pi >= 0 and position(pi)
+    if not p then error('warp: no player') end
+    local x = tonumber(a.x) or p.x + (tonumber(a.dx) or 0)
+    local y = tonumber(a.y) or p.y + (tonumber(a.dy) or 0)
+    local z = tonumber(a.z) or p.z + (tonumber(a.dz) or 0)
+    local yaw = tonumber(a.yaw)
+    for _, m in ipairs({ 'LocalPosition', 'LastPosition' }) do
+        game.set_entity(pi, 'Movement.' .. m .. '.X', x)
+        game.set_entity(pi, 'Movement.' .. m .. '.Y', y)
+        game.set_entity(pi, 'Movement.' .. m .. '.Z', z)
+        if yaw then game.set_entity(pi, 'Movement.' .. m .. '.Yaw', yaw) end
+    end
+    if yaw then game.set_entity(pi, 'Heading', yaw) end
+    local actor = game.entity(pi, 'ActorPointer')
+    if actor and actor ~= 0 then
+        memory.write_float(actor + 0x34, x)
+        memory.write_float(actor + 0x38, z)
+        memory.write_float(actor + 0x3C, y)
+    end
+    coroutine.sleepf(2)
+    return position(pi)
+end
+
 local function run_lua(a)
     local fn, err = loadstring(a.code or '', '=control')
     if not fn then
@@ -459,6 +492,7 @@ local commands = {
         if a.frames then coroutine.sleepf(tonumber(a.frames)) else sleep_ms(tonumber(a.ms) or 100) end
         return true
     end,
+    warp = warp,
     lua = run_lua,
 }
 

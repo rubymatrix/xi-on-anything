@@ -3864,8 +3864,11 @@ static uint32_t new_texture(int kind, uint32_t w, uint32_t h, uint32_t levels,
 	if (!gfx_tracing)
 		return make_texture(kind, w, h, levels, usage, fmt, pool);
 	uint64_t t0 = gfx_now_ns();
+
+	gfx_cpu_enter(GFX_CPU_TEX);
 	uint32_t p = make_texture(kind, w, h, levels, usage, fmt, pool);
 
+	gfx_cpu_leave(GFX_CPU_TEX);
 	gfx_trace.tex_ns += gfx_now_ns() - t0;
 	gfx_trace.tex_made++;
 	return p;
@@ -4267,6 +4270,8 @@ static void IDirect3DDevice8_GetDepthStencilSurface(Guest *g)
 
 static void IDirect3DDevice8_BeginScene(Guest *g)
 {
+	/* a frame trace's estimate of the game's simulation ends here */
+	gfx_cpu_enter(GFX_CPU_MARK_SCENE);
 	RET(D3D_OK, 1);
 }
 static void IDirect3DDevice8_EndScene(Guest *g)
@@ -8376,7 +8381,9 @@ static void scene_finish(const char *why)
 #if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 		grass_flush();
 #endif
+		gfx_cpu_enter(GFX_CPU_FX);
 		gfx_scene_done(g_scene.rt, &g_scene.s);
+		gfx_cpu_leave(GFX_CPU_FX);
 		g_scene.world_done = 1;
 		g_scene.tr_why = why[0] == 's' && why[1] == 'w' ? 'w' : why[0],
 		g_scene.tr_draws = g_scene.draws;
@@ -9981,8 +9988,10 @@ static void unlock_rect(Obj *s)
 	GfxTex *g = surface_gpu(s, &face, &level);
 	uint64_t t0 = gfx_tracing ? gfx_now_ns() : 0;
 
+	gfx_cpu_enter(GFX_CPU_TEX);
 	gfx_tex_upload(g, face, level, GUEST_PTR(s->mem),
 		       fmt_pitch(s->format, s->width));
+	gfx_cpu_leave(GFX_CPU_TEX);
 	if (gfx_tracing)
 		gfx_trace.tex_ns += gfx_now_ns() - t0;
 	s->gpu_locked = 0;

@@ -155,6 +155,7 @@ static uint64_t wait_until(uint64_t when, uint64_t now, uint64_t *woke)
 {
 	int held = gt_holds();
 
+	gfx_cpu_enter(GFX_CPU_PACE);
 	if (held)
 		gt_unlock();
 	while (when > now + 2000000ull) {
@@ -166,6 +167,7 @@ static uint64_t wait_until(uint64_t when, uint64_t now, uint64_t *woke)
 		;
 	if (held)
 		gt_lock();
+	gfx_cpu_leave(GFX_CPU_PACE);
 	return rt_monotonic_ns();
 }
 

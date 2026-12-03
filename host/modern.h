@@ -108,6 +108,14 @@ void modern_set_addons(const ModernAddons *ops);
 void modern_open_gamepad(void);
 
 /*
+ * Tests' hold on Config's rows (/menu). modern_menu_set sets the first row
+ * with that key as the menu would, then saves; 0 if no row has it.
+ * modern_menu_dump logs every row's shown choice and value.
+ */
+int modern_menu_set(const char *key, float v);
+void modern_menu_dump(void);
+
+/*
  * The Gamepad window: Config > Gamepad's rows in the overlay
  * (host/addons/gui.cpp). F12 opens it on a client without Config > Advanced
  * (the 2009 one). Game thread only.
