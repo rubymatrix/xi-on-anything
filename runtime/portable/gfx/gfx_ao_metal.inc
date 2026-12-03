@@ -353,9 +353,25 @@ static void inverse4(const float *m, float *out);
  */
 static void ao_make(GfxTex *color)
 {
-	if (g_fxs.scene_ao <= 0.0f || g_ao.noted != g_serial || !color ||
-	    color->tex != g_ao.rt || !ao_init())
+	static unsigned said; /* each reason is logged once */
+	const char *why = NULL;
+	unsigned bit = 0;
+
+	if (g_fxs.scene_ao <= 0.0f)
 		return;
+	if (g_ao.noted != g_serial)
+		why = "no zone draw this frame", bit = 1;
+	else if (!color || color->tex != g_ao.rt)
+		why = "the scene's target is not the zone's", bit = 2;
+	else if (!ao_init())
+		why = "its shaders did not build", bit = 4;
+	if (why) {
+		if (!(said & bit))
+			fprintf(stderr, "[recomp] gfx: scene AO skipped: %s\n",
+				why);
+		said |= bit;
+		return;
+	}
 	int rays = ao_rays_q() && g_ao.rays && g_gi.as && g_gi.attr;
 	@autoreleasepool {
 		flush_pass();
