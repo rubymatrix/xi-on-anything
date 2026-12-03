@@ -115,6 +115,10 @@ return function(windower, h)
 
     ----------------------------------------------------------------------- mobs
 
+    local function look(i, slot)
+        return bit.band(num(ent(i, 'Look.' .. slot)), 0x0FFF)
+    end
+
     local function mob(i)
         i = tonumber(i)
         if not i or i < 0 or not game.base('entity', i) then return nil end
@@ -154,11 +158,14 @@ return function(windower, h)
             movement_speed = num(ent(i, 'MovementSpeed')),
             linkshell_color = { red = bit.band(lc, 0xFF), green = bit.band(bit.rshift(lc, 8), 0xFF), blue = bit.band(bit.rshift(lc, 16), 0xFF) },
             -- Windower's order, 1-based: face, then head .. ranged (DressUp
-            -- reads all nine)
+            -- reads all nine). The game keeps the packet's slot bits
+            -- (head 0x1000 .. ranged 0x8000) and Windower drops them.
+            -- DressUp adds them back, so leaving them in makes its gear
+            -- swaps differ from memory and the gear reloads.
             models = {
                 num(ent(i, 'Look.Hair')),
-                num(ent(i, 'Look.Head')), num(ent(i, 'Look.Body')), num(ent(i, 'Look.Hands')), num(ent(i, 'Look.Legs')),
-                num(ent(i, 'Look.Feet')), num(ent(i, 'Look.Main')), num(ent(i, 'Look.Sub')), num(ent(i, 'Look.Ranged')),
+                look(i, 'Head'), look(i, 'Body'), look(i, 'Hands'), look(i, 'Legs'),
+                look(i, 'Feet'), look(i, 'Main'), look(i, 'Sub'), look(i, 'Ranged'),
             },
         }
         return m
