@@ -55,6 +55,9 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
 #include <limits.h>
@@ -14310,8 +14313,12 @@ void gfx_resize(uint32_t w, uint32_t h)
 }
 
 /* --- bring-up --- */
+static void vk_pick_loader(void);
+
+/* Called before each window is made: SDL's loader is chosen here. */
 uint64_t gfx_window_flags(void)
 {
+	vk_pick_loader();
 	return SDL_WINDOW_VULKAN;
 }
 
@@ -14381,6 +14388,82 @@ static int pick_device(void)
 	return best >= 0;
 }
 
+/* Whether the device lists extension name. */
+static int dev_has(VkPhysicalDevice d, const char *name)
+{
+	uint32_t n = 0;
+	int has = 0;
+
+	vkEnumerateDeviceExtensionProperties(d, NULL, &n, NULL);
+	VkExtensionProperties *es =
+		(VkExtensionProperties *)calloc(n ? n : 1, sizeof(*es));
+	vkEnumerateDeviceExtensionProperties(d, NULL, &n, es);
+	for (uint32_t i = 0; i < n; ++i)
+		has |= !strcmp(es[i].extensionName, name);
+	free(es);
+	return has;
+}
+
+/* Whether the loader lists instance extension name. */
+static int inst_has(const char *name)
+{
+	uint32_t n = 0;
+	int has = 0;
+
+	vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
+	VkExtensionProperties *es =
+		(VkExtensionProperties *)calloc(n ? n : 1, sizeof(*es));
+	vkEnumerateInstanceExtensionProperties(NULL, &n, es);
+	for (uint32_t i = 0; i < n; ++i)
+		has |= !strcmp(es[i].extensionName, name);
+	free(es);
+	return has;
+}
+
+static const char *g_loader; /* the loader asked of SDL; NULL: not yet */
+
+/*
+ * The one Vulkan loader for SDL and volk: FFXI_VK_LOADER's path, else (on
+ * the Mac) Homebrew's, else SDL's own search. SDL loads it before the first
+ * window; volk then takes its functions from SDL.
+ */
+static void vk_pick_loader(void)
+{
+	const char *tries[2] = { getenv("FFXI_VK_LOADER"), NULL };
+
+	if (g_loader)
+		return;
+#ifdef __APPLE__
+	tries[1] = "/opt/homebrew/lib/libvulkan.1.dylib";
+#endif
+	for (int i = 0; i < 2; ++i) {
+		if (!tries[i] || !*tries[i])
+			continue;
+		if (SDL_Vulkan_LoadLibrary(tries[i])) {
+			g_loader = tries[i];
+			return;
+		}
+		if (i == 0)
+			fprintf(stderr, "[recomp] gfx: FFXI_VK_LOADER %s: %s\n",
+				tries[0], SDL_GetError());
+	}
+	if (SDL_Vulkan_LoadLibrary(NULL)) /* else tried again next time */
+		g_loader = "SDL's default";
+}
+
+/* The path of the loader SDL holds, for the log. */
+static const char *vk_loader_path(void *gipa)
+{
+#ifdef __APPLE__
+	Dl_info di;
+
+	if (dladdr(gipa, &di) && di.dli_fname)
+		return di.dli_fname;
+#endif
+	(void)gipa;
+	return g_loader ? g_loader : "SDL's default";
+}
+
 static GfxTex *dummy_texture(int type)
 {
 	GfxTex *t = tex_create(type, F_A8R8G8B8, 1, 1, 1, GFX_USE_SAMPLE,
@@ -14401,11 +14484,18 @@ int gfx_init(void *window, int vsync)
 	}
 	g_window = (SDL_Window *)window;
 	g_vsync = vsync;
-	if (volkInitialize() != VK_SUCCESS) {
-		fprintf(stderr,
-			"[recomp] gfx: no Vulkan loader (libvulkan.so.1)\n");
+	if (!SDL_Vulkan_GetVkGetInstanceProcAddr())
+		vk_pick_loader();
+	PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)
+		SDL_Vulkan_GetVkGetInstanceProcAddr();
+
+	if (!gipa) {
+		fprintf(stderr, "[recomp] gfx: no Vulkan loader: %s\n",
+			SDL_GetError());
 		return 0;
 	}
+	volkInitializeCustom(gipa);
+	const char *loader = vk_loader_path((void *)gipa);
 	glslang_initialize_process();
 
 	/* The instance: what SDL needs for the window's surface */
@@ -14423,6 +14513,11 @@ int gfx_init(void *window, int vsync)
 	const char *layers[1] = { "VK_LAYER_KHRONOS_validation" };
 	const char *val = getenv("FFXI_VK_VALIDATION");
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+	/* drivers over Metal (MoltenVK, KosmicKrisp) are listed only so */
+	if (inst_has(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+		ext[next++] = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+		ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+	}
 	ici.pApplicationInfo = &app;
 	ici.enabledExtensionCount = next;
 	ici.ppEnabledExtensionNames = ext;
@@ -14452,6 +14547,24 @@ int gfx_init(void *window, int vsync)
 		return 0;
 	}
 	vkGetPhysicalDeviceProperties(g_phys, &g_props);
+	{
+		VkPhysicalDeviceDriverProperties dp = {
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
+		};
+		VkPhysicalDeviceProperties2 p2 = {
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
+		};
+
+		p2.pNext = &dp;
+		vkGetPhysicalDeviceProperties2(g_phys, &p2);
+		fprintf(stderr,
+			"[recomp] gfx: Vulkan %u.%u.%u on %s, driver %s %s, loader %s\n",
+			VK_API_VERSION_MAJOR(g_props.apiVersion),
+			VK_API_VERSION_MINOR(g_props.apiVersion),
+			VK_API_VERSION_PATCH(g_props.apiVersion),
+			g_props.deviceName, dp.driverName, dp.driverInfo,
+			loader);
+	}
 
 	/*
 	 * The device: Vulkan 1.3's dynamic rendering and state, 1.2's timeline
@@ -14569,8 +14682,11 @@ int gfx_init(void *window, int vsync)
 	qi.queueFamilyIndex = g_qfam;
 	qi.queueCount = 1;
 	qi.pQueuePriorities = &prio;
-	const char *dext[6] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
+	const char *dext[8] = { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 	uint32_t ndext = 1;
+	/* a driver over another API must have its limits enabled */
+	if (dev_has(g_phys, "VK_KHR_portability_subset"))
+		dext[ndext++] = "VK_KHR_portability_subset";
 	if (g_surface)
 		dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 	g_has_timing &= g_surface != VK_NULL_HANDLE;

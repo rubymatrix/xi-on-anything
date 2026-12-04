@@ -78,8 +78,17 @@ PIE_LINK = ['-pie'] if thirdparty.PIE else []  # host64 above 4 GB (thirdparty.P
 # the generated C: every label and local is emitted whether used or not
 GEN_WARNINGS = ['-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-unused-function',
                 '-Wno-parentheses-equality', '-Wno-unreachable-code']
-# the graphics back end: Metal on macOS (R3.2), Vulkan elsewhere
-if sys.platform == 'darwin':
+# the graphics back end: Metal on macOS (R3.2), Vulkan elsewhere.
+# XI_GFX=vulkan on macOS builds build/host64-vk with Vulkan (MoltenVK or
+# KosmicKrisp), beside the Metal build.
+VK_ON_MAC = (sys.platform == 'darwin' and
+             os.environ.get('XI_GFX') == 'vulkan')
+HOST64 = 'build/host64-vk' if VK_ON_MAC else 'build/host64'
+# the back end's own flags, for the host's sources only: the game's objects
+# serve both builds
+GFX_CFLAGS = (['-DXI_GFX_METAL'] if sys.platform == 'darwin' and
+              not VK_ON_MAC else ['-DXI_GFX_VULKAN'])
+if sys.platform == 'darwin' and not VK_ON_MAC:
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
                    'runtime/portable/gfx/gfx_upscale.c',
                    'runtime/portable/gfx/gfx_metal.m']
@@ -93,14 +102,44 @@ else:
     # Vulkan 1.3 (gfx_vulkan.c), its shaders compiled with glslang, memory through VMA (third_party/vma)
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
                    'runtime/portable/gfx/gfx_vulkan.c', 'runtime/portable/gfx/gfx_vma.cpp', 'third_party/volk/volk.c']
-    GFX_LIBS = ['-Wl,--start-group', '-lglslang-default-resource-limits', '-lglslang', '-lSPIRV',
-                '-lMachineIndependent', '-lGenericCodeGen', '-lOSDependent', '-lSPIRV-Tools-opt', '-lSPIRV-Tools',
-                '-Wl,--end-group', '-lstdc++', '-lpthread', '-ldl', '-lm']
-    CFLAGS += ['-I', 'third_party/vma', '-I', 'third_party/volk']
-    # XI_DEPS: a prefix with SDL3 and glslang built for the kit (platforms/linux/kit.sh), else the system's
-    if os.environ.get('XI_DEPS'):
-        CFLAGS += ['-I', os.path.join(os.environ['XI_DEPS'], 'include')]
-        GFX_LIBS = ['-L' + os.path.join(os.environ['XI_DEPS'], 'lib')] + GFX_LIBS
+    GLSLANG = ['-lglslang-default-resource-limits', '-lglslang', '-lSPIRV',
+               '-lMachineIndependent', '-lGenericCodeGen', '-lOSDependent',
+               '-lSPIRV-Tools-opt', '-lSPIRV-Tools']
+    if VK_ON_MAC:
+        # Apple's linker: no groups needed, libc++, dlopen in libSystem
+        GFX_LIBS = GLSLANG + ['-lc++', '-lpthread', '-lm',
+                              '-framework', 'Security']
+    else:
+        GFX_LIBS = (['-Wl,--start-group'] + GLSLANG +
+                    ['-Wl,--end-group', '-lstdc++', '-lpthread', '-ldl',
+                     '-lm'])
+    VK_INC = ['-I', 'third_party/vma', '-I', 'third_party/volk']
+    if VK_ON_MAC:
+        GFX_CFLAGS += VK_INC
+        # SDL3 makes the window's surface: it needs the headers too
+        if not thirdparty.vulkan_headers():
+            raise SystemExit('XI_GFX=vulkan: no Vulkan headers '
+                             '(include/vulkan/vulkan.h) in XI_DEPS or '
+                             '/opt/homebrew')
+    else:
+        CFLAGS += VK_INC
+    # XI_DEPS: a prefix with SDL3 and glslang built for the kit
+    # (platforms/linux/kit.sh), else the system's. On macOS: Homebrew's
+    # prefix, else /usr/local (the Vulkan SDK's).
+    DEPS = os.environ.get('XI_DEPS')
+    if not DEPS and VK_ON_MAC:
+        DEPS = next((d for d in ('/opt/homebrew', '/usr/local')
+                     if os.path.exists(d + '/lib/libglslang.a')), None)
+        if not DEPS:
+            raise SystemExit('XI_GFX=vulkan: no glslang (libglslang.a) in '
+                             'XI_DEPS, /opt/homebrew or /usr/local')
+    if DEPS:
+        (GFX_CFLAGS if VK_ON_MAC else CFLAGS).extend(
+            ['-I', os.path.join(DEPS, 'include')])
+        GFX_LIBS = ['-L' + os.path.join(DEPS, 'lib')] + GFX_LIBS
+        # glslang before 13 (an older Vulkan SDK) has this one too
+        if os.path.exists(os.path.join(DEPS, 'lib', 'libOGLCompiler.a')):
+            GFX_LIBS.append('-lOGLCompiler')
 HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d8.c', 'runtime/portable/winapi/dsound.c',
                 'runtime/portable/winapi/input.c', 'runtime/portable/winapi/dinput.c', 'runtime/portable/winapi/ws2.c', 'host/host64.c',
                 'host/signin/lsb_login.c', 'host/ui/datui.c', 'host/ui/uidraw.c', 'host/modern.c', 'host/padmap.c', 'host/cexi.c', 'host/discord.c', 'host/frame.c', 'host/scene.c', 'host/ps2fix.c', 'host/texload.c', 'host/texcache.c', 'host/signin/signin.c', 'host/sewave.c', 'host/ui/ui_art.c', 'host/ui/vicons.c', 'host/signin/keychain.c', 'host/appdefaults.c',
@@ -410,13 +449,21 @@ def host64(game):
     objs = compile_stale(generated('all'), 'build/all64', ['-I', 'generated/all'])
     objs += compile_stale(generated('ffxi'), 'build/ffxi64', ['-I', 'generated/ffxi'])
     addon_cflags, addon_libs = addons()
-    objs += compile_stale(PORTABLE + HOST_SOURCES + ADDON_SOURCES, 'build/obj/host64', sdl_cflags + tls_cflags + addon_cflags)
+    objdir = 'build/obj/host64-vk' if VK_ON_MAC else 'build/obj/host64'
+    objs += compile_stale(PORTABLE + HOST_SOURCES + ADDON_SOURCES, objdir,
+                          sdl_cflags + tls_cflags + addon_cflags +
+                          GFX_CFLAGS)
     # -export_dynamic: addons' ffi.C finds D3DX and Win32 (host/addons/d3d_ffi.c, win32_ffi.c) with
     # dlsym(RTLD_DEFAULT), so their symbols stay in the executable's export table
     export = ['-Wl,-export_dynamic'] if sys.platform == 'darwin' else ['-rdynamic']
-    run(CC + PIE_LINK + ['-o', 'build/host64'] + objs + sdl_libs + tls_libs + addon_libs + GFX_LIBS + ['-lm', '-lpthread'] + export)
+    libs = sdl_libs + tls_libs + addon_libs + GFX_LIBS + ['-lm', '-lpthread']
+    if sys.platform == 'darwin':  # Apple's linker warns of a library twice
+        libs = [f for i, f in enumerate(libs)
+                if not f.startswith('-l') or f not in libs[:i]]
+    run(CC + PIE_LINK + ['-o', HOST64] + objs + libs + export)
     buildinfo.stamp(os.path.join(ROOT, 'build', 'runtime.json'))
-    print('built build/host64; run: build/host64 --game %s --server <name>' % shlex.quote(game))
+    print(f'built {HOST64}; run: {HOST64} --game {shlex.quote(game)} '
+          '--server <name>')
 
 
 def gfxtest():
