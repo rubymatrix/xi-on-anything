@@ -6,11 +6,11 @@
  * The zone goes to the back end once it has been still for GI_SEND_AT frames
  * (its instance arrays unchanged, so it is loaded). That is soon after load,
  * so its parts may still be arriving: at GI_CHECK_AT it is gathered again and
- * sent again if it changed. It sends every instance the
- * shadows take, at its coarsest model, with the opaque submeshes of kinds 0 and
- * 1. Hidden instances, the moving sub-map and deferred translucent ones are
- * left out. Doors and lifts go as they stood then. A new zone drops the old one
- * at once.
+ * sent again if it changed. It sends every instance the shadows take, at its
+ * coarsest model, with the opaque submeshes of kinds 0, 1 and 3 (bump-mapped,
+ * from its strip buffer). Hidden instances, the moving sub-map and deferred
+ * translucent ones are left out. Doors and lifts go as they stood then. A new
+ * zone drops the old one at once.
  *
  * Each frame the lit lamps come from the light pool, with the windowed
  * brightness factor as the game sets it. That is all of them, not only those
@@ -71,7 +71,7 @@ static void gi_gather(uint32_t mgr)
 				 prim = rd32(model + MODEL_PRIM);
 			uint32_t ngroups = rd32(model + MODEL_NGROUPS),
 				 groups = rd32(model + MODEL_GROUPS);
-			if (kind > 1 ||
+			if (kind == 2 || kind > 3 ||
 			    (prim != GFX_TRIANGLELIST &&
 			     prim != GFX_TRIANGLESTRIP) ||
 			    !groups || ngroups > 64)
