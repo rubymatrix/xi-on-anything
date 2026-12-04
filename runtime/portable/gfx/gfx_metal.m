@@ -173,6 +173,15 @@ typedef struct Frame {
 } Frame;
 
 static id<MTLDevice> g_dev;
+/*
+ * g_dev, counting the GPU object about to be made for the settings change
+ * log (fx_made). Used as [made(kind, what) new...].
+ */
+static id<MTLDevice> made(int kind, const char *what)
+{
+	fx_made(kind, what);
+	return g_dev;
+}
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
 static SDL_MetalView g_view;
@@ -1630,7 +1639,8 @@ static id<MTLTexture> depth_attachment(void)
 		d.storageMode = MTLStorageModePrivate;
 		d.usage = MTLTextureUsageRenderTarget |
 			  MTLTextureUsageShaderRead;
-		g_scratch_depth = [g_dev newTextureWithDescriptor:d];
+		g_scratch_depth = [made(FX_MADE_TEXTURE, "scratch depth")
+			newTextureWithDescriptor:d];
 	}
 	return g_scratch_depth;
 }
@@ -1943,7 +1953,9 @@ build_pipeline(const PipeKey *k, const uint32_t *vs, const uint32_t *ps)
 		pd.depthAttachmentPixelFormat = (MTLPixelFormat)k->depth;
 		pd.stencilAttachmentPixelFormat = (MTLPixelFormat)k->stencil;
 		NSError *err = nil;
-		p = [g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+		p = [made(FX_MADE_PIPELINE, "game")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!p) {
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
 			fprintf(stderr, "[recomp] gfx: pipeline failed: %s\n",
@@ -3161,7 +3173,9 @@ static id<MTLRenderPipelineState> clear_pipeline(uint32_t flags)
 							 MTLColorWriteMaskNone;
 	pd.depthAttachmentPixelFormat = (MTLPixelFormat)k[1];
 	pd.stencilAttachmentPixelFormat = (MTLPixelFormat)k[2];
-	p = [g_dev newRenderPipelineStateWithDescriptor:pd error:NULL];
+	p = [made(FX_MADE_PIPELINE, "clear")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:NULL];
 	[vf release];
 	[ff release];
 	[pd release];
@@ -4462,8 +4476,9 @@ static id<MTLRenderPipelineState> fx_pipeline(NSString *frag,
 	pd.fragmentFunction = ff;
 	pd.colorAttachments[0].pixelFormat = fmt;
 	NSError *err = nil;
-	id<MTLRenderPipelineState> p =
-		[g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+	id<MTLRenderPipelineState> p = [made(FX_MADE_PIPELINE, "fx")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:&err];
 	if (!p)
 		__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 			fprintf(stderr,
@@ -4514,7 +4529,7 @@ static int fx_init(void)
 					 mipmapped:NO];
 	td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
 	td.storageMode = MTLStorageModePrivate;
-	g_fx.sdummy = [g_dev newTextureWithDescriptor:td];
+	g_fx.sdummy = [made(FX_MADE_TEXTURE, "fx") newTextureWithDescriptor:td];
 	MTLDepthStencilDescriptor *dd =
 		[[MTLDepthStencilDescriptor alloc] init];
 	dd.depthCompareFunction = MTLCompareFunctionLess;
@@ -4550,7 +4565,7 @@ static id<MTLTexture> fx_tex(id<MTLTexture> *t, MTLPixelFormat fmt,
 					 mipmapped:NO];
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-	*t = [g_dev newTextureWithDescriptor:d];
+	*t = [made(FX_MADE_TEXTURE, "fx") newTextureWithDescriptor:d];
 	return *t;
 }
 
@@ -4760,8 +4775,9 @@ static void luma_mark(GfxTex *color, const GfxScene *s)
 
 		g_luma.tried = 1;
 		g_luma.pipe =
-			fn ? [g_dev newComputePipelineStateWithFunction:fn
-								  error:NULL] :
+			fn ? [made(FX_MADE_PIPELINE, "luma")
+				     newComputePipelineStateWithFunction:fn
+								   error:NULL] :
 			     nil;
 		for (int i = 0; i < FRAMES && g_luma.pipe; ++i)
 			g_luma.sum[i] = [g_dev
@@ -5108,7 +5124,8 @@ static id<MTLTexture> fx_lz(NSUInteger w, NSUInteger h)
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget |
 		  MTLTextureUsagePixelFormatView;
-	g_fx.lz = [g_dev newTextureWithDescriptor:d];
+	g_fx.lz =
+		[made(FX_MADE_TEXTURE, "fx depth") newTextureWithDescriptor:d];
 	if (!g_fx.lz || g_fx.lz.mipmapLevelCount < 4)
 		return [g_fx.lz release], g_fx.lz = nil;
 	for (NSUInteger i = 0; i < 4; ++i)
@@ -5676,7 +5693,8 @@ static id<MTLTexture> sun_target(id<MTLTexture> *t, int size)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget;
 		td.storageMode = MTLStorageModePrivate;
-		*t = [g_dev newTextureWithDescriptor:td];
+		*t = [made(FX_MADE_TEXTURE, "sun map")
+			newTextureWithDescriptor:td];
 	}
 	if (t == &g_fx.gimap)
 		return *t;
@@ -5691,7 +5709,8 @@ static id<MTLTexture> sun_target(id<MTLTexture> *t, int size)
 						 mipmapped:NO];
 		td.usage = MTLTextureUsageRenderTarget;
 		td.storageMode = MTLStorageModeMemoryless;
-		*col = [g_dev newTextureWithDescriptor:td];
+		*col = [made(FX_MADE_TEXTURE, "sun map")
+			newTextureWithDescriptor:td];
 	}
 	return *t && *col ? *t : nil;
 }
@@ -5951,7 +5970,8 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 			td.usage = MTLTextureUsageShaderRead |
 				   MTLTextureUsageRenderTarget;
 			td.storageMode = MTLStorageModePrivate;
-			g_fx.gicol = [g_dev newTextureWithDescriptor:td];
+			g_fx.gicol = [made(FX_MADE_TEXTURE, "sun GI")
+				newTextureWithDescriptor:td];
 		}
 		SunCascade gk;
 		float inv[16];
@@ -6062,8 +6082,9 @@ static int rt_init(void)
 	for (int i = 0; i < 3; ++i) {
 		id<MTLFunction> f = [g_ray.lib newFunctionWithName:names[i]];
 		NSError *err = nil;
-		*cs[i] = f ? [g_dev newComputePipelineStateWithFunction:f
-								  error:&err] :
+		*cs[i] = f ? [made(FX_MADE_PIPELINE, "rays")
+				     newComputePipelineStateWithFunction:f
+								   error:&err] :
 			     nil;
 		[f release];
 		g_ray.ok &= *cs[i] != nil;
@@ -7554,7 +7575,8 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModePrivate;
-		zdummy = [g_dev newTextureWithDescriptor:td];
+		zdummy = [made(FX_MADE_TEXTURE, "lamps")
+			newTextureWithDescriptor:td];
 	}
 	[e setFragmentTexture:zs ? g_lamps.zlsm : zdummy atIndex:8];
 	if (!dummy) {
@@ -7566,7 +7588,8 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModePrivate;
-		dummy = [g_dev newTextureWithDescriptor:td];
+		dummy = [made(FX_MADE_TEXTURE, "lamps")
+			newTextureWithDescriptor:td];
 	}
 	[e setFragmentTexture:sh ? g_lamps.lsm : dummy atIndex:7];
 	if (sh)
@@ -7718,8 +7741,9 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 		pd.depthAttachmentPixelFormat = depth;
 		pd.stencilAttachmentPixelFormat = stencil;
 		if (vf && ff)
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "world")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -7881,7 +7905,8 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
-		g_lamps.zlsm = [g_dev newTextureWithDescriptor:td];
+		g_lamps.zlsm = [made(FX_MADE_TEXTURE, "lamp cubes")
+			newTextureWithDescriptor:td];
 		if (!g_lamps.zlsm)
 			return;
 	}
@@ -8371,8 +8396,9 @@ static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
 		pd.depthAttachmentPixelFormat = depth;
 		pd.stencilAttachmentPixelFormat = stencil;
 		if (vf && ff)
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "chars")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -8537,8 +8563,9 @@ shadow_pipeline(id<MTLLibrary> lib, NSString *vs, NSString *fs,
 				MTLPrimitiveTopologyClassTriangle;
 		NSError *err = nil;
 		if (vf && (ff || !fs))
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "shadow")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -8622,7 +8649,8 @@ static int shadow_init(uint32_t size)
 			*(k == 2 ? &g_shd.cmt :
 			  k	 ? &g_shd.cmap :
 				   &g_shd.zmap) =
-				[g_dev newTextureWithDescriptor:td];
+				[made(FX_MADE_TEXTURE, "shadow maps")
+					newTextureWithDescriptor:td];
 		}
 		g_shd.size = size, g_shd.fsize = fsz;
 		g_shd.cframe = 0, g_shd.lag.serial = 0, g_shd.lserial = 0;
@@ -8859,7 +8887,8 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
-		g_lamps.lsm = [g_dev newTextureWithDescriptor:td];
+		g_lamps.lsm = [made(FX_MADE_TEXTURE, "lamp shadows")
+			newTextureWithDescriptor:td];
 		g_lamps.lsize = size;
 		if (!g_lamps.lsm)
 			return;
@@ -9853,8 +9882,9 @@ static id<MTLRenderPipelineState> post_pipeline(NSString *frag,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 	}
 	NSError *err = nil;
-	id<MTLRenderPipelineState> p =
-		[g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+	id<MTLRenderPipelineState> p = [made(FX_MADE_PIPELINE, "post")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:&err];
 	if (!p)
 		__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 			fprintf(stderr,
@@ -9901,7 +9931,7 @@ static int post_init(MTLPixelFormat scene_fmt)
 			pd.colorAttachments[1].pixelFormat =
 				MTLPixelFormatR16Float;
 			NSError *err = nil;
-			g_post.smarch = [g_dev
+			g_post.smarch = [made(FX_MADE_PIPELINE, "post")
 				newRenderPipelineStateWithDescriptor:pd
 							       error:&err];
 			if (!g_post.smarch)
@@ -9927,7 +9957,8 @@ static int post_init(MTLPixelFormat scene_fmt)
 						 mipmapped:NO];
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModeShared;
-		g_post.black = [g_dev newTextureWithDescriptor:td];
+		g_post.black = [made(FX_MADE_TEXTURE, "post")
+			newTextureWithDescriptor:td];
 		uint32_t zero = 0;
 		[g_post.black replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
 				mipmapLevel:0
@@ -9971,7 +10002,7 @@ static id<MTLTexture> post_tex(id<MTLTexture> *t, NSUInteger w, NSUInteger h,
 					 mipmapped:NO];
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget,
 	d.storageMode = MTLStorageModePrivate;
-	return *t = [g_dev newTextureWithDescriptor:d];
+	return *t = [made(FX_MADE_TEXTURE, "post") newTextureWithDescriptor:d];
 }
 
 static void post_pass_n(id<MTLTexture> target, MTLLoadAction load,
@@ -10417,8 +10448,9 @@ static void post_lamp_glows(GfxTex *color, const GfxScene *s,
 		ca.sourceAlphaBlendFactor = MTLBlendFactorZero,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 		NSError *err = nil;
-		pipe[hdr] = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+		pipe[hdr] = [made(FX_MADE_PIPELINE, "lamp glows")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!pipe[hdr])
 			fprintf(stderr, "[recomp] gfx: lamp glows failed: %s\n",
 				err ? [[err localizedDescription] UTF8String] :
@@ -10800,7 +10832,8 @@ static void hdr_swap(GfxTex *t, MTLPixelFormat pf)
 	d.mipmapLevelCount = old.mipmapLevelCount;
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = old.usage;
-	id<MTLTexture> nt = [g_dev newTextureWithDescriptor:d];
+	id<MTLTexture> nt = [made(FX_MADE_TEXTURE, "HDR target")
+		newTextureWithDescriptor:d];
 	if (!nt)
 		return;
 	end_pass();
@@ -11023,8 +11056,9 @@ up_pipeline(NSString *frag, MTLPixelFormat color, MTLPixelFormat depth)
 		pd.stencilAttachmentPixelFormat = depth;
 	NSError *err = nil;
 	id<MTLRenderPipelineState> p =
-		vf && ff ? [g_dev newRenderPipelineStateWithDescriptor:pd
-								 error:&err] :
+		vf && ff ? [made(FX_MADE_PIPELINE, "upscaler")
+				   newRenderPipelineStateWithDescriptor:pd
+								  error:&err] :
 			   nil;
 	if (!p)
 		fprintf(stderr, "[recomp] gfx: upscaler: %s failed: %s\n",
@@ -11145,7 +11179,8 @@ static id<MTLTexture> up_tex(GfxTex *t, MTLTextureUsage extra)
 					 mipmapped:NO];
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = want;
-	t->up = [g_dev newTextureWithDescriptor:d];
+	t->up = [made(FX_MADE_TEXTURE, "upscaler target")
+		newTextureWithDescriptor:d];
 	t->up_serial = 0;
 	return t->up;
 }
@@ -11380,7 +11415,8 @@ static id<MTLTexture> up_zcopy(id<MTLTexture> depth)
 		d.storageMode = MTLStorageModePrivate;
 		d.usage = MTLTextureUsageShaderRead |
 			  MTLTextureUsageRenderTarget;
-		g_up.zcopy = [g_dev newTextureWithDescriptor:d];
+		g_up.zcopy = [made(FX_MADE_TEXTURE, "upscaler depth")
+			newTextureWithDescriptor:d];
 	}
 	if (!g_up.zcopy_pipe)
 		g_up.zcopy_pipe = up_pipeline(@"up_depth",
@@ -11423,7 +11459,8 @@ static id up_scaler(int temporal, MTLPixelFormat cf, MTLPixelFormat df,
 		 * blends.
 		 */
 		d.autoExposureEnabled = cf == MTLPixelFormatRGBA16Float;
-		*sc = [d newTemporalScalerWithDevice:g_dev];
+		*sc = [d newTemporalScalerWithDevice:made(FX_MADE_SCALER,
+							  "MetalFX temporal")];
 		[d release];
 	} else {
 		MTLFXSpatialScalerDescriptor *d =
@@ -11437,7 +11474,8 @@ static id up_scaler(int temporal, MTLPixelFormat cf, MTLPixelFormat df,
 		 */
 		d.colorProcessingMode =
 			MTLFXSpatialScalerColorProcessingModePerceptual;
-		*sc = [d newSpatialScalerWithDevice:g_dev];
+		*sc = [d newSpatialScalerWithDevice:made(FX_MADE_SCALER,
+							 "MetalFX spatial")];
 		[d release];
 	}
 #endif
@@ -11462,8 +11500,9 @@ static void up_wait(id<MTLTexture> color, id<MTLTexture> depth)
 		id<MTLFunction> fn = [g_up_lib newFunctionWithName:@"up_wait"];
 
 		g_up.wait_pipe =
-			fn ? [g_dev newComputePipelineStateWithFunction:fn
-								  error:NULL] :
+			fn ? [made(FX_MADE_PIPELINE, "upscaler")
+				     newComputePipelineStateWithFunction:fn
+								   error:NULL] :
 			     nil;
 		g_up.wait_buf = [g_dev
 			newBufferWithLength:16
@@ -11587,7 +11626,8 @@ static id<MTLTexture> up_input(id<MTLTexture> ct, uint32_t cw, uint32_t ch)
 		d.storageMode = MTLStorageModePrivate;
 		d.usage = MTLTextureUsageShaderRead |
 			  MTLTextureUsageRenderTarget;
-		g_up.clean = [g_dev newTextureWithDescriptor:d];
+		g_up.clean = [made(FX_MADE_TEXTURE, "upscaler input")
+			newTextureWithDescriptor:d];
 	}
 	if (!g_up.clean || !up_pipe_for(&g_up.clean_pipe, &g_up.clean_fmt,
 					@"up_clean", ct.pixelFormat))
@@ -11720,7 +11760,8 @@ static void up_run(GfxTex *color, const GfxScene *s)
 					md.storageMode = MTLStorageModePrivate;
 					md.usage = MTLTextureUsageShaderRead |
 						   MTLTextureUsageRenderTarget;
-					g_up.motion = [g_dev
+					g_up.motion = [made(FX_MADE_TEXTURE,
+							    "upscaler motion")
 						newTextureWithDescriptor:md];
 				}
 				if (ts && g_up.motion) {
@@ -12026,8 +12067,9 @@ static void scene_veil(GfxTex *color, const GfxScene *s)
 		ca.sourceAlphaBlendFactor = MTLBlendFactorZero,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 		NSError *err = nil;
-		pipe[hdr] = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+		pipe[hdr] = [made(FX_MADE_PIPELINE, "veil")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!pipe[hdr])
 			fprintf(stderr,
 				"[recomp] gfx: zone-in veil failed: %s\n",
@@ -13209,7 +13251,8 @@ static void draw_wallpaper(id<MTLRenderCommandEncoder> e, NSUInteger w,
 						    height:(NSUInteger)g_wall.h
 						 mipmapped:NO];
 		d.storageMode = MTLStorageModeShared;
-		g_wall.tex = [g_dev newTextureWithDescriptor:d];
+		g_wall.tex = [made(FX_MADE_TEXTURE, "wallpaper")
+			newTextureWithDescriptor:d];
 		[g_wall.tex replaceRegion:MTLRegionMake2D(0, 0,
 							  (NSUInteger)g_wall.w,
 							  (NSUInteger)g_wall.h)
@@ -13253,7 +13296,8 @@ static void draw_touch(id<MTLRenderCommandEncoder> e, NSUInteger w,
 						    height:LABEL_H * LABEL_ROWS
 						 mipmapped:NO];
 		d.storageMode = MTLStorageModeShared;
-		g_labels = [g_dev newTextureWithDescriptor:d];
+		g_labels = [made(FX_MADE_TEXTURE, "touch labels")
+			newTextureWithDescriptor:d];
 	}
 	float size[2] = { (float)w, (float)h };
 	[e setViewport:(MTLViewport){ 0, 0, w, h, 0, 1 }];
@@ -13718,7 +13762,8 @@ static id<MTLTexture> bench_target(void)
 
 	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 	d.storageMode = MTLStorageModePrivate;
-	g_bench.tex = [g_dev newTextureWithDescriptor:d];
+	g_bench.tex = [made(FX_MADE_TEXTURE, "bench target")
+		newTextureWithDescriptor:d];
 	return g_bench.tex;
 }
 
@@ -13947,6 +13992,7 @@ void gfx_present(GfxTex *bb)
 		}
 		fps_tick();
 		fx_reload();
+		fx_change_tick();
 		up_sync(bb);
 		frame_end();
 	}

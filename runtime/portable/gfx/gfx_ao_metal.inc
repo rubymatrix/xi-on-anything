@@ -278,9 +278,11 @@ static int ao_init(void)
 	for (int i = 0; i < 4; ++i) {
 		NSError *err = nil;
 		id<MTLFunction> fn = [g_ao.lib newFunctionWithName:names[i]];
-		*pp[i] = fn ? [g_dev newComputePipelineStateWithFunction:fn
+		*pp[i] =
+			fn ? [made(FX_MADE_PIPELINE, "scene AO")
+				     newComputePipelineStateWithFunction:fn
 								   error:&err] :
-			      nil;
+			     nil;
 		[fn release];
 		if (!*pp[i] && i != 2) /* rays only where ray queries exist */
 		{
@@ -341,7 +343,7 @@ static int ao_tex(id<MTLTexture> *t, uint32_t w, uint32_t h, MTLPixelFormat f)
 					 mipmapped:NO];
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
 	d.storageMode = MTLStorageModePrivate;
-	*t = [g_dev newTextureWithDescriptor:d];
+	*t = [made(FX_MADE_TEXTURE, "scene AO") newTextureWithDescriptor:d];
 	return *t != nil;
 }
 

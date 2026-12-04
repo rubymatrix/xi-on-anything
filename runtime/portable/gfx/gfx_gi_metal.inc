@@ -427,9 +427,11 @@ static int gi_init(void)
 	for (int i = 0; i < 9; ++i) {
 		NSError *err = nil;
 		id<MTLFunction> fn = [g_gi.lib newFunctionWithName:names[i]];
-		*pp[i] = fn ? [g_dev newComputePipelineStateWithFunction:fn
+		*pp[i] =
+			fn ? [made(FX_MADE_PIPELINE, "GI")
+				     newComputePipelineStateWithFunction:fn
 								   error:&err] :
-			      nil;
+			     nil;
 		[fn release];
 		if (!*pp[i]) {
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
@@ -716,7 +718,8 @@ static int gi_probes(uint32_t q)
 			   MTLTextureUsageShaderWrite;
 		td.storageMode = MTLStorageModePrivate;
 		*(k ? &g_gi.dis : &g_gi.irr) =
-			[g_dev newTextureWithDescriptor:td];
+			[made(FX_MADE_TEXTURE, "GI probes")
+				newTextureWithDescriptor:td];
 	}
 	g_gi.ps = [g_dev newBufferWithLength:np * 4
 				     options:MTLResourceStorageModeShared];

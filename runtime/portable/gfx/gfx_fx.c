@@ -851,9 +851,113 @@ static void fx_file_set(size_t i, float v, uint8_t *seen)
 	seen[i] = 1;
 }
 
+/* The change being watched: its keys, frames left, and what was made */
+static struct {
+	char keys[512];
+	uint32_t left; /* 0: none watched */
+	int ticks; /* the back end calls fx_change_tick */
+	struct {
+		int kind;
+		const char *what;
+		uint32_t n;
+	} made[24];
+	uint32_t nmade, more;
+} g_chg;
+
+static void fx_change_log(void)
+{
+	static const char *const kind[FX_MADE_KINDS] = { "pipelines",
+							 "textures",
+							 "scalers" };
+	char out[1024];
+	size_t at = 0;
+
+	for (int k = 0; k < FX_MADE_KINDS; ++k) {
+		int first = 1;
+
+		for (uint32_t i = 0; i < g_chg.nmade && at < sizeof(out); ++i) {
+			if (g_chg.made[i].kind != k)
+				continue;
+			at += (size_t)snprintf(out + at, sizeof(out) - at,
+					       "%s%s %s x%u",
+					       !first ? "," :
+					       at     ? "; " :
+							"",
+					       first ? kind[k] : "",
+					       g_chg.made[i].what,
+					       g_chg.made[i].n);
+			first = 0;
+		}
+	}
+	if (g_chg.more && at < sizeof(out))
+		snprintf(out + at, sizeof(out) - at, "; %u more", g_chg.more);
+	if (!g_chg.ticks)
+		fprintf(stderr, "[recomp] gfx: settings changed: %s\n",
+			g_chg.keys);
+	else
+		fprintf(stderr,
+			"[recomp] gfx: settings changed: %s; remade in the next %d frames: %s\n",
+			g_chg.keys, FX_CHANGE_FRAMES,
+			g_chg.nmade || g_chg.more ? out : "nothing");
+	g_chg.left = 0;
+}
+
+/* Starts watching a change: the keys that differ from before. */
+static void fx_change_begin(const float *before)
+{
+	size_t at = 0;
+
+	if (g_chg.left)
+		fx_change_log();
+	g_chg.keys[0] = 0;
+	for (size_t i = 0; i < FX_NSETTINGS && at < sizeof(g_chg.keys); ++i) {
+		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+
+		if (v != before[i])
+			at += (size_t)snprintf(g_chg.keys + at,
+					       sizeof(g_chg.keys) - at,
+					       "%s%s %g -> %g", at ? ", " : "",
+					       FX_SETTINGS[i].key,
+					       (double)before[i], (double)v);
+	}
+	if (!g_chg.keys[0])
+		snprintf(g_chg.keys, sizeof(g_chg.keys), "no fx key");
+	g_chg.nmade = g_chg.more = 0;
+	g_chg.left = FX_CHANGE_FRAMES;
+	if (!g_chg.ticks)
+		fx_change_log();
+}
+
+void fx_made(int kind, const char *what)
+{
+	if (!g_chg.left)
+		return;
+	for (uint32_t i = 0; i < g_chg.nmade; ++i)
+		if (g_chg.made[i].kind == kind &&
+		    !strcmp(g_chg.made[i].what, what)) {
+			g_chg.made[i].n++;
+			return;
+		}
+	if (g_chg.nmade == ARRAY_SIZE(g_chg.made)) {
+		g_chg.more++;
+		return;
+	}
+	g_chg.made[g_chg.nmade].kind = kind;
+	g_chg.made[g_chg.nmade].what = what;
+	g_chg.made[g_chg.nmade++].n = 1;
+}
+
+void fx_change_tick(void)
+{
+	g_chg.ticks = 1;
+	if (g_chg.left && !--g_chg.left)
+		fx_change_log();
+}
+
 void fx_reload(void)
 {
 	static uint64_t last;
+	static int started; /* the start's read is not a change */
 	uint64_t now = gfx_now_ns();
 	if (!g_fx_file[0] || (last && now - last < 500000000ull))
 		return;
@@ -870,6 +974,10 @@ void fx_reload(void)
 	char line[256], key[64];
 	float v;
 	uint8_t seen[FX_NSETTINGS] = { 0 };
+	float before[FX_NSETTINGS];
+
+	for (size_t i = 0; i < FX_NSETTINGS; ++i)
+		before[i] = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
 	while (fgets(line, sizeof line, f))
 		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2)
 			for (size_t i = 0; i < FX_NSETTINGS; ++i)
@@ -890,6 +998,9 @@ void fx_reload(void)
 	fx_layers_apply();
 	fprintf(stderr, "[recomp] gfx: scene effects %s from %s\n",
 		g_fxs.fx != 0.0f ? "on" : "off", g_fx_file);
+	if (started)
+		fx_change_begin(before);
+	started = 1;
 }
 
 /* Whether key was set in the environment or the fx file. */
