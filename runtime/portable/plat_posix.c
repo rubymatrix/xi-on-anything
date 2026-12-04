@@ -42,6 +42,7 @@
 
 #if defined(__APPLE__)
 #include <os/os_sync_wait_on_address.h>
+#include <pthread/qos.h>
 #include <sys/sysctl.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
@@ -415,6 +416,25 @@ void plat_decommit(void *p, size_t size)
 #endif
 
 /* --- threads ------------------------------------------------------------------------------------- */
+/*
+ * A thread made with pthread_create may run at a lower class than the game
+ * thread. Then macOS puts it on an efficiency core and wakes it late, and the
+ * guest lock waits on it. FFXI_THREAD_QOS=0 leaves the class as it is.
+ */
+int plat_thread_raise(void)
+{
+#if defined(__APPLE__)
+	const char *e = getenv("FFXI_THREAD_QOS");
+
+	if ((e && !strcmp(e, "0")) ||
+	    qos_class_self() >= QOS_CLASS_USER_INITIATED)
+		return 0;
+	return !pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#else
+	return 0;
+#endif
+}
+
 uint32_t plat_thread_id(void)
 {
 #if defined(__APPLE__)

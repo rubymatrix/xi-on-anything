@@ -10,6 +10,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 #if defined(_MSC_VER)
 #define RT_TLS __declspec(thread)
@@ -107,6 +110,12 @@ void plat_decommit(void *p, size_t size);
 
 /* Threads. */
 uint32_t plat_thread_id(void);
+/*
+ * Raise this thread to the game's scheduling class where the system has one
+ * (Apple's QoS). For guest threads, which take the guest lock. Returns 1 if
+ * it changed.
+ */
+int plat_thread_raise(void);
 int plat_thread_start(void (*fn)(void *), void *arg);
 int plat_thread_start_core(
 	void (*fn)(void *), void *arg,
@@ -134,6 +143,20 @@ void plat_sleep_us(
 	uint32_t us); /* at least us microseconds, where the system allows less than a millisecond */
 void plat_yield(void);
 
+/* A hint to the CPU inside a spin loop: another core is about to write. */
+static inline void plat_pause(void)
+{
+#if defined(__aarch64__) || defined(__arm__)
+	__asm__ volatile("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+	__builtin_ia32_pause();
+#elif defined(_M_X64) || defined(_M_IX86)
+	_mm_pause();
+#elif defined(_M_ARM64)
+	__yield();
+#endif
+}
+
 /* Futex-style waiting: plat_wait32 returns once *addr != expected (or spuriously);
  * plat_wake_all32 wakes every waiter on addr. The guest lock and guest synchronisation objects
  * are built on these two. */
@@ -145,6 +168,16 @@ uint32_t plat_atomic_add32(volatile uint32_t *p,
 			   uint32_t v); /* returns the old value */
 uint32_t plat_atomic_cas32(volatile uint32_t *p, uint32_t expected,
 			   uint32_t desired); /* returns the old value */
+
+/* A fresh read of a value other threads write, as in a spin loop. */
+static inline uint32_t plat_load32(const uint32_t *p)
+{
+#ifdef _MSC_VER
+	return (uint32_t)__iso_volatile_load32((const int *)p);
+#else
+	return __atomic_load_n(p, __ATOMIC_RELAXED);
+#endif
+}
 
 /* Time. rt_monotonic_ns (runtime.h) is also implemented here. */
 uint64_t plat_wall_ms(void); /* milliseconds since 1970 */

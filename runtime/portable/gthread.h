@@ -4,9 +4,10 @@
  * The portable counterpart of runtime/win32/bridge.c. There, guest stacks and
  * TEBs are host memory and the host reaches guest code through patched entry
  * stubs. Here both live in the guest window, and the host calls a translation
- * directly (guest_call). The guest lock keeps the policy measured on Windows:
- * FIFO hand-off, a ~2 ms quantum, released around calls that may block. On
- * arm64 the hand-off also gives the guest x86's memory ordering.
+ * directly (guest_call). The guest lock goes to a running waiter, the game
+ * thread first (FFXI_LOCK_FIFO=1: in ticket order, as measured on Windows),
+ * with a quantum, and is released around calls that may block. On arm64 the
+ * hand-off also gives the guest x86's memory ordering.
  */
 #pragma once
 
@@ -46,6 +47,11 @@ void gt_game_sleep_stats(uint32_t *calls, uint32_t *slept_us,
 #endif
 uint64_t
 gt_wait_ns(void); /* the calling thread's time waiting in gt_lock, all along */
+/* 1 when lock waits spin through the scheduler (FFXI_LOCK_YIELD, the Wii) */
+int gt_spin_yields(void);
+/* FFXI_GT_HOLD_LOG: on, shims are named to the lock as they start */
+extern int gt_hold_log;
+void gt_shim_in(const char *name);
 /* Who kept the game thread waiting (FFXI_PROFILE's long frames, thunk.c): with a thread watched, the longest any other
  * thread held the lock since the last take, and the shim it spent longest in meanwhile (thunk_dispatch notes them) */
 typedef struct GtHold {

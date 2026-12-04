@@ -9,13 +9,24 @@
 #include "memsites.h"
 #endif
 #include "plat.h"
+#if defined(__APPLE__) || defined(__linux__)
+#include <dlfcn.h>
+#endif
 
 static RT_TLS GThread *t_self;
 static RT_TLS int t_held;
 static RT_TLS int t_noyield;
 
-/* --- the guest lock: a FIFO ticket lock with a quantum (bridge.c has the history) ----------- */
+/* --- the guest lock, with a quantum (bridge.c has the history) --- */
 static volatile uint32_t g_next_ticket, g_now_serving;
+/*
+ * Unless lock_fifo, a free lock goes to whichever waiter is running, not to
+ * the next ticket. With tickets, one sleeping waiter whose turn came held up
+ * every thread behind it, the game's too, until the scheduler woke it. g_word
+ * is 1 while held. g_seq counts releases and acquires, for waiters to sleep
+ * on. Read them with plat_load32.
+ */
+static uint32_t g_word, g_seq, g_game_wants, g_hungry;
 static uint64_t g_acquired_at;
 /*
  * How long a thread keeps the lock while others wait. The game thread (the one
@@ -44,9 +55,118 @@ uint64_t gt_wait_ns(void)
 	return t_wait_ns;
 }
 
-void gt_lock(void)
+/*
+ * FFXI_LOCK_FIFO=1 keeps strict ticket order. The Wii and the Switch keep it
+ * always: their schedulers run a thread until it waits, and the order was
+ * tuned there.
+ */
+static int lock_fifo(void)
 {
-	plat_atomic_add32(&rt_lock_contended, 1);
+#if defined(FFXI_WII) || defined(__SWITCH__)
+	return 1;
+#else
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_LOCK_FIFO");
+
+		on = e && *e && strcmp(e, "0");
+	}
+	return on;
+#endif
+}
+
+/*
+ * A waiter spins a little before it sleeps on the lock, since the handover is
+ * often quick and a sleeper wakes late. It spins on the CPU, not through the
+ * scheduler: a yield can give the core away for a whole time slice. On the
+ * Wii's one core only a yield lets the holder run. FFXI_LOCK_YIELD=1 yields
+ * everywhere, as before.
+ */
+int gt_spin_yields(void)
+{
+#ifdef FFXI_WII
+	return 1;
+#else
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_LOCK_YIELD");
+
+		on = e && *e && strcmp(e, "0");
+	}
+	return on;
+#endif
+}
+
+/*
+ * FFXI_GT_HOLD_LOG=1: when the game thread waits over 5 ms for the lock, log
+ * the longest hold by another thread meanwhile: who, how long, the shim it was
+ * last in and the caller of gt_lock and gt_unlock as it took and let go.
+ */
+int gt_hold_log;
+#ifdef _MSC_VER
+#define GT_CALLER() _ReturnAddress()
+#else
+#define GT_CALLER() __builtin_return_address(0)
+#endif
+static RT_TLS const char *t_shim; /* the last shim this thread entered */
+static uint32_t g_hold_tid; /* the holder's, under the lock */
+static const char *g_hold_shim;
+static void *g_hold_ra;
+static uint32_t g_game_waits; /* 1 while it waits (plat_atomic_*) */
+static struct {
+	uint64_t ns, all;
+	uint32_t tid, n;
+	const char *shim_take, *shim_drop;
+	void *ra_take, *ra_drop;
+} g_worst; /* under the lock */
+
+void gt_shim_in(const char *name)
+{
+	t_shim = name;
+}
+
+/* A code address as name+offset, or the image's name and offset. */
+static void hold_where(void *ra, char *out, size_t n)
+{
+#if defined(__APPLE__) || defined(__linux__)
+	Dl_info d;
+
+	if (ra && dladdr(ra, &d) && d.dli_sname)
+		snprintf(out, n, "%s+0x%lx", d.dli_sname,
+			 (unsigned long)((char *)ra - (char *)d.dli_saddr));
+	else if (ra && dladdr(ra, &d) && d.dli_fname)
+		snprintf(out, n, "%s+0x%lx",
+			 strrchr(d.dli_fname, '/') ?
+				 strrchr(d.dli_fname, '/') + 1 :
+				 d.dli_fname,
+			 (unsigned long)((char *)ra - (char *)d.dli_fbase));
+	else
+#endif
+		snprintf(out, n, "%p", ra);
+}
+
+static void hold_log(uint64_t waited)
+{
+	char take[160], drop[160];
+
+	hold_where(g_worst.ra_take, take, sizeof(take));
+	hold_where(g_worst.ra_drop, drop, sizeof(drop));
+	if (!g_worst.n) {
+		rt_log("[gthold] game thread waited %.1f ms for the guest lock; no other thread's hold ended meanwhile\n",
+		       (double)waited * 1e-6);
+		return;
+	}
+	rt_log("[gthold] game thread waited %.1f ms for the guest lock; %u holds by other threads, %.1f ms in all; longest: thread %u held %.1f ms, took it in shim %s from %s, let go in shim %s from %s\n",
+	       (double)waited * 1e-6, g_worst.n, (double)g_worst.all * 1e-6,
+	       g_worst.tid, (double)g_worst.ns * 1e-6,
+	       g_worst.shim_take ? g_worst.shim_take : "-", take,
+	       g_worst.shim_drop ? g_worst.shim_drop : "-", drop);
+}
+
+static void fifo_lock(void)
+{
 	uint32_t t = plat_atomic_add32(&g_next_ticket, 1);
 	uint64_t w0 = 0;
 	for (unsigned spin = 0;; ++spin) {
@@ -58,15 +178,94 @@ void gt_lock(void)
 		}
 		if (!w0)
 			w0 = rt_monotonic_ns();
-		if (spin < 128)
+		if (spin < 128 && gt_spin_yields())
 			plat_yield();
+		else if (spin < 256 && !gt_spin_yields())
+			plat_pause();
 		else
 			plat_wait32(&g_now_serving, cur);
 	}
+}
+
+/*
+ * A waiter that has waited this long is hungry. While any thread is, only
+ * hungry ones take the lock, so the game thread's priority cannot shut the
+ * others out.
+ */
+#define HUNGRY_NS 2000000ull
+
+static void bar_lock(int game)
+{
+	uint64_t w0 = 0;
+	int hungry = 0;
+
+	if (game)
+		plat_atomic_add32(&g_game_wants, 1);
+	for (unsigned int spin = 0;; ++spin) {
+		uint32_t seq = plat_load32(&g_seq);
+		int may;
+
+		/* The game thread first, unless a thread is hungry. */
+		if (hungry)
+			may = 1;
+		else if (plat_load32(&g_hungry))
+			may = 0;
+		else
+			may = game || !plat_load32(&g_game_wants);
+		if (may && !plat_load32(&g_word) &&
+		    !plat_atomic_cas32(&g_word, 0, 1))
+			break;
+		uint64_t now = rt_monotonic_ns();
+
+		if (!w0)
+			w0 = now;
+		if (!hungry && now - w0 > HUNGRY_NS) {
+			hungry = 1;
+			plat_atomic_add32(&g_hungry, 1);
+		}
+		if (spin < 128 && gt_spin_yields())
+			plat_yield();
+		else if (spin < 256 && !gt_spin_yields())
+			plat_pause();
+		else
+			plat_wait32_ms(&g_seq, seq, 1);
+	}
+	plat_atomic_add32(&g_seq, 1);
+	if (hungry)
+		plat_atomic_add32(&g_hungry, (uint32_t)-1);
+	if (game)
+		plat_atomic_add32(&g_game_wants, (uint32_t)-1);
+	if (w0)
+		t_wait_ns += rt_monotonic_ns() - w0;
+}
+
+void gt_lock(void)
+{
+	int game = gt_hold_log && t_quantum_ns == GAME_QUANTUM_NS;
+	uint64_t g0 = game ? rt_monotonic_ns() : 0;
+
+	if (game)
+		plat_atomic_add32(&g_game_waits, 1);
+	plat_atomic_add32(&rt_lock_contended, 1);
+	if (lock_fifo())
+		fifo_lock();
+	else
+		bar_lock(t_quantum_ns == GAME_QUANTUM_NS);
 	plat_atomic_add32(&rt_lock_contended, (uint32_t)-1);
 	t_held = 1;
 	g_acquired_at = rt_monotonic_ns();
 	t_hold_in = NULL, t_hold_in_ns = 0;
+	if (!gt_hold_log)
+		return;
+	g_hold_tid = plat_thread_id();
+	g_hold_shim = t_shim;
+	g_hold_ra = GT_CALLER();
+	if (game) {
+		plat_atomic_add32(&g_game_waits, (uint32_t)-1);
+		if (g_acquired_at - g0 > 5000000ull)
+			hold_log(g_acquired_at - g0);
+		memset(&g_worst, 0, sizeof(g_worst));
+	}
 }
 
 void gt_note_shim(const char *name, uint64_t ns)
@@ -83,6 +282,21 @@ void gt_take_long_hold(GtHold *h)
 
 void gt_unlock(void)
 {
+	if (gt_hold_log && plat_atomic_add32(&g_game_waits, 0) &&
+	    t_quantum_ns != GAME_QUANTUM_NS) {
+		uint64_t held = rt_monotonic_ns() - g_acquired_at;
+
+		g_worst.n++;
+		g_worst.all += held;
+		if (g_worst.n == 1 || held > g_worst.ns) {
+			g_worst.ns = held;
+			g_worst.tid = g_hold_tid;
+			g_worst.shim_take = g_hold_shim;
+			g_worst.ra_take = g_hold_ra;
+			g_worst.shim_drop = t_shim;
+			g_worst.ra_drop = GT_CALLER();
+		}
+	}
 	if (g_watch_tid) {
 		/* the longest hold by a thread other than the watched one (the game's), and the shim it spent longest in */
 		uint64_t held = rt_monotonic_ns() - g_acquired_at;
@@ -93,6 +307,13 @@ void gt_unlock(void)
 			g_long_hold.in_ns = t_hold_in_ns;
 	}
 	t_held = 0;
+	if (!lock_fifo()) {
+		plat_atomic_cas32(&g_word, 1, 0);
+		plat_atomic_add32(&g_seq, 1);
+		if (rt_lock_contended)
+			plat_wake_all32(&g_seq);
+		return;
+	}
 	plat_atomic_add32(&g_now_serving, 1);
 	if (rt_lock_contended)
 		plat_wake_all32(&g_now_serving);
@@ -168,12 +389,35 @@ static void yield_if_due(void)
 	    rt_monotonic_ns() - g_acquired_at <
 		    (t_quantum_ns ? t_quantum_ns : QUANTUM_NS))
 		return;
+	uint32_t seq = plat_load32(&g_seq);
+
 	gt_unlock();
+	/*
+	 * Without tickets this thread would take the lock straight back. Wait
+	 * until a waiter takes it, or a millisecond goes by.
+	 */
+	if (!lock_fifo()) {
+		uint64_t t0 = rt_monotonic_ns();
+
+		for (unsigned int spin = 0;
+		     rt_lock_contended && plat_load32(&g_seq) - seq < 2;
+		     ++spin) {
+			if (rt_monotonic_ns() - t0 > 1000000ull)
+				break;
+			if (spin < 256)
+				plat_pause();
+			else
+				plat_wait32_ms(&g_seq, plat_load32(&g_seq), 1);
+		}
+	}
 	gt_lock();
 }
 
 void gt_init(void)
 {
+	const char *e = getenv("FFXI_GT_HOLD_LOG");
+
+	gt_hold_log = e && *e && strcmp(e, "0");
 	t_quantum_ns = GAME_QUANTUM_NS;
 	rt_set_yield(yield_if_due);
 }

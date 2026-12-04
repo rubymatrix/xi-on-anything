@@ -46,6 +46,7 @@
 #include "build.h"
 #include "frame.h"
 #include "gfx.h"
+#include "gthread.h"
 #include "plat.h"
 #include "runtime.h"
 #include "../runtime/portable/winapi/k32.h"
@@ -128,6 +129,8 @@ static uint32_t g_aimed, g_on_aim, g_early, g_late;
 static uint64_t g_wait_total;
 static uint32_t g_limit_seen;
 static struct gfx_trace g_prev; /* gfx_trace's totals at the last row */
+/* the game thread's wait for the guest lock, all along: now, at the last row */
+static uint64_t g_lock_ns, g_lock_prev;
 static uint32_t g_vblank0;
 static uint64_t g_vblank0_ns;
 static uint64_t g_shown_ns; /* the last frame that reached the display */
@@ -329,7 +332,7 @@ static void header(FILE *f)
 	      f);
 	for (int i = 0; i < GFX_NCPU; ++i)
 		fprintf(f, ",cpu_%s_ms", k_cpu_name[i]);
-	fputs(",cpu_other_ms,sim_ms,scopes,draws,passes,splits,cmdbufs,blits,syncs,up_kb,gi_cold,gi_young,sh_invalid,sh_redraw,veil,sun_step,sun_lag,game_step,amb_step,sky_hour,ao_ran,ao_bound,gpu_frame,gpu_ms,gpu_span_ms,gpu_gap_ms,gpu_own_cb_ms,gpu_cb_overlap_ms,gpu_untagged,gpu_dropped,scene_luma,sh_ms0,sh_ms1,sh_ms2,sh_ms3",
+	fputs(",cpu_other_ms,sim_ms,scopes,draws,passes,splits,cmdbufs,blits,syncs,lock_ms,up_kb,gi_cold,gi_young,sh_invalid,sh_redraw,veil,sun_step,sun_lag,game_step,amb_step,sky_hour,ao_ran,ao_bound,gpu_frame,gpu_ms,gpu_span_ms,gpu_gap_ms,gpu_own_cb_ms,gpu_cb_overlap_ms,gpu_untagged,gpu_dropped,scene_luma,sh_ms0,sh_ms1,sh_ms2,sh_ms3",
 	      f);
 	for (int i = 0; i < g_npass; ++i) {
 		const char *c = gfx_trace.pass_names[i];
@@ -748,6 +751,7 @@ void frametrace_hook_begin(void)
 	if (g_f) {
 		t_game = 1;
 		g_cur.hook_begin = rt_monotonic_ns();
+		g_lock_ns = gt_wait_ns();
 		gfx_cpu_enter(GFX_CPU_HOOK);
 	}
 }
@@ -940,11 +944,13 @@ static void part_columns(struct kept *k, const struct gfx_trace *t,
 		k->ms[K_SIM] = NAN;
 		fputs(",", g_f);
 	}
-	fprintf(g_f, ",%u,%u,%u,%u,%u,%u,%u,%.1f", g_cpu.changes,
+	fprintf(g_f, ",%u,%u,%u,%u,%u,%u,%u,%.3f,%.1f", g_cpu.changes,
 		t->draws - g_prev.draws, t->passes - g_prev.passes,
 		t->splits - g_prev.splits, t->cmdbufs - g_prev.cmdbufs,
 		t->blits - g_prev.blits, t->syncs - g_prev.syncs,
+		g_lock_prev ? ms(g_lock_ns - g_lock_prev) : 0.0,
 		(double)(t->up_bytes - g_prev.up_bytes) / 1024.0);
+	g_lock_prev = g_lock_ns;
 	scene_columns();
 	for (i = K_GPU; i < K_MAX; ++i)
 		k->ms[i] = NAN;
