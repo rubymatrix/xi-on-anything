@@ -115,7 +115,7 @@ else:
                      '-lm'])
     VK_INC = ['-I', 'third_party/vma', '-I', 'third_party/volk']
     if VK_ON_MAC:
-        GFX_CFLAGS += VK_INC
+        GFX_CFLAGS.extend(VK_INC)
         # SDL3 makes the window's surface: it needs the headers too
         if not thirdparty.vulkan_headers():
             raise SystemExit('XI_GFX=vulkan: no Vulkan headers '
