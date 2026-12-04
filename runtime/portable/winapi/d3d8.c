@@ -6416,6 +6416,96 @@ static uint32_t native_copy_quad(uint32_t data, const Obj *t)
 	return buf;
 }
 
+/*
+ * One axis of edge_quad. a and b are the quad's edges in target pixels, ua and
+ * ub their UVs in texels, size the target's pixels. Returns 1 when it moved
+ * the UVs.
+ */
+static int edge_axis(float a, float b, float size, float *ua, float *ub)
+{
+	float lo = fminf(a, b), hi = fmaxf(a, b);
+	/* the outermost pixel centres the quad covers on the target */
+	float c0 = fmaxf(ceilf(lo - 0.5f) + 0.5f, 0.5f),
+	      c1 = fminf(ceilf(hi - 0.5f) - 0.5f, size - 0.5f);
+	float k = (*ub - *ua) / (b - a), in = k > 0.0f ? 0.5f : -0.5f;
+	float e0 = *ua + (lo - a) * k, e1 = *ua + (hi - a) * k;
+	float s0 = *ua + (c0 - a) * k, s1 = *ua + (c1 - a) * k;
+	int moved = 0;
+
+	if (c1 <= c0 || fabsf(k) > 1.0f || fabsf(k) * (c1 - c0) < 1.0f)
+		return 0;
+	if (fabsf(s0 - e0) < 0.5f)
+		s0 = e0 + in, moved = 1;
+	if (fabsf(s1 - e1) < 0.5f)
+		s1 = e1 - in, moved = 1;
+	if (!moved)
+		return 0;
+	k = (s1 - s0) / (c1 - c0);
+	*ua = s0 + (a - c0) * k;
+	*ub = s0 + (b - c0) * k;
+	return 1;
+}
+
+/*
+ * A square cell of an icon sheet, drawn larger than its texels with a linear
+ * filter. If an edge falls just short of a pixel centre, that pixel samples
+ * under half a texel from the cell's edge, and the filter mixes in the next
+ * cell. A name plate's status icon showed its neighbour as a thin line on its
+ * left. Such an edge has its UV moved in until its outermost pixel samples a
+ * texel centre. Cells that never sample that close to an edge are left alone,
+ * and so are other quads, such as the name's letters. This is a copy; the
+ * game's vertices stay.
+ */
+static uint32_t edge_quad(uint32_t data, const Obj *t)
+{
+	Obj *rt = obj(g_dev.rt);
+	Obj *rtt = rt && rt->container ? obj(rt->container) : NULL;
+	float kx = rtt && rtt->pw ? (float)rtt->pw / (float)rtt->width : 1.0f,
+	      ky = rtt && rtt->pw ? (float)rtt->ph / (float)rtt->height : 1.0f;
+	float x[4], y[4], u[4], v[4], cell;
+	uint32_t buf = g_quad_buf[2];
+	int moved;
+
+	if (!rt || g_dev.cur.tss[0][16] < 2 || !t->width || !t->height)
+		return data;
+	for (int i = 0; i < 4; ++i) {
+		x[i] = u2f(rd32(data + 28u * (uint32_t)i));
+		y[i] = u2f(rd32(data + 28u * (uint32_t)i + 4));
+		u[i] = u2f(rd32(data + 28u * (uint32_t)i + 20)) *
+		       (float)t->width;
+		v[i] = u2f(rd32(data + 28u * (uint32_t)i + 24)) *
+		       (float)t->height;
+	}
+	/* axis aligned, as inset_quad has it */
+	if (fabsf(y[0] - y[1]) > 0.01f || fabsf(y[2] - y[3]) > 0.01f ||
+	    fabsf(x[0] - x[2]) > 0.01f || fabsf(x[1] - x[3]) > 0.01f ||
+	    u[0] != u[2] || u[1] != u[3] || v[0] != v[1] || v[2] != v[3] ||
+	    x[0] == x[1] || y[0] == y[2])
+		return data;
+	/* a cell: square, a power of two in size, on the grid of that size */
+	cell = fabsf(u[1] - u[0]);
+	if (cell < 8.0f || cell != fabsf(v[2] - v[0]) ||
+	    cell != (float)(1u << ilogbf(cell)) ||
+	    fmodf(fminf(u[0], u[1]), cell) != 0.0f ||
+	    fmodf(fminf(v[0], v[2]), cell) != 0.0f)
+		return data;
+	moved = edge_axis(x[0] * kx, x[1] * kx, (float)rt->width * kx, &u[0],
+			  &u[1]);
+	moved |= edge_axis(y[0] * ky, y[2] * ky, (float)rt->height * ky, &v[0],
+			   &v[2]);
+	if (!moved)
+		return data;
+	u[2] = u[0], u[3] = u[1], v[1] = v[0], v[3] = v[2];
+	memcpy(GUEST_PTR(buf), GUEST_PTR(data), 4 * 28);
+	for (int i = 0; i < 4; ++i) {
+		uint32_t at = buf + 28u * (uint32_t)i;
+
+		wr32(at + 20, f2u(u[i] / (float)t->width));
+		wr32(at + 24, f2u(v[i] / (float)t->height));
+	}
+	return buf;
+}
+
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* The COM method's work, and d3d8_host_draw_up's. */
 static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
@@ -6440,8 +6530,13 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 	} else if (t0 && prim == 5 && count == 2 && stride == 28 &&
 		   g_dev.cur.vs == 0x144) {
 		data = inset_quad(data, t0);
-		if (g_cap_inset < 0)
+		if (g_cap_inset < 0) {
+			uint32_t was = data;
+
 			data = native_copy_quad(data, t0);
+			if (data == was)
+				data = edge_quad(data, t0);
+		}
 	}
 	uint32_t halo = g_fix_halos ? halo_quad(prim, count, data, stride) : 0;
 
@@ -6497,8 +6592,13 @@ static void IDirect3DDevice8_DrawPrimitiveUP(Guest *g)
 	} else if (t0 && ARG(1) == 5 && ARG(2) == 2 && ARG(4) == 28 &&
 		   g_dev.cur.vs == 0x144) {
 		data = inset_quad(data, t0);
-		if (g_cap_inset < 0)
+		if (g_cap_inset < 0) {
+			uint32_t was = data;
+
 			data = native_copy_quad(data, t0);
+			if (data == was)
+				data = edge_quad(data, t0);
+		}
 	}
 	uint32_t halo = g_fix_halos ? halo_quad(ARG(1), ARG(2), data, ARG(4)) :
 				      0;
