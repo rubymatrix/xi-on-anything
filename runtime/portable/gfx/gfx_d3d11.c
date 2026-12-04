@@ -111,7 +111,10 @@ struct GfxBuf {
 	ID3D11Buffer *buf;
 	ID3D11ShaderResourceView *srv; /* raw, the whole buffer */
 	uint32_t size;
+	uint64_t pin; /* the frame whose end draws from it (scn_frame_end) */
 };
+
+static void scn_frame_end(void);
 
 struct ring {
 	ID3D11Buffer *buf;
@@ -514,6 +517,28 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 		size = b->size;
 	if (!size)
 		return;
+	/*
+	 * Drawn from at the frame's end, which holds the old buffer: a new
+	 * one, when this fills it whole.
+	 */
+	if (b->pin == g_serial && size == b->size) {
+		uint32_t need = (size + 15) & ~15u;
+		ID3D11Buffer *nb = make_buffer(
+			need, D3D11_USAGE_DEFAULT,
+			D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_INDEX_BUFFER,
+			D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS);
+		ID3D11ShaderResourceView *nv = nb ? raw_view(nb, need) : NULL;
+
+		if (nv) {
+			for (int s = 0; s < GFX_NSTREAMS; ++s)
+				if (g_b.stream[s] == b->srv)
+					g_b.valid = 0;
+			ID3D11ShaderResourceView_Release(b->srv);
+			ID3D11Buffer_Release(b->buf);
+			b->buf = nb, b->srv = nv, b->pin = 0;
+		} else if (nb)
+			ID3D11Buffer_Release(nb);
+	}
 	D3D11_BOX box = { 0, 0, 0, size, 1, 1 };
 
 	ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)b->buf,
@@ -2248,6 +2273,7 @@ void gfx_present(GfxTex *bb)
 	uint64_t present_start = gfx_profiling ? gfx_now_ns() : 0;
 
 	g_present_thread = GetCurrentThreadId();
+	scn_frame_end();
 	int presented = 0;
 
 	if (g_swap && bb && bb->srv && g_present_ps) {
@@ -2372,53 +2398,7 @@ int gfx_sdf_supported(void)
 	return 0;
 }
 
-int gfx_world_supported(void)
-{
-	return 0;
-}
-int gfx_world_draw(const GfxWorldFrame *f)
-{
-	(void)f;
-	return 0;
-}
-void gfx_world_time(int pass)
-{
-	(void)pass;
-}
-void gfx_shadow_begin(const GfxShadowFrame *f)
-{
-	(void)f;
-}
-void gfx_gi_zone(const GfxGiZone *z)
-{
-	(void)z;
-}
-void gfx_gi_frame(const GfxGiFrame *f)
-{
-	(void)f;
-}
-int gfx_chars_draw(const GfxCharFrame *f)
-{
-	(void)f;
-	return 0;
-}
-int gfx_chars_env(void)
-{
-	return 0;
-}
-void gfx_lamps(const GfxWorldLight *l, uint32_t n)
-{
-	(void)l;
-	(void)n;
-}
-void gfx_set_fixed_light(int fixed)
-{
-	(void)fixed;
-}
-void gfx_set_weather(int weather)
-{
-	(void)weather;
-}
+#include "gfx_scene_d3d11.inc"
 
 /* --- start-up --- */
 /* The device's own functions: present, frame-rate overlay, clears. */
@@ -2695,6 +2675,9 @@ int gfx_init(void *window, int vsync)
 	 * Modern) has the last word.
 	 */
 	fx_config();
+	/* Every cascade can be drawn in one frame here, so roll 3. */
+	gfx_shadow_multi = 1;
+	gfx_fx_default("scene_shadow_roll", 3.0f);
 	const char *show = getenv("FFXI_FPS");
 
 	if (show && show[0] == '0')
