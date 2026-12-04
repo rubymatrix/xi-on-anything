@@ -449,8 +449,8 @@ def report_budget(frames, say):
         return
     frame = statistics.fmean(num(r, 'interval_ms') for r in frames)
     say(f'\nBudget (ms a frame; share of the mean frame, {frame:.2f} ms):')
-    say(f'  {"part":24} {"mean":>8} {"p50":>8} {"p99":>8} {"max":>8}'
-        f' {"share":>7}')
+    cols = ''.join(f' {c:>8}' for c in ('mean', 'p50', 'p99', 'max'))
+    say('  ' + 'part'.ljust(24) + cols + ' ' + 'share'.rjust(7))
     for key, (mean, p50, p99, top) in b.items():
         if top <= 0.0:
             continue
@@ -464,7 +464,8 @@ def report_compare(frames, other, say):
     fa = statistics.fmean(num(r, 'interval_ms') for r in frames)
     fb = statistics.fmean(num(r, 'interval_ms') for r in other)
     say('\nCompared (mean ms a frame): this trace, the other, the change')
-    say(f'  {"interval":24} {fa:8.3f} {fb:8.3f} {fb - fa:+8.3f}')
+    say('  ' + 'interval'.ljust(24) +
+        f' {fa:8.3f} {fb:8.3f} {fb - fa:+8.3f}')
     for key in list(a) + [k for k in b if k not in a]:
         x = a.get(key, (0.0,))[0]
         y = b.get(key, (0.0,))[0]
