@@ -165,6 +165,7 @@ struct GfxTex {
 		rb_index[GFX_READBACKS];
 	uint64_t rb_frame; /* frame the reads below were counted in */
 	uint32_t rb_count; /* reads of this surface so far that frame */
+	uint64_t pin; /* the frame whose end draws from it (scn_late) */
 };
 
 /*
@@ -203,6 +204,7 @@ struct GfxBuf {
 	uint32_t cpu_size;
 	uint64_t up_last,
 		up_prev; /* the frames of its last two uploads (buf_volatile) */
+	uint64_t pin; /* the frame whose end draws from it (scn_late) */
 };
 
 /*
@@ -214,6 +216,8 @@ static int buf_volatile(const GfxBuf *b);
 static void sun_cache_forget(const GfxBuf *b);
 static void sun_cache_forget_tex(const GfxTex *t);
 static void casters_clear(void);
+static void scn_late(Slab *s, uint32_t off);
+static void scn_late_tex(GfxTex *t);
 
 typedef struct Chunk {
 	ID3D12Resource *res;
@@ -1017,29 +1021,49 @@ static Slab *slab_new(uint64_t size, int cls)
 	return s;
 }
 
+/* Storage for size bytes: a slab's block, or a resource of its own. */
+static Slab *buf_store(uint32_t size, uint32_t *off)
+{
+	uint32_t need = (size + 15) & ~15u;
+	int cls = 0;
+
+	while (cls < SLAB_CLASSES && (1u << (SLAB_MIN_SHIFT + cls)) < need)
+		cls++;
+	*off = 0;
+	if (cls == SLAB_CLASSES)
+		return slab_new(need, -1);
+	Slab *s = g_slabs[cls];
+
+	while (s && !s->nfree)
+		s = s->next;
+	if (!s) {
+		s = slab_new(SLAB_SIZE, cls);
+		if (!s)
+			return NULL;
+		s->next = g_slabs[cls];
+		g_slabs[cls] = s;
+	}
+	*off = s->free_blocks[--s->nfree];
+	return s;
+}
+
+static void store_free(Slab *s, uint32_t off)
+{
+	if (s->cls < 0) {
+		defer((IUnknown *)s->res, NULL, -1);
+		free(s);
+	} else
+		defer_block(s, off);
+}
+
 GfxBuf *gfx_buf_create(uint32_t size)
 {
 	if (!g_dev || !size)
 		return NULL;
-	GfxBuf *b = (GfxBuf *)calloc(1, sizeof *b);
+	GfxBuf *b = (GfxBuf *)calloc(1, sizeof(*b));
+
 	b->size = size;
-	uint32_t need = (size + 15) & ~15u;
-	int cls = 0;
-	while (cls < SLAB_CLASSES && (1u << (SLAB_MIN_SHIFT + cls)) < need)
-		cls++;
-	if (cls == SLAB_CLASSES) {
-		b->slab = slab_new(need, -1);
-		b->off = 0;
-	} else {
-		Slab *s = g_slabs[cls];
-		while (s && !s->nfree)
-			s = s->next;
-		if (!s && (s = slab_new(SLAB_SIZE, cls)) != NULL)
-			s->next = g_slabs[cls], g_slabs[cls] = s;
-		b->slab = s;
-		if (s)
-			b->off = s->free_blocks[--s->nfree];
-	}
+	b->slab = buf_store(size, &b->off);
 	if (!b->slab) {
 		free(b);
 		return NULL;
@@ -1059,11 +1083,10 @@ void gfx_buf_destroy(GfxBuf *b)
 	if (!b)
 		return;
 	sun_cache_forget(b);
-	if (b->slab->cls < 0) {
-		defer((IUnknown *)b->slab->res, NULL, -1);
-		free(b->slab);
-	} else
-		defer_block(b->slab, b->off);
+	if (b->pin == g_serial)
+		scn_late(b->slab, b->off);
+	else
+		store_free(b->slab, b->off);
 	free(b);
 }
 
@@ -1084,6 +1107,22 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 	b->cpu = (const uint8_t *)data, b->cpu_size = size;
 	if (b->up_last != g_serial)
 		b->up_prev = b->up_last, b->up_last = g_serial;
+	/*
+	 * Drawn from at the frame's end: new storage when this fills it whole,
+	 * the old kept until then.
+	 */
+	if (b->pin == g_serial && size == b->size) {
+		uint32_t off;
+		Slab *s = buf_store(b->size, &off);
+
+		if (s) {
+			scn_late(b->slab, b->off);
+			b->slab = s;
+			b->off = off;
+			b->gpu = s->gpu + off;
+			b->pin = 0;
+		}
+	}
 	Alloc a = ring(size, 16);
 	if (!a.cpu)
 		return;
@@ -1236,6 +1275,10 @@ void gfx_tex_destroy(GfxTex *t)
 {
 	if (!t)
 		return;
+	if (t->pin == g_serial) {
+		scn_late_tex(t);
+		return;
+	}
 	if (g_rt == t)
 		g_rt = NULL, g_targets_bound = 0;
 	if (g_ds == t)
@@ -5272,59 +5315,7 @@ int gfx_rt_supported(void)
 	return rt_init();
 }
 
-/* Only Metal has the scene renderer, so the game's own draws stay. */
-/* No distance-field glyphs here: texture packs' _sdf entries are not used. */
-int gfx_sdf_supported(void)
-{
-	return 0;
-}
-
-int gfx_world_supported(void)
-{
-	return 0;
-}
-int gfx_world_draw(const GfxWorldFrame *f)
-{
-	(void)f;
-	return 0;
-}
-void gfx_world_time(int pass)
-{
-	(void)pass;
-}
-void gfx_shadow_begin(const GfxShadowFrame *f)
-{
-	(void)f;
-}
-void gfx_gi_zone(const GfxGiZone *z)
-{
-	(void)z;
-}
-void gfx_gi_frame(const GfxGiFrame *f)
-{
-	(void)f;
-}
-int gfx_chars_draw(const GfxCharFrame *f)
-{
-	(void)f;
-	return 0;
-}
-int gfx_chars_env(void)
-{
-	return 0;
-}
-void gfx_lamps(const GfxWorldLight *l, uint32_t n)
-{
-	(void)l, (void)n;
-}
-void gfx_set_fixed_light(int fixed)
-{
-	(void)fixed;
-}
-void gfx_set_weather(int weather)
-{
-	(void)weather;
-}
+#include "gfx_scene_d3d12.inc"
 
 /*
  * Ensures *r is a default-heap buffer of at least need bytes in state, remade
@@ -6982,6 +6973,7 @@ void gfx_present(GfxTex *bb)
 		return;
 	uint64_t present_start = gfx_profiling ? gfx_now_ns() : 0;
 	g_present_thread = GetCurrentThreadId();
+	scn_frame_end();
 	int presented = 0;
 	if (g_swap && bb && bb->srv >= 0 && g_present_pso) {
 		swap_fit();
@@ -7465,6 +7457,9 @@ int gfx_init(void *window, int vsync)
 	 * Modern) has the last word.
 	 */
 	fx_config();
+	/* Every cascade can be drawn in one frame here, so roll 3. */
+	gfx_shadow_multi = 1;
+	gfx_fx_default("scene_shadow_roll", 3.0f);
 	const char *show = getenv("FFXI_FPS");
 	if (show && show[0] == '0')
 		g_fxs.fps = 0.0f;
