@@ -523,8 +523,8 @@ static const struct {
 	  0.0f },
 	/*
 	 * Sun shadows in the world shader (Metal): the characters' layers
-	 * looked up, and the blend into the next cascade. Lower tiers turn
-	 * them off.
+	 * looked up (fixed on, FX_FIXED), and the blend into the next cascade
+	 * (Medium turns it off).
 	 */
 	{ "scene_shadow_chars", offsetof(GfxFxSettings, scene_shadow_chars),
 	  1.0f },
@@ -639,11 +639,17 @@ static const struct {
  * The older effects on the game's own draws (lighting, sun shadows, AO, haze,
  * god rays, bloom) are gone from the menus. They stay off whatever an old file
  * says; the environment can still turn them on to compare.
+ *
+ * Characters' sun shadows on the world (scene_shadow_chars) stay on. Medium
+ * once saved them off, and no menu row turns them back on.
  */
-static const char *const FX_FIXED[] = { "fx", "gameshadows", "filter", "lod",
-					"rt", "light",	     "sun",    "ao",
-					"gi", "shadow",	     "rays",   "bloom",
-					"fog" };
+static const char *const FX_FIXED[] = { "fx",	  "gameshadows",
+					"filter", "lod",
+					"rt",	  "light",
+					"sun",	  "ao",
+					"gi",	  "shadow",
+					"rays",	  "bloom",
+					"fog",	  "scene_shadow_chars" };
 
 static int fx_fixed(const char *key)
 {

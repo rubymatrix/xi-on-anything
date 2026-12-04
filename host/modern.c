@@ -571,18 +571,18 @@ static const char *const QUALITY_KEYS[] = { "scene",
 					    "shadow",
 					    "rays",
 					    "bloom" };
-enum { NTUNING_KEYS = 8 };
+enum { NTUNING_KEYS = 7 };
 static const char *const TUNING_KEYS[NTUNING_KEYS] = {
-	"scene_shadow_cascades", "scene_shadow_chars", "scene_shadow_band",
-	"scene_shadow_roll",	 "scene_shadow_fine",  "scene_ao_res",
-	"scene_gi_rate",	 "upscale_native"
+	"scene_shadow_cascades", "scene_shadow_band", "scene_shadow_roll",
+	"scene_shadow_fine",	 "scene_ao_res",      "scene_gi_rate",
+	"upscale_native"
 };
 enum {
 	NQUALITY_KEYS = sizeof QUALITY_KEYS / sizeof QUALITY_KEYS[0],
 	NQUALITY = 4,
 	/* listed first in the menu, but kept after Max here */
 	CLASSIC = 3,
-	TUNING_ROLL = 3,
+	TUNING_ROLL = 2,
 };
 static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	{ 1, 0, 0, 0, 0, 1, 2048, 0, 0, 0, 2, 0, 1,
@@ -595,10 +595,10 @@ static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	  0, 0, 0, 0, 0, 0, 0,	  0, 0, 0, 0, 0 }, /* Classic */
 };
 static const float TUNING[NQUALITY][NTUNING_KEYS] = {
-	{ 4, 1, 1, 0, 0.004f, 2, 0, 0 }, /* Low */
-	{ 3, 0, 0, 3, 0.008f, 2, 0, 0 }, /* Medium */
-	{ 4, 1, 1, 3, 0.004f, 2, 0, 0 }, /* Max */
-	{ 4, 1, 1, 0, 0.004f, 2, 0, 0 }, /* Classic */
+	{ 4, 1, 0, 0.004f, 2, 0, 0 }, /* Low */
+	{ 3, 0, 3, 0.008f, 2, 0, 0 }, /* Medium */
+	{ 4, 1, 3, 0.004f, 2, 0, 0 }, /* Max */
+	{ 4, 1, 0, 0.004f, 2, 0, 0 }, /* Classic */
 };
 
 /*
