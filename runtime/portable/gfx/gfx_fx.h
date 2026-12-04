@@ -93,6 +93,13 @@ enum {
 	GFX_PASS_GAME_UI, /* after the scene is done: the interface */
 	GFX_PASS_GAME_OTHER, /* the rest: small targets, probes */
 	GFX_PASS_POST_FOG, /* modern fog, and the fog volume with shafts off */
+	/*
+	 * Shadow zone's parts, already in it: its vertex stage, the gap before
+	 * its fragment stage starts, and that stage. In that order.
+	 */
+	GFX_PASS_SHADOW_VERTS,
+	GFX_PASS_SHADOW_GAP,
+	GFX_PASS_SHADOW_PIXELS,
 	GFX_NPASSES
 };
 /* timing is on: FFXI_PROFILE=1, or /fx prof */

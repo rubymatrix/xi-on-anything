@@ -259,6 +259,15 @@ static uint32_t g_ts_n; /* this frame's so far */
 /* the shadow cascade each shadow zone pass drew (sh_ms0-3) */
 static uint8_t g_ts_casc[FRAMES][TS_MAX];
 /*
+ * Shadow zone passes also sampled where their vertex stage ends and their
+ * fragment stage starts, at 2 * (TS_MAX + k) on. A wait for other work then
+ * shows as the gap between the two (ts_stages). g_ts_st holds each one's
+ * pass index.
+ */
+enum { TS_ST = 16 };
+static uint16_t g_ts_st[FRAMES][TS_ST];
+static uint32_t g_ts_nst;
+/*
  * Which command buffer each timed pass went into: 0 the frame's own, else
  * one committed apart. Passes are clamped only against earlier passes in the
  * same buffer, since a buffer committed apart runs ahead of the frame's.
@@ -4569,7 +4578,7 @@ static id<MTLCounterSampleBuffer> ts_buffer(void)
 				[[MTLCounterSampleBufferDescriptor alloc] init];
 			d.counterSet = set;
 			d.storageMode = MTLStorageModeShared;
-			d.sampleCount = 2 * TS_MAX;
+			d.sampleCount = 2 * (TS_MAX + TS_ST);
 			g_ts_ok = 1;
 			for (int i = 0; i < FRAMES; ++i)
 				if (!(g_ts[i] = [g_dev
@@ -4618,6 +4627,48 @@ static void ts_mark(MTLRenderPassDescriptor *rp, int pass)
 	a.endOfFragmentSampleIndex = 2 * g_ts_n + 1;
 	g_ts_cb[g_frame][g_ts_n] = g_ts_cbid;
 	g_ts_pass[g_frame][g_ts_n++] = (uint8_t)pass;
+}
+
+/* Also sample pass at's vertex end and fragment start (g_ts_st). */
+static void ts_stages(MTLRenderPassDescriptor *rp, uint32_t at)
+{
+	if (g_ts_nst >= TS_ST)
+		return;
+	MTLRenderPassSampleBufferAttachmentDescriptor *a =
+		rp.sampleBufferAttachments[0];
+	a.endOfVertexSampleIndex = 2 * (TS_MAX + g_ts_nst);
+	a.startOfFragmentSampleIndex = 2 * (TS_MAX + g_ts_nst) + 1;
+	g_ts_st[g_frame][g_ts_nst++] = (uint16_t)at;
+}
+
+/*
+ * The shadow zone passes' stages: vertices, the gap before the fragments
+ * start, and the fragments. Raw stamps, with no clamp to the pass before.
+ */
+static void ts_stage_times(const MTLCounterResultTimestamp *t,
+			   const MTLCounterResultTimestamp *st,
+			   const uint16_t *at, uint32_t nst, double scale,
+			   uint64_t *pass_ns)
+{
+	for (uint32_t k = 0; k < nst; ++k) {
+		MTLTimestamp a = t[2 * at[k]].timestamp,
+			     z = t[2 * at[k] + 1].timestamp,
+			     ve = st[2 * k].timestamp,
+			     fs = st[2 * k + 1].timestamp;
+		uint64_t part[3];
+
+		if (a == MTLCounterErrorValue || z == MTLCounterErrorValue ||
+		    ve == MTLCounterErrorValue || fs == MTLCounterErrorValue ||
+		    !a || !ve || !fs)
+			continue;
+		part[0] = ve > a ? (uint64_t)((double)(ve - a) * scale) : 0;
+		part[1] = fs > ve ? (uint64_t)((double)(fs - ve) * scale) : 0;
+		part[2] = z > fs ? (uint64_t)((double)(z - fs) * scale) : 0;
+		for (int i = 0; i < 3; ++i) {
+			gfx_pass_add(GFX_PASS_SHADOW_VERTS + i, part[i]);
+			pass_ns[GFX_PASS_SHADOW_VERTS + i] += part[i];
+		}
+	}
 }
 
 /* Passes marked from now go into a command buffer committed apart (or not). */
@@ -4916,8 +4967,9 @@ static void ts_order(uint32_t *order, const MTLCounterResultTimestamp *t,
  */
 static void ts_frame_end(id<MTLCommandBuffer> c)
 {
-	uint32_t n = g_ts_n, dropped = g_ts_dropped;
+	uint32_t n = g_ts_n, dropped = g_ts_dropped, nst = g_ts_nst;
 	g_ts_n = 0;
+	g_ts_nst = 0;
 	g_ts_dropped = 0;
 	g_ts_ncb = 0;
 	int timed = g_ts_ok > 0 && n, traced = gfx_tracing;
@@ -4927,6 +4979,7 @@ static void ts_frame_end(id<MTLCommandBuffer> c)
 	id<MTLCounterSampleBuffer> b = timed ? g_ts[g_frame] : nil;
 	const uint8_t *pass = g_ts_pass[g_frame], *bufid = g_ts_cb[g_frame],
 		      *casc = g_ts_casc[g_frame];
+	const uint16_t *stat = g_ts_st[g_frame];
 	double scale = g_ts_scale;
 	MTLTimestamp gpu0 = g_ts_gpu0, cpu0 = g_ts_cpu0;
 	int slot = g_frame;
@@ -4990,6 +5043,11 @@ static void ts_frame_end(id<MTLCommandBuffer> c)
 				if (z > *last)
 					*last = z;
 			}
+			NSRange sr = NSMakeRange(2 * TS_MAX, 2 * nst);
+			NSData *sd = nst ? [b resolveCounterRange:sr] : nil;
+			if (sd && sd.length >= 2 * nst * sizeof(*t))
+				ts_stage_times(t, sd.bytes, stat, nst, scale,
+					       pass_ns);
 			gfx_pass_frame();
 		}
 		if (traced)
@@ -8508,8 +8566,10 @@ static uint32_t shadow_zone(id<MTLCommandBuffer> cb, const GfxShadowFrame *f)
 	uint32_t at = g_ts_n;
 
 	ts_mark(rp, GFX_PASS_SHADOW_ZONE);
-	if (g_ts_n == at + 1)
+	if (g_ts_n == at + 1) {
 		g_ts_casc[g_frame][at] = (uint8_t)c;
+		ts_stages(rp, at);
+	}
 	id<MTLRenderCommandEncoder> e = render_enc(cb, rp);
 	[e setViewport:(MTLViewport){ 0, 0, (double)f->size, (double)f->size, 0,
 				      1 }];
