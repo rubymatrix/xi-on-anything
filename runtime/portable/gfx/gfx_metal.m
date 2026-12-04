@@ -58,6 +58,7 @@
 #include "gfx_key.h"
 #include "gfx_msl.h"
 #include "gfx_scene.h"
+#include "gfx_upscale.h"
 
 #if __has_feature(objc_arc)
 #error gfx_metal.m manages its references by hand: build it with -fno-objc-arc
@@ -172,6 +173,15 @@ typedef struct Frame {
 } Frame;
 
 static id<MTLDevice> g_dev;
+/*
+ * g_dev, counting the GPU object about to be made for the settings change
+ * log (fx_made). Used as [made(kind, what) new...].
+ */
+static id<MTLDevice> made(int kind, const char *what)
+{
+	fx_made(kind, what);
+	return g_dev;
+}
 static id<MTLCommandQueue> g_queue;
 static CAMetalLayer *g_layer;
 static SDL_MetalView g_view;
@@ -309,14 +319,13 @@ static GfxTex *g_ds;
  */
 static GfxTex *g_targets;
 /*
- * The upscaler (upscale_*, MetalFX). The world's target and every target and
- * depth surface of its size are made at the back buffer's size times
- * upscale_scale (GfxTex.virt, set in up_sync at each Present). That is not the
- * background's own size: FFXI draws the world at 2048 to 8192 across and
- * shrinks it.
+ * The upscaler (render_scale, upscale_*, MetalFX). The world's target and
+ * every target and depth surface of its size are made at the back buffer's
+ * size times render_scale (GfxTex.virt, set in up_sync at each Present).
  *
- * At the scene's end, after the effects, MetalFX scales the world up to the
- * back buffer's size into the target's up texture, along with its depth. Later
+ * At the scene's end, after the effects, MetalFX (or a bilinear pass, for
+ * other scales) scales the world to the back buffer's size into the target's
+ * up texture, along with its depth. Later
  * draws on it (nameplates, spell effects) go there, and anything that samples
  * it reads up.
  *
@@ -340,7 +349,6 @@ static struct {
 	 * that (spatial).
 	 */
 	float bias;
-	uint32_t phase;
 	id tscaler,
 		sscaler; /* id<MTLFXTemporalScaler>, id<MTLFXSpatialScaler> */
 	uint32_t tkey[5],
@@ -358,13 +366,15 @@ static struct {
 	id<MTLDepthStencilState> depth_always;
 	float prev_view[16], prev_proj[16];
 	uint64_t prev_serial; /* the frame prev_* were kept (0: none) */
-	/*
-	 * The jitter's signs as MetalFX takes them (FFXI_UPSCALE_SIGNS "x y",
-	 * for checking by eye).
-	 */
-	float jsign[2];
+	float veil_was; /* last frame's scene_veil */
 	uint32_t st_frames;
-} g_up = { .ok = -1, .jsign = { 1.0f, 1.0f } };
+	/* the test passes: checker, sanitize or mark, the wait (S1) */
+	id<MTLRenderPipelineState> check_pipe, clean_pipe;
+	MTLPixelFormat check_fmt, clean_fmt;
+	id<MTLTexture> clean; /* the scaler's input after up_clean */
+	id<MTLComputePipelineState> wait_pipe;
+	id<MTLBuffer> wait_buf;
+} g_up = { .ok = -1 };
 static uint32_t
 	g_pending_clear; /* D3DCLEAR flags for the next pass's load actions */
 static float g_clear_color[4], g_clear_z;
@@ -1629,7 +1639,8 @@ static id<MTLTexture> depth_attachment(void)
 		d.storageMode = MTLStorageModePrivate;
 		d.usage = MTLTextureUsageRenderTarget |
 			  MTLTextureUsageShaderRead;
-		g_scratch_depth = [g_dev newTextureWithDescriptor:d];
+		g_scratch_depth = [made(FX_MADE_TEXTURE, "scratch depth")
+			newTextureWithDescriptor:d];
 	}
 	return g_scratch_depth;
 }
@@ -1942,7 +1953,9 @@ build_pipeline(const PipeKey *k, const uint32_t *vs, const uint32_t *ps)
 		pd.depthAttachmentPixelFormat = (MTLPixelFormat)k->depth;
 		pd.stencilAttachmentPixelFormat = (MTLPixelFormat)k->stencil;
 		NSError *err = nil;
-		p = [g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+		p = [made(FX_MADE_PIPELINE, "game")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!p) {
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
 			fprintf(stderr, "[recomp] gfx: pipeline failed: %s\n",
@@ -2664,6 +2677,7 @@ static int water_mode(const GfxDraw *d);
 static int water_capture(void);
 static void water_bind(void);
 static void up_promote(GfxTex *t);
+static int up_bilinear(GfxTex *t);
 
 /*
  * A texture as it is now: its upscaled copy once the upscaler made it this
@@ -3159,7 +3173,9 @@ static id<MTLRenderPipelineState> clear_pipeline(uint32_t flags)
 							 MTLColorWriteMaskNone;
 	pd.depthAttachmentPixelFormat = (MTLPixelFormat)k[1];
 	pd.stencilAttachmentPixelFormat = (MTLPixelFormat)k[2];
-	p = [g_dev newRenderPipelineStateWithDescriptor:pd error:NULL];
+	p = [made(FX_MADE_PIPELINE, "clear")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:NULL];
 	[vf release];
 	[ff release];
 	[pd release];
@@ -4460,8 +4476,9 @@ static id<MTLRenderPipelineState> fx_pipeline(NSString *frag,
 	pd.fragmentFunction = ff;
 	pd.colorAttachments[0].pixelFormat = fmt;
 	NSError *err = nil;
-	id<MTLRenderPipelineState> p =
-		[g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+	id<MTLRenderPipelineState> p = [made(FX_MADE_PIPELINE, "fx")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:&err];
 	if (!p)
 		__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 			fprintf(stderr,
@@ -4512,7 +4529,7 @@ static int fx_init(void)
 					 mipmapped:NO];
 	td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
 	td.storageMode = MTLStorageModePrivate;
-	g_fx.sdummy = [g_dev newTextureWithDescriptor:td];
+	g_fx.sdummy = [made(FX_MADE_TEXTURE, "fx") newTextureWithDescriptor:td];
 	MTLDepthStencilDescriptor *dd =
 		[[MTLDepthStencilDescriptor alloc] init];
 	dd.depthCompareFunction = MTLCompareFunctionLess;
@@ -4548,7 +4565,7 @@ static id<MTLTexture> fx_tex(id<MTLTexture> *t, MTLPixelFormat fmt,
 					 mipmapped:NO];
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-	*t = [g_dev newTextureWithDescriptor:d];
+	*t = [made(FX_MADE_TEXTURE, "fx") newTextureWithDescriptor:d];
 	return *t;
 }
 
@@ -4758,8 +4775,9 @@ static void luma_mark(GfxTex *color, const GfxScene *s)
 
 		g_luma.tried = 1;
 		g_luma.pipe =
-			fn ? [g_dev newComputePipelineStateWithFunction:fn
-								  error:NULL] :
+			fn ? [made(FX_MADE_PIPELINE, "luma")
+				     newComputePipelineStateWithFunction:fn
+								   error:NULL] :
 			     nil;
 		for (int i = 0; i < FRAMES && g_luma.pipe; ++i)
 			g_luma.sum[i] = [g_dev
@@ -5106,7 +5124,8 @@ static id<MTLTexture> fx_lz(NSUInteger w, NSUInteger h)
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget |
 		  MTLTextureUsagePixelFormatView;
-	g_fx.lz = [g_dev newTextureWithDescriptor:d];
+	g_fx.lz =
+		[made(FX_MADE_TEXTURE, "fx depth") newTextureWithDescriptor:d];
 	if (!g_fx.lz || g_fx.lz.mipmapLevelCount < 4)
 		return [g_fx.lz release], g_fx.lz = nil;
 	for (NSUInteger i = 0; i < 4; ++i)
@@ -5674,7 +5693,8 @@ static id<MTLTexture> sun_target(id<MTLTexture> *t, int size)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget;
 		td.storageMode = MTLStorageModePrivate;
-		*t = [g_dev newTextureWithDescriptor:td];
+		*t = [made(FX_MADE_TEXTURE, "sun map")
+			newTextureWithDescriptor:td];
 	}
 	if (t == &g_fx.gimap)
 		return *t;
@@ -5689,7 +5709,8 @@ static id<MTLTexture> sun_target(id<MTLTexture> *t, int size)
 						 mipmapped:NO];
 		td.usage = MTLTextureUsageRenderTarget;
 		td.storageMode = MTLStorageModeMemoryless;
-		*col = [g_dev newTextureWithDescriptor:td];
+		*col = [made(FX_MADE_TEXTURE, "sun map")
+			newTextureWithDescriptor:td];
 	}
 	return *t && *col ? *t : nil;
 }
@@ -5949,7 +5970,8 @@ static int sun_map(const GfxScene *s, const float *L, FxU *u)
 			td.usage = MTLTextureUsageShaderRead |
 				   MTLTextureUsageRenderTarget;
 			td.storageMode = MTLStorageModePrivate;
-			g_fx.gicol = [g_dev newTextureWithDescriptor:td];
+			g_fx.gicol = [made(FX_MADE_TEXTURE, "sun GI")
+				newTextureWithDescriptor:td];
 		}
 		SunCascade gk;
 		float inv[16];
@@ -6060,8 +6082,9 @@ static int rt_init(void)
 	for (int i = 0; i < 3; ++i) {
 		id<MTLFunction> f = [g_ray.lib newFunctionWithName:names[i]];
 		NSError *err = nil;
-		*cs[i] = f ? [g_dev newComputePipelineStateWithFunction:f
-								  error:&err] :
+		*cs[i] = f ? [made(FX_MADE_PIPELINE, "rays")
+				     newComputePipelineStateWithFunction:f
+								   error:&err] :
 			     nil;
 		[f release];
 		g_ray.ok &= *cs[i] != nil;
@@ -7552,7 +7575,8 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModePrivate;
-		zdummy = [g_dev newTextureWithDescriptor:td];
+		zdummy = [made(FX_MADE_TEXTURE, "lamps")
+			newTextureWithDescriptor:td];
 	}
 	[e setFragmentTexture:zs ? g_lamps.zlsm : zdummy atIndex:8];
 	if (!dummy) {
@@ -7564,7 +7588,8 @@ static int lamps_bind(id<MTLRenderCommandEncoder> e, const float *view,
 		td.textureType = MTLTextureType2DArray, td.arrayLength = 24;
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModePrivate;
-		dummy = [g_dev newTextureWithDescriptor:td];
+		dummy = [made(FX_MADE_TEXTURE, "lamps")
+			newTextureWithDescriptor:td];
 	}
 	[e setFragmentTexture:sh ? g_lamps.lsm : dummy atIndex:7];
 	if (sh)
@@ -7716,8 +7741,9 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 		pd.depthAttachmentPixelFormat = depth;
 		pd.stencilAttachmentPixelFormat = stencil;
 		if (vf && ff)
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "world")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -7879,7 +7905,8 @@ static void lamp_zone_cubes(id<MTLCommandBuffer> cb)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
-		g_lamps.zlsm = [g_dev newTextureWithDescriptor:td];
+		g_lamps.zlsm = [made(FX_MADE_TEXTURE, "lamp cubes")
+			newTextureWithDescriptor:td];
 		if (!g_lamps.zlsm)
 			return;
 	}
@@ -8369,8 +8396,9 @@ static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
 		pd.depthAttachmentPixelFormat = depth;
 		pd.stencilAttachmentPixelFormat = stencil;
 		if (vf && ff)
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "chars")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -8535,8 +8563,9 @@ shadow_pipeline(id<MTLLibrary> lib, NSString *vs, NSString *fs,
 				MTLPrimitiveTopologyClassTriangle;
 		NSError *err = nil;
 		if (vf && (ff || !fs))
-			p = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+			p = [made(FX_MADE_PIPELINE, "shadow")
+				newRenderPipelineStateWithDescriptor:pd
+							       error:&err];
 		if (!p)
 			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 				fprintf(stderr,
@@ -8620,7 +8649,8 @@ static int shadow_init(uint32_t size)
 			*(k == 2 ? &g_shd.cmt :
 			  k	 ? &g_shd.cmap :
 				   &g_shd.zmap) =
-				[g_dev newTextureWithDescriptor:td];
+				[made(FX_MADE_TEXTURE, "shadow maps")
+					newTextureWithDescriptor:td];
 		}
 		g_shd.size = size, g_shd.fsize = fsz;
 		g_shd.cframe = 0, g_shd.lag.serial = 0, g_shd.lserial = 0;
@@ -8857,7 +8887,8 @@ static void lamp_shadows_draw(id<MTLCommandBuffer> cb, const GfxCharFrame *cf)
 		td.usage = MTLTextureUsageShaderRead |
 			   MTLTextureUsageRenderTarget,
 		td.storageMode = MTLStorageModePrivate;
-		g_lamps.lsm = [g_dev newTextureWithDescriptor:td];
+		g_lamps.lsm = [made(FX_MADE_TEXTURE, "lamp shadows")
+			newTextureWithDescriptor:td];
 		g_lamps.lsize = size;
 		if (!g_lamps.lsm)
 			return;
@@ -9851,8 +9882,9 @@ static id<MTLRenderPipelineState> post_pipeline(NSString *frag,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 	}
 	NSError *err = nil;
-	id<MTLRenderPipelineState> p =
-		[g_dev newRenderPipelineStateWithDescriptor:pd error:&err];
+	id<MTLRenderPipelineState> p = [made(FX_MADE_PIPELINE, "post")
+		newRenderPipelineStateWithDescriptor:pd
+					       error:&err];
 	if (!p)
 		__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
 			fprintf(stderr,
@@ -9899,7 +9931,7 @@ static int post_init(MTLPixelFormat scene_fmt)
 			pd.colorAttachments[1].pixelFormat =
 				MTLPixelFormatR16Float;
 			NSError *err = nil;
-			g_post.smarch = [g_dev
+			g_post.smarch = [made(FX_MADE_PIPELINE, "post")
 				newRenderPipelineStateWithDescriptor:pd
 							       error:&err];
 			if (!g_post.smarch)
@@ -9925,7 +9957,8 @@ static int post_init(MTLPixelFormat scene_fmt)
 						 mipmapped:NO];
 		td.usage = MTLTextureUsageShaderRead,
 		td.storageMode = MTLStorageModeShared;
-		g_post.black = [g_dev newTextureWithDescriptor:td];
+		g_post.black = [made(FX_MADE_TEXTURE, "post")
+			newTextureWithDescriptor:td];
 		uint32_t zero = 0;
 		[g_post.black replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
 				mipmapLevel:0
@@ -9969,7 +10002,7 @@ static id<MTLTexture> post_tex(id<MTLTexture> *t, NSUInteger w, NSUInteger h,
 					 mipmapped:NO];
 	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget,
 	d.storageMode = MTLStorageModePrivate;
-	return *t = [g_dev newTextureWithDescriptor:d];
+	return *t = [made(FX_MADE_TEXTURE, "post") newTextureWithDescriptor:d];
 }
 
 static void post_pass_n(id<MTLTexture> target, MTLLoadAction load,
@@ -10415,8 +10448,9 @@ static void post_lamp_glows(GfxTex *color, const GfxScene *s,
 		ca.sourceAlphaBlendFactor = MTLBlendFactorZero,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 		NSError *err = nil;
-		pipe[hdr] = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+		pipe[hdr] = [made(FX_MADE_PIPELINE, "lamp glows")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!pipe[hdr])
 			fprintf(stderr, "[recomp] gfx: lamp glows failed: %s\n",
 				err ? [[err localizedDescription] UTF8String] :
@@ -10798,7 +10832,8 @@ static void hdr_swap(GfxTex *t, MTLPixelFormat pf)
 	d.mipmapLevelCount = old.mipmapLevelCount;
 	d.storageMode = MTLStorageModePrivate;
 	d.usage = old.usage;
-	id<MTLTexture> nt = [g_dev newTextureWithDescriptor:d];
+	id<MTLTexture> nt = [made(FX_MADE_TEXTURE, "HDR target")
+		newTextureWithDescriptor:d];
 	if (!nt)
 		return;
 	end_pass();
@@ -10975,6 +11010,32 @@ static const char UP_MSL[] =
 	"fragment UpD up_depth(FO in [[stage_in]], depth2d<float> dt [[texture(0)]]) {\n"
 	"  uint2 n = uint2(dt.get_width(), dt.get_height());\n"
 	"  UpD o; o.d = dt.read(min(uint2(in.uv * float2(n)), n - 1)); return o;\n"
+	"}\n"
+	/*
+	 * FFXI_UP_JITTER_TEST: a checker of one input pixel, fixed in the
+	 * world. Each pixel sees the point the jitter moved there (j.xy).
+	 */
+	"fragment float4 up_check(FO in [[stage_in]], constant float4& j [[buffer(0)]]) {\n"
+	"  int2 k = int2(floor(in.pos.xy - j.xy));\n"
+	"  return float4(float3((k.x + k.y) & 1 ? 0.0 : 1.0), 1.0);\n"
+	"}\n"
+	/*
+	 * The scaler's input made safe (m.x 0: finite, 0-65000) or shown (m.x
+	 * 1: any non-finite or negative pixel in magenta).
+	 */
+	"fragment float4 up_clean(FO in [[stage_in]], texture2d<float> src [[texture(0)]], constant float4& m [[buffer(0)]]) {\n"
+	"  float4 c = src.read(uint2(in.pos.xy));\n"
+	"  bool bad = any(isnan(c)) || any(isinf(c)) || any(c.rgb < 0.0);\n"
+	"  if (m.x > 0.5) return bad ? float4(1.0, 0.0, 1.0, 1.0) : c;\n"
+	"  return clamp(select(c, float4(0.0), isnan(c)), 0.0, 65000.0);\n"
+	"}\n"
+	/*
+	 * S1: reads one pixel of the upscaled colour and depth, so its pass
+	 * holds the wait for the scaler that the next pass would count.
+	 */
+	"kernel void up_wait(texture2d<float> c [[texture(0)]], depth2d<float> z [[texture(1)]],\n"
+	"                    device float* o [[buffer(0)]], uint id [[thread_position_in_grid]]) {\n"
+	"  o[0] = c.read(uint2(0)).r + (is_null_texture(z) ? 0.0 : z.read(uint2(0)));\n"
 	"}\n";
 
 static id<MTLLibrary> g_up_lib;
@@ -10995,8 +11056,9 @@ up_pipeline(NSString *frag, MTLPixelFormat color, MTLPixelFormat depth)
 		pd.stencilAttachmentPixelFormat = depth;
 	NSError *err = nil;
 	id<MTLRenderPipelineState> p =
-		vf && ff ? [g_dev newRenderPipelineStateWithDescriptor:pd
-								 error:&err] :
+		vf && ff ? [made(FX_MADE_PIPELINE, "upscaler")
+				   newRenderPipelineStateWithDescriptor:pd
+								  error:&err] :
 			   nil;
 	if (!p)
 		fprintf(stderr, "[recomp] gfx: upscaler: %s failed: %s\n",
@@ -11008,6 +11070,8 @@ up_pipeline(NSString *frag, MTLPixelFormat color, MTLPixelFormat depth)
 	[pd release];
 	return p;
 }
+
+static int up_lib(void);
 
 /*
  * MetalFX's scalers on this GPU (macOS 13, iOS 16 and later), and the passes
@@ -11029,15 +11093,30 @@ static int up_available(void)
 			"[recomp] gfx: upscaling: MetalFX is not on this system (macOS 13 or iOS 16, and an Apple GPU)\n");
 		return 0;
 	}
+	g_up.motion_pipe = up_lib() ? up_pipeline(@"up_motion",
+						  MTLPixelFormatRG16Float,
+						  MTLPixelFormatInvalid) :
+				      nil;
+	g_up.ok = g_up_lib && g_up.motion_pipe;
+	return g_up.ok;
+}
+
+/*
+ * The passes around the scalers, and the bilinear scale (render_scale without
+ * MetalFX), which needs no MetalFX.
+ */
+static int up_lib(void)
+{
+	static int tried;
+
+	if (tried)
+		return g_up_lib != nil;
+	tried = 1;
 	size_t a = strlen(FX_MSL), b = strlen(UP_MSL);
 	char *src = (char *)malloc(a + b + 1);
 	memcpy(src, FX_MSL, a), memcpy(src + a, UP_MSL, b + 1);
 	g_up_lib = compile(src);
 	free(src);
-	g_up.motion_pipe = g_up_lib ? up_pipeline(@"up_motion",
-						  MTLPixelFormatRG16Float,
-						  MTLPixelFormatInvalid) :
-				      nil;
 	MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
 	sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
 	sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
@@ -11049,21 +11128,48 @@ static int up_available(void)
 	dd.depthWriteEnabled = YES;
 	g_up.depth_always = [g_dev newDepthStencilStateWithDescriptor:dd];
 	[dd release];
-	g_up.ok = g_up_lib && g_up.motion_pipe;
-	const char *sg = getenv("FFXI_UPSCALE_SIGNS");
-	if (sg)
-		sscanf(sg, "%f %f", &g_up.jsign[0], &g_up.jsign[1]);
-	return g_up.ok;
+	return g_up_lib != nil;
 }
 
 /*
  * t's texture at the back buffer's size (up), made again when that size or t's
- * format changes.
+ * format changes, or it lacks a usage in extra (the scaler's output's).
+ *
+ * Only what the scaler asks for is added: on Apple GPUs a shader-writable
+ * texture loses its lossless compression, which slows every pass on it.
+ * FFXI_UP_SHADERWRITE=1 gives every colour one ShaderWrite again, to compare.
+ * A depth surface already at that size is its own up, with nothing to copy.
  */
-static id<MTLTexture> up_tex(GfxTex *t)
+static id<MTLTexture> up_tex(GfxTex *t, MTLTextureUsage extra)
 {
-	if (t->up && t->up.width == g_up.out_w && t->up.height == g_up.out_h &&
-	    t->up.pixelFormat == t->tex.pixelFormat)
+	static int all_write = -1;
+
+	if (all_write < 0) {
+		const char *e = getenv("FFXI_UP_SHADERWRITE");
+
+		all_write = e && *e && strcmp(e, "0");
+		if (all_write)
+			fprintf(stderr,
+				"[recomp] gfx: upscaling: every colour target shader-writable (FFXI_UP_SHADERWRITE)\n");
+	}
+	MTLTextureUsage want = MTLTextureUsageShaderRead |
+			       MTLTextureUsageRenderTarget | extra;
+
+	if (t->use != GFX_USE_DEPTH && all_write)
+		want |= MTLTextureUsageShaderWrite;
+	if (t->use == GFX_USE_DEPTH && t->tex.width == g_up.out_w &&
+	    t->tex.height == g_up.out_h) {
+		if (t->up != t->tex) {
+			[t->up release];
+			t->up = [t->tex retain];
+			t->up_serial = 0;
+		}
+		return t->up;
+	}
+	if (t->up && t->up != t->tex && t->up.width == g_up.out_w &&
+	    t->up.height == g_up.out_h &&
+	    t->up.pixelFormat == t->tex.pixelFormat &&
+	    (t->up.usage & want) == want)
 		return t->up;
 	[t->up release];
 	MTLTextureDescriptor *d = [MTLTextureDescriptor
@@ -11072,19 +11178,11 @@ static id<MTLTexture> up_tex(GfxTex *t)
 					    height:g_up.out_h
 					 mipmapped:NO];
 	d.storageMode = MTLStorageModePrivate;
-	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget |
-		  (t->use == GFX_USE_DEPTH ? 0 : MTLTextureUsageShaderWrite);
-	t->up = [g_dev newTextureWithDescriptor:d];
+	d.usage = want;
+	t->up = [made(FX_MADE_TEXTURE, "upscaler target")
+		newTextureWithDescriptor:d];
 	t->up_serial = 0;
 	return t->up;
-}
-
-static float halton(uint32_t i, uint32_t b)
-{
-	float f = 1.0f, r = 0.0f;
-	for (; i; i /= b)
-		f /= (float)b, r += f * (float)(i % b);
-	return r;
 }
 
 /*
@@ -11094,52 +11192,75 @@ static float halton(uint32_t i, uint32_t b)
  */
 static void up_sync(GfxTex *bb)
 {
+	static int defaults;
+
+	/*
+	 * Anti-aliasing: FXAA (aa) at render scale 1, MetalFX's temporal below
+	 * it, where it also scales up. upscale_native 1 runs temporal at 1 too.
+	 * FXAA runs on any frame not through the temporal scaler (scene_aa).
+	 */
+	if (!defaults && bb) {
+		defaults = 1;
+		if (up_available()) {
+			gfx_fx_default("upscale", 2.0f);
+			fprintf(stderr,
+				"[recomp] gfx: AA: FXAA at native size, temporal below it\n");
+		}
+	}
 	int mode = g_fxs.upscale >= 1.5f ? 2 : g_fxs.upscale >= 0.5f ? 1 : 0;
-	if (mode && (!bb || !g_up.world_w || !up_available()))
+	float scale = gfx_render_scale();
+
+	if (mode == 2 && scale >= 0.999f && g_fxs.upscale_native < 0.5f)
 		mode = 0;
 	/*
-	 * At least half the back buffer across. Below MetalFX's performance
-	 * ratio no scaler keeps the detail, and the spatial one is soft below
-	 * about 0.75.
+	 * MetalFX only scales up, and from at least half the back buffer
+	 * across: below its performance ratio no scaler keeps the detail.
+	 * Other sizes take the bilinear scale (mode 3).
 	 */
-	float scale = fminf(fmaxf(g_fxs.upscale_scale, 0.5f), 1.0f);
+	if (scale > 1.001f || scale < 0.499f)
+		mode = 0;
+	if (mode && (!bb || !g_up.world_w || !up_available()))
+		mode = 0;
 	if (mode == 1 && scale >= 0.999f)
 		mode = 0; /* the spatial scaler at the same size does nothing */
+	if (!mode && fabsf(scale - 1.0f) > 0.001f && bb && g_up.world_w &&
+	    up_lib())
+		mode = 3;
 	uint32_t ow = bb ? bb->w : 0, oh = bb ? bb->h : 0;
 	uint32_t iw = (uint32_t)(ow * scale + 0.5f) & ~1u,
 		 ih = (uint32_t)(oh * scale + 0.5f) & ~1u;
-	if (iw < 64 || ih < 64)
+	if (iw < 64 || ih < 64 || iw > 8192 || ih > 8192)
 		mode = 0;
 	if (mode != g_up.mode ||
 	    (mode && (ow != g_up.out_w || oh != g_up.out_h || iw != g_up.in_w ||
 		      ih != g_up.in_h))) {
 		if (mode)
 			fprintf(stderr,
-				"[recomp] gfx: upscaling the world from %ux%u to %ux%u (MetalFX %s), its textures' mips %.2f finer\n",
-				iw, ih, ow, oh,
-				mode == 2 ? "temporal" : "spatial",
+				"[recomp] gfx: the world drawn at %ux%u for %ux%u (render scale %.2f, %s), its textures' mips %.2f finer\n",
+				iw, ih, ow, oh, scale,
+				mode == 2 ? "MetalFX temporal" :
+				mode == 1 ? "MetalFX spatial" :
+					    "bilinear",
 				mode == 2 ? -log2f(scale) : 0.0f);
 		else if (g_up.mode)
-			fprintf(stderr, "[recomp] gfx: upscaling off\n");
+			fprintf(stderr,
+				"[recomp] gfx: the world drawn at the window's size\n");
+		if (mode == 2)
+			gfx_up_reset("render scale or window size changed");
 		g_up.prev_serial = 0;
 	}
 	g_up.mode = mode, g_up.out_w = ow, g_up.out_h = oh, g_up.in_w = iw,
 	g_up.in_h = ih;
 	/*
-	 * Sample textures as at the world's final size. The temporal scaler
-	 * gathers that detail over frames. The spatial one has only one frame,
-	 * where finer mips just alias (grain on every wall).
+	 * The spatial scaler has only one frame, where finer mips just alias
+	 * (grain on every wall), so it gets no bias.
 	 */
-	g_up.bias = mode == 2 ? log2f(scale) : 0.0f;
-	g_up.jit[0] = g_up.jit[1] = 0.0f;
-	if (mode == 2) {
-		/* Halton (2, 3) points, about 8 per back buffer pixel. */
-		uint32_t n = (uint32_t)(8.0f / (scale * scale));
-		n = n < 8 ? 8 : n > 64 ? 64 : n;
-		g_up.phase = (g_up.phase + 1) % n;
-		g_up.jit[0] = halton(g_up.phase + 1, 2) - 0.5f,
-		g_up.jit[1] = halton(g_up.phase + 1, 3) - 0.5f;
-	}
+	gfx_up_begin_frame(scale, mode == 2 ? GFX_UP_TEMPORAL :
+				  mode == 1 ? GFX_UP_SPATIAL :
+				  mode == 3 ? GFX_UP_BILINEAR :
+					      GFX_UP_NONE);
+	g_up.bias = gfx_up_mip_bias();
+	gfx_up_jitter(g_up.jit);
 	int remade = 0;
 	for (GfxTex *t = g_targets; t; t = t->next_target) {
 		int want = mode && t != bb && t->world_seen &&
@@ -11185,8 +11306,15 @@ static void up_sync(GfxTex *bb)
  */
 static void up_promote(GfxTex *t)
 {
-	if (!g_up_lib || !up_tex(t))
-		return;
+	if (up_bilinear(t))
+		t->up_serial = g_serial, t->used = g_serial;
+}
+
+/* t scaled to the back buffer's size into t->up, bilinear. */
+static int up_bilinear(GfxTex *t)
+{
+	if (!g_up_lib || !up_tex(t, 0))
+		return 0;
 	if (!g_up.copy_pipe || g_up.copy_fmt != t->tex.pixelFormat) {
 		[g_up.copy_pipe release];
 		g_up.copy_pipe = up_pipeline(@"up_copy", t->tex.pixelFormat,
@@ -11194,7 +11322,7 @@ static void up_promote(GfxTex *t)
 		g_up.copy_fmt = t->tex.pixelFormat;
 	}
 	if (!g_up.copy_pipe)
-		return;
+		return 0;
 	flush_pass();
 	MTLRenderPassDescriptor *rp =
 		[MTLRenderPassDescriptor renderPassDescriptor];
@@ -11207,8 +11335,7 @@ static void up_promote(GfxTex *t)
 	[e setFragmentSamplerState:g_up_samp atIndex:0];
 	[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 	[e endEncoding];
-	t->up_serial = g_serial;
-	t->used = g_serial;
+	return 1;
 }
 
 /*
@@ -11241,14 +11368,19 @@ static void up_depth_pass(id<MTLTexture> src, id<MTLTexture> dst,
  * The world's depth at the back buffer's size, into the depth surface's up.
  * Nameplates and effects drawn after the scaler test against it.
  */
-static void up_depth(id<MTLTexture> depth)
+static id<MTLTexture> up_depth(id<MTLTexture> depth)
 {
 	GfxTex *ds = NULL;
 	for (GfxTex *t = g_targets; t && !ds; t = t->next_target)
 		if (t->virt && t->use == GFX_USE_DEPTH && t->tex == depth)
 			ds = t;
-	if (!ds || !up_tex(ds))
-		return;
+	if (!ds || !up_tex(ds, 0))
+		return nil;
+	if (ds->up == depth) {
+		ds->up_serial = g_serial;
+		ds->used = g_serial;
+		return depth;
+	}
 	if (!g_up.depth_pipe || g_up.depth_fmt != depth.pixelFormat) {
 		[g_up.depth_pipe release];
 		g_up.depth_pipe = up_pipeline(
@@ -11256,10 +11388,11 @@ static void up_depth(id<MTLTexture> depth)
 		g_up.depth_fmt = depth.pixelFormat;
 	}
 	if (!g_up.depth_pipe)
-		return;
+		return nil;
 	up_depth_pass(depth, ds->up, g_up.depth_pipe);
 	ds->up_serial = g_serial;
 	ds->used = g_serial;
+	return ds->up;
 }
 
 /*
@@ -11282,7 +11415,8 @@ static id<MTLTexture> up_zcopy(id<MTLTexture> depth)
 		d.storageMode = MTLStorageModePrivate;
 		d.usage = MTLTextureUsageShaderRead |
 			  MTLTextureUsageRenderTarget;
-		g_up.zcopy = [g_dev newTextureWithDescriptor:d];
+		g_up.zcopy = [made(FX_MADE_TEXTURE, "upscaler depth")
+			newTextureWithDescriptor:d];
 	}
 	if (!g_up.zcopy_pipe)
 		g_up.zcopy_pipe = up_pipeline(@"up_depth",
@@ -11325,7 +11459,8 @@ static id up_scaler(int temporal, MTLPixelFormat cf, MTLPixelFormat df,
 		 * blends.
 		 */
 		d.autoExposureEnabled = cf == MTLPixelFormatRGBA16Float;
-		*sc = [d newTemporalScalerWithDevice:g_dev];
+		*sc = [d newTemporalScalerWithDevice:made(FX_MADE_SCALER,
+							  "MetalFX temporal")];
 		[d release];
 	} else {
 		MTLFXSpatialScalerDescriptor *d =
@@ -11339,7 +11474,8 @@ static id up_scaler(int temporal, MTLPixelFormat cf, MTLPixelFormat df,
 		 */
 		d.colorProcessingMode =
 			MTLFXSpatialScalerColorProcessingModePerceptual;
-		*sc = [d newSpatialScalerWithDevice:g_dev];
+		*sc = [d newSpatialScalerWithDevice:made(FX_MADE_SCALER,
+							 "MetalFX spatial")];
 		[d release];
 	}
 #endif
@@ -11352,12 +11488,223 @@ static id up_scaler(int temporal, MTLPixelFormat cf, MTLPixelFormat df,
 }
 
 /*
+ * S1: a tagged pass first in the buffer after the upscaler's, which reads its
+ * output. The GPU's wait for the scaler lands in "up wait", not in the first
+ * post pass.
+ */
+static void up_wait(id<MTLTexture> color, id<MTLTexture> depth)
+{
+	if (!color || !g_up_lib)
+		return;
+	if (!g_up.wait_pipe) {
+		id<MTLFunction> fn = [g_up_lib newFunctionWithName:@"up_wait"];
+
+		g_up.wait_pipe =
+			fn ? [made(FX_MADE_PIPELINE, "upscaler")
+				     newComputePipelineStateWithFunction:fn
+								   error:NULL] :
+			     nil;
+		g_up.wait_buf = [g_dev
+			newBufferWithLength:16
+				    options:MTLResourceStorageModePrivate];
+		[fn release];
+	}
+	if (!g_up.wait_pipe || !g_up.wait_buf)
+		return;
+	id<MTLComputeCommandEncoder> e = compute_enc(GFX_PASS_UP_WAIT);
+
+	[e setComputePipelineState:g_up.wait_pipe];
+	[e setTexture:color atIndex:0];
+	[e setTexture:depth atIndex:1];
+	[e setBuffer:g_up.wait_buf offset:0 atIndex:0];
+	[e dispatchThreads:MTLSizeMake(1, 1, 1)
+		threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+	[e endEncoding];
+}
+
+#if XI_METALFX
+/*
+ * When the temporal history is dropped (gfx_up_reset): no camera, the veil
+ * just lifted (its history is black), no history kept, a skipped frame, or
+ * a camera jump of 10 units or more (a zone change, a cutscene cut). vinv is
+ * this frame's camera to world, or NULL.
+ */
+static void up_reset_rules(const float *vinv, int lift)
+{
+	float pinv[16];
+
+	if (!vinv) {
+		gfx_up_reset("no camera");
+		return;
+	}
+	if (lift) {
+		gfx_up_reset("the veil lifted");
+		return;
+	}
+	if (!g_up.prev_serial) {
+		gfx_up_reset("no history");
+		return;
+	}
+	if (g_up.prev_serial + 1 != g_serial) {
+		gfx_up_reset("a skipped frame");
+		return;
+	}
+	if (!gfx_mat_inverse(pinv, g_up.prev_view))
+		return;
+	float dx = vinv[12] - pinv[12], dy = vinv[13] - pinv[13],
+	      dz = vinv[14] - pinv[14];
+
+	if (dx * dx + dy * dy + dz * dz >= 10.0f * 10.0f)
+		gfx_up_reset("the camera jumped");
+}
+
+/* A full-screen pass of up_lib's frag into dst, with 16 bytes of constants. */
+static void up_draw(id<MTLTexture> dst, MTLLoadAction load,
+		    id<MTLRenderPipelineState> p, id<MTLTexture> src,
+		    const float *k, MTLViewport vp)
+{
+	MTLRenderPassDescriptor *rp =
+		[MTLRenderPassDescriptor renderPassDescriptor];
+
+	rp.colorAttachments[0].texture = dst;
+	rp.colorAttachments[0].loadAction = load;
+	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+	id<MTLRenderCommandEncoder> e = render_enc(cmd(), rp);
+
+	[e setRenderPipelineState:p];
+	[e setViewport:vp];
+	if (src)
+		[e setFragmentTexture:src atIndex:0];
+	[e setFragmentBytes:k length:16 atIndex:0];
+	[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+	[e endEncoding];
+}
+
+/* A pipeline of up_lib's frag for colour format f, made again on a change. */
+static id<MTLRenderPipelineState> up_pipe_for(id<MTLRenderPipelineState> *p,
+					      MTLPixelFormat *had,
+					      NSString *frag, MTLPixelFormat f)
+{
+	if (!*p || *had != f) {
+		[*p release];
+		*p = up_pipeline(frag, f, MTLPixelFormatInvalid);
+		*had = f;
+	}
+	return *p;
+}
+
+/*
+ * The temporal or spatial scaler's colour input: ct with the test checker
+ * drawn over its world (FFXI_UP_JITTER_TEST), then made safe or marked
+ * (FFXI_UP_SANITIZE, FFXI_FX_DEBUG=upin) into g_up.clean.
+ */
+static id<MTLTexture> up_input(id<MTLTexture> ct, uint32_t cw, uint32_t ch)
+{
+	MTLViewport vp = { 0, 0, cw, ch, 0, 1 };
+
+	if (gfx_up_jitter_test() &&
+	    up_pipe_for(&g_up.check_pipe, &g_up.check_fmt, @"up_check",
+			ct.pixelFormat)) {
+		float k[4] = { g_up.jit[0], g_up.jit[1], 0, 0 };
+
+		up_draw(ct, MTLLoadActionLoad, g_up.check_pipe, nil, k, vp);
+	}
+	int mark = gfx_up_show_input();
+
+	if (!mark && !gfx_up_sanitize())
+		return ct;
+	if (!g_up.clean || g_up.clean.width != ct.width ||
+	    g_up.clean.height != ct.height ||
+	    g_up.clean.pixelFormat != ct.pixelFormat) {
+		MTLTextureDescriptor *d = [MTLTextureDescriptor
+			texture2DDescriptorWithPixelFormat:ct.pixelFormat
+						     width:ct.width
+						    height:ct.height
+						 mipmapped:NO];
+
+		[g_up.clean release];
+		d.storageMode = MTLStorageModePrivate;
+		d.usage = MTLTextureUsageShaderRead |
+			  MTLTextureUsageRenderTarget;
+		g_up.clean = [made(FX_MADE_TEXTURE, "upscaler input")
+			newTextureWithDescriptor:d];
+	}
+	if (!g_up.clean || !up_pipe_for(&g_up.clean_pipe, &g_up.clean_fmt,
+					@"up_clean", ct.pixelFormat))
+		return ct;
+	float k[4] = { mark ? 1.0f : 0.0f, 0, 0, 0 };
+
+	vp.width = ct.width;
+	vp.height = ct.height;
+	up_draw(g_up.clean, MTLLoadActionDontCare, g_up.clean_pipe, ct, k, vp);
+	return g_up.clean;
+}
+
+/*
+ * The MetalFX back end behind gfx_upscale.h. Its Metal-only inputs (the
+ * scaler, its colour, depth and motion textures) come in g_mfx, set by
+ * up_run, which also owns the motion pass.
+ */
+static struct {
+	id ts, ss; /* id<MTLFXTemporalScaler>, id<MTLFXSpatialScaler> */
+	id<MTLTexture> in, depth, motion;
+} g_mfx;
+
+static void mfx_temporal_run(const struct gfx_up_frame *f)
+{
+	if (@available(macOS 13.0, iOS 16.0, *)) {
+		id<MTLFXTemporalScaler> ts = g_mfx.ts;
+
+		ts.colorTexture = g_mfx.in;
+		ts.depthTexture = g_mfx.depth;
+		ts.motionTexture = g_mfx.motion;
+		ts.outputTexture = up_tex(f->out, ts.outputTextureUsage);
+		ts.inputContentWidth = f->in_w;
+		ts.inputContentHeight = f->in_h;
+		ts.jitterOffsetX = f->jitter[0];
+		ts.jitterOffsetY = f->jitter[1];
+		ts.motionVectorScaleX = f->mv_scale[0];
+		ts.motionVectorScaleY = f->mv_scale[1];
+		ts.depthReversed = NO;
+		ts.reset = f->reset;
+		[ts encodeToCommandBuffer:cmd()];
+	}
+}
+
+static void mfx_spatial_run(const struct gfx_up_frame *f)
+{
+	if (@available(macOS 13.0, iOS 16.0, *)) {
+		id<MTLFXSpatialScaler> ss = g_mfx.ss;
+
+		ss.colorTexture = g_mfx.in;
+		ss.outputTexture = up_tex(f->out, ss.outputTextureUsage);
+		ss.inputContentWidth = f->in_w;
+		ss.inputContentHeight = f->in_h;
+		[ss encodeToCommandBuffer:cmd()];
+	}
+}
+
+static const struct gfx_upscaler k_mfx_temporal = {
+	.name = "MetalFX temporal",
+	.kind = GFX_UP_TEMPORAL,
+	.supported = up_available,
+	.run = mfx_temporal_run,
+};
+static const struct gfx_upscaler k_mfx_spatial = {
+	.name = "MetalFX spatial",
+	.kind = GFX_UP_SPATIAL,
+	.supported = up_available,
+	.run = mfx_spatial_run,
+};
+#endif
+
+/*
  * Scale the finished world up to the back buffer's size after the effects, into
  * color->up, with its depth.
  */
 static void up_run(GfxTex *color, const GfxScene *s)
 {
-	if (!g_up.mode || !color->virt || g_up.ok != 1)
+	if (!g_up.mode || !color->virt || (g_up.mode != 3 && g_up.ok != 1))
 		return;
 	@autoreleasepool {
 		flush_pass();
@@ -11367,7 +11714,7 @@ static void up_run(GfxTex *color, const GfxScene *s)
 		if (depth &&
 		    (depth.width != ct.width || depth.height != ct.height))
 			depth = nil;
-		if (!up_tex(color))
+		if (!up_tex(color, 0))
 			return;
 		/*
 		 * Timed: the upscaler gets its own command buffer, so its time
@@ -11413,7 +11760,8 @@ static void up_run(GfxTex *color, const GfxScene *s)
 					md.storageMode = MTLStorageModePrivate;
 					md.usage = MTLTextureUsageShaderRead |
 						   MTLTextureUsageRenderTarget;
-					g_up.motion = [g_dev
+					g_up.motion = [made(FX_MADE_TEXTURE,
+							    "upscaler motion")
 						newTextureWithDescriptor:md];
 				}
 				if (ts && g_up.motion) {
@@ -11426,26 +11774,17 @@ static void up_run(GfxTex *color, const GfxScene *s)
 					float vinv[16], m[16];
 					int have =
 						gfx_mat_inverse(vinv, s->view);
-					int cont = have && g_up.prev_serial &&
-						   g_up.prev_serial + 1 ==
-							   g_serial;
-					if (cont) {
-						float pinv[16];
-						if (gfx_mat_inverse(
-							    pinv,
-							    g_up.prev_view)) {
-							float dx = vinv[12] -
-								   pinv[12],
-							      dy = vinv[13] -
-								   pinv[13],
-							      dz = vinv[14] -
-								   pinv[14];
-							cont = dx * dx +
-								       dy * dy +
-								       dz * dz <
-							       10.0f * 10.0f;
-						}
-					}
+					/*
+					 * The veil runs before the upscaler, so
+					 * its history is black when it lifts.
+					 */
+					int lift = g_up.veil_was <= 0.0f &&
+						   g_fxs.scene_veil > 0.0f;
+
+					g_up.veil_was = g_fxs.scene_veil;
+					up_reset_rules(have ? vinv : NULL,
+						       lift);
+					int cont = !gfx_up_take_reset();
 					float minz, maxz;
 					memcpy(&minz, &s->vp[4], 4);
 					memcpy(&maxz, &s->vp[5], 4);
@@ -11505,26 +11844,22 @@ static void up_run(GfxTex *color, const GfxScene *s)
 						vertexStart:0
 						vertexCount:3];
 					[e endEncoding];
-					ts.colorTexture = ct;
-					ts.depthTexture = zt;
-					ts.motionTexture = g_up.motion;
-					ts.outputTexture = color->up;
-					ts.inputContentWidth = cw;
-					ts.inputContentHeight = ch;
-					/*
-					 * Where in its pixel each was drawn:
-					 * the viewport's offset (set_viewport),
-					 * x right, y down.
-					 */
-					ts.jitterOffsetX =
-						g_up.jit[0] * g_up.jsign[0];
-					ts.jitterOffsetY =
-						g_up.jit[1] * g_up.jsign[1];
-					ts.motionVectorScaleX = (float)cw;
-					ts.motionVectorScaleY = (float)ch;
-					ts.depthReversed = NO;
-					ts.reset = !cont;
-					[ts encodeToCommandBuffer:cmd()];
+					struct gfx_up_frame f = {
+						.color = color,
+						.out = color,
+						.in_w = cw,
+						.in_h = ch,
+						.mv_scale = { (float)cw,
+							      (float)ch },
+						.reset = !cont,
+					};
+
+					gfx_up_scaler_jitter(f.jitter);
+					g_mfx.ts = ts;
+					g_mfx.in = up_input(ct, cw, ch);
+					g_mfx.depth = zt;
+					g_mfx.motion = g_up.motion;
+					k_mfx_temporal.run(&f);
 					memcpy(g_up.prev_view, s->view, 64),
 						memcpy(g_up.prev_proj, s->proj,
 						       64);
@@ -11539,23 +11874,30 @@ static void up_run(GfxTex *color, const GfxScene *s)
 						  (uint32_t)ct.width,
 						  (uint32_t)ct.height);
 				if (ss) {
-					ss.colorTexture = ct;
-					ss.outputTexture = color->up;
-					ss.inputContentWidth = cw;
-					ss.inputContentHeight = ch;
-					[ss encodeToCommandBuffer:cmd()];
+					struct gfx_up_frame f = {
+						.color = color,
+						.out = color,
+						.in_w = cw,
+						.in_h = ch,
+					};
+
+					g_mfx.ss = ss;
+					g_mfx.in = up_input(ct, cw, ch);
+					k_mfx_spatial.run(&f);
 					g_up.prev_serial = 0;
 					done = 1;
 				}
 			}
 		}
 #endif
+		if (!done && g_up.mode == 3)
+			done = up_bilinear(color);
 		if (!done)
 			return;
 		color->up_serial = g_serial;
 		color->used = g_serial;
-		if (depth)
-			up_depth(depth);
+		id<MTLTexture> zup = depth ? up_depth(depth) : nil;
+
 		flush_pass();
 		if (timed && g_cmd) {
 			int slot = g_frame;
@@ -11569,6 +11911,7 @@ static void up_run(GfxTex *color, const GfxScene *s)
 				atomic_store(&g_gt[slot].up_z, z);
 			}];
 			commit_cmd(0);
+			up_wait(color->up, zup);
 		}
 		g_up.st_frames++;
 	}
@@ -11648,7 +11991,9 @@ static void up_post(GfxTex *color, const GfxScene *fs, const GfxScene *ls)
 	 * for the shafts, fog and glows, then restore the frame's own, since
 	 * later draws read them.
 	 */
-	int rebin = g_lamps.binned == g_serial;
+	int rebin = g_lamps.binned == g_serial &&
+		    (color->up.width != drawn.width ||
+		     color->up.height != drawn.height);
 	id<MTLBuffer> lb = g_lamps.lb, tb = g_lamps.tb;
 	NSUInteger lo = g_lamps.lo, to = g_lamps.to;
 	float lu[12], lvp[16];
@@ -11722,8 +12067,9 @@ static void scene_veil(GfxTex *color, const GfxScene *s)
 		ca.sourceAlphaBlendFactor = MTLBlendFactorZero,
 		ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
 		NSError *err = nil;
-		pipe[hdr] = [g_dev newRenderPipelineStateWithDescriptor:pd
-								  error:&err];
+		pipe[hdr] = [made(FX_MADE_PIPELINE, "veil")
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
 		if (!pipe[hdr])
 			fprintf(stderr,
 				"[recomp] gfx: zone-in veil failed: %s\n",
@@ -11812,7 +12158,7 @@ static void scene_done(GfxTex *color, const GfxScene *s)
 	 * temporal one without depth) wants anti-aliased input, so apply FXAA
 	 * whatever aa says.
 	 */
-	scene_aa(color, s, color->virt && g_up.mode != 0);
+	scene_aa(color, s, color->virt && (g_up.mode == 1 || g_up.mode == 2));
 	up_run(color, s);
 }
 
@@ -12905,7 +13251,8 @@ static void draw_wallpaper(id<MTLRenderCommandEncoder> e, NSUInteger w,
 						    height:(NSUInteger)g_wall.h
 						 mipmapped:NO];
 		d.storageMode = MTLStorageModeShared;
-		g_wall.tex = [g_dev newTextureWithDescriptor:d];
+		g_wall.tex = [made(FX_MADE_TEXTURE, "wallpaper")
+			newTextureWithDescriptor:d];
 		[g_wall.tex replaceRegion:MTLRegionMake2D(0, 0,
 							  (NSUInteger)g_wall.w,
 							  (NSUInteger)g_wall.h)
@@ -12949,7 +13296,8 @@ static void draw_touch(id<MTLRenderCommandEncoder> e, NSUInteger w,
 						    height:LABEL_H * LABEL_ROWS
 						 mipmapped:NO];
 		d.storageMode = MTLStorageModeShared;
-		g_labels = [g_dev newTextureWithDescriptor:d];
+		g_labels = [made(FX_MADE_TEXTURE, "touch labels")
+			newTextureWithDescriptor:d];
 	}
 	float size[2] = { (float)w, (float)h };
 	[e setViewport:(MTLViewport){ 0, 0, w, h, 0, 1 }];
@@ -13414,7 +13762,8 @@ static id<MTLTexture> bench_target(void)
 
 	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 	d.storageMode = MTLStorageModePrivate;
-	g_bench.tex = [g_dev newTextureWithDescriptor:d];
+	g_bench.tex = [made(FX_MADE_TEXTURE, "bench target")
+		newTextureWithDescriptor:d];
 	return g_bench.tex;
 }
 
@@ -13643,11 +13992,18 @@ void gfx_present(GfxTex *bb)
 		}
 		fps_tick();
 		fx_reload();
+		fx_change_tick();
 		up_sync(bb);
 		frame_end();
 	}
 	gfx_pass_tick();
 	gfx_trace.world_w = g_up.world_w, gfx_trace.world_h = g_up.world_h;
+	gfx_trace.drawn_w = g_up.mode ? g_up.in_w : 0;
+	gfx_trace.drawn_h = g_up.mode ? g_up.in_h : 0;
+	gfx_trace.scaler = g_up.mode == 2 ? "MetalFX temporal" :
+			   g_up.mode == 1 ? "MetalFX spatial" :
+			   g_up.mode	  ? "bilinear" :
+					    NULL;
 	gfx_cpu_leave(GFX_CPU_PRESENT);
 	if (gfx_tracing)
 		gfx_trace.present_ns += gfx_now_ns() - present_start -

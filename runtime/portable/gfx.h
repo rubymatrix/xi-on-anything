@@ -894,6 +894,9 @@ struct gfx_trace {
 	/* what the back end draws with, for the trace's header */
 	char gpu_name[64];
 	uint32_t world_w, world_h, out_w, out_h;
+	/* the size the world is drawn at, and its scaler (0, NULL: none) */
+	uint32_t drawn_w, drawn_h;
+	const char *scaler;
 	int pass_timed; /* the passes carry timestamps (gfx_pass_timing) */
 	const char *const *pass_names; /* GFX_PASS_*'s, npasses of them */
 	int npasses;

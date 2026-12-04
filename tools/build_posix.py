@@ -81,6 +81,7 @@ GEN_WARNINGS = ['-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-se
 # the graphics back end: Metal on macOS (R3.2), Vulkan elsewhere
 if sys.platform == 'darwin':
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
+                   'runtime/portable/gfx/gfx_upscale.c',
                    'runtime/portable/gfx/gfx_metal.m']
     GFX_LIBS = ['-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'Foundation',
                 '-weak_framework', 'MetalFX',  # MetalFX: the upscaler (macOS 13 on)

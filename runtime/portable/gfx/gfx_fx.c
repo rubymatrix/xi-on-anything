@@ -168,9 +168,11 @@ static const struct {
 	{ "lod", offsetof(GfxFxSettings, lod), 0.0f },
 	/*
 	 * Not an effect: anti-aliasing of the finished scene, 0 none, 1 FXAA
-	 * (scene_aa). Works with or without the effects.
+	 * (scene_aa; Metal, Direct3D 12, Vulkan). Works with or without the
+	 * effects. Metal with MetalFX takes temporal AA instead by default
+	 * (upscale 2, gfx_fx_default).
 	 */
-	{ "aa", offsetof(GfxFxSettings, aa), 0.0f },
+	{ "aa", offsetof(GfxFxSettings, aa), 1.0f },
 	/*
 	 * Sun bounce light: strength (0 none), how far a lit surface throws it,
 	 * and how far from the camera it is gathered (the gather map's extent).
@@ -579,9 +581,8 @@ static const struct {
 	 *   1 spatial (MetalFX spatial scaler: one frame at a time)
 	 *   2 temporal (MetalFX temporal scaler: uses past frames through
 	 *     jittered pixels, depth and camera motion; also anti-aliases)
-	 * upscale_scale: world pixels across over back buffer pixels, 0.5 to 1
-	 * (1 is anti-aliasing alone, temporal only). 0.67 is MetalFX's quality
-	 * ratio; below it the picture softens, the spatial scaler most.
+	 * upscale_scale: the old name of render_scale, read when the settings
+	 * have it and not render_scale, with upscale on (gfx_render_scale).
 	 * Temporal samples world textures at the back buffer size's mips (a
 	 * negative mip bias). upscale_sharpen is contrast-adaptive sharpening
 	 * of the output (0 none; the spatial scaler sharpens on its own).
@@ -589,7 +590,7 @@ static const struct {
 	 * Back ends:
 	 *   Metal: MetalFX (gfx_metal.m up_*).
 	 *   Direct3D 12 and Linux Vulkan: the host draws the world smaller
-	 *     (host64.c upscale_background, reads upscale_scale at start) and
+	 *     (host64.c world_size, reads render_scale at start) and
 	 *     the back end upscales where the game puts it on screen. 1 is
 	 *     FSR 1 (EASU, then RCAS at upscale_sharpen: fsr_view / fsr_srv).
 	 *     2 on Direct3D 12 is AMD's FSR SDK (FSR 4 on Radeon RX 6000 or
@@ -598,6 +599,19 @@ static const struct {
 	 *   Android Vulkan and WebGPU: none yet.
 	 */
 	{ "upscale", offsetof(GfxFxSettings, upscale), 0.0f },
+	/*
+	 * World pixels across over window pixels, 0.33 to 2. Lower is faster;
+	 * the menus stay at the window's size. Metal changes it live (up_sync:
+	 * MetalFX when upscale is on and the scale is 0.5 to 1, else
+	 * bilinear). Elsewhere the host sizes the world at start (world_size).
+	 */
+	{ "render_scale", offsetof(GfxFxSettings, render_scale), 1.0f },
+	/*
+	 * Metal: 1 runs MetalFX's temporal AA at render scale 1 too. 0 gives
+	 * FXAA there (aa), and temporal only below 1, where it replaces pixels.
+	 * Temporal at 1 cost about 3 ms over FXAA on an M1 Max.
+	 */
+	{ "upscale_native", offsetof(GfxFxSettings, upscale_native), 0.0f },
 	{ "upscale_scale", offsetof(GfxFxSettings, upscale_scale), 0.67f },
 	{ "upscale_sharpen", offsetof(GfxFxSettings, upscale_sharpen), 0.25f },
 	/*
@@ -776,9 +790,14 @@ static void fx_layers_apply(void)
 			layers);
 }
 
+static void fx_change_open(void);
+
 void gfx_fx_set(const char *key, float v)
 {
 	float *p = fx_setting(key);
+
+	if (p && *p != v && strcmp(key, "scene_veil"))
+		fx_change_open();
 	if (p)
 		*p = v;
 	/* (the zone-in veil sets its key every frame) */
@@ -837,9 +856,127 @@ static void fx_file_set(size_t i, float v, uint8_t *seen)
 	seen[i] = 1;
 }
 
+/*
+ * The change being watched: the settings before it, frames left, and what was
+ * made. The menu sets keys live (gfx_fx_set) before it writes the file, so
+ * the watch opens at the first set, and the keys come from base.
+ */
+static struct {
+	float base[FX_NSETTINGS];
+	char keys[512];
+	uint32_t left; /* 0: none watched */
+	int ticks; /* the back end calls fx_change_tick */
+	struct {
+		int kind;
+		const char *what;
+		uint32_t n;
+	} made[24];
+	uint32_t nmade, more;
+} g_chg;
+
+/* The keys that differ from base, "key a -> b, ..." */
+static void fx_change_keys(void)
+{
+	size_t at = 0;
+
+	g_chg.keys[0] = 0;
+	for (size_t i = 0; i < FX_NSETTINGS && at < sizeof(g_chg.keys); ++i) {
+		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+
+		if (v != g_chg.base[i] &&
+		    strcmp(FX_SETTINGS[i].key, "scene_veil"))
+			at += (size_t)snprintf(g_chg.keys + at,
+					       sizeof(g_chg.keys) - at,
+					       "%s%s %g -> %g", at ? ", " : "",
+					       FX_SETTINGS[i].key,
+					       (double)g_chg.base[i],
+					       (double)v);
+	}
+	if (!g_chg.keys[0])
+		snprintf(g_chg.keys, sizeof(g_chg.keys), "no fx key");
+}
+
+static void fx_change_log(void)
+{
+	static const char *const kind[FX_MADE_KINDS] = { "pipelines",
+							 "textures",
+							 "scalers" };
+	char out[1024];
+	size_t at = 0;
+
+	fx_change_keys();
+	for (int k = 0; k < FX_MADE_KINDS; ++k) {
+		int first = 1;
+
+		for (uint32_t i = 0; i < g_chg.nmade && at < sizeof(out); ++i) {
+			if (g_chg.made[i].kind != k)
+				continue;
+			at += (size_t)snprintf(out + at, sizeof(out) - at,
+					       "%s%s %s x%u",
+					       !first ? "," :
+					       at     ? "; " :
+							"",
+					       first ? kind[k] : "",
+					       g_chg.made[i].what,
+					       g_chg.made[i].n);
+			first = 0;
+		}
+	}
+	if (g_chg.more && at < sizeof(out))
+		snprintf(out + at, sizeof(out) - at, "; %u more", g_chg.more);
+	if (!g_chg.ticks)
+		fprintf(stderr, "[recomp] gfx: settings changed: %s\n",
+			g_chg.keys);
+	else
+		fprintf(stderr,
+			"[recomp] gfx: settings changed: %s; remade in the next %d frames: %s\n",
+			g_chg.keys, FX_CHANGE_FRAMES,
+			g_chg.nmade || g_chg.more ? out : "nothing");
+	g_chg.left = 0;
+}
+
+/* Opens a watch, or keeps it open for a later change in it. */
+static void fx_change_open(void)
+{
+	if (!g_chg.left) {
+		for (size_t i = 0; i < FX_NSETTINGS; ++i)
+			g_chg.base[i] =
+				*(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+		g_chg.nmade = g_chg.more = 0;
+	}
+	g_chg.left = FX_CHANGE_FRAMES;
+}
+
+void fx_made(int kind, const char *what)
+{
+	if (!g_chg.left)
+		return;
+	for (uint32_t i = 0; i < g_chg.nmade; ++i)
+		if (g_chg.made[i].kind == kind &&
+		    !strcmp(g_chg.made[i].what, what)) {
+			g_chg.made[i].n++;
+			return;
+		}
+	if (g_chg.nmade == ARRAY_SIZE(g_chg.made)) {
+		g_chg.more++;
+		return;
+	}
+	g_chg.made[g_chg.nmade].kind = kind;
+	g_chg.made[g_chg.nmade].what = what;
+	g_chg.made[g_chg.nmade++].n = 1;
+}
+
+void fx_change_tick(void)
+{
+	g_chg.ticks = 1;
+	if (g_chg.left && !--g_chg.left)
+		fx_change_log();
+}
+
 void fx_reload(void)
 {
 	static uint64_t last;
+	static int started; /* the start's read is not a change */
 	uint64_t now = gfx_now_ns();
 	if (!g_fx_file[0] || (last && now - last < 500000000ull))
 		return;
@@ -856,6 +993,10 @@ void fx_reload(void)
 	char line[256], key[64];
 	float v;
 	uint8_t seen[FX_NSETTINGS] = { 0 };
+	float before[FX_NSETTINGS];
+
+	for (size_t i = 0; i < FX_NSETTINGS; ++i)
+		before[i] = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
 	while (fgets(line, sizeof line, f))
 		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2)
 			for (size_t i = 0; i < FX_NSETTINGS; ++i)
@@ -876,6 +1017,20 @@ void fx_reload(void)
 	fx_layers_apply();
 	fprintf(stderr, "[recomp] gfx: scene effects %s from %s\n",
 		g_fxs.fx != 0.0f ? "on" : "off", g_fx_file);
+	int moved = 0;
+
+	for (size_t i = 0; i < FX_NSETTINGS; ++i)
+		moved |= before[i] !=
+			 *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+	if (started && moved && !g_chg.left) {
+		memcpy(g_chg.base, before, sizeof(before));
+		g_chg.nmade = g_chg.more = 0;
+		g_chg.left = FX_CHANGE_FRAMES;
+	}
+	/* a back end that does not tick: the line now */
+	if (started && g_chg.left && !g_chg.ticks)
+		fx_change_log();
+	started = 1;
 }
 
 /* Whether key was set in the environment or the fx file. */

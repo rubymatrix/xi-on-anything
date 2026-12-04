@@ -63,6 +63,18 @@ void fx_config(void);
 void fx_reload(void);
 
 /*
+ * What a settings change remade. A change (gfx_fx_set, or the settings file
+ * reread) logs one line: the keys that changed, and the GPU objects the back
+ * end made until FX_CHANGE_FRAMES frames pass with no further change. A back
+ * end that counts them calls fx_made for each object and fx_change_tick once
+ * a frame. Elsewhere the line has only the keys, at the file's reread.
+ */
+enum { FX_MADE_PIPELINE, FX_MADE_TEXTURE, FX_MADE_SCALER, FX_MADE_KINDS };
+enum { FX_CHANGE_FRAMES = 120 };
+void fx_made(int kind, const char *what);
+void fx_change_tick(void);
+
+/*
  * GPU time per pass (gfx_pass_timing, gfx.h). The back end tags each pass with
  * one of these, then adds its timestamp results when the frame is done. Safe
  * from any thread.
