@@ -11,11 +11,12 @@
  * environment, point lights) and return model 0, so the game draws none of it.
  * The batch is drawn before the next piece of work (d3d8_set_world_flush), so
  * the game's doors, characters and effects still land after it in the same
- * target and depth. Morphing (kind 2) and bump-mapped (kind 3) models, and
- * submeshes without a texture or buffer, stay the game's.
+ * target and depth. Morphing (kind 2) models, and submeshes without a
+ * texture or buffer, stay the game's. A bump-mapped model (kind 3, the game's
+ * Bump Mapping setting) is taken like kind 1.
  *
  * Lighting comes from the same places as the game's fixed-function draw
- * (1017c9c0): the environment's sun (or sun and moon), ambient and fog through
+ * (1017c9c0): the environment's sun and moon, ambient and fog through
  * the game's getters, the windowed brightness factor through 1000be50, and four
  * point lights from the instance's handles. The game keeps a point light in its
  * D3D slot while the next instance's handle is unchanged or names an unlit
@@ -78,6 +79,7 @@ enum {
 	MGR_VIEW = 0x38d9c, /* D3DMATRIX view, projection after it */
 	MGR_PROJ = 0x38ddc,
 	MGR_MOVING = 0x38e1c, /* the moving sub-map's matrix (a ship) */
+	MGR_BUMP_PATH = 0x3949c, /* 1: zones drawn with the bump shaders */
 	MGR_SECOND = 0x394a4, /* a second directional light */
 	MGR_DEF_SUN =
 		0x39180, /* no env: sun, light 2, ambient, fog rgb/end/start */
@@ -276,7 +278,12 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 		 prim = rd32(model + MODEL_PRIM);
 	uint32_t ngroups = rd32(model + MODEL_NGROUPS),
 		 groups = rd32(model + MODEL_GROUPS);
-	if (kind > 1 ||
+	/*
+	 * A bump-mapped model (kind 3) keeps the strip buffer of kind 1 beside
+	 * the one its shaders read, so it is taken as a strip. Morphing models
+	 * stay the game's.
+	 */
+	if (kind == 2 || kind > 3 ||
 	    (prim != GFX_TRIANGLELIST && prim != GFX_TRIANGLESTRIP) ||
 	    !groups || ngroups > 64) {
 		++g_count.left;
@@ -458,19 +465,19 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	uint32_t L1 = g_scratch, L2 = g_scratch + 0x80,
 		 V = g_scratch +
 		     0x100; /* two lights; colour, end, start, ambient */
-	int second = rd32(mgr + MGR_SECOND) != 0;
 	uint32_t amb, fogc;
 	float fend, fstart;
 	if (env) {
 		guest_thiscall(FFXI_SCENE_FOG, env, 4,
 			       (uint32_t[]){ V, V + 4, V + 8, 0 });
 		fogc = rd32(V), fend = rdf32(V + 4), fstart = rdf32(V + 8);
-		if (second)
-			guest_thiscall(FFXI_SCENE_SUN_PAIR, env, 2,
-				       (uint32_t[]){ L1, L2 });
-		else
-			guest_thiscall(FFXI_SCENE_SUN, env, 2,
-				       (uint32_t[]){ L1, 0 });
+		/*
+		 * Both directional lights, always. The game drops the second
+		 * while its bump mapping shaders are on, and those draw
+		 * nothing taken here.
+		 */
+		guest_thiscall(FFXI_SCENE_SUN_PAIR, env, 2,
+			       (uint32_t[]){ L1, L2 });
 		guest_thiscall(FFXI_SCENE_AMBIENT, env, 2,
 			       (uint32_t[]){ V + 12, 0 });
 		amb = rd32(V + 12);
@@ -490,11 +497,9 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 
 		e->sun_col[0] *= k, e->sun_col[1] *= k, e->sun_col[2] *= k;
 	}
-	if (second) {
-		light_factor(L2);
-		dir_light(e->sun2_dir, e->sun2_col, L2);
-		sky_turn(e->sun2_dir);
-	}
+	light_factor(L2);
+	dir_light(e->sun2_dir, e->sun2_col, L2);
+	sky_turn(e->sun2_dir);
 	color4(e->ambient, amb);
 	color4(e->fog_col, fogc);
 	float day = scene_day();
@@ -3001,6 +3006,30 @@ void scene_setup(void)
 #endif
 }
 
+#ifdef HAVE_SCENE
+/*
+ * The game's Bump Mapping (option 0017) draws the zone with shaders on a path
+ * that turns off its second directional light (1017d12d). The scene renderer
+ * draws the zone itself, so while it is on, the game's own draws keep the plain
+ * path and both lights. The game's value comes back once it is off.
+ */
+static void bump_hold(uint32_t mgr)
+{
+	static int32_t saved = -1;
+
+	if (!mgr)
+		return;
+	if (g_on) {
+		if (saved < 0)
+			saved = (int32_t)rd32(mgr + MGR_BUMP_PATH);
+		wr32(mgr + MGR_BUMP_PATH, 0);
+	} else if (saved >= 0) {
+		wr32(mgr + MGR_BUMP_PATH, (uint32_t)saved);
+		saved = -1;
+	}
+}
+#endif
+
 void scene_frame(void)
 {
 #ifdef FFXI_WII
@@ -3062,6 +3091,7 @@ void scene_frame(void)
 		       want == 1 ? "the scene renderer, lit per vertex" :
 				   "the game");
 	g_on = want;
+	bump_hold(rd32(FFXI_SCENE_MGR));
 	if (!g_on && g_veil.shown < 1.0f) { /* the game's own draws: no veil */
 		memset(&g_veil, 0, sizeof(g_veil));
 		g_veil.shown = 1.0f;
