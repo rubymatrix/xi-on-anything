@@ -168,6 +168,7 @@ window that is hidden.
 | `FFXI_NET_TRACE=1` | Log every connect and the first bytes of every packet; `2` logs whole packets. It logs sign-in hashes too. |
 | `FFXI_D3D12_DEBUG=1` | Direct3D 12 debug layer. |
 | `FFXI_VK_VALIDATION=1` | Vulkan: the Khronos validation layer. |
+| `FFXI_VK_LOADER=<path>` | Vulkan: the loader SDL opens for the window, and the renderer uses (`libvulkan`). On a Mac, Homebrew's is tried next, then SDL's own search. The start line names the loader in use. |
 | `FFXI_DISCORD=0` | No Discord Rich Presence. |
 | `FFXI_DISCORD_NAME=0` | Rich Presence without the character's name (jobs and zone only). |
 | `FFXI_DISCORD_APP_ID` | The Discord application the presence is shown as, in place of the built-in one. |

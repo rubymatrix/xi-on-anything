@@ -57,6 +57,44 @@ def pkg_config(name, what):
     return r.stdout.split()
 
 
+def vulkan_headers():
+    """macOS: the include folder with vulkan/vulkan.h, or None.
+
+    XI_DEPS's, else Homebrew's.
+    """
+    deps = os.environ.get('XI_DEPS')
+    dirs = [os.path.join(deps, 'include')] if deps else []
+    for d in dirs + ['/opt/homebrew/include']:
+        if os.path.exists(os.path.join(d, 'vulkan', 'vulkan.h')):
+            return d
+    return None
+
+
+def sdl_vulkan_flags():
+    """macOS: SDL3 with Vulkan windows (host64-vk), given the headers.
+
+    SDL includes "./khronos/vulkan/vulkan.h", which the vendored tree
+    leaves out. A one-line header in build/third_party points it at the
+    found headers. The Metal build gains the code but never makes a
+    Vulkan window.
+    """
+    inc = vulkan_headers() if sys.platform == 'darwin' else None
+    if not inc:
+        return []
+    shim = os.path.join(OUT, 'sdl3-vk')
+    path = os.path.join(shim, 'khronos', 'vulkan', 'vulkan.h')
+    text = '#include <vulkan/vulkan.h>\n'
+    have = None
+    if os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            have = f.read()
+    if have != text:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+    return ['-DSDL_VIDEO_VULKAN=1', '-I' + shim, '-I' + inc]
+
+
 def flags(name):
     """What code that includes the library's headers compiles with."""
     if system(name):
@@ -109,11 +147,12 @@ def build(name, progress=None):
     lib = os.path.join(ROOT, 'third_party', name)
     out = archive(name)
     stamp = out + '.stamp'
+    os.makedirs(OUT, exist_ok=True)
+    extra = sdl_vulkan_flags() if name == 'sdl3' else []
     key = hashlib.sha256(json.dumps(m, sort_keys=True).encode() + MIN_MACOS.encode() + tree_stamp(name).encode() +
-                         ' '.join(CC + CXX + PIE).encode()).hexdigest()
+                         ' '.join(CC + CXX + PIE + extra).encode()).hexdigest()
     if os.path.exists(out) and os.path.exists(stamp) and open(stamp).read() == key:
         return out
-    os.makedirs(OUT, exist_ok=True)
     if m.get('kind') == 'make':
         return build_make(name, m, out, stamp, key)
     objdir = os.path.join(OUT, name)
@@ -122,7 +161,7 @@ def build(name, progress=None):
     for n, g in enumerate(m['groups']):
         base = (CC + PIE + ['-O2', '-DNDEBUG', '-w'] + (['-mmacosx-version-min=' + MIN_MACOS] if sys.platform == 'darwin' and 'emcc' not in CC[0] and 'none-elf' not in CC[0] else [])
                 + shlex.split(os.environ.get('XI_TP_CFLAGS', ''))
-                + g['flags']
+                + g['flags'] + extra
                 + ['-I' + os.path.join(lib, d) for d in g['include']]
                 + sum((['-idirafter', os.path.join(lib, d)] for d in g['idirafter']), []))
         for src in g['sources']:

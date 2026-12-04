@@ -98,6 +98,11 @@ docker run --rm -v "$PWD":/src -v "<FINAL FANTASY XI>":/game:ro -w /src xi-linux
     # FFXI_VK_VALIDATION=1: the Khronos validation layer
 ```
 
+On a Mac, `XI_GFX=vulkan python3 tools/build_posix.py host64 --game <FINAL FANTASY XI>` builds
+`build/host64-vk` with Vulkan (MoltenVK or KosmicKrisp) beside the Metal `build/host64`. It needs glslang in
+`XI_DEPS`, Homebrew's prefix or `/usr/local` (the Vulkan SDK's), and the Vulkan headers in `XI_DEPS` or
+Homebrew's prefix. With the headers there, the vendored SDL3 is built with Vulkan windows, for both builds.
+
 `python3 tools/build_posix.py desktop --game <FINAL FANTASY XI>` then adds `build/host64` to the
 applications menu (`~/.local/share/applications/xi-on-anything.desktop`, named for host64's app
 id), so docks and window switchers show the game's icon.
