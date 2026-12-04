@@ -8,7 +8,8 @@
  * AO is made once a frame at half size when the scene is done (gfx_scene_done,
  * before post effects). It uses the depth the zone and characters drew with, so
  * a character darkens the ground at its feet. Steps:
- *   ao_prep     half-size depth: nearest of each 2x2, as view distance
+ *   ao_prep     half-size depth: nearest of each 2x2 (4x4 at quarter
+ *               size, scene_ao_res), as view distance
  *               (0 is sky).
  *   ao_gtao     ground-truth AO (Jimenez et al. 2016, as XeGTAO). Per
  *               pixel, slices around the view find the horizon each way
@@ -77,9 +78,10 @@ static const char AO_KERNELS_MSL[] =
 	"                    texture2d<float, access::write> hz [[texture(1)]], uint2 p [[thread_position_in_grid]]) {\n"
 	"  if (p.x >= uint(U.hs.x) || p.y >= uint(U.hs.y)) return;\n"
 	"  uint2 b = uint2(U.vp.xy + floor(float2(p) * U.vp.zw * U.hs.zw)), hi = uint2(dt.get_width(), dt.get_height()) - 1u;\n"
+	"  uint2 n = uint2(clamp(ceil(U.vp.zw * U.hs.zw), 1.0, 4.0));\n" /* 2x2 at half size, 4x4 at quarter */
 	"  float z = 1e30;\n"
-	"  for (uint k = 0; k < 4u; ++k) {\n"
-	"    float d = dt.read(min(b + uint2(k & 1u, k >> 1), hi));\n"
+	"  for (uint k = 0; k < n.x * n.y; ++k) {\n"
+	"    float d = dt.read(min(b + uint2(k % n.x, k / n.x), hi));\n"
 	/*
 	 * sky, or nothing drawn irradiance map texels across, inside the border
 	 * distance map texels across
@@ -345,37 +347,84 @@ static int ao_tex(id<MTLTexture> *t, uint32_t w, uint32_t h, MTLPixelFormat f)
 
 static void inverse4(const float *m, float *out);
 
+/* AO's skips: the reason now (NULL: it runs), and frames skipped so far */
+static struct {
+	const char *why;
+	uint32_t n;
+} g_ao_skip;
+
+/* A frame without AO. The log says when it stops, and when the reason moves. */
+static void ao_skipped(const char *why)
+{
+	if (!g_ao_skip.why)
+		g_ao_skip.n = 0;
+	if (g_ao_skip.why != why)
+		fprintf(stderr,
+			"[recomp] gfx: scene AO skipped: %s (from frame %llu)\n",
+			why, (unsigned long long)g_serial);
+	g_ao_skip.why = why;
+	g_ao_skip.n++;
+}
+
+/* A frame with AO. The log says when it runs after a skip. */
+static void ao_runs(void)
+{
+	if (g_ao_skip.why)
+		fprintf(stderr,
+			"[recomp] gfx: scene AO runs again after %u frames skipped\n",
+			g_ao_skip.n);
+	g_ao_skip.why = NULL;
+}
+
 /*
  * Scene done (gfx_scene_done): make this frame's AO from the zone's depth,
  * before post effects.
  */
 static void ao_make(GfxTex *color)
 {
-	if (g_fxs.scene_ao <= 0.0f || g_ao.noted != g_serial || !color ||
-	    color->tex != g_ao.rt || !ao_init())
+	const char *why = NULL;
+
+	if (g_fxs.scene_ao <= 0.0f)
+		why = "it is off (scene_ao 0)";
+	else if (g_ao.noted != g_serial)
+		why = "no zone draw this frame";
+	else if (!color || color->tex != g_ao.rt)
+		why = "the scene's target is not the zone's";
+	else if (!ao_init())
+		why = "its shaders did not build";
+	if (why) {
+		ao_skipped(why);
 		return;
+	}
 	int rays = ao_rays_q() && g_ao.rays && g_gi.as && g_gi.attr;
 	@autoreleasepool {
 		flush_pass();
 		/*
-		 * Half the viewport wide, and as tall as keeps texels square on
-		 * screen. The scene target can be a square stretched to the
-		 * window; the projection gives the window's shape.
+		 * Half (or a quarter, scene_ao_res) the viewport wide, and
+		 * as tall as keeps texels square on screen. The scene target
+		 * can be a square stretched to the window; the projection
+		 * gives the window's shape.
 		 */
 		const float *P = g_ao.proj;
-		uint32_t hw = (g_ao.vp[2] + 1) / 2;
+		uint32_t div = g_fxs.scene_ao_res >= 3.0f ? 4 : 2;
+		uint32_t hw = (g_ao.vp[2] + div - 1) / div;
 		float sq = P[5] != 0.0f ? fabsf(P[0] / P[5]) : 1.0f;
 		uint32_t hh = (uint32_t)((float)hw * sq + 0.5f);
 		if (hh > g_ao.vp[3])
 			hh = g_ao.vp[3];
-		if (hw < 8 || hh < 8)
+		if (hw < 8 || hh < 8) {
+			ao_skipped("the viewport is too small");
 			return;
+		}
 		int fresh = !g_ao.hist[0] || g_ao.hw != hw || g_ao.hh != hh;
 		if (!ao_tex(&g_ao.hz, hw, hh, MTLPixelFormatR32Float) ||
 		    !ao_tex(&g_ao.raw, hw, hh, MTLPixelFormatR16Float) ||
 		    !ao_tex(&g_ao.hist[0], hw, hh, MTLPixelFormatRGBA16Float) ||
-		    !ao_tex(&g_ao.hist[1], hw, hh, MTLPixelFormatRGBA16Float))
+		    !ao_tex(&g_ao.hist[1], hw, hh, MTLPixelFormatRGBA16Float)) {
+			ao_skipped("its textures could not be made");
 			return;
+		}
+		ao_runs();
 		g_ao.hw = hw, g_ao.hh = hh;
 		float vpm[16], iv[16];
 		mat_mul(vpm, g_ao.view, g_ao.proj);

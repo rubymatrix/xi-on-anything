@@ -881,6 +881,7 @@
         "scene_char_draw": "0x1002da20",
         "scene_char_draw_end": "0x1002eee3",
         "scene_env": "0x10627d5c",
+        "scene_clock": "0x10627d74",
         "scene_light_pool": "0x105fd298",
         "particle_world_pos": "0x10044a50",
         "particle_emit": "0x10049500"
@@ -1889,6 +1890,7 @@
         "scene_char_draw": "0x1002dc10",
         "scene_char_draw_end": "0x1002f0d3",
         "scene_env": "0x1065dcbc",
+        "scene_clock": "0x1065dcd0",
         "scene_light_pool": "0x106331f8",
         "particle_world_pos": "0x10044c40",
         "particle_emit": "0x100496f0",

@@ -401,6 +401,8 @@ typedef struct EnvLight {
 
 #endif /* HAVE_SCENE */
 #if defined(HAVE_SCENE) || defined(HAVE_CHARS)
+#include "sky.inc"
+
 /*
  * How much it is day, 0 to 1, eased through dusk and dawn. It comes from the
  * sun's height (the environment's +0xa4, placed by the clock). The game's y
@@ -418,7 +420,7 @@ static float scene_day(void)
 	gfx_set_fixed_light(rec && (rd8(rec) & 1));
 	if (rec && (rd8(rec) & 1))
 		return 1.0f;
-	float y = rdf32(env + 0xa4 + 4);
+	float y = sky_sun_y(env);
 	float t = (y + 0.05f) / 0.25f;
 	t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
 	return t * t * (3.0f - 2.0f * t);
@@ -482,9 +484,16 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	}
 	light_factor(L1);
 	dir_light(e->sun_dir, e->sun_col, L1);
+	sky_turn(e->sun_dir);
+	if (env) {
+		float k = sky_swap();
+
+		e->sun_col[0] *= k, e->sun_col[1] *= k, e->sun_col[2] *= k;
+	}
 	if (second) {
 		light_factor(L2);
 		dir_light(e->sun2_dir, e->sun2_col, L2);
+		sky_turn(e->sun2_dir);
 	}
 	color4(e->ambient, amb);
 	color4(e->fog_col, fogc);
@@ -492,6 +501,8 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	if (day < 1.0f)
 		night_grade(e->sun_col, day), night_grade(e->sun2_col, day),
 			night_grade(e->ambient, day);
+	/* no env: the manager's defaults, keyed by 1, never a guest pointer */
+	sky_colours(env ? env : 1, e->ambient, e->sun_col);
 	e->fog[0] = fstart, e->fog[1] = fend > fstart ? fend : fstart + 1.0f;
 	e->fog[2] =
 		gfx_fx_get("fog_modern") > 0.0f ?
@@ -552,13 +563,25 @@ static void chars_shadow_frame(GfxCharFrame *out, const GfxCharFrame *f);
  * environment's +0x14c). That is the sun while it is up, else the moon, which
  * the game eases 10% a frame. The maps are drawn from that light tilted south
  * and kept off the horizon (shadow_cast); the draws are lit by the light
- * itself. The direction is held until it turns scene_shadow_step degrees or
- * the sun and moon swap. Then every cascade is redrawn.
+ * itself.
+ *
+ * scene_shadow_roll picks how the maps follow the moving light:
+ * - 0: the direction is held until it turns scene_shadow_step degrees or the
+ *   sun and moon swap. Then every cascade is redrawn, one a frame.
+ * - 1: one cascade a frame, always, from that frame's light: 0, 1, 0, 2 ...
+ * - 2: cascade 0 every frame and one other a frame, round robin.
+ * - 3: cascade k when its own light is off by scene_shadow_fine x 2^k
+ *   degrees. Far cascades' shadows are far away, so they can lag more.
+ *   Cascade 0 when due, and at most one other a frame, the one furthest past
+ *   its step. Without gfx_shadow_multi, one cascade a frame in all.
+ * Each cascade keeps the light it was drawn from for its normal offset.
  *
  * A cascade's centre is the camera's place snapped to whole texels. It stays
  * until the camera moves a quarter of the cascade's reach. So texels never
- * slide under a still or turning camera, and the zone's layer is redrawn only
- * then, at most one cascade a frame, nearest first.
+ * slide under a still camera, and the zone's layer is redrawn then too,
+ * nearest first. After a camera jump, or with cascade 0 not drawn, every
+ * stale cascade is drawn at once where the back end can (gfx_shadow_multi).
+ * A new zone key without a jump keeps the old maps until each is redrawn.
  *
  * Casters are the zone's instances from both slots' arrays, not the game's
  * visible set, so what stands behind the camera casts too. Each uses the model
@@ -593,11 +616,14 @@ static struct {
 	float R[3], U[3],
 		F[3]; /* the light space: across, up, away from the light */
 	uint32_t stale; /* cascades to draw again: the light stepped */
-	uint32_t zone_key, size; /* what the cascades were drawn for */
+	uint32_t zone_key, size, nc; /* what the cascades were drawn for */
 	float far;
 	float centre[GFX_SHADOW_CASCADES][3]; /* in light space */
 	GfxShadowCascade c[GFX_SHADOW_CASCADES];
 	uint32_t frame; /* frame the zone layer was last drawn (one a frame) */
+	uint32_t next; /* roll: the next of cascades 1-3 */
+	float cam[3]; /* the camera last frame */
+	int cam_known;
 	int was_on;
 	int why; /* SUN_SEEN and the rest, as last told (sun_unseen) */
 	float up, turn; /* the light's own height (sine), shadow_turn's dip */
@@ -686,7 +712,7 @@ static void shadow_cast(float *c, const float *L)
 
 static float shadow_turn(uint32_t env)
 {
-	float t = fabsf(rdf32(env + 0xa4 + 4)) / SHADOW_TURN_DIP;
+	float t = fabsf(sky_sun_y(env)) / SHADOW_TURN_DIP;
 
 	t = t > 1.0f ? 1.0f : t;
 	return t * t * (3.0f - 2.0f * t);
@@ -730,10 +756,9 @@ static void shadow_fit(int i, const float *lc)
 	g_sh.centre[i][0] = cx, g_sh.centre[i][1] = cy, g_sh.centre[i][2] = cz;
 }
 
-/* Puts cascade i's casters from the zone into g_sh.world and g_sh.items. */
+/* Adds cascade i's casters from the zone to g_sh.world and g_sh.items. */
 static void shadow_gather(uint32_t mgr, int i, const float *cam)
 {
-	g_sh.nworld = 0, g_sh.items.n = 0;
 	const float *M = g_sh.c[i].lmat;
 	float edge =
 		1.0f + 16.0f / (float)g_sh.size; /* 8 texels past the side */
@@ -883,6 +908,96 @@ static void sun_unseen(int why)
 	gfx_set_sun_shadows_unseen(why != SUN_SEEN);
 }
 
+#define SHADOW_JUMP 20.0f /* camera move in a frame taken as a jump */
+
+/*
+ * Roll 3's pick. over[k] is how far cascade k's light is past its step (1:
+ * at it). Stale cascades count as furthest, nearest first.
+ */
+static uint32_t shadow_due(uint32_t nc, uint32_t stale, const float *over)
+{
+	uint32_t m = (stale & 1) || over[0] > 1.0f, k = 0;
+	float best = 1.0f;
+
+	if (m && !gfx_shadow_multi)
+		return 1;
+	for (uint32_t i = 1; i < nc; ++i) {
+		float o = stale >> i & 1 ? 1e9f - (float)i : over[i];
+
+		if (o > best) {
+			best = o;
+			k = i;
+		}
+	}
+	return k ? m | 1u << k : m;
+}
+
+/*
+ * The cascades to draw this frame. Stale ones come first, nearest first. Every
+ * stale one at once after a camera jump or with cascade 0 not drawn, where the
+ * back end can. Then scene_shadow_roll's own while the light moves.
+ */
+static uint32_t shadow_pick(uint32_t nc, int roll, int jumped, int moving,
+			    const float *over)
+{
+	uint32_t all = (1u << nc) - 1, stale = g_sh.stale & all, m = 0;
+
+	if (stale && gfx_shadow_multi && (jumped || !g_sh.c[0].valid))
+		return stale;
+	if (roll == 3)
+		return shadow_due(nc, stale, over);
+	if (!roll || !moving) {
+		for (uint32_t i = 0; i < nc && stale; ++i)
+			if (stale >> i & 1)
+				return 1u << i;
+		return 0;
+	}
+	if (roll == 2 || !(g_frame_no & 1) || nc == 1)
+		m = 1; /* cascade 0 */
+	if (nc > 1 && (roll == 2 || !m)) {
+		uint32_t k = 0;
+
+		for (uint32_t i = 1; i < nc && !k; ++i)
+			if (stale >> i & 1)
+				k = i;
+		if (!k) {
+			k = 1 + g_sh.next % (nc - 1);
+			g_sh.next = k;
+		}
+		m |= 1u << k;
+	}
+	if (stale & 1)
+		m |= 1;
+	if (!gfx_shadow_multi && m & 1)
+		m = 1;
+	return m;
+}
+
+/*
+ * Roll 3: how far each cascade's light (the one it was drawn from) is from
+ * the held one, in steps of scene_shadow_fine x 2^k degrees. The angle comes
+ * from the cross product: at these sizes a cosine cannot tell it from 0.
+ */
+static void shadow_over(float *over, uint32_t nc)
+{
+	float fine = gfx_fx_get("scene_shadow_fine") * 3.14159265f / 180.0f;
+
+	for (uint32_t i = 0; i < nc; ++i) {
+		float x[3];
+
+		if (!g_sh.c[i].valid) {
+			over[i] = 1e9f;
+			continue;
+		}
+		cross3(x, g_sh.L, g_sh.c[i].sdir);
+		float a = sqrtf(dot3(x, x));
+
+		over[i] = fine > 0.0f ? a / (fine * (float)(1u << i)) :
+			  a > 0.0f    ? 1e9f :
+					0.0f;
+	}
+}
+
 /*
  * Sets up this batch's shadows: the held light, the cascades, and which zone
  * layer to redraw. Off when the setting is off, the build lacks the
@@ -915,6 +1030,8 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		return;
 	}
 	float L[3] = { -d[0] / n, -d[1] / n, -d[2] / n }, C[3];
+
+	sky_turn(L);
 	float tsun = gfx_fx_get("scene_sun_test");
 
 	shadow_cast(C, L);
@@ -968,45 +1085,81 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 	float far = gfx_fx_get("scene_shadow_far");
 	far = far < 16.0f ? 16.0f : far;
 	uint32_t key = shadow_zone_key(mgr);
+	/* Fewer cascades end the shadows nearer: the last one's reach. */
+	float fnc = gfx_fx_get("scene_shadow_cascades");
+	uint32_t nc = fnc < 1.0f		? 1 :
+		      fnc > GFX_SHADOW_CASCADES ? GFX_SHADOW_CASCADES :
+						  (uint32_t)fnc;
+	uint32_t all = (1u << nc) - 1;
+
 	/*
 	 * The step shrinks as the light nears the horizon. A shadow's length
 	 * goes as 1 / tan(elevation), so at dawn a quarter degree moved long
 	 * shadows by several percent at once. Scale by sin(elevation) /
 	 * sin(30), at least a twentieth. The game's y points down, so the
 	 * light's height is |L.y|.
+	 *
+	 * It is never under one texel of the far cascade, seen across that
+	 * cascade (2 / size radians). sky_chase turns the light a little
+	 * every frame, and at dawn the shrunk step alone redrew every
+	 * cascade every few frames.
 	 */
 	float lift = fabsf(C[1]) / 0.5f;
 	float step = gfx_fx_get("scene_shadow_step") * 3.14159265f / 180.0f *
 		     (lift < 0.05f ? 0.05f :
 		      lift > 1.0f  ? 1.0f :
 				     lift);
-	if (!g_sh.was_on || key != g_sh.zone_key || size != g_sh.size ||
-	    far != g_sh.far) {
+	if (step >= 0.0f && step < 2.0f / (float)size)
+		step = 2.0f / (float)size;
+	float iv[16];
+
+	mat_inv(iv, view);
+	float cam[3] = { iv[12], iv[13], iv[14] };
+	float mv[3] = { cam[0] - g_sh.cam[0], cam[1] - g_sh.cam[1],
+			cam[2] - g_sh.cam[2] };
+	float jump2 = SHADOW_JUMP * SHADOW_JUMP;
+	int jumped = g_sh.cam_known && dot3(mv, mv) >= jump2;
+	int roll = (int)(gfx_fx_get("scene_shadow_roll") + 0.5f);
+	float moved[3];
+
+	memcpy(g_sh.cam, cam, sizeof(cam));
+	g_sh.cam_known = 1;
+	roll = roll < 0 ? 0 : roll > 3 ? 3 : roll;
+	if (roll == 2 && !gfx_shadow_multi)
+		roll = 1;
+	cross3(moved, C, g_sh.L);
+	if (!g_sh.was_on || size != g_sh.size || far != g_sh.far ||
+	    nc != g_sh.nc || (key != g_sh.zone_key && jumped)) {
 		/* Redraw everything. No cascade is valid until drawn. */
 		shadow_basis(C);
 		g_sh.zone_key = key, g_sh.size = size, g_sh.far = far;
+		g_sh.nc = nc;
 		memset(g_sh.c, 0, sizeof g_sh.c);
-		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
+		g_sh.stale = all;
+	} else if (key != g_sh.zone_key) {
+		/* The old maps stand until each is drawn again. */
+		shadow_basis(C);
+		g_sh.zone_key = key;
+		g_sh.stale = all;
+	} else if (roll) {
+		shadow_basis(C);
 	} else if (step < 0.0f ||
 		   dot3(C, g_sh.L) <
 			   cosf(step)) /* step < 0: every frame, to time it */
 	{
 		shadow_basis(
 			C); /* redraw one a frame, each with its old matrix */
-		g_sh.stale = (1u << GFX_SHADOW_CASCADES) - 1;
+		g_sh.stale = all;
 		++g_sh.count.steps;
 	}
 	g_sh.was_on = 1;
-	float iv[16];
-	mat_inv(iv, view);
-	float cam[3] = { iv[12], iv[13], iv[14] };
 	float lc[3] = { dot3(cam, g_sh.R), dot3(cam, g_sh.U),
 			dot3(cam, g_sh.F) };
 	/*
 	 * Redraw a cascade once the camera moves a quarter of its reach (in the
 	 * light space it was drawn in).
 	 */
-	for (int i = 0; i < GFX_SHADOW_CASCADES; ++i) {
+	for (uint32_t i = 0; i < nc; ++i) {
 		const GfxShadowCascade *c = &g_sh.c[i];
 		if (!c->valid || (g_sh.stale >> i & 1))
 			continue;
@@ -1022,18 +1175,50 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
 		    fabsf(q[2] - 0.5f) * c->depth > m)
 			g_sh.stale |= 1u << i;
 	}
-	if (g_sh.stale && g_sh.frame != g_frame_no) {
-		int i = 0;
-		while (!(g_sh.stale >> i & 1))
-			++i;
+	int turned = sqrtf(dot3(moved, moved)) > 1e-7f;
+	float over[GFX_SHADOW_CASCADES] = { 0 };
+
+	if (roll == 3)
+		shadow_over(over, nc);
+	uint32_t drawn = g_sh.frame != g_frame_no ?
+				 shadow_pick(nc, roll, jumped, turned, over) :
+				 0;
+
+	g_sh.nworld = 0;
+	g_sh.items.n = 0;
+	for (uint32_t i = 0; i < nc; ++i) {
+		if (!(drawn >> i & 1))
+			continue;
 		g_sh.stale &= ~(1u << i);
-		shadow_fit(i, lc);
-		shadow_gather(mgr, i, cam);
-		sf->redraw = i;
-		g_sh.frame = g_frame_no;
+		sf->item_at[i] = g_sh.items.n;
+		shadow_fit((int)i, lc);
+		memcpy(g_sh.c[i].sdir, g_sh.L, sizeof(g_sh.L));
+		g_sh.c[i].sdir[3] = 1.0f;
+		shadow_gather(mgr, (int)i, cam);
+		sf->item_n[i] = g_sh.items.n - sf->item_at[i];
+		if (sf->redraw < 0)
+			sf->redraw = (int32_t)i;
 		++g_sh.count.redraws;
 	}
-	sf->size = size, sf->ncascades = GFX_SHADOW_CASCADES, sf->nchar = 2;
+	if (drawn)
+		g_sh.frame = g_frame_no;
+	sf->redraw_mask = drawn;
+	if (gfx_tracing) {
+		static uint32_t frame, mask;
+		uint32_t bad = 0;
+
+		for (uint32_t i = 0; i < nc; ++i)
+			bad += !g_sh.c[i].valid;
+		/* Every batch of a frame: a later one draws none. */
+		if (frame != g_frame_no) {
+			frame = g_frame_no;
+			mask = 0;
+		}
+		mask |= drawn;
+		gfx_trace.scene.sh_invalid = (float)bad;
+		gfx_trace.scene.sh_redraw = (float)mask;
+	}
+	sf->size = size, sf->ncascades = nc, sf->nchar = 2;
 	memcpy(sf->dir, L, sizeof(L));
 	sf->dir[3] = 1.0f;
 	memcpy(sf->sdir, g_sh.L, sizeof(g_sh.L));
@@ -1077,12 +1262,17 @@ static void shadow_frame(GfxShadowFrame *sf, uint32_t mgr, const float *view)
  *
  * Each pool slot fades in when the game lights it, and out (at its last colour)
  * when the game puts it out, over scene_lamp_fade seconds, so dusk and dawn
- * don't pop. A fire-coloured lamp (red well over blue: torches, lanterns)
- * flickers by scene_lamp_flicker, with its own phase per slot. The pool's own
- * colours hold still frame to frame.
+ * don't pop. For LAMP_ZONE_IN seconds after the zone last changed, lamps come
+ * on at once: the zone is new, so its lamps were never off. A fire-coloured
+ * lamp (red well over blue: torches, lanterns) flickers by scene_lamp_flicker,
+ * with its own phase per slot. The pool's own colours hold still frame to
+ * frame.
  */
-static void lamps_frame(void)
+#define LAMP_ZONE_IN 3.0
+
+static void lamps_frame(uint32_t mgr)
 {
+	(void)mgr;
 	static uint32_t done;
 	if (done == g_frame_no)
 		return;
@@ -1090,15 +1280,25 @@ static void lamps_frame(void)
 	static GfxWorldLight lamps[256], last[256];
 	static float level[256];
 	static uint64_t t_last;
+
+	g_lamp_nfaded = 0;
 	uint64_t now = gfx_now_ns();
 	float dt = t_last ? (float)((double)(now - t_last) * 1e-9) : 0.0f;
 	t_last = now;
 	dt = dt > 0.25f ? 0.25f : dt;
 	uint32_t n = 0;
 #ifdef FFXI_SCENE_LIGHT_POOL
+	static uint32_t zone;
+	static uint64_t zone_at;
+	uint32_t key = shadow_zone_key(mgr);
+
+	if (key != zone)
+		zone = key, zone_at = now;
+	int zone_in = (double)(now - zone_at) * 1e-9 < LAMP_ZONE_IN;
+
 	if (gfx_fx_get("scene_lamps") > 0.0f) {
 		float fade = gfx_fx_get("scene_lamp_fade"),
-		      step = fade > 0.01f ? dt / fade : 1.0f;
+		      step = fade > 0.01f && !zone_in ? dt / fade : 1.0f;
 		float fl = gfx_fx_get("scene_lamp_flicker"),
 		      ts = (float)fmod((double)now * 1e-9, 1000.0);
 		uint32_t l = g_scratch + 0x180;
@@ -1147,6 +1347,16 @@ static void lamps_frame(void)
 			*w = last[i];
 			float k =
 				level[i] * level[i] * (3.0f - 2.0f * level[i]);
+			if (g_lamp_nfaded < GI_LAMPS) {
+				uint32_t j = g_lamp_nfaded++;
+				GfxWorldLight *g = &g_lamp_faded[j];
+
+				*g = *w;
+				for (int c = 0; c < 3; ++c) {
+					g->diffuse[c] *= k;
+					g->ambient[c] *= k;
+				}
+			}
 			if (fl > 0.0f &&
 			    w->diffuse[0] > 1.5f * w->diffuse[2] + 0.05f) {
 				float ph = (float)i * 2.399f;
@@ -1161,6 +1371,130 @@ static void lamps_frame(void)
 	}
 #endif
 	gfx_lamps(lamps, n);
+}
+
+/*
+ * The zone-in veil (scene_veil, gfx_scene_done). A zone shows before its light
+ * is ready: shadow cascades still to draw, no occlusion from a frame before,
+ * bounce light not yet traced. The scene is held black until those are
+ * ready, then fades in over VEIL_FADE seconds. VEIL_MAX bounds the hold.
+ *
+ * It holds when the zone is drawn again after VEIL_GAP frames without it (the
+ * first zone after the lobby, a slow zone change). It also holds when the
+ * zone's key changes while the camera jumps VEIL_JUMP or more, the frame
+ * before, that frame or the next. A quick zone change draws again within
+ * VEIL_GAP frames, but always moves the camera.
+ */
+#define VEIL_GAP 10
+#define VEIL_FADE 0.35
+#define VEIL_MAX 2.5
+#define VEIL_JUMP 20.0f
+
+static struct {
+	int ran, held;
+	uint32_t drawn_at, held_at, ticked; /* frames */
+	uint64_t since, last; /* ns: the hold's start, the last call */
+	float k, shown;
+	uint32_t key, key_at; /* the zone's key, the frame it last changed */
+	uint32_t old_key;
+	int cam_known, told; /* told: the key change was logged */
+	float cam[3], jump; /* the camera last frame; the change's largest */
+	float last_jump; /* the camera's move the frame before */
+} g_veil;
+
+static void veil_hold(uint64_t now)
+{
+	g_veil.held = 1;
+	g_veil.held_at = g_frame_no;
+	g_veil.since = now;
+	g_veil.k = 0.0f;
+}
+
+/*
+ * A zone key change with a camera jump the frame before, this frame or the
+ * next holds the veil.
+ * Each change is logged once, when it is decided.
+ */
+static void veil_key(uint32_t mgr, uint64_t now)
+{
+	uint32_t key = shadow_zone_key(mgr);
+	float cam[3] = { rdf32(mgr + MGR_CAM), rdf32(mgr + MGR_CAM + 4),
+			 rdf32(mgr + MGR_CAM + 8) };
+	float d[3] = { cam[0] - g_veil.cam[0], cam[1] - g_veil.cam[1],
+		       cam[2] - g_veil.cam[2] };
+	float jump = g_veil.cam_known ? sqrtf(dot3(d, d)) : 0.0f;
+
+	float before = g_veil.last_jump;
+
+	memcpy(g_veil.cam, cam, sizeof(cam));
+	g_veil.cam_known = 1;
+	g_veil.last_jump = jump;
+	if (key != g_veil.key) {
+		g_veil.old_key = g_veil.key;
+		g_veil.key = key;
+		g_veil.key_at = g_frame_no;
+		g_veil.jump = before;
+		g_veil.told = 0;
+	}
+	if (g_veil.told || g_frame_no - g_veil.key_at > 1)
+		return;
+	g_veil.jump = fmaxf(g_veil.jump, jump);
+	if (g_veil.jump >= VEIL_JUMP && !g_veil.held)
+		veil_hold(now);
+	if (g_veil.jump < VEIL_JUMP && g_frame_no == g_veil.key_at)
+		return; /* the camera may jump next frame */
+	g_veil.told = 1;
+	rt_log("[recomp] scene: zone key %08x -> %08x, camera jumped %.1f, veil %s\n",
+	       g_veil.old_key, key, (double)g_veil.jump,
+	       g_veil.held ? "held" : "not held");
+}
+
+/* The zone's light is ready: its shadows drawn, its bounce light traced. */
+static int veil_ready(uint32_t mgr)
+{
+	if (g_frame_no - g_veil.held_at < 2) /* occlusion from a frame before */
+		return 0;
+	if (g_sh.was_on && g_sh.stale)
+		return 0;
+	int gi = gfx_fx_get("scene_gi") > 0.0f ||
+		 (gfx_fx_get("scene_ao") > 0.0f &&
+		  gfx_fx_get("scene_ao_q") >= 2.5f);
+
+	return !gi || (g_gi.given == shadow_zone_key(mgr) &&
+		       g_gi.sent_frame < g_frame_no);
+}
+
+/* Once a frame: drawn says the zone was drawn this frame. */
+static void veil_frame(uint32_t mgr, int drawn)
+{
+	uint64_t now = gfx_now_ns();
+	double dt = g_veil.last ? (double)(now - g_veil.last) * 1e-9 : 0.0;
+
+	g_veil.last = now;
+	g_veil.ticked = g_frame_no;
+	if (drawn) {
+		if (!g_veil.ran || g_frame_no - g_veil.drawn_at > VEIL_GAP)
+			veil_hold(now);
+		g_veil.ran = 1;
+		g_veil.drawn_at = g_frame_no;
+		veil_key(mgr, now);
+	}
+	if (g_veil.held && ((drawn && veil_ready(mgr)) ||
+			    (double)(now - g_veil.since) * 1e-9 > VEIL_MAX)) {
+		g_veil.held = 0;
+		rt_log("[recomp] scene: zone-in veil lifted after %.2f s\n",
+		       (double)(now - g_veil.since) * 1e-9);
+	}
+	if (!g_veil.held && g_veil.k < 1.0f)
+		g_veil.k = fminf(g_veil.k + (float)(dt / VEIL_FADE), 1.0f);
+	float k = g_veil.k * g_veil.k * (3.0f - 2.0f * g_veil.k);
+
+	if (k != g_veil.shown) {
+		g_veil.shown = k;
+		gfx_fx_set("scene_veil", k);
+	}
+	if (gfx_tracing)
+		gfx_trace.scene.veil = k;
 }
 
 static void flush(void)
@@ -1251,7 +1585,8 @@ static void flush(void)
 	sf.chars = have_chars && sf.dir[3] > 0.0f ? &scf : NULL;
 	gfx_shadow_begin(sf.dir[3] > 0.0f ? &sf : NULL);
 	gi_frame(mgr, g_npicks ? &g_inst[0] : NULL);
-	lamps_frame();
+	lamps_frame(mgr);
+	veil_frame(mgr, total > 0);
 	if (total)
 		gfx_world_draw(&f);
 	if (have_chars && cf.nitem)
@@ -1504,6 +1839,7 @@ static void state_light(GfxCharLight *o, uint32_t l, float scale)
 		if (n > 0.0f)
 			o->dir[0] = -x / n, o->dir[1] = -y / n,
 			o->dir[2] = -z / n, o->dir[3] = 1.0f;
+		sky_turn(o->dir);
 	} else if (type == 1 && rdf32(l + 0x4c) > 0.0f &&
 		   rdf32(l + 0x5c) > 0.0f) {
 		o->pos[0] = rdf32(l + 0x34), o->pos[1] = rdf32(l + 0x38),
@@ -2207,7 +2543,10 @@ static void mesh_draw(Guest *g)
 	int self = rd8(FFXI_SCENE_SHADOW_MODE) == 1;
 	g_self_n = 0;
 #endif
+	gfx_cpu_enter(GFX_CPU_SCENE);
 	int took = chars_take(g, res, model);
+
+	gfx_cpu_leave(GFX_CPU_SCENE);
 #if defined(HAVE_SELF)
 	if (took && self)
 		self_keep(n0);
@@ -2597,18 +2936,21 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
  */
 static void world_flush(void)
 {
+	gfx_cpu_enter(GFX_CPU_SCENE);
 #ifdef HAVE_SCENE
 #ifdef HAVE_CHARS
 	if (g_on || !g_chars_only)
 #endif
 	{
 		flush();
+		gfx_cpu_leave(GFX_CPU_SCENE);
 		return;
 	}
 #endif
 #ifdef HAVE_CHARS
 	chars_flush();
 #endif
+	gfx_cpu_leave(GFX_CPU_SCENE);
 }
 #endif
 
@@ -2687,6 +3029,8 @@ void scene_frame(void)
 #ifdef HAVE_SCENE
 	if (g_pending)
 		flush(); /* d3d8 flushes before Present; no draw after walk */
+	if (g_veil.ticked != g_frame_no) /* no zone this frame */
+		veil_frame(rd32(FFXI_SCENE_MGR), 0);
 	g_npicks = 0, g_opaque.n = g_blend.n = g_late.n = 0, g_pending = 0;
 	CHARS_RESET();
 	CHARS_SHADOW_RESET();
@@ -2718,6 +3062,11 @@ void scene_frame(void)
 		       want == 1 ? "the scene renderer, lit per vertex" :
 				   "the game");
 	g_on = want;
+	if (!g_on && g_veil.shown < 1.0f) { /* the game's own draws: no veil */
+		memset(&g_veil, 0, sizeof(g_veil));
+		g_veil.shown = 1.0f;
+		gfx_fx_set("scene_veil", 1.0f);
+	}
 #ifdef HAVE_CHARS
 	if (g_on)
 		chars_frame();
