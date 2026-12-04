@@ -7116,14 +7116,16 @@ static const char WORLD_MSL[] =
 	"  if (!(saturate(4.0 * t.sample(s, i.uv).a * i.a) * 255.0 > 96.0)) discard_fragment();\n"
 	"}\n";
 
+/* A scene renderer pipeline (scene_pipe_start). */
+typedef struct ScenePipe {
+	uint64_t key;
+	void *_Atomic p; /* NULL while building, PIPE_FAILED, or the pipeline */
+} ScenePipe;
 static struct {
 	int tried;
 	id<MTLLibrary> lib;
 	MTLVertexDescriptor *vd;
-	struct {
-		uint64_t key;
-		id<MTLRenderPipelineState> p;
-	} pipe[128];
+	ScenePipe pipe[128];
 	uint32_t npipe;
 	id<MTLDepthStencilState> ds[2]; /* opaque (depth written), blended */
 } g_world;
@@ -7352,6 +7354,151 @@ void gfx_world_time(int pass)
 	g_pass_next = pass == 1 ? GFX_PASS_WORLD :
 		      pass == 2 ? GFX_PASS_CHARS :
 				  -1;
+}
+
+/*
+ * The scene renderer's pipelines (world_pipe, chars_pipe). A new key builds
+ * in the background. Its draws use the nearest ready variant meanwhile (fewer
+ * effects), or are skipped when there is none. Keys built are kept in a file
+ * and built again at start-up (scene_pipes_prewarm). FFXI_SCENE_PIPE_SYNC=1
+ * builds them in place, the game waiting.
+ */
+static char g_scene_pipe_file[1024];
+
+static int scene_pipe_sync(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_SCENE_PIPE_SYNC");
+
+		on = (e && *e && strcmp(e, "0")) || g_sync_pipelines;
+	}
+	return on;
+}
+
+static ScenePipe *scene_pipe_find(ScenePipe *v, uint32_t n, uint64_t key)
+{
+	for (uint32_t i = 0; i < n; ++i)
+		if (v[i].key == key)
+			return &v[i];
+	return NULL;
+}
+
+/*
+ * key's pipeline when ready, else the ready one sharing the most key bits
+ * among those equal to key's in same.
+ */
+static id<MTLRenderPipelineState> scene_pipe_near(ScenePipe *v, uint32_t n,
+						  uint64_t key, uint64_t same)
+{
+	void *best = NULL;
+	int score = -1;
+
+	for (uint32_t i = 0; i < n; ++i) {
+		void *p = atomic_load(&v[i].p);
+		int sc;
+
+		if (!p || p == PIPE_FAILED || ((v[i].key ^ key) & same))
+			continue;
+		if (v[i].key == key)
+			return (id<MTLRenderPipelineState>)p;
+		sc = __builtin_popcountll(~(v[i].key ^ key));
+		if (sc > score)
+			score = sc, best = p;
+	}
+	return (id<MTLRenderPipelineState>)best;
+}
+
+static void scene_pipe_failed(NSError *err, const char *what)
+{
+	__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED);
+	fprintf(stderr, "[recomp] gfx: scene renderer %s pipeline failed: %s\n",
+		what, err ? [[err localizedDescription] UTF8String] : "?");
+}
+
+/* Build e's pipeline from pd (nil: its functions failed with err). */
+static void scene_pipe_start(ScenePipe *e, MTLRenderPipelineDescriptor *pd,
+			     NSError *err, const char *what)
+{
+	if (!pd) {
+		scene_pipe_failed(err, what);
+		atomic_store(&e->p, PIPE_FAILED);
+		return;
+	}
+	if (scene_pipe_sync()) {
+		id<MTLRenderPipelineState> p = [made(FX_MADE_PIPELINE, what)
+			newRenderPipelineStateWithDescriptor:pd
+						       error:&err];
+		if (!p)
+			scene_pipe_failed(err, what);
+		atomic_store(&e->p, p ? (void *)p : PIPE_FAILED);
+		return;
+	}
+	[made(FX_MADE_PIPELINE, what)
+		newRenderPipelineStateWithDescriptor:pd
+				   completionHandler:^(
+					   id<MTLRenderPipelineState> p,
+					   NSError *error) {
+					   if (!p)
+						   scene_pipe_failed(error,
+								     what);
+					   atomic_store(&e->p,
+							p ? (void *)[p retain] :
+							    PIPE_FAILED);
+				   }];
+}
+
+#define SCENE_PIPE_MAGIC 0x314E4353u /* "SCN1" */
+
+/* Add a key to the file, to be built at the next start-up. */
+static void scene_pipe_record(uint32_t kind, uint64_t key)
+{
+	if (!g_scene_pipe_file[0] || scene_pipe_sync())
+		return;
+	dispatch_async(g_pipe_file_queue, ^{
+		FILE *f = fopen(g_scene_pipe_file, "ab");
+		uint32_t h[2] = { SCENE_PIPE_MAGIC, kind };
+
+		if (!f)
+			return;
+		fwrite(h, 4, 2, f);
+		fwrite(&key, 8, 1, f);
+		fclose(f);
+	});
+}
+
+static int world_init(void);
+static int chars_init(void);
+static id<MTLRenderPipelineState> world_pipe(uint64_t key, int record);
+static id<MTLRenderPipelineState> chars_pipe(uint64_t key, int record);
+
+/* At start-up: the scene renderer's libraries, and the keys built before. */
+static void scene_pipes_prewarm(void)
+{
+	char path[900];
+	uint32_t h[2], n = 0;
+	uint64_t key;
+	FILE *f;
+
+	if (scene_pipe_sync() || !cache_dir(path, sizeof path))
+		return;
+	snprintf(g_scene_pipe_file, sizeof g_scene_pipe_file,
+		 "%s/scene_pipelines.v1", path);
+	f = fopen(g_scene_pipe_file, "rb");
+	if (!f)
+		return;
+	while (fread(h, 4, 2, f) == 2 && h[0] == SCENE_PIPE_MAGIC &&
+	       h[1] <= 1 && fread(&key, 8, 1, f) == 1) {
+		if (h[1] == 0 && world_init())
+			world_pipe(key, 0), n++;
+		else if (h[1] == 1 && chars_init())
+			chars_pipe(key, 0), n++;
+	}
+	fclose(f);
+	fprintf(stderr,
+		"[recomp] gfx: building %u scene renderer pipelines in the background\n",
+		n);
 }
 
 static int world_init(void)
@@ -7679,31 +7826,22 @@ static void sh_constants(MTLFunctionConstantValues *fc, int32_t sv, int at)
 		     atIndex:(NSUInteger)at + 3];
 }
 
-static id<MTLRenderPipelineState>
-world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
-	       int spec, int lamps, MTLPixelFormat color, MTLPixelFormat depth,
-	       MTLPixelFormat stencil)
+/* World pipeline key fields (world_pipeline) */
+#define WK_COLOR(k) ((MTLPixelFormat)(((k) >> 3) & 0x3ff))
+#define WK_DEPTH(k) ((MTLPixelFormat)(((k) >> 13) & 0x3ff))
+
+/* Start building the world pipeline for key (world_pipeline's layout). */
+static void world_start(ScenePipe *e)
 {
-	int32_t sv = shadow ? sh_variant(0) : 0;
-	uint64_t key = (uint64_t)pixel | (uint64_t)atest << 1 |
-		       (uint64_t)blend << 2 | (uint64_t)color << 3 |
-		       (uint64_t)depth << 13 |
-		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 23 |
-		       (uint64_t)shadow << 24 | (uint64_t)gi << 25 |
-		       (uint64_t)ao << 26 | (uint64_t)spec << 27 |
-		       (uint64_t)lamps << 28 | (uint64_t)sv << 29;
-	for (uint32_t i = 0; i < g_world.npipe; ++i)
-		if (g_world.pipe[i].key == key)
-			return g_world.pipe[i].p;
-	if (g_world.npipe == sizeof g_world.pipe / sizeof g_world.pipe[0])
-		return nil;
-	id<MTLRenderPipelineState> p = nil;
+	uint64_t k = e->key;
+	MTLPixelFormat depth = WK_DEPTH(k);
+
 	@autoreleasepool {
 		MTLFunctionConstantValues *fc =
 			[[MTLFunctionConstantValues alloc] init];
-		bool bp = pixel != 0, ba = atest != 0, bs = shadow != 0,
-		     bg = gi != 0, bo = ao != 0, bsp = spec != 0,
-		     bl = lamps != 0;
+		bool bp = k & 1, ba = (k >> 1) & 1, bs = (k >> 24) & 1,
+		     bg = (k >> 25) & 1, bo = (k >> 26) & 1,
+		     bsp = (k >> 27) & 1, bl = (k >> 28) & 1;
 		[fc setConstantValue:&bp type:MTLDataTypeBool atIndex:0];
 		[fc setConstantValue:&ba type:MTLDataTypeBool atIndex:1];
 		[fc setConstantValue:&bs type:MTLDataTypeBool atIndex:2];
@@ -7711,7 +7849,7 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 		[fc setConstantValue:&bo type:MTLDataTypeBool atIndex:4];
 		[fc setConstantValue:&bsp type:MTLDataTypeBool atIndex:5];
 		[fc setConstantValue:&bl type:MTLDataTypeBool atIndex:6];
-		sh_constants(fc, sv, 7);
+		sh_constants(fc, (int32_t)(k >> 29), 7);
 		NSError *err = nil;
 		id<MTLFunction> vf = [g_world.lib
 			newFunctionWithName:@"world_vs"
@@ -7729,8 +7867,8 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 		pd.vertexDescriptor = g_world.vd;
 		MTLRenderPipelineColorAttachmentDescriptor *c =
 			pd.colorAttachments[0];
-		c.pixelFormat = color;
-		if (blend) {
+		c.pixelFormat = WK_COLOR(k);
+		if ((k >> 2) & 1) {
 			c.blendingEnabled = YES;
 			c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor =
 				MTLBlendFactorSourceAlpha;
@@ -7739,26 +7877,49 @@ world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
 					MTLBlendFactorOneMinusSourceAlpha;
 		}
 		pd.depthAttachmentPixelFormat = depth;
-		pd.stencilAttachmentPixelFormat = stencil;
-		if (vf && ff)
-			p = [made(FX_MADE_PIPELINE, "world")
-				newRenderPipelineStateWithDescriptor:pd
-							       error:&err];
-		if (!p)
-			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
-				fprintf(stderr,
-					"[recomp] gfx: scene renderer pipeline failed: %s\n",
-					err ? [[err localizedDescription]
-						      UTF8String] :
-					      "?");
+		pd.stencilAttachmentPixelFormat =
+			(k >> 23) & 1 ? depth : MTLPixelFormatInvalid;
+		scene_pipe_start(e, vf && ff ? pd : nil, err, "world");
 		[vf release];
 		[ff release];
 		[pd release];
 	}
-	if (p)
-		g_world.pipe[g_world.npipe].key = key,
-		g_world.pipe[g_world.npipe++].p = p;
-	return p;
+}
+
+/*
+ * The world pipeline for key, started if new. While it builds, the nearest
+ * ready one with the same blending and formats; nil if none.
+ */
+static id<MTLRenderPipelineState> world_pipe(uint64_t key, int record)
+{
+	ScenePipe *e = scene_pipe_find(g_world.pipe, g_world.npipe, key);
+
+	if (!e && g_world.npipe < sizeof g_world.pipe / sizeof *g_world.pipe) {
+		e = &g_world.pipe[g_world.npipe++];
+		e->key = key;
+		world_start(e);
+		if (record)
+			scene_pipe_record(0, key);
+	}
+	return scene_pipe_near(g_world.pipe, g_world.npipe, key,
+			       (1ull << 24) - 1);
+}
+
+static id<MTLRenderPipelineState>
+world_pipeline(int pixel, int atest, int blend, int shadow, int gi, int ao,
+	       int spec, int lamps, MTLPixelFormat color, MTLPixelFormat depth,
+	       MTLPixelFormat stencil)
+{
+	int32_t sv = shadow ? sh_variant(0) : 0;
+	uint64_t key = (uint64_t)pixel | (uint64_t)atest << 1 |
+		       (uint64_t)blend << 2 | (uint64_t)color << 3 |
+		       (uint64_t)depth << 13 |
+		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 23 |
+		       (uint64_t)shadow << 24 | (uint64_t)gi << 25 |
+		       (uint64_t)ao << 26 | (uint64_t)spec << 27 |
+		       (uint64_t)lamps << 28 | (uint64_t)sv << 29;
+
+	return world_pipe(key, 1);
 }
 
 static void mat_mul(float *out, const float *a,
@@ -8312,10 +8473,7 @@ static struct {
 	int tried;
 	id<MTLLibrary> lib;
 	MTLVertexDescriptor *vd;
-	struct {
-		uint64_t key;
-		id<MTLRenderPipelineState> p;
-	} pipe[48];
+	ScenePipe pipe[96];
 	uint32_t npipe;
 	id<MTLDepthStencilState> ds;
 } g_chars;
@@ -8350,35 +8508,23 @@ static int chars_init(void)
 	return 1;
 }
 
-static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
-						 int spec, int lamps,
-						 MTLPixelFormat color,
-						 MTLPixelFormat depth,
-						 MTLPixelFormat stencil)
+/* Start building the characters' pipeline for key (chars_pipeline's). */
+static void chars_start(ScenePipe *e)
 {
-	int32_t sv = shadow ? sh_variant(1) : 0;
-	uint64_t key = (uint64_t)color | (uint64_t)depth << 10 |
-		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 20 |
-		       (uint64_t)shadow << 21 | (uint64_t)gi << 22 |
-		       (uint64_t)ao << 23 | (uint64_t)spec << 24 |
-		       (uint64_t)lamps << 25 | (uint64_t)sv << 26;
-	for (uint32_t i = 0; i < g_chars.npipe; ++i)
-		if (g_chars.pipe[i].key == key)
-			return g_chars.pipe[i].p;
-	if (g_chars.npipe == sizeof g_chars.pipe / sizeof g_chars.pipe[0])
-		return nil;
-	id<MTLRenderPipelineState> p = nil;
+	uint64_t k = e->key;
+	MTLPixelFormat depth = (MTLPixelFormat)((k >> 10) & 0x3ff);
+
 	@autoreleasepool {
 		MTLFunctionConstantValues *fc =
 			[[MTLFunctionConstantValues alloc] init];
-		bool bs = shadow != 0, bg = gi != 0, bo = ao != 0,
-		     bsp = spec != 0, bl = lamps != 0;
+		bool bs = (k >> 21) & 1, bg = (k >> 22) & 1, bo = (k >> 23) & 1,
+		     bsp = (k >> 24) & 1, bl = (k >> 25) & 1;
 		[fc setConstantValue:&bs type:MTLDataTypeBool atIndex:0];
 		[fc setConstantValue:&bg type:MTLDataTypeBool atIndex:1];
 		[fc setConstantValue:&bo type:MTLDataTypeBool atIndex:2];
 		[fc setConstantValue:&bsp type:MTLDataTypeBool atIndex:3];
 		[fc setConstantValue:&bl type:MTLDataTypeBool atIndex:4];
-		sh_constants(fc, sv, 5);
+		sh_constants(fc, (int32_t)(k >> 26), 5);
 		NSError *err = nil;
 		id<MTLFunction> vf = [g_chars.lib newFunctionWithName:@"char_vs"
 						       constantValues:fc
@@ -8392,28 +8538,48 @@ static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
 		pd.vertexFunction = vf;
 		pd.fragmentFunction = ff;
 		pd.vertexDescriptor = g_chars.vd;
-		pd.colorAttachments[0].pixelFormat = color;
+		pd.colorAttachments[0].pixelFormat =
+			(MTLPixelFormat)(k & 0x3ff);
 		pd.depthAttachmentPixelFormat = depth;
-		pd.stencilAttachmentPixelFormat = stencil;
-		if (vf && ff)
-			p = [made(FX_MADE_PIPELINE, "chars")
-				newRenderPipelineStateWithDescriptor:pd
-							       error:&err];
-		if (!p)
-			__atomic_fetch_add(&g_failures, 1, __ATOMIC_RELAXED),
-				fprintf(stderr,
-					"[recomp] gfx: scene renderer characters pipeline failed: %s\n",
-					err ? [[err localizedDescription]
-						      UTF8String] :
-					      "?");
+		pd.stencilAttachmentPixelFormat =
+			(k >> 20) & 1 ? depth : MTLPixelFormatInvalid;
+		scene_pipe_start(e, vf && ff ? pd : nil, err, "characters");
 		[vf release];
 		[ff release];
 		[pd release];
 	}
-	if (p)
-		g_chars.pipe[g_chars.npipe].key = key,
-		g_chars.pipe[g_chars.npipe++].p = p;
-	return p;
+}
+
+/* As world_pipe, for the characters. */
+static id<MTLRenderPipelineState> chars_pipe(uint64_t key, int record)
+{
+	ScenePipe *e = scene_pipe_find(g_chars.pipe, g_chars.npipe, key);
+
+	if (!e && g_chars.npipe < sizeof g_chars.pipe / sizeof *g_chars.pipe) {
+		e = &g_chars.pipe[g_chars.npipe++];
+		e->key = key;
+		chars_start(e);
+		if (record)
+			scene_pipe_record(1, key);
+	}
+	return scene_pipe_near(g_chars.pipe, g_chars.npipe, key,
+			       (1ull << 21) - 1);
+}
+
+static id<MTLRenderPipelineState> chars_pipeline(int shadow, int gi, int ao,
+						 int spec, int lamps,
+						 MTLPixelFormat color,
+						 MTLPixelFormat depth,
+						 MTLPixelFormat stencil)
+{
+	int32_t sv = shadow ? sh_variant(1) : 0;
+	uint64_t key = (uint64_t)color | (uint64_t)depth << 10 |
+		       (uint64_t)(stencil != MTLPixelFormatInvalid) << 20 |
+		       (uint64_t)shadow << 21 | (uint64_t)gi << 22 |
+		       (uint64_t)ao << 23 | (uint64_t)spec << 24 |
+		       (uint64_t)lamps << 25 | (uint64_t)sv << 26;
+
+	return chars_pipe(key, 1);
 }
 
 int gfx_chars_env(void)
@@ -14117,6 +14283,7 @@ int gfx_init(void *window, int vsync)
 			"ffxi.pipeline-cache", DISPATCH_QUEUE_SERIAL);
 		if (!g_sync_pipelines)
 			prewarm_pipelines();
+		scene_pipes_prewarm();
 		MTLRenderPipelineDescriptor *pd =
 			[[MTLRenderPipelineDescriptor alloc] init];
 		id<MTLFunction> vf = [g_util newFunctionWithName:@"present_vs"],
