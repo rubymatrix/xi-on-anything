@@ -347,29 +347,53 @@ static int ao_tex(id<MTLTexture> *t, uint32_t w, uint32_t h, MTLPixelFormat f)
 
 static void inverse4(const float *m, float *out);
 
+/* AO's skips: the reason now (NULL: it runs), and frames skipped so far */
+static struct {
+	const char *why;
+	uint32_t n;
+} g_ao_skip;
+
+/* A frame without AO. The log says when it stops, and when the reason moves. */
+static void ao_skipped(const char *why)
+{
+	if (!g_ao_skip.why)
+		g_ao_skip.n = 0;
+	if (g_ao_skip.why != why)
+		fprintf(stderr,
+			"[recomp] gfx: scene AO skipped: %s (from frame %llu)\n",
+			why, (unsigned long long)g_serial);
+	g_ao_skip.why = why;
+	g_ao_skip.n++;
+}
+
+/* A frame with AO. The log says when it runs after a skip. */
+static void ao_runs(void)
+{
+	if (g_ao_skip.why)
+		fprintf(stderr,
+			"[recomp] gfx: scene AO runs again after %u frames skipped\n",
+			g_ao_skip.n);
+	g_ao_skip.why = NULL;
+}
+
 /*
  * Scene done (gfx_scene_done): make this frame's AO from the zone's depth,
  * before post effects.
  */
 static void ao_make(GfxTex *color)
 {
-	static unsigned said; /* each reason is logged once */
 	const char *why = NULL;
-	unsigned bit = 0;
 
 	if (g_fxs.scene_ao <= 0.0f)
-		return;
-	if (g_ao.noted != g_serial)
-		why = "no zone draw this frame", bit = 1;
+		why = "it is off (scene_ao 0)";
+	else if (g_ao.noted != g_serial)
+		why = "no zone draw this frame";
 	else if (!color || color->tex != g_ao.rt)
-		why = "the scene's target is not the zone's", bit = 2;
+		why = "the scene's target is not the zone's";
 	else if (!ao_init())
-		why = "its shaders did not build", bit = 4;
+		why = "its shaders did not build";
 	if (why) {
-		if (!(said & bit))
-			fprintf(stderr, "[recomp] gfx: scene AO skipped: %s\n",
-				why);
-		said |= bit;
+		ao_skipped(why);
 		return;
 	}
 	int rays = ao_rays_q() && g_ao.rays && g_gi.as && g_gi.attr;
@@ -388,14 +412,19 @@ static void ao_make(GfxTex *color)
 		uint32_t hh = (uint32_t)((float)hw * sq + 0.5f);
 		if (hh > g_ao.vp[3])
 			hh = g_ao.vp[3];
-		if (hw < 8 || hh < 8)
+		if (hw < 8 || hh < 8) {
+			ao_skipped("the viewport is too small");
 			return;
+		}
 		int fresh = !g_ao.hist[0] || g_ao.hw != hw || g_ao.hh != hh;
 		if (!ao_tex(&g_ao.hz, hw, hh, MTLPixelFormatR32Float) ||
 		    !ao_tex(&g_ao.raw, hw, hh, MTLPixelFormatR16Float) ||
 		    !ao_tex(&g_ao.hist[0], hw, hh, MTLPixelFormatRGBA16Float) ||
-		    !ao_tex(&g_ao.hist[1], hw, hh, MTLPixelFormatRGBA16Float))
+		    !ao_tex(&g_ao.hist[1], hw, hh, MTLPixelFormatRGBA16Float)) {
+			ao_skipped("its textures could not be made");
 			return;
+		}
+		ao_runs();
 		g_ao.hw = hw, g_ao.hh = hh;
 		float vpm[16], iv[16];
 		mat_mul(vpm, g_ao.view, g_ao.proj);
