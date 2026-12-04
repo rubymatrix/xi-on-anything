@@ -790,9 +790,14 @@ static void fx_layers_apply(void)
 			layers);
 }
 
+static void fx_change_open(void);
+
 void gfx_fx_set(const char *key, float v)
 {
 	float *p = fx_setting(key);
+
+	if (p && *p != v && strcmp(key, "scene_veil"))
+		fx_change_open();
 	if (p)
 		*p = v;
 	/* (the zone-in veil sets its key every frame) */
@@ -851,8 +856,13 @@ static void fx_file_set(size_t i, float v, uint8_t *seen)
 	seen[i] = 1;
 }
 
-/* The change being watched: its keys, frames left, and what was made */
+/*
+ * The change being watched: the settings before it, frames left, and what was
+ * made. The menu sets keys live (gfx_fx_set) before it writes the file, so
+ * the watch opens at the first set, and the keys come from base.
+ */
 static struct {
+	float base[FX_NSETTINGS];
 	char keys[512];
 	uint32_t left; /* 0: none watched */
 	int ticks; /* the back end calls fx_change_tick */
@@ -864,6 +874,28 @@ static struct {
 	uint32_t nmade, more;
 } g_chg;
 
+/* The keys that differ from base, "key a -> b, ..." */
+static void fx_change_keys(void)
+{
+	size_t at = 0;
+
+	g_chg.keys[0] = 0;
+	for (size_t i = 0; i < FX_NSETTINGS && at < sizeof(g_chg.keys); ++i) {
+		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+
+		if (v != g_chg.base[i] &&
+		    strcmp(FX_SETTINGS[i].key, "scene_veil"))
+			at += (size_t)snprintf(g_chg.keys + at,
+					       sizeof(g_chg.keys) - at,
+					       "%s%s %g -> %g", at ? ", " : "",
+					       FX_SETTINGS[i].key,
+					       (double)g_chg.base[i],
+					       (double)v);
+	}
+	if (!g_chg.keys[0])
+		snprintf(g_chg.keys, sizeof(g_chg.keys), "no fx key");
+}
+
 static void fx_change_log(void)
 {
 	static const char *const kind[FX_MADE_KINDS] = { "pipelines",
@@ -872,6 +904,7 @@ static void fx_change_log(void)
 	char out[1024];
 	size_t at = 0;
 
+	fx_change_keys();
 	for (int k = 0; k < FX_MADE_KINDS; ++k) {
 		int first = 1;
 
@@ -902,30 +935,16 @@ static void fx_change_log(void)
 	g_chg.left = 0;
 }
 
-/* Starts watching a change: the keys that differ from before. */
-static void fx_change_begin(const float *before)
+/* Opens a watch, or keeps it open for a later change in it. */
+static void fx_change_open(void)
 {
-	size_t at = 0;
-
-	if (g_chg.left)
-		fx_change_log();
-	g_chg.keys[0] = 0;
-	for (size_t i = 0; i < FX_NSETTINGS && at < sizeof(g_chg.keys); ++i) {
-		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-
-		if (v != before[i])
-			at += (size_t)snprintf(g_chg.keys + at,
-					       sizeof(g_chg.keys) - at,
-					       "%s%s %g -> %g", at ? ", " : "",
-					       FX_SETTINGS[i].key,
-					       (double)before[i], (double)v);
+	if (!g_chg.left) {
+		for (size_t i = 0; i < FX_NSETTINGS; ++i)
+			g_chg.base[i] =
+				*(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+		g_chg.nmade = g_chg.more = 0;
 	}
-	if (!g_chg.keys[0])
-		snprintf(g_chg.keys, sizeof(g_chg.keys), "no fx key");
-	g_chg.nmade = g_chg.more = 0;
 	g_chg.left = FX_CHANGE_FRAMES;
-	if (!g_chg.ticks)
-		fx_change_log();
 }
 
 void fx_made(int kind, const char *what)
@@ -998,8 +1017,19 @@ void fx_reload(void)
 	fx_layers_apply();
 	fprintf(stderr, "[recomp] gfx: scene effects %s from %s\n",
 		g_fxs.fx != 0.0f ? "on" : "off", g_fx_file);
-	if (started)
-		fx_change_begin(before);
+	int moved = 0;
+
+	for (size_t i = 0; i < FX_NSETTINGS; ++i)
+		moved |= before[i] !=
+			 *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+	if (started && moved && !g_chg.left) {
+		memcpy(g_chg.base, before, sizeof(before));
+		g_chg.nmade = g_chg.more = 0;
+		g_chg.left = FX_CHANGE_FRAMES;
+	}
+	/* a back end that does not tick: the line now */
+	if (started && g_chg.left && !g_chg.ticks)
+		fx_change_log();
 	started = 1;
 }
 
