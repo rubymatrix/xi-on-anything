@@ -537,6 +537,8 @@ static void list_set(List *l, int i)
  *   no character layers), lamps with two shadowed, occlusion low,
  *   highlights, shafts and bloom.
  * - Max: everything at its highest, as in tools/replay/showcase-fx.txt.
+ * - Classic: the game as it shipped. The original renderer, with every added
+ *   effect off (CLASSIC_OFF too).
  * Any other mix is Custom.
  *
  * QUALITY_KEYS are compared to find the level. TUNING_KEYS are set by a level
@@ -577,7 +579,9 @@ static const char *const TUNING_KEYS[NTUNING_KEYS] = {
 };
 enum {
 	NQUALITY_KEYS = sizeof QUALITY_KEYS / sizeof QUALITY_KEYS[0],
-	NQUALITY = 3,
+	NQUALITY = 4,
+	/* listed first in the menu, but kept after Max here */
+	CLASSIC = 3,
 	TUNING_ROLL = 3,
 };
 static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
@@ -587,11 +591,28 @@ static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	  1, 1, 1, 0, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Medium */
 	{ 2, 1, 1, 1, 1, 2, 2048, 1, 4, 1, 2, 1, 2,
 	  1, 1, 1, 1, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Max */
+	{ 0, 0, 0, 0, 1, 2, 2048, 0, 4, 0, 2, 0, 1,
+	  0, 0, 0, 0, 0, 0, 0,	  0, 0, 0, 0, 0 }, /* Classic */
 };
 static const float TUNING[NQUALITY][NTUNING_KEYS] = {
 	{ 4, 1, 1, 0, 0.004f, 2, 0, 0 }, /* Low */
 	{ 3, 0, 0, 3, 0.008f, 2, 0, 0 }, /* Medium */
 	{ 4, 1, 1, 3, 0.004f, 2, 0, 0 }, /* Max */
+	{ 4, 1, 1, 0, 0.004f, 2, 0, 0 }, /* Classic */
+};
+
+/*
+ * Added effects outside the levels' keys. Classic turns them off, and the
+ * other levels put back the ones that are on by default (gfx_fx.c).
+ */
+enum { NCLASSIC_OFF = 8 };
+static const struct {
+	const char *key;
+	float on;
+} CLASSIC_OFF[NCLASSIC_OFF] = {
+	{ "sharpen", 0.3f },	     { "grade", 1.0f },	     { "aa", 1.0f },
+	{ "water", 1.0f },	     { "fog_volume", 1.0f }, { "grass", 0.0f },
+	{ "scene_lamp_glow", 0.0f }, { "upscale", 0.0f },
 };
 
 /* Medium as older builds saved it: 4 x 2048 maps, Low soft taps. */
@@ -616,11 +637,19 @@ static int quality_is(const float *v)
 	return 1;
 }
 
+static int classic_off(void)
+{
+	for (int i = 0; i < NCLASSIC_OFF; ++i)
+		if (gfx_fx_get(CLASSIC_OFF[i].key) != 0.0f)
+			return 0;
+	return 1;
+}
+
 /* The level the settings are at, or NQUALITY (Custom) for none. */
 static int quality_now(void)
 {
 	for (int q = 0; q < NQUALITY; ++q)
-		if (quality_is(QUALITY[q]))
+		if (quality_is(QUALITY[q]) && (q != CLASSIC || classic_off()))
 			return q;
 	return NQUALITY;
 }
@@ -767,6 +796,14 @@ static void set(const Row *r, float v)
 				fx_put(QUALITY_KEYS[i], QUALITY[(int)v][i]);
 			for (int i = 0; i < NTUNING_KEYS; ++i)
 				fx_put(TUNING_KEYS[i], tuning((int)v, i));
+			for (int i = 0; i < NCLASSIC_OFF; ++i) {
+				float on = (int)v == CLASSIC ?
+						   0.0f :
+						   CLASSIC_OFF[i].on;
+
+				if ((int)v == CLASSIC || on)
+					fx_put(CLASSIC_OFF[i].key, on);
+			}
 		}
 	} else if (!strcmp(r->key, "@nameplates") ||
 		   !strcmp(r->key, "@nameplate_size")) {
@@ -927,12 +964,12 @@ static const Row GRAPHICS_ROWS[] = {
 	{ "Overall Quality",
 	  "@quality",
 	  CHOICE,
-	  4,
-	  { "Low", "Medium", "Max", "Custom" },
-	  { 0, 1, 2, 3 },
+	  5,
+	  { "Classic", "Low", "Medium", "Max", "Custom" },
+	  { CLASSIC, 0, 1, 2, NQUALITY },
 	  0,
 	  0,
-	  "Sets the renderer, shadows, lighting and post effects. Low is lightest; Max has everything on. Custom: as you set them." },
+	  "Sets the renderer, shadows, lighting and post effects. Classic is the game as it shipped, with nothing added. Low is lightest; Max has everything on. Custom: as you set them." },
 	{ "Renderer",
 	  "@renderer",
 	  CHOICE,
