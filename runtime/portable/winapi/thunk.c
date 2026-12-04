@@ -276,6 +276,8 @@ static int dispatch(Guest *g, uint32_t target, const char *name)
 	if (table_pre)
 		table_pre();
 #endif
+	if (gt_hold_log)
+		gt_shim_in(name);
 	if (pre && s)
 		pre((target - THUNK_BASE) / THUNK_STRIDE);
 	if (!s) {

@@ -29,6 +29,11 @@ uint32_t plat_thread_id(void)
 	return GetCurrentThreadId();
 }
 
+int plat_thread_raise(void)
+{
+	return 0;
+}
+
 typedef struct ThreadStart {
 	void (*fn)(void *);
 	void *arg;

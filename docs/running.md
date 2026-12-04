@@ -191,3 +191,9 @@ window that is hidden.
 | `MTL_DEBUG_LAYER=1` | Metal API validation. |
 | `FFXI_GI_ZONE_WAIT=1` | Metal: the game's thread waits for the bounce light's zone structure at a zone change, as before. By default it is built while frames go on, without bounce light until it is ready. |
 | `FFXI_SCENE_PIPE_SYNC=1` | Metal: build the scene renderer's pipelines in place, the game waiting. By default they build in the background (the nearest ready one draws meanwhile), and the ones built before are built again at start-up. |
+| `FFXI_IO_UNLOCK=0` | Keep the guest lock while a file is opened or a folder listed, as before. By default other guest threads run meanwhile, as they do during reads. Frame traces show the game thread's wait for the lock as `lock_ms`. |
+| `FFXI_GT_HOLD_LOG=1` | When the game thread waits over 5 ms for the guest lock, log (`[gthold]`) the longest hold by another thread meanwhile: its thread, how long, and the shim and caller it took and let go of the lock in. |
+| `FFXI_LOCK_YIELD=1` | A thread waiting for the guest lock spins through the scheduler before it sleeps, as before. By default it spins on the CPU. |
+| `FFXI_LOCK_FIFO=1` | Hand the guest lock on in strict ticket order, as before. By default a free lock goes to a waiter that is running, the game thread first, and a thread kept waiting over 2 ms goes ahead. The Wii and the Switch always use ticket order. |
+| `FFXI_THREAD_QOS=0` | (macOS) Leave guest threads at the class they start in. By default they are raised to user-initiated, so they run on fast cores and wake on time. |
+| `FFXI_SKY_EASE=0` | With `sky_chase` 2, show the clock's or the game's sun and moon at once, as before. By default the shown light turns at most 30 degrees a second, fades out and in over a larger change, and the clock moves to match the game's light when they stay apart. Frame traces show the fade as `sun_fade`. |

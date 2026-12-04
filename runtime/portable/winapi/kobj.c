@@ -28,8 +28,13 @@ static volatile uint32_t
 
 static void lock(void)
 {
+	unsigned int spin = 0;
+
 	while (plat_atomic_cas32(&g_lock, 0, 1) != 0)
-		plat_yield();
+		if (spin++ < 64 && !gt_spin_yields())
+			plat_pause();
+		else
+			plat_yield();
 }
 
 static void unlock(void)
@@ -347,6 +352,9 @@ static void thread_main(void *p)
 {
 	ThreadCtx *c = (ThreadCtx *)p;
 	t_ctx = c;
+	if (plat_thread_raise() && gt_hold_log)
+		rt_log("[gthold] thread %u raised to the user-initiated class\n",
+		       plat_thread_id());
 #ifdef FFXI_WII
 	/* Tags the thread's stack record with its guest start. */
 	if (xi_stack_tag)

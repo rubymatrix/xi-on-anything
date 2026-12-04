@@ -9,8 +9,12 @@
  * sky_chase 2 (the default) keeps a clock of our own that runs at the game
  * clock's rate and is pulled toward it over SKY_PULL seconds, and places the
  * sun from it with the game's own formula (XiArea::SetSunMoonTime). So the
- * light moves a little every frame and never jumps. Where the clock's light
- * and the game's differ by over SKY_OFF, the game's is shown. sky_chase 1
+ * light moves a little every frame. Where the clock's light and the game's
+ * stay over SKY_OFF apart, the clock is moved to match (sky_resync), or the
+ * game's light is shown when no clock time matches. The shown light never
+ * jumps to either (sky_ease): it turns at most SKY_TURN a second, and over a
+ * larger change it fades out and back in. FFXI_SKY_EASE=0 shows them at once,
+ * the game's light as soon as the two differ. sky_chase 1
  * chases the game's light instead: after each step it turns toward it at a
  * steady rate, one step behind.
  *
@@ -35,6 +39,13 @@
 #define SKY_MINUTE 3600 /* ticks: further apart, our clock takes the game's */
 #define SKY_OFF 0.0524f /* 3 degrees */
 #define SKY_SWAP 0.05f /* the sun's height where the main light is full */
+#define SKY_TURN 0.5236f /* 30 degrees a second: the fastest turn */
+#define SKY_BIG 0.4363f /* 25 degrees: a change this large fades out and in */
+#define SKY_FADE 0.4f /* seconds the main light takes to fade out, or in */
+#define SKY_RESYNC 2.0f /* seconds apart before the clock moves to match */
+#define SKY_RESYNC_GAP 30.0f /* seconds at least between two moves */
+#define SKY_UNDO 120.0f /* seconds a move back to the last place is held */
+#define SKY_UNDO_TICKS 54000.0 /* a quarter hour: a move back */
 
 static struct {
 	uint32_t frame; /* the frame this was last worked out for */
@@ -68,6 +79,15 @@ static struct {
 	int clock_have, clocked, off_told;
 	float sun_up; /* our sun's height, sine; NAN not known */
 	uint32_t time_env, time_was; /* the env whose time it set, its own */
+	/* sky_ease */
+	int eased, fading; /* eased this frame; fading out to swap */
+	float fade; /* the main light's strength, 0-1 */
+	float off_for; /* seconds the clock's light has been off the game's */
+	double corr; /* ticks the clock moved to match the game's light */
+	double corr_was; /* corr before the last move */
+	float since; /* seconds since the last move */
+	uint32_t resyncs;
+	int held_told;
 } g_sky;
 
 static float sky_dot(const float *a, const float *b)
@@ -318,25 +338,145 @@ static void sky_set_turn(const float *g)
  * game's light where the two are over SKY_OFF apart. A test clock is shown
  * as it is.
  */
-static void sky_from_clock(uint32_t env, const float *g, float t)
+static int sky_ease_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_SKY_EASE");
+
+		on = !e || strcmp(e, "0");
+	}
+	return on;
+}
+
+/*
+ * The clock's light at t moved by g_sky.corr, as the game would show it: its
+ * sun or moon as g has it.
+ */
+static void sky_clock_light(float *o, uint32_t env, const float *g, float t,
+			    int test)
+{
+	sky_place(o, env, (float)sky_wrap(t + g_sky.corr, 0));
+	if (!test && sky_dot(o, g) < 0.0f)
+		for (int i = 0; i < 3; ++i)
+			o[i] = -o[i]; /* the game swapped sooner or later */
+}
+
+/*
+ * Move the clock (g_sky.corr) so it places the light at g, the game's: its sun
+ * at g, or its moon there, whichever time is nearer the clock as moved now.
+ * apart is how far off it is now. Returns 1 when moved, 0 when no time on
+ * the sun's path gives g, -1 when held: within SKY_RESYNC_GAP of the last
+ * move, or back to where that move came from within SKY_UNDO. The game's
+ * light wanders for a while after its clock is set, and following it there
+ * and back moved the clock 3 hours each way.
+ */
+static int sky_resync(uint32_t env, const float *g, float t, float apart)
+{
+	float tilt = (float)(int16_t)rd16(env + SKY_ENV_TILT) * 0.017452778f;
+	double now = t + g_sky.corr, best = 0.0;
+	float after = 0.0f;
+	int found = 0;
+
+	for (int k = 0; k < 2; ++k) {
+		float s[3] = { k ? -g[0] : g[0], k ? -g[1] : g[1],
+			       k ? -g[2] : g[2] };
+		float a = atan2f(s[0], s[1] * cosf(tilt) + s[2] * sinf(tilt));
+		double c = sky_wrap(a / 6.283 * SKY_DAY - now, 1);
+		float o[3], off;
+
+		sky_place(o, env, (float)sky_wrap(now + c, 0));
+		off = sky_angle(o, g);
+		if (off <= SKY_OFF && (!found || fabs(c) < fabs(best)))
+			best = c, after = off, found = 1;
+	}
+	if (!found)
+		return 0;
+	double to = g_sky.corr + best;
+	int back = fabs(sky_wrap(to - g_sky.corr_was, 1)) < SKY_UNDO_TICKS;
+
+	if (g_sky.resyncs && (g_sky.since < SKY_RESYNC_GAP ||
+			      (back && g_sky.since < SKY_UNDO))) {
+		if (!g_sky.held_told)
+			rt_log("[recomp] scene: sky: a %+.2f hour move to match the game's light held, %.0f s after the last\n",
+			       best / SKY_TICKS_H, (double)g_sky.since);
+		g_sky.held_told = 1;
+		return -1;
+	}
+	rt_log("[recomp] scene: sky: the clock moves %+.2f hours to match the game's light (%.1f degrees off before, %.1f after)\n",
+	       best / SKY_TICKS_H, (double)(apart * SKY_DEG),
+	       (double)(after * SKY_DEG));
+	g_sky.resyncs++;
+	g_sky.corr_was = g_sky.corr, g_sky.corr = to;
+	g_sky.since = 0.0f, g_sky.held_told = 0;
+	return 1;
+}
+
+/*
+ * Turn the shown light toward to at SKY_TURN a second. Over SKY_BIG apart,
+ * fade the main light out, take to, and fade back in.
+ */
+static void sky_ease(const float *to, float dt)
+{
+	g_sky.eased = 1;
+	if (!g_sky.have) {
+		memcpy(g_sky.shown, to, 12);
+		g_sky.fade = 1.0f, g_sky.fading = 0;
+		return;
+	}
+	if (!g_sky.fading && sky_angle(g_sky.shown, to) > SKY_BIG)
+		g_sky.fading = 1;
+	if (g_sky.fading) {
+		g_sky.fade -= dt / SKY_FADE;
+		if (g_sky.fade <= 0.0f) {
+			memcpy(g_sky.shown, to, 12);
+			g_sky.fade = 0.0f, g_sky.fading = 0;
+		}
+		return;
+	}
+	sky_toward(g_sky.shown, to, SKY_TURN * dt);
+	g_sky.fade = fminf(1.0f, g_sky.fade + dt / SKY_FADE);
+}
+
+static void sky_from_clock(uint32_t env, const float *g, float t, float dt)
 {
 	float o[3];
 	int test = gfx_fx_get("sky_clock_scale") != 1.0f ||
 		   gfx_fx_get("sky_clock_offset") != 0.0f;
+	int ease = sky_ease_on() && !test;
 
-	sky_place(o, env, t);
-	if (!test && sky_dot(o, g) < 0.0f)
-		for (int i = 0; i < 3; ++i)
-			o[i] = -o[i]; /* the game swapped sooner or later */
+	if (!ease || !g_sky.have)
+		g_sky.corr = g_sky.corr_was = 0.0, g_sky.off_for = 0.0f,
+		g_sky.resyncs = 0;
+	g_sky.since += dt;
+	sky_clock_light(o, env, g, t, test);
 	float apart = sky_angle(o, g);
 
-	g_sky.clocked = test || apart <= SKY_OFF;
+	if (ease) {
+		/* A short difference is the game's light stepping. */
+		int r = 0;
+
+		g_sky.off_for = apart > SKY_OFF ? g_sky.off_for + dt : 0.0f;
+		if (g_sky.off_for > SKY_RESYNC)
+			r = sky_resync(env, g, t, apart);
+		if (r > 0) {
+			sky_clock_light(o, env, g, t, test);
+			apart = sky_angle(o, g), g_sky.off_for = 0.0f;
+		}
+		/* Held, the clock's light is shown, not the game's. */
+		g_sky.clocked = g_sky.off_for <= SKY_RESYNC || r < 0;
+	} else
+		g_sky.clocked = test || apart <= SKY_OFF;
 	if (!g_sky.clocked && !g_sky.off_told) {
 		g_sky.off_told = 1;
 		rt_log("[recomp] scene: sky: the clock's light is %.1f degrees off the game's; the game's is shown\n",
 		       (double)(apart * SKY_DEG));
 	}
-	memcpy(g_sky.shown, g_sky.clocked ? o : g, 12);
+	if (ease)
+		sky_ease(g_sky.clocked ? o : g, dt);
+	else
+		memcpy(g_sky.shown, g_sky.clocked ? o : g, 12);
 	g_sky.have = 1, g_sky.env = env;
 	sky_set_turn(g);
 }
@@ -391,7 +531,7 @@ static void sky_frame(void)
 	float mode = gfx_fx_get("sky_chase");
 
 	g_sky.last_at = now;
-	g_sky.clocked = 0, g_sky.sun_up = NAN;
+	g_sky.clocked = 0, g_sky.sun_up = NAN, g_sky.eased = 0;
 	sky_clock_game(env, clock);
 	if (gfx_tracing && !isnan(clock))
 		gfx_trace.scene.sky_hour = clock / (float)SKY_TICKS_H;
@@ -404,14 +544,17 @@ static void sky_frame(void)
 		g[i] /= n;
 	if (mode >= 1.5f && !isnan(clock) &&
 	    (int32_t)rd32(env + SKY_ENV_TIME) < 0)
-		sky_from_clock(env, g, clock);
+		sky_from_clock(env, g, clock, dt > 0.25f ? 0.25f : dt);
 	else if (mode >= 1.5f && !isnan(clock) && g_sky.time_env == env)
-		sky_from_clock(env, g, clock); /* the override is ours */
+		/* the override is ours */
+		sky_from_clock(env, g, clock, dt > 0.25f ? 0.25f : dt);
 	else if (mode > 0.0f)
 		sky_chase(env, g, now, dt);
 	else
 		g_sky.have = 0;
 	sky_watch(g, g_sky.have ? g_sky.shown : g, now);
+	if (gfx_tracing && g_sky.eased)
+		gfx_trace.scene.sun_fade = g_sky.fade;
 #endif
 }
 
@@ -434,17 +577,20 @@ static void sky_turn(float *v)
 /*
  * The main light's colour share near the horizon: 0 where the sun crosses it
  * (the game swaps sun and moon there), 1 at SKY_SWAP and beyond. 1 without
- * our clock.
+ * our clock. Times the fade of a large change (sky_ease).
  */
 static float sky_swap(void)
 {
-	sky_frame();
-	if (!g_sky.clocked || isnan(g_sky.sun_up))
-		return 1.0f;
-	float t = fabsf(g_sky.sun_up) / SKY_SWAP;
+	float k = 1.0f;
 
-	t = t > 1.0f ? 1.0f : t;
-	return t * t * (3.0f - 2.0f * t);
+	sky_frame();
+	if (g_sky.clocked && !isnan(g_sky.sun_up)) {
+		float t = fabsf(g_sky.sun_up) / SKY_SWAP;
+
+		t = t > 1.0f ? 1.0f : t;
+		k = t * t * (3.0f - 2.0f * t);
+	}
+	return g_sky.eased ? k * g_sky.fade : k;
 }
 
 /* The sun's height in the sky as shown (y down, as the game's). */

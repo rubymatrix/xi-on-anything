@@ -315,8 +315,36 @@ static void file_close(void *f)
 {
 	plat_file_close((PlatFile *)f);
 }
-#define IO_UNLOCK() ((void)0)
-#define IO_LOCK() ((void)0)
+/*
+ * Opens and folder listings let other guest threads run, as reads do. The game
+ * thread waited on the loader's opens of DATs. FFXI_IO_UNLOCK=0 keeps the lock.
+ */
+static int io_unlocks(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_IO_UNLOCK");
+
+		on = !e || strcmp(e, "0");
+	}
+	return on;
+}
+
+static void io_unlock(void)
+{
+	if (io_unlocks())
+		gt_unlock();
+}
+
+static void io_lock(void)
+{
+	if (io_unlocks())
+		gt_lock();
+}
+
+#define IO_UNLOCK() io_unlock()
+#define IO_LOCK() io_lock()
 #define IO_DIRECT 0
 #endif
 
@@ -377,7 +405,10 @@ static void sh_CreateFileA(Guest *g)
 		gt_set_error(ERROR_INVALID_PARAMETER);
 		RET(INVALID_HANDLE, 7);
 	}
-	/* the disk without the guest lock on the Switch (10-28 ms an open on its card, the game thread waiting) */
+	/*
+	 * The disk without the guest lock: 10-28 ms an open on the Switch's
+	 * card, the game thread waiting.
+	 */
 	IO_UNLOCK();
 	/*
 	 * whether it existed: only CREATE_ALWAYS and OPEN_ALWAYS report it,
@@ -733,11 +764,14 @@ static void sh_FindFirstFileA(Guest *g)
 		RET(INVALID_HANDLE, 2);
 	}
 	int wildcard = strchr(pattern, '*') || strchr(pattern, '?');
-	/* The host's part without the guest lock (the game's loader thread asks for one DAT at a time, and held it
-     * 8-30 ms each on the Switch's card while the game thread waited). One name without wildcards: looked at
-     * directly, which finds it whatever its case where the file system ignores case (the Switch's card, macOS,
-     * Windows); listing the folder (hundreds of DATs) to match it is for where that fails. Both the Switch's: elsewhere
-     * the folder is listed with the lock held, as before. */
+	/*
+	 * The host's part without the guest lock. The game's loader thread
+	 * asks for one DAT at a time, and held it 8-30 ms each on the Switch's
+	 * card while the game thread waited. On the Switch one name without
+	 * wildcards is looked at directly, which finds it in any case on its
+	 * card. Elsewhere, or when that fails, the folder (hundreds of DATs)
+	 * is listed to match it.
+	 */
 	IO_UNLOCK();
 	const char *first = NULL;
 	PlatStat first_st;
