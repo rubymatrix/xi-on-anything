@@ -7888,6 +7888,8 @@ static int world_draw(const GfxWorldFrame *f)
 		attach_vp(f->vp, fa.vp);
 		ao_note(&fa, depth);
 		int ao = ao_bind(g_enc);
+		if (gfx_tracing && (ao || isnan(gfx_trace.scene.ao_bound)))
+			gfx_trace.scene.ao_bound = (float)ao;
 		int spec = spec_bind(g_enc, shadow && pixel);
 		int lamps = pixel && lamps_bind(g_enc, f->view, f->proj, fa.vp);
 		float lod_bias = rt_upscaled() ? g_up.bias : 0.0f;
@@ -11540,6 +11542,8 @@ static void scene_done(GfxTex *color, const GfxScene *s)
 	 * the scene renderer's occlusion, for the next frame's zone and
 	 * characters
 	 */
+	if (gfx_tracing && isnan(gfx_trace.scene.ao_ran))
+		gfx_trace.scene.ao_ran = 0.0f;
 	ao_make(color);
 	/*
 	 * Temporal upscaling order: first the light on the world as drawn
