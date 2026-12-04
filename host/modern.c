@@ -5710,3 +5710,55 @@ void modern_init(const ModernSetup *setup)
 		rt_wrap_config_set = volume_wrap;
 #endif
 }
+
+/*
+ * /menu set and /menu dump (host/addons/cmd.c): the Config rows as a test
+ * drives them, with no screen. A row's own rules run (Overall Quality,
+ * Renderer), unlike /fx set.
+ */
+int modern_menu_set(const char *key, float v)
+{
+	for (int p = 0; p < NPAGES; ++p) {
+		if (PAGES[p].rows == ADDON_ROWS)
+			continue;
+		for (int i = 0; i < PAGES[p].nrows; ++i) {
+			const Row *r = &PAGES[p].rows[i];
+
+			if (r->kind == HEADER || strcmp(r->key, key))
+				continue;
+			set(r, v);
+			save();
+			return 1;
+		}
+	}
+	return 0;
+}
+
+void modern_menu_dump(void)
+{
+	for (int p = 0; p < NPAGES; ++p) {
+		const char *head = PAGES[p].title;
+
+		if (PAGES[p].rows == ADDON_ROWS)
+			continue;
+		for (int i = 0; i < PAGES[p].nrows; ++i) {
+			const Row *r = &PAGES[p].rows[i];
+			int o = r->kind == HEADER ? -1 : option(r);
+			char shown[32];
+
+			if (r->kind == HEADER) {
+				head = r->label;
+				continue;
+			}
+			if (o >= 0 && r->nopt)
+				SDL_strlcpy(shown, r->opt[o], sizeof(shown));
+			else if (r->kind == CHOICE || r->kind == TOGGLE)
+				SDL_strlcpy(shown, "none", sizeof(shown));
+			else
+				snprintf(shown, sizeof(shown), "%g",
+					 (double)get(r));
+			fprintf(stderr, "[modern] menu: %s > %s = %s (%s=%g)\n",
+				head, r->label, shown, r->key, (double)get(r));
+		}
+	}
+}

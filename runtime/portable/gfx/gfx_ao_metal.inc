@@ -463,6 +463,8 @@ static void ao_make(GfxTex *color)
 		memcpy(g_ao.made_vp, vpm, 64);
 		memcpy(g_ao.made_view, g_ao.vp, sizeof g_ao.vp);
 		g_ao.made = g_serial;
+		if (gfx_tracing)
+			gfx_trace.scene.ao_ran = 1.0f;
 		/* next frame's shading reads this */
 		AoShadeU *s = &g_ao.su;
 		memcpy(s->pvp, vpm, 64);

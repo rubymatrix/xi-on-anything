@@ -86,6 +86,20 @@ enum {
 	GFX_PASS_HDR, /* scene_hdr: float target (made once), tonemap */
 	GFX_PASS_LAMPS, /* scene_lamp_glow: lamp glows */
 	GFX_PASS_UPSCALE, /* motion, depth, MetalFX; own cmd buffer if timed */
+	GFX_PASS_UP_WAIT, /* the next buffer's wait for the upscaler (S1) */
+	GFX_PASS_OTHER, /* blits and computes in the frame's buffer, no tag */
+	/* the game's own passes, tagged only while a frame trace times them */
+	GFX_PASS_GAME_WORLD, /* into a large target before the scene is done */
+	GFX_PASS_GAME_UI, /* after the scene is done: the interface */
+	GFX_PASS_GAME_OTHER, /* the rest: small targets, probes */
+	GFX_PASS_POST_FOG, /* modern fog, and the fog volume with shafts off */
+	/*
+	 * Shadow zone's parts, already in it: its vertex stage, the gap before
+	 * its fragment stage starts, and that stage. In that order.
+	 */
+	GFX_PASS_SHADOW_VERTS,
+	GFX_PASS_SHADOW_GAP,
+	GFX_PASS_SHADOW_PIXELS,
 	GFX_NPASSES
 };
 /* timing is on: FFXI_PROFILE=1, or /fx prof */

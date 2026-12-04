@@ -14,6 +14,8 @@
  *    - "/fx set" changes one scene-effect setting.
  *    - "/fx prof" shows the GPU's time per scene-effects pass (gfx.h,
  *      gfx_pass_report).
+ *    - "/menu set" sets a Config row as the menu does; "/menu dump" logs
+ *      every row (modern.h).
  * 3. The addons' command event. Every addon sees the line; one may block
  *    it.
  * 4. A line nobody handled that starts with "//" is an error. It never
@@ -35,6 +37,7 @@
 #include "build.h"
 #include "../frame.h"
 #include "../frametrace.h"
+#include "../modern.h"
 /* gfx.h, through the render queue where the build has one (OpenGL). */
 #include "../../runtime/portable/gfx/gfx_queue.h"
 #include "host.h"
@@ -53,8 +56,9 @@ static void chatf(const char *fmt, ...)
 }
 
 /*
- * /frametrace [seconds]: a frame-by-frame trace for stutter reports
- * (host/frametrace.h), 60 seconds unless given. /frametrace stop ends it.
+ * /frametrace [seconds] [gpu]: a frame-by-frame trace for stutter reports
+ * (host/frametrace.h), 60 seconds unless given; gpu times the GPU's passes
+ * too. /frametrace stop ends it.
  */
 static void frametrace_cmd(const char *arg)
 {
@@ -71,13 +75,21 @@ static void frametrace_cmd(const char *arg)
 		chatf("frametrace: already recording to %s", frametrace_path());
 		return;
 	}
-	unsigned long s = *arg ? strtoul(arg, NULL, 10) : 60;
+	char *end;
+	unsigned long s = strtoul(arg, &end, 10);
+	int gpu = 0;
 
-	if (!s || s > 3600) {
-		chatf("usage: /frametrace [seconds, 1 to 3600] or /frametrace stop");
+	if (end == arg)
+		s = 60;
+	while (*end == ' ')
+		++end;
+	if (!strcasecmp(end, "gpu"))
+		gpu = 1, end += 3;
+	if (!s || s > 3600 || *end) {
+		chatf("usage: /frametrace [seconds, 1 to 3600] [gpu] or /frametrace stop");
 		return;
 	}
-	if (!frametrace_start((unsigned int)s))
+	if (!frametrace_start((unsigned int)s, gpu))
 		chatf("frametrace: cannot write %s", frametrace_path());
 	else
 		chatf("frametrace: recording %lu s to %s", s,
@@ -538,8 +550,13 @@ static int host_command(const char *line)
 		xi_alias_set(name, exp);
 		return 1;
 	}
-	if (!strcasecmp(c, "frametrace"))
-		return frametrace_cmd(n > 1 ? w[1] : ""), 1;
+	if (!strcasecmp(c, "frametrace")) {
+		char arg[600];
+
+		snprintf(arg, sizeof(arg), "%s%s%s", n > 1 ? w[1] : "",
+			 n > 2 ? " " : "", n > 2 ? w[2] : "");
+		return frametrace_cmd(arg), 1;
+	}
 	if (!strcasecmp(c, "framepace")) {
 		/* /framepace [on|off]: display pacing (host/frame.h) */
 		char status[160];
@@ -562,6 +579,13 @@ static int host_command(const char *line)
 		chatf("fx: %s = %g", w[2], gfx_fx_get(w[2]));
 		return 1;
 	}
+	if (!strcasecmp(c, "menu") && n > 3 && !strcasecmp(w[1], "set")) {
+		if (!modern_menu_set(w[2], (float)atof(w[3])))
+			chatf("menu: no row sets %s", w[2]);
+		return 1;
+	}
+	if (!strcasecmp(c, "menu") && n > 1 && !strcasecmp(w[1], "dump"))
+		return modern_menu_dump(), 1;
 	if (dbl && !strcasecmp(c, "input")) {
 		xi_chat_queue(1, rest(body, 1));
 		return 1;

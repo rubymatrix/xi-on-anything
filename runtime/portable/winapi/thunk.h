@@ -54,6 +54,11 @@ const char *thunk_name(uint32_t addr);
 /* Profiling: called with the time of every outermost shim call (nested ones - a window procedure
  * calling back into shims - are inside it), on the calling thread. NULL: not timed. */
 extern void (*thunk_timer)(uint64_t ns);
+/*
+ * A frame trace: called on entering (enter 1) and leaving every shim call,
+ * on the calling thread, with its "DLL!name". NULL: not traced.
+ */
+extern void (*thunk_scope)(const char *name, int enter);
 /* ... and per shim, for this thread (the game's: host64 sets it at Present); thunk_prof_report
  * logs the top shims by time since the last report. */
 extern uint32_t thunk_prof_thread;

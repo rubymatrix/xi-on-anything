@@ -6,12 +6,17 @@ folder, beside host64.log.
 
     python3 tools/debug/frametrace_report.py frametrace-20261202-101500.csv
     python3 tools/debug/frametrace_report.py trace.csv --plot trace.png
+    python3 tools/debug/frametrace_report.py core.csv --compare gi.csv
 
 The report gives the frame pace, how many frames ran long and which part
 of the frame grew, how evenly the display showed them, whether the world
 moved in step with the time each frame was on screen, and how evenly the
 player and camera moved. It ends with what the numbers point to. --plot
 needs matplotlib.
+
+The budget table splits the mean frame into the CPU's parts (cpu_*_ms) and
+the GPU's passes (gpu_*_ms, with /frametrace N gpu). --compare puts a
+second trace's budget beside it, with the change.
 """
 
 import argparse
@@ -413,14 +418,70 @@ def report_motion(frames, in_step, say, findings):
                 f'({e * 100:.0f}%). This is the jitter the player sees.')
 
 
-def report(notes, rows, out):
+def budget_columns(rows):
+    """The trace's CPU and GPU columns, in the file's order."""
+    if not rows:
+        return []
+    return [k for k in rows[0]
+            if k.endswith('_ms') and k.startswith(('cpu_', 'gpu_', 'sim_'))
+            and k != 'gpu_wait_ms']
+
+
+def budget(frames):
+    """Each CPU and GPU column: (mean, p50, p99, max) ms, by column name.
+
+    The GPU's numbers come in the rows where a GPU frame finished.
+    """
+    out = {}
+    for key in budget_columns(frames):
+        v = [num(r, key) for r in frames]
+        v = [x for x in v if x is not None]
+        if v:
+            out[key] = (statistics.fmean(v), pct(v, 0.5), pct(v, 0.99),
+                        max(v))
+    return out
+
+
+def report_budget(frames, say):
+    """The mean frame split by the CPU's parts and the GPU's passes."""
+    b = budget(frames)
+    if not b:
+        return
+    frame = statistics.fmean(num(r, 'interval_ms') for r in frames)
+    say(f'\nBudget (ms a frame; share of the mean frame, {frame:.2f} ms):')
+    cols = ''.join(f' {c:>8}' for c in ('mean', 'p50', 'p99', 'max'))
+    say('  ' + 'part'.ljust(24) + cols + ' ' + 'share'.rjust(7))
+    for key, (mean, p50, p99, top) in b.items():
+        if top <= 0.0:
+            continue
+        say(f'  {key[:-3]:24} {mean:8.3f} {p50:8.3f} {p99:8.3f} {top:8.3f}'
+            f' {100.0 * mean / frame:6.1f}%')
+
+
+def report_compare(frames, other, say):
+    """Two traces' budgets side by side, means, with the change."""
+    a, b = budget(frames), budget(other)
+    fa = statistics.fmean(num(r, 'interval_ms') for r in frames)
+    fb = statistics.fmean(num(r, 'interval_ms') for r in other)
+    say('\nCompared (mean ms a frame): this trace, the other, the change')
+    say('  ' + 'interval'.ljust(24) +
+        f' {fa:8.3f} {fb:8.3f} {fb - fa:+8.3f}')
+    for key in list(a) + [k for k in b if k not in a]:
+        x = a.get(key, (0.0,))[0]
+        y = b.get(key, (0.0,))[0]
+        if x or y:
+            say(f'  {key[:-3]:24} {x:8.3f} {y:8.3f} {y - x:+8.3f}')
+
+
+def report(notes, rows, out, other=None):
     """Writes the report for one trace to out."""
 
     def say(*a):
         print(*a, file=out)
 
     for n in notes:
-        if n.startswith(('system', 'display', 'window', 'env', 'xi-on')):
+        if n.startswith(('system', 'display', 'window', 'env', 'xi-on',
+                         'gpu', 'fx')):
             say(n)
     frames = [r for r in rows if num(r, 'interval_ms')]
     if not frames:
@@ -436,6 +497,10 @@ def report(notes, rows, out):
         report_display(frames, hz, in_step, say, findings)
     report_hitches(frames, say, findings)
     report_backend(frames, say)
+    report_budget(frames, say)
+    if other:
+        report_compare(frames, [r for r in other if num(r, 'interval_ms')],
+                       say)
     report_limiter(frames, hz, say, findings)
     report_on_screen(frames, hz, say, findings)
     report_motion(frames, in_step, say, findings)
@@ -475,9 +540,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n', maxsplit=1)[0])
     ap.add_argument('trace', help='frametrace-*.csv')
     ap.add_argument('--plot', help='also draw the frames to this PNG')
+    ap.add_argument('--compare', help='a second trace to set beside it')
     a = ap.parse_args()
     notes, rows = read(a.trace)
-    report(notes, rows, sys.stdout)
+    other = read(a.compare)[1] if a.compare else None
+    report(notes, rows, sys.stdout, other)
     if a.plot:
         plot(rows, a.plot)
         print(f'\nPlot: {a.plot}')

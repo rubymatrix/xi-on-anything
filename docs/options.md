@@ -7,7 +7,7 @@ Graphics, Shadows, Lighting, Atmosphere, Water, Interface, Gamepad and Addons. T
 Sources, as the tables abbreviate them:
 
 - **Menu**: its row under Config › Advanced, as *page › row* (a group heading in brackets)
-- **fx**: its key in `fx.txt` (`runtime/portable/gfx/gfx_fx.c`), also `FFXI_FX_<KEY>` in the environment; read again while the game runs
+- **fx**: its key in `fx.txt` (`runtime/portable/gfx/gfx_fx.c`), also `FFXI_FX_<KEY>` in the environment; read again while the game runs. An `FFXI_FX_<KEY>` value beats the same key in the fx file
 - **CLI**: a `host64` flag (`host/host64.c`)
 - **App**: an app-bundle default (`app_default`, read when the flag is absent)
 - **Env**: an `FFXI_*` environment variable
@@ -268,6 +268,7 @@ same rows in an overlay window instead (`host/addons/gui.cpp` `xi_gui_gamepad`, 
 |---|---|
 | Discord presence | `FFXI_DISCORD`, `FFXI_DISCORD_APP_ID`, `FFXI_DISCORD_NAME`, `FFXI_DISCORD_SERVER`, `FFXI_DISCORD_START` |
 | In-process control (MCP) | `FFXI_CONTROL=1` |
+| Config rows from a test | `/menu set <key> <value>` sets the first row with that key as the menu does (`@quality`, `@renderer` too) and saves. `/menu dump` logs every row: `menu: <header> > <label> = <shown choice> (<key>=<value>)` |
 
 ## 13. Install & paths
 
@@ -293,6 +294,9 @@ Not for players.
 | Files / net | `FFXI_DATS_TRACE`, `FFXI_NET_TRACE` |
 | Recompiler | `FFXI_RECOMP_TRACE`, `FFXI_RECOMP_MISSING` |
 | Profiling | `FFXI_PROFILE`, `FFXI_SAMPLE`, `FFXI_GPU_TIMES` |
+| Frame trace | `/frametrace [seconds] [gpu]`, `FFXI_FRAMETRACE=<seconds>`, `FFXI_FRAMETRACE_GPU=1`. One CSV row a frame: the frame's parts, the CPU's time by part (`cpu_*_ms`, adding up to the frame), counters, and the GPU's time (`gpu_ms`; by pass with `gpu`, and the sun's zone layer by cascade in `sh_ms0`-`sh_ms3`; on Metal its vertex stage, the gap before its pixels start, and its pixels in `gpu_shadow_verts_ms`, `gpu_shadow_gap_ms` and `gpu_shadow_pixels_ms`). `amb_step`: the largest change of an ambient or sun colour channel since the last frame, 0-1. `ao_ran`: scene AO was made this frame; `ao_bound`: the zone's draw used it (1 or 0, empty when not drawn). A summary goes to the log and `frametrace-<time>-summary.txt`. Report: `tools/debug/frametrace_report.py` (`--compare` for two runs) |
+| Bench in a covered window (Metal, macOS) | `FFXI_BENCH_OFFSCREEN=1`: while the window is fully covered, the last pass draws into a texture, not the window, so a covered window's slow `nextDrawable` does not count. One frame a second is still shown. While any of the window shows, frames present as usual. The window is checked four times a second; the log says `bench: window covered, drawing offscreen` or `bench: window visible` at each change. The trace's `presented` column is 1 on frames that asked for a window image. Off by default |
+| Frame dump (Metal, macOS) | `FFXI_FRAME_DUMP=<dir>,<n>[,trace]`: every nth frame to `<dir>/f<serial>-t<ms>.png`, listed in `<dir>/index.csv`. `serial` matches the frame trace's `serial` column. `trace`: only while a frame trace runs. Four writers; when they fall 12 frames behind, the oldest is dropped. The trace's last line counts frames written and dropped |
 
 ---
 

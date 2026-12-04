@@ -5,7 +5,8 @@
  * far the player and camera moved. A summary goes to the log at the end.
  *
  * Start it with /frametrace in chat, or FFXI_FRAMETRACE=<seconds> to start
- * on first entering the world. Off, each call costs one branch.
+ * on first entering the world (FFXI_FRAMETRACE_GPU=1 to time the GPU's
+ * passes too). Off, each call costs one branch.
  *
  * All calls come from the game's thread.
  */
@@ -29,10 +30,11 @@ enum {
  */
 void frametrace_setup(const char *dir);
 /*
- * Starts a trace of the next seconds (1 to 3600). Returns 1, or 0 when one
- * is running or the file cannot be made.
+ * Starts a trace of the next seconds (1 to 3600). With gpu, the GPU's passes
+ * are timed too (gfx_pass_timing), at a small cost of their own. Returns 1,
+ * or 0 when one is running or the file cannot be made.
  */
-int frametrace_start(unsigned int seconds);
+int frametrace_start(unsigned int seconds, int gpu);
 /* Ends the trace early and logs its summary. */
 void frametrace_stop(void);
 int frametrace_active(void);

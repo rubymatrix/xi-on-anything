@@ -163,6 +163,7 @@ const char *thunk_name(uint32_t addr)
 static int g_trace = -1;
 
 void (*thunk_timer)(uint64_t ns);
+void (*thunk_scope)(const char *name, int enter);
 uint32_t thunk_prof_thread;
 static _Thread_local int t_depth;
 
@@ -264,11 +265,8 @@ void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 	g_frame_tag++, g_ntouched = 0;
 }
 
-int thunk_dispatch(Guest *g, uint32_t target)
+static int dispatch(Guest *g, uint32_t target, const char *name)
 {
-	const char *name = thunk_name(target);
-	if (!name)
-		return 0;
 	Shim s = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].shim;
 	ThunkPre pre = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].pre;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -334,6 +332,26 @@ int thunk_dispatch(Guest *g, uint32_t target)
 	s(g);
 	t_depth--;
 	return 1;
+}
+
+int thunk_dispatch(Guest *g, uint32_t target)
+{
+	const char *name = thunk_name(target);
+	/*
+	 * Read once: a trace can stop while a shim blocks (a guest thread's
+	 * wait), and the leave must not read the cleared pointer.
+	 */
+	void (*scope)(const char *, int) = thunk_scope;
+	int r;
+
+	if (!name)
+		return 0;
+	if (!scope)
+		return dispatch(g, target, name);
+	scope(name, 1);
+	r = dispatch(g, target, name);
+	scope(name, 0);
+	return r;
 }
 
 unsigned thunk_report_missing(void)

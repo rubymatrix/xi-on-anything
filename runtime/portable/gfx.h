@@ -704,6 +704,14 @@ typedef struct GfxShadowFrame {
 } GfxShadowFrame;
 /* Before the batch's gfx_world_draw: the shadows' layers drawn as the frame says; f NULL or dir.w 0 ends them. */
 void gfx_shadow_begin(const GfxShadowFrame *f);
+/*
+ * FFXI_FRAME_DUMP (Metal): one frame in gfx_dump_every is dumped (0 off).
+ * Frames written and dropped (the writers fell behind) so far.
+ * gfx_dump_flush waits up to ms for the queue to empty; NULL when off.
+ */
+extern int gfx_dump_every;
+extern uint64_t gfx_dump_written, gfx_dump_dropped;
+extern void (*gfx_dump_flush)(int ms);
 
 /* The scene renderer's bounce light (host/scene.c, the scene_gi setting; gfx_gi_metal.inc): a grid of light probes
  * round the camera, traced against the zone's static geometry. gfx_gi_zone gives the zone once it is loaded (NULL
@@ -802,9 +810,30 @@ extern int gfx_profiling;
  * shown_ns, which is on rt_monotonic_ns's clock.
  */
 #define GFX_TRACE_RING 16
+/*
+ * One frame's GPU time, written by the back end when the frame finished
+ * on the GPU, from another thread. seq is its serial + 1 once whole, 0
+ * while it is written: read seq, the rest, then seq again.
+ */
+#define GFX_TRACE_GPU 4
+#define GFX_TRACE_PASSES 40
+struct gfx_trace_gpu {
+	uint32_t seq;
+	uint32_t untagged; /* passes with no timestamps */
+	uint32_t dropped; /* timed passes past the sample buffer */
+	uint64_t busy_ns; /* the frame's command buffers' GPU time, once */
+	uint64_t overlap_ns; /* what a plain sum would have counted twice */
+	uint64_t span_ns; /* from the first one's start to the last one's end */
+	uint64_t own_ns; /* of busy_ns, buffers committed apart (shadows, GI) */
+	uint64_t gap_ns; /* of busy_ns, the time inside no timed pass */
+	float luma; /* the lit world's mean luminance before the veil, or NAN */
+	uint64_t pass_ns[GFX_TRACE_PASSES]; /* by GFX_PASS_*, when timed */
+	uint64_t sh_ns[GFX_SHADOW_CASCADES]; /* shadow zone, by cascade */
+};
 struct gfx_trace {
 	uint64_t gpu_wait_ns; /* waiting for the GPU to free a frame */
 	uint64_t acquire_ns; /* waiting for a window image (drawable) */
+	uint32_t presented; /* window images asked for (bench: 0 offscreen) */
 	uint64_t present_ns; /* submitting and presenting the frame */
 	uint64_t queue_ns; /* the game's thread waiting for the render thread */
 	/* frames the display showed, where the system says when */
@@ -816,9 +845,90 @@ struct gfx_trace {
 	/* textures the game made, and time spent making and filling them */
 	uint32_t tex_made;
 	uint64_t tex_ns;
+	/*
+	 * Set by the host while it traces: gfx_cpu_enter and gfx_cpu_leave
+	 * call it on the game's thread (part GFX_CPU_*, enter 1 or 0).
+	 */
+	void (*scope)(int part, int enter);
+	/*
+	 * The scene renderer's light this frame, from host/scene.c and the
+	 * bounce light's back end. NAN when not known; the trace resets them
+	 * after each row.
+	 */
+	struct {
+		float gi_cold, gi_young; /* probes in the grid's inner half */
+		float sh_invalid; /* sun cascades not valid */
+		float sh_redraw; /* mask of cascades drawn */
+		float veil; /* 0 black to 1 clear */
+		float sun_step, sun_lag, game_step; /* degrees */
+		float amb_step; /* largest change of a colour channel, 0-1 */
+		float sky_hour; /* the emulation's clock (sky_clock_scale) */
+		/* scene AO made this frame; bound for the zone (1 or 0) */
+		float ao_ran, ao_bound;
+	} scene;
+	/* the game's thread's work, counted as it happens */
+	uint32_t draws, passes, splits, cmdbufs, blits, syncs;
+	uint64_t up_bytes;
+	/* frames the back end ended; the next one's serial */
+	uint32_t serial;
+	/* the GPU's finished frames, frame n at n % GFX_TRACE_GPU */
+	struct gfx_trace_gpu gpu[GFX_TRACE_GPU];
+	/* what the back end draws with, for the trace's header */
+	char gpu_name[64];
+	uint32_t world_w, world_h, out_w, out_h;
+	int pass_timed; /* the passes carry timestamps (gfx_pass_timing) */
+	const char *const *pass_names; /* GFX_PASS_*'s, npasses of them */
+	int npasses;
+	const char *fx; /* the fx settings off their defaults, "key=v ..." */
 };
 extern int gfx_tracing;
 extern struct gfx_trace gfx_trace;
+
+/*
+ * A frame trace splits the game's thread's time into these parts. Each
+ * moment counts to the innermost part open then, so the parts add up to
+ * the frame. GFX_CPU_CODE is what is left: the game's own code.
+ */
+enum {
+	GFX_CPU_CODE,
+	GFX_CPU_API, /* the host's Windows calls, d3d8's aside */
+	GFX_CPU_D3D, /* d3d8: the game's draws and state into back-end work */
+	GFX_CPU_TEX, /* making and filling the game's textures */
+	GFX_CPU_ENCODE, /* the back end recording the game's own draws */
+	GFX_CPU_SCENE, /* the scene renderer (host/scene.c) */
+	GFX_CPU_WORLD, /* the back end recording the scene renderer's draws */
+	GFX_CPU_FX, /* the back end recording the effects (gfx_scene_done) */
+	GFX_CPU_HOOK, /* the host's per-frame work, the next three aside */
+	GFX_CPU_HOOK_SCENE,
+	GFX_CPU_HOOK_MODERN,
+	GFX_CPU_HOOK_ADDONS,
+	GFX_CPU_PACE, /* the frame limiter's sleeps and the game's own */
+	GFX_CPU_GPU_WAIT, /* waiting for the GPU to free a frame */
+	GFX_CPU_SYNC, /* waiting for the GPU in the middle of a frame */
+	GFX_CPU_ACQUIRE, /* waiting for a window image */
+	GFX_CPU_PRESENT, /* the back end's present, the waits aside */
+	GFX_CPU_TRACE, /* the frame trace's own work */
+	GFX_NCPU,
+	/* not a part: the game's first BeginScene of the frame */
+	GFX_CPU_MARK_SCENE = -1,
+};
+
+/* The pointer is read once: another thread can clear it at any time. */
+static inline void gfx_cpu_enter(int part)
+{
+	void (*scope)(int, int) = gfx_trace.scope;
+
+	if (gfx_tracing && scope)
+		scope(part, 1);
+}
+
+static inline void gfx_cpu_leave(int part)
+{
+	void (*scope)(int, int) = gfx_trace.scope;
+
+	if (gfx_tracing && scope)
+		scope(part, 0);
+}
 /*
  * Frame pacing against the display (host/pace.h, host/frame.c).
  *
