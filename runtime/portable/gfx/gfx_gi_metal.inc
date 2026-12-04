@@ -371,6 +371,7 @@ enum {
 	GI_FIXED_HYST = 4, /* FFXI_GI_FIXED_HYST: hysteresis not by rate */
 	GI_NO_FAST_BLEND = 8, /* FFXI_GI_NO_FAST_BLEND: no cap on big changes */
 	GI_NO_GAP_WARM = 16, /* FFXI_GI_NO_GAP_WARM: no warm-up after a gap */
+	GI_ZONE_WAIT = 32, /* FFXI_GI_ZONE_WAIT: wait for the zone's build */
 };
 
 static unsigned gi_off(void)
@@ -378,7 +379,7 @@ static unsigned gi_off(void)
 	static const char *const names[] = {
 		"FFXI_GI_CPU_CLEAR",   "FFXI_GI_NO_NEW_FIRST",
 		"FFXI_GI_FIXED_HYST",  "FFXI_GI_NO_FAST_BLEND",
-		"FFXI_GI_NO_GAP_WARM",
+		"FFXI_GI_NO_GAP_WARM", "FFXI_GI_ZONE_WAIT",
 	};
 	static int got;
 	static unsigned m;
@@ -492,11 +493,113 @@ gi_as_enc(id<MTLCommandBuffer> cb, int pass)
 	return [cb accelerationStructureCommandEncoder];
 }
 
+/*
+ * The zone's structure while the GPU builds and then compacts it. Frames go on
+ * without bounce light meanwhile; gi_zone_poll picks the result up.
+ */
+static struct {
+	id<MTLCommandBuffer> cb; /* the build, then the compaction */
+	id<MTLAccelerationStructure> as, small; /* built; compacted */
+	id<MTLBuffer> csz, scratch;
+	uint32_t nitem, ntri, csize;
+	NSUInteger full; /* the structure's size before compaction */
+	uint64_t t0;
+	double gpu, cpu; /* ms */
+	int timed; /* its passes are timed: it is waited for */
+} g_gi_pend;
+
+static void gi_pend_drop(void)
+{
+	[g_gi_pend.cb release], [g_gi_pend.as release];
+	[g_gi_pend.small release], [g_gi_pend.csz release];
+	[g_gi_pend.scratch release];
+	memset(&g_gi_pend, 0, sizeof g_gi_pend);
+}
+
+/* The build is done: use it, and start compacting it. */
+static void gi_zone_built(void)
+{
+	id<MTLCommandBuffer> cc;
+	id<MTLAccelerationStructureCommandEncoder> ce;
+
+	g_gi_pend.gpu +=
+		(g_gi_pend.cb.GPUEndTime - g_gi_pend.cb.GPUStartTime) * 1e3;
+	[g_gi_pend.cb release], g_gi_pend.cb = nil;
+	[g_gi_pend.scratch release], g_gi_pend.scratch = nil;
+	/* The triangle corners are freed; the structure keeps its own copy. */
+	[g_gi.pos release], g_gi.pos = nil;
+	g_gi_pend.csize = *(const uint32_t *)[g_gi_pend.csz contents];
+	[g_gi_pend.csz release], g_gi_pend.csz = nil;
+	g_gi.as = g_gi_pend.as, g_gi_pend.as = nil;
+	g_gi.ntri = g_gi_pend.ntri;
+	/* Compacted, since the build size is only a bound. */
+	if (!g_gi_pend.csize)
+		return;
+	g_gi_pend.small =
+		[g_dev newAccelerationStructureWithSize:g_gi_pend.csize];
+	if (!g_gi_pend.small)
+		return;
+	cc = [g_queue commandBuffer];
+	ce = g_gi_pend.timed ? gi_as_enc(cc, GFX_PASS_GI) :
+			       [cc accelerationStructureCommandEncoder];
+	[ce copyAndCompactAccelerationStructure:g_gi.as
+			toAccelerationStructure:g_gi_pend.small];
+	[ce endEncoding];
+	[cc commit];
+	g_gi_pend.cb = [cc retain];
+}
+
+/* The compaction is done, or there was none: the zone's structure is final. */
+static void gi_zone_done(void)
+{
+	if (g_gi_pend.cb) {
+		g_gi_pend.gpu +=
+			(g_gi_pend.cb.GPUEndTime - g_gi_pend.cb.GPUStartTime) *
+			1e3;
+		[g_gi.as release];
+		g_gi.as = g_gi_pend.small, g_gi_pend.small = nil;
+	}
+	fprintf(stderr,
+		"[recomp] gfx: scene bounce light: the zone's structure: %u items, %u triangles, %.1f MB (%.1f MB "
+		"before compaction) + %.1f MB the triangles' colours and normals, GPU %.1f ms, %.1f ms on the game's "
+		"thread, ready after %.1f ms\n",
+		g_gi_pend.nitem, g_gi_pend.ntri,
+		(double)(g_gi_pend.csize ? g_gi_pend.csize : g_gi_pend.full) /
+			1048576.0,
+		(double)g_gi_pend.full / 1048576.0,
+		(double)g_gi_pend.ntri * 8.0 / 1048576.0, g_gi_pend.gpu,
+		g_gi_pend.cpu, (double)(gfx_now_ns() - g_gi_pend.t0) / 1e6);
+	gi_pend_drop();
+}
+
+/* Take the zone's structure once the GPU has built it (gfx_gi_frame). */
+static void gi_zone_poll(void)
+{
+	if (!g_gi_pend.cb ||
+	    g_gi_pend.cb.status < MTLCommandBufferStatusCompleted)
+		return;
+	if (g_gi_pend.cb.status == MTLCommandBufferStatusError) {
+		fprintf(stderr,
+			"[recomp] gfx: scene bounce light: building the zone's structure failed\n");
+		if (g_gi_pend.as)
+			[g_gi.pos release], g_gi.pos = nil;
+		gi_pend_drop();
+		return;
+	}
+	if (g_gi_pend.as) {
+		gi_zone_built();
+		if (g_gi_pend.cb)
+			return;
+	}
+	gi_zone_done();
+}
+
 void gfx_gi_zone(const GfxGiZone *z)
 {
 	if (!g_dev)
 		return;
 	@autoreleasepool {
+		gi_pend_drop();
 		[g_gi.as release], [g_gi.pos release], [g_gi.attr release];
 		g_gi.as = nil, g_gi.pos = g_gi.attr = nil, g_gi.ntri = 0;
 		g_gi.updated = 0;
@@ -527,11 +630,18 @@ void gfx_gi_zone(const GfxGiZone *z)
 				    options:MTLResourceStorageModePrivate];
 		if (!g_gi.pos || !g_gi.attr)
 			return;
+		/*
+		 * Timed passes only when waited for. Otherwise the frame's
+		 * timestamps may be read before the build is done.
+		 */
+		int timed = (gi_off() & GI_ZONE_WAIT) != 0;
 		id<MTLCommandBuffer> cb = [g_queue commandBuffer];
 		MTLComputePassDescriptor *fp =
 			[MTLComputePassDescriptor computePassDescriptor];
-		ts_apart(1); /* until the end: it waits for both buffers */
-		gi_ts_mark(fp, GFX_PASS_GI);
+		if (timed) {
+			ts_apart(1); /* until the end: it waits for both */
+			gi_ts_mark(fp, GFX_PASS_GI);
+		}
 		id<MTLComputeCommandEncoder> e =
 			[cb computeCommandEncoderWithDescriptor:fp];
 		[e setComputePipelineState:g_gi.flatten];
@@ -612,7 +722,8 @@ void gfx_gi_zone(const GfxGiZone *z)
 			newBufferWithLength:4
 				    options:MTLResourceStorageModeShared];
 		id<MTLAccelerationStructureCommandEncoder> ae =
-			gi_as_enc(cb, GFX_PASS_GI);
+			timed ? gi_as_enc(cb, GFX_PASS_GI) :
+				[cb accelerationStructureCommandEncoder];
 		[ae buildAccelerationStructure:g_gi.as
 				    descriptor:pd
 				 scratchBuffer:scratch
@@ -622,43 +733,22 @@ void gfx_gi_zone(const GfxGiZone *z)
 						     offset:0];
 		[ae endEncoding];
 		[cb commit];
+		g_gi_pend.cb = [cb retain], g_gi_pend.as = g_gi.as;
+		g_gi_pend.csz = csz, g_gi_pend.scratch = scratch;
+		g_gi_pend.nitem = z->nitem, g_gi_pend.ntri = ntri;
+		g_gi_pend.full = sz.accelerationStructureSize;
+		g_gi_pend.t0 = t0, g_gi_pend.timed = timed;
+		g_gi.as = nil;
+		g_gi_pend.cpu = (double)(gfx_now_ns() - t0) / 1e6;
+		if (!timed)
+			return;
 		[cb waitUntilCompleted]; /* once per zone, while it loads */
-		[scratch release];
-		double gpu = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
-		/*
-		 * Compacted, since the build size is only a bound. The triangle
-		 * corners are freed; the structure keeps its own copy.
-		 */
-		uint32_t csize = *(const uint32_t *)[csz contents];
-		[csz release];
-		id<MTLAccelerationStructure> small =
-			csize ? [g_dev newAccelerationStructureWithSize:csize] :
-				nil;
-		if (small) {
-			id<MTLCommandBuffer> cc = [g_queue commandBuffer];
-			id<MTLAccelerationStructureCommandEncoder> ce =
-				gi_as_enc(cc, GFX_PASS_GI);
-			[ce copyAndCompactAccelerationStructure:g_gi.as
-					toAccelerationStructure:small];
-			[ce endEncoding];
-			[cc commit];
-			[cc waitUntilCompleted];
-			gpu += (cc.GPUEndTime - cc.GPUStartTime) * 1e3;
-			[g_gi.as release];
-			g_gi.as = small;
-		}
+		gi_zone_built();
+		if (g_gi_pend.cb)
+			[g_gi_pend.cb waitUntilCompleted];
+		g_gi_pend.cpu = (double)(gfx_now_ns() - t0) / 1e6;
+		gi_zone_done();
 		ts_apart(0);
-		[g_gi.pos release], g_gi.pos = nil;
-		g_gi.ntri = ntri;
-		fprintf(stderr,
-			"[recomp] gfx: scene bounce light: the zone's structure: %u items, %u triangles, %.1f MB (%.1f MB "
-			"before compaction) + %.1f MB the triangles' colours and normals, GPU %.1f ms, %.1f ms in all\n",
-			z->nitem, ntri,
-			(double)(small ? csize : sz.accelerationStructureSize) /
-				1048576.0,
-			(double)sz.accelerationStructureSize / 1048576.0,
-			(double)ntri * 8.0 / 1048576.0, gpu,
-			(double)(gfx_now_ns() - t0) / 1e6);
 	}
 }
 
@@ -898,6 +988,8 @@ static void gi_need_warm(const int32_t *base, const int32_t d[3],
 void gfx_gi_frame(const GfxGiFrame *f)
 {
 	g_gi.on = 0;
+	if (g_dev)
+		gi_zone_poll();
 	if (!g_dev || !f || f->strength <= 0.0f || !g_gi.as || !gi_init())
 		return;
 	@autoreleasepool {

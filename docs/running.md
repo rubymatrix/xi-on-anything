@@ -189,3 +189,5 @@ window that is hidden.
 | `FFXI_RECOMP_TRACE=1` | Log every shim call, and every failed `CreateFileA` / `FindFirstFileA` path. |
 | `FFXI_RECOMP_MISSING=1` | Log imports that have no shim. |
 | `MTL_DEBUG_LAYER=1` | Metal API validation. |
+| `FFXI_GI_ZONE_WAIT=1` | Metal: the game's thread waits for the bounce light's zone structure at a zone change, as before. By default it is built while frames go on, without bounce light until it is ready. |
+| `FFXI_SCENE_PIPE_SYNC=1` | Metal: build the scene renderer's pipelines in place, the game waiting. By default they build in the background (the nearest ready one draws meanwhile), and the ones built before are built again at start-up. |
