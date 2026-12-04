@@ -227,7 +227,8 @@ PHONE_LIBS = ['@LIB@/libSDL3.so', '/system/lib64/libvulkan.so', '/system/lib64/l
               '/system/lib64/libdl.so', '/system/lib64/libc.so', '/system/lib64/libm.so']
 
 
-def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
+def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib,
+             pol_libs):
     """--split-game: what the phone needs to build libgame.so itself.
 
     None of it is game code. It works for any build that
@@ -241,6 +242,8 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
       phone compiles them with the player's build.h, which phone_kit.py
       writes into gen/.
       link.txt (the libraries libgame.so links), compiler-rt's builtins,
+      crtbegin_so.o, the PlayOnline client's archives and an unwinder
+      (lib/, unexported from libgame.so),
       kit.id.
     <OUT>/phone, the translator's side: recomp/, unpack.py, phone_kit.py and
       the tools it imports, meta/.
@@ -351,10 +354,22 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
     (kit / 'gen').mkdir(exist_ok=True)
     (kit / 'host-cflags.txt').write_text('\n'.join(host_cflags) + '\n')
     (kit / 'host.txt').write_text('\n'.join(host_list) + '\n')
-    (kit / 'link.txt').write_text('\n'.join(PHONE_LIBS) + '\n')
     builtins = resource / 'lib/linux/libclang_rt.builtins-aarch64-android.a'
     (kit / 'lib').mkdir()
     shutil.copyfile(builtins, kit / 'lib' / builtins.name)
+    # The phone runs lld itself, so it gets none of what the NDK's clang
+    # adds to a link: crtbegin_so.o has atexit (host/texcache.c calls it),
+    # and libunwind.a serves the PlayOnline client's Rust crate.
+    crtbegin = (sysroot / 'usr/lib/aarch64-linux-android' / str(MIN_API)
+                / 'crtbegin_so.o')
+    shutil.copyfile(crtbegin, kit / 'lib' / crtbegin.name)
+    link = ['@KIT@/lib/' + crtbegin.name]
+    unwind = [str(resource / 'lib/linux/aarch64/libunwind.a')]
+    for lib in list(pol_libs) + (unwind if pol_libs else []):
+        name = os.path.basename(lib)
+        shutil.copyfile(lib, kit / 'lib' / name)
+        link += ['@KIT@/lib/' + name, '--exclude-libs=' + name]
+    (kit / 'link.txt').write_text('\n'.join(link + PHONE_LIBS) + '\n')
 
     phone = OUT / 'phone'
     shutil.rmtree(phone, ignore_errors=True)
@@ -378,7 +393,10 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
     run(
         [CC, '-shared', '-Wl,--no-undefined', '-Wl,-soname,libgame.so', '-Wl,-z,max-page-size=16384', '-o', OUT / 'libgame.so']
         + all_objs
-        + [libmain, sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
+        + [libmain]
+        + [f for lib in pol_libs
+           for f in (lib, '-Wl,--exclude-libs,' + os.path.basename(lib))]
+        + [sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
     )
     llvm = Path(paths.toolchain('android-llvm')) / 'android/bin/llvm'
     if llvm.is_file():  # the phone's compiler (LLVM's multi-call driver, cross-built for Android)
@@ -547,10 +565,24 @@ def main():
             objs += game_objs[part]
     # the PlayOnline client, when XI_POL names it (build_posix.pol); the sign-in screen offers it
     pol_sources, pol_flags, pol_libs = build_posix.pol('aarch64-linux-android', str(OUT))
+    pol_objs = []
     if pol_sources:
-        objs += compile_many(pol_sources, 'pol', pol_flags + build_posix.POL_CFLAGS)
-    if pol_libs:  # the client's symbols stay out of libmain.so's exports, built here or prebuilt
-        link = pol_libs + ['-Wl,--exclude-libs,' + os.path.basename(a) for a in pol_libs] + link
+        pol_objs = compile_many(pol_sources, 'pol',
+                                pol_flags + build_posix.POL_CFLAGS)
+    if a.split_game:
+        # Only build.h sources (signin.c, host64.c) call the client, so it
+        # goes into libgame.so. The kit carries its archives for the phone.
+        if pol_objs:
+            pol_libs = [str(OUT / 'libxipolsrc.a')] + list(pol_libs)
+            Path(pol_libs[0]).unlink(missing_ok=True)
+            run([AR, 'rcs', pol_libs[0]] + pol_objs)
+    else:
+        objs += pol_objs
+        # the client's symbols stay out of libmain.so's exports
+        link = (pol_libs
+                + ['-Wl,--exclude-libs,' + os.path.basename(lib)
+                   for lib in pol_libs]
+                + link)
     host_sources = (
         PORTABLE
         + HOST
@@ -607,7 +639,8 @@ def main():
     }
     if a.split_game:
         metadata['split_game'] = True
-        game_kit(game_objs, library_path, device, device_objs, host_flags, sdl_lib)
+        game_kit(game_objs, library_path, device, device_objs, host_flags,
+                 sdl_lib, pol_libs)
     else:
         for stale in ('lib_llvm.so', 'libgame.so'):
             (OUT / stale).unlink(missing_ok=True)

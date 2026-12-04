@@ -1631,7 +1631,7 @@ ShaderPair shaders(const GfxDraw *d)
 	if (found != g.shaders.end())
 		return found->second;
 	char *source =
-		gfx_hlsl_generate(&k.vs, &k.fs, d->vs_tokens, d->ps_tokens);
+		gfx_hlsl_generate(&k.vs, &k.fs, d->vs_tokens, d->ps_tokens, 0);
 	if (!source)
 		fail("D3D shader translation rejected");
 	ShaderPair pair;
