@@ -332,7 +332,7 @@ static void header(FILE *f)
 	      f);
 	for (int i = 0; i < GFX_NCPU; ++i)
 		fprintf(f, ",cpu_%s_ms", k_cpu_name[i]);
-	fputs(",cpu_other_ms,sim_ms,scopes,draws,passes,splits,cmdbufs,blits,syncs,lock_ms,up_kb,gi_cold,gi_young,sh_invalid,sh_redraw,veil,sun_step,sun_lag,game_step,amb_step,sky_hour,ao_ran,ao_bound,gpu_frame,gpu_ms,gpu_span_ms,gpu_gap_ms,gpu_own_cb_ms,gpu_cb_overlap_ms,gpu_untagged,gpu_dropped,scene_luma,sh_ms0,sh_ms1,sh_ms2,sh_ms3",
+	fputs(",cpu_other_ms,sim_ms,scopes,draws,passes,splits,cmdbufs,blits,syncs,lock_ms,up_kb,gi_cold,gi_young,sh_invalid,sh_redraw,veil,sun_step,sun_lag,game_step,amb_step,sky_hour,sun_fade,ao_ran,ao_bound,gpu_frame,gpu_ms,gpu_span_ms,gpu_gap_ms,gpu_own_cb_ms,gpu_cb_overlap_ms,gpu_untagged,gpu_dropped,scene_luma,sh_ms0,sh_ms1,sh_ms2,sh_ms3",
 	      f);
 	for (int i = 0; i < g_npass; ++i) {
 		const char *c = gfx_trace.pass_names[i];

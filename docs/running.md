@@ -196,3 +196,4 @@ window that is hidden.
 | `FFXI_LOCK_YIELD=1` | A thread waiting for the guest lock spins through the scheduler before it sleeps, as before. By default it spins on the CPU. |
 | `FFXI_LOCK_FIFO=1` | Hand the guest lock on in strict ticket order, as before. By default a free lock goes to a waiter that is running, the game thread first, and a thread kept waiting over 2 ms goes ahead. The Wii and the Switch always use ticket order. |
 | `FFXI_THREAD_QOS=0` | (macOS) Leave guest threads at the class they start in. By default they are raised to user-initiated, so they run on fast cores and wake on time. |
+| `FFXI_SKY_EASE=0` | With `sky_chase` 2, show the clock's or the game's sun and moon at once, as before. By default the shown light turns at most 30 degrees a second, fades out and in over a larger change, and the clock moves to match the game's light when they stay apart. Frame traces show the fade as `sun_fade`. |

@@ -881,6 +881,7 @@ struct gfx_trace {
 		float sun_step, sun_lag, game_step; /* degrees */
 		float amb_step; /* largest change of a colour channel, 0-1 */
 		float sky_hour; /* the emulation's clock (sky_clock_scale) */
+		float sun_fade; /* the main light's strength as it swaps */
 		/* scene AO made this frame; bound for the zone (1 or 0) */
 		float ao_ran, ao_bound;
 	} scene;
