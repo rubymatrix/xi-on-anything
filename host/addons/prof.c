@@ -101,9 +101,11 @@ static void read_env(void)
 		return;
 	g_env_read = 1;
 	const char *p = getenv("FFXI_ADDON_PROF");
+
 	if (p && *p && strcmp(p, "0"))
 		g_prof_on = 1;
 	const char *s = getenv("FFXI_ADDON_SLOW");
+
 	if (s && *s) {
 		g_slow_ns = ms_to_ns(atof(s));
 		if (g_slow_ns)
@@ -226,15 +228,18 @@ void xi_prof_end(const XiProfMark *m, Addon *a, const char *where)
 void xi_prof_frame(void)
 {
 	uint64_t limit = slow_ns();
+
 	if (!g_prof_on) {
 		if (!limit) {
 			g_frame_at = 0;
 			return;
 		}
 		uint64_t now = rt_monotonic_ns();
+
 		if (g_frame_at && now - g_frame_at >= limit) {
 			char line[128];
-			snprintf(line, sizeof line, "frame %.0f ms",
+
+			snprintf(line, sizeof(line), "frame %.0f ms",
 				 (now - g_frame_at) / 1e6);
 			slow_log(now, line);
 		}
@@ -376,9 +381,10 @@ static void show_one(Addon *a, double secs)
 
 static void prof_start(uint64_t now)
 {
-	for (unsigned i = 0; i < xi_addon_count(); ++i) {
+	for (unsigned int i = 0; i < xi_addon_count(); ++i) {
 		Addon *a = xi_addon_at(i);
-		memset(a->prof, 0, sizeof a->prof);
+
+		memset(a->prof, 0, sizeof(a->prof));
 		a->prof_frame_ns = 0;
 	}
 	g_since = now;
@@ -394,6 +400,7 @@ void xi_prof_command(char w[][256], int n)
 	read_env();
 	const char *op = n > 2 ? w[2] : "";
 	uint64_t now = rt_monotonic_ns();
+
 	if (!strcasecmp(op, "on")) {
 		prof_start(now);
 		out("addon prof: on (counting from now)");
@@ -424,6 +431,7 @@ void xi_prof_command(char w[][256], int n)
 		return;
 	}
 	Addon *a = *op ? xi_addon_find(op) : NULL;
+
 	if (*op && !a) {
 		out("addon prof: %s is not loaded (addon prof [reset | slow <ms> | <name>])",
 		    op);

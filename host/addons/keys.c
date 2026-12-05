@@ -484,25 +484,27 @@ static uint32_t dinput_pad(int want_btn, int want_st)
 	uint32_t xbits[32];
 	if (!input_pad_dinput(0, now, xbits)) {
 		g_di_connected = 0;
-		memset(g_di_held, 0, sizeof g_di_held);
+		memset(g_di_held, 0, sizeof(g_di_held));
 		return 0;
 	}
 	if (want_btn) {
 		if (!g_di_connected) {
 			/* Nothing pressed, D-pad centred. */
 			g_di_connected = 1;
-			memset(g_di_last, 0, sizeof g_di_last);
+			memset(g_di_last, 0, sizeof(g_di_last));
 			memset(g_di_last + 32, 0xFF, 16);
 		}
-		for (unsigned i = 0; i < 33; ++i) {
-			unsigned ofs = i < 32 ? 48 + i : 32;
+		for (unsigned int i = 0; i < 33; ++i) {
+			unsigned int ofs = i < 32 ? 48 + i : 32;
 			uint32_t v = 0, was = 0;
+
 			memcpy(&v, now + ofs, i < 32 ? 1 : 4);
 			memcpy(&was, g_di_last + ofs, i < 32 ? 1 : 4);
 			if (v == was)
 				continue;
 			XiEvent e;
-			memset(&e, 0, sizeof e);
+
+			memset(&e, 0, sizeof(e));
 			e.name = "dinput_button";
 			e.key = ofs, e.id = v,
 			e.down = i < 32 ? v != 0 : v != 0xFFFFFFFFu;
@@ -512,16 +514,18 @@ static uint32_t dinput_pad(int want_btn, int want_st)
 			if (!e.down)
 				g_di_held[i] = 0;
 		}
-		memcpy(g_di_last, now, sizeof g_di_last);
+		memcpy(g_di_last, now, sizeof(g_di_last));
 	} else if (g_di_connected) {
 		g_di_connected = 0;
-		memset(g_di_held, 0, sizeof g_di_held);
+		memset(g_di_held, 0, sizeof(g_di_held));
 	}
 	if (want_st) {
 		XiEvent st;
-		memset(&st, 0, sizeof st);
+
+		memset(&st, 0, sizeof(st));
 		st.name = "dinput_state";
-		st.data = now, st.size = sizeof now;
+		st.data = now;
+		st.size = sizeof(now);
 		xi_raise(&st);
 	}
 	if (!want_btn)
@@ -545,8 +549,10 @@ static void xpad(uint32_t user, XPad *pad)
 	if (user == 0) {
 		int want_btn = xi_any_listens("dinput_button");
 		int want_st = xi_any_listens("dinput_state");
+
 		if (want_btn || want_st) {
 			uint32_t kept = dinput_pad(want_btn, want_st);
+
 			pad->buttons &= (uint16_t)~kept;
 			if (kept & INPUT_XPAD_LT)
 				pad->lt = 0;
@@ -554,18 +560,21 @@ static void xpad(uint32_t user, XPad *pad)
 				pad->rt = 0;
 		} else if (g_di_connected) {
 			g_di_connected = 0;
-			memset(g_di_held, 0, sizeof g_di_held);
+			memset(g_di_held, 0, sizeof(g_di_held));
 		}
 	}
 	uint16_t now = pad->buttons, changed = (uint16_t)(now ^ last[user]);
+
 	if (xi_any_listens("xinput_button")) {
-		for (unsigned b = 0; changed && b < 16; ++b) {
+		for (unsigned int b = 0; changed && b < 16; ++b) {
 			uint16_t m = (uint16_t)(1u << b);
+
 			if (!(changed & m))
 				continue;
 			int down = (now & m) != 0;
 			XiEvent e;
-			memset(&e, 0, sizeof e);
+
+			memset(&e, 0, sizeof(e));
 			e.name = "xinput_button";
 			e.key = b, e.down = down, e.id = user;
 			xi_raise(&e);

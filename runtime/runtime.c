@@ -769,10 +769,10 @@ void rt_call_indirect(Guest *g, uint32_t target)
 /* Nonzero while a guest thread waits for the guest lock; the platform bridge maintains it and
  * installs the yield. Without a bridge (tests/runtime/difftest.c) there is one thread and no lock. */
 #if defined(_MSC_VER)
-__declspec(align(64)) volatile uint32_t rt_lock_contended;
+__declspec(align(64)) uint32_t rt_lock_contended;
 static __declspec(align(64)) void (*g_yield)(void);
 #else
-volatile uint32_t rt_lock_contended __attribute__((aligned(64)));
+uint32_t rt_lock_contended __attribute__((aligned(64)));
 static void (*g_yield)(void) __attribute__((aligned(64)));
 #endif
 

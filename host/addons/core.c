@@ -42,6 +42,10 @@
 #include "plat.h"
 #include "../modern.h"
 
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -509,6 +513,7 @@ static struct sigaction g_old_segv, g_old_bus;
 static void on_fault(int sig, siginfo_t *si, void *ctx)
 {
 	sigjmp_buf *jb = t_guard;
+
 	if (jb) {
 		t_guard = NULL;
 		t_fault_sig = sig;
@@ -738,6 +743,7 @@ static int call(Addon *a, int nargs, int nres, const char *where)
 {
 	lua_State *L = a->L;
 	int base = lua_gettop(L) - nargs;
+
 	push_traceback(L);
 	lua_insert(L, base);
 	if (g_depth >= (int)(sizeof g_running / sizeof *g_running)) {
@@ -750,9 +756,11 @@ static int call(Addon *a, int nargs, int nres, const char *where)
 		gt_noyield(1);
 	int prof = xi_prof_active();
 	XiProfMark mark;
+
 	if (prof)
 		xi_prof_begin(&mark, a);
 	int r = guarded_pcall(a, L, nargs, nres, base);
+
 	if (prof)
 		xi_prof_end(&mark, a, where);
 	if (--g_depth == 0)
@@ -776,12 +784,13 @@ static int call_hook_0(Addon *a, void *key, const char *where)
 	lua_State *L = a->L;
 	int top = lua_gettop(L);
 	int base = top + 1;
+
 	push_traceback(L);
 	if (!push_hook_key(a, key)) {
 		lua_settop(L, top);
 		return 0;
 	}
-	if (g_depth >= (int)(sizeof g_running / sizeof *g_running)) {
+	if (g_depth >= (int)ARRAY_SIZE(g_running)) {
 		lua_settop(L, top);
 		xi_addon_error(a, where, "calls nested too deeply");
 		return 0;
@@ -791,9 +800,11 @@ static int call_hook_0(Addon *a, void *key, const char *where)
 		gt_noyield(1);
 	int prof = xi_prof_active();
 	XiProfMark mark;
+
 	if (prof)
 		xi_prof_begin(&mark, a);
 	int r = guarded_pcall(a, L, 0, 0, base);
+
 	if (prof)
 		xi_prof_end(&mark, a, where);
 	if (--g_depth == 0)
@@ -1090,6 +1101,7 @@ int xi_addon_load(const char *name, int kind)
 	lua_pushstring(L, g_data_dir);
 	lua_setfield(L, -2, "data_dir");
 	int ok = run_embedded(a, "xi", 2, 1) && lua_istable(L, -1);
+
 	if (ok) {
 		a->hooks = luaL_ref(L, LUA_REGISTRYINDEX);
 		cache_hook(L, a->hooks, "frame", &k_hook_frame);
@@ -1314,8 +1326,9 @@ static int listens(const Addon *a, const char *name)
 
 int xi_any_listens(const char *name)
 {
-	for (unsigned i = 0; i < g_naddons; ++i) {
+	for (unsigned int i = 0; i < g_naddons; ++i) {
 		const Addon *a = g_addons[i];
+
 		if (!a->dead && !a->unloading && listens(a, name))
 			return 1;
 	}
@@ -1324,8 +1337,9 @@ int xi_any_listens(const char *name)
 
 int xi_any_imgui_listener(void)
 {
-	for (unsigned i = 0; i < g_naddons; ++i) {
+	for (unsigned int i = 0; i < g_naddons; ++i) {
 		const Addon *a = g_addons[i];
+
 		if (!a->dead && !a->unloading && listens(a, "__imgui") &&
 		    listens(a, "present"))
 			return 1;
@@ -1361,6 +1375,7 @@ void xi_raise_kind(XiEvent *e, int kind)
 			continue;
 		lua_State *L = a->L;
 		int top = lua_gettop(L);
+
 		if (!push_hook_key(a, &k_hook_raise))
 			continue;
 		push_event(L, e);
@@ -1372,6 +1387,7 @@ void xi_raise_kind(XiEvent *e, int kind)
 		int prof = xi_prof_active();
 		const XiEvent *outer = prof ? xi_prof_event(e) : NULL;
 		int ok = call(a, 1, 1, e->name);
+
 		if (prof)
 			xi_prof_event(outer);
 		if (drawing)
@@ -1480,6 +1496,7 @@ void addons_frame(void)
 	xi_hooks_frame();
 	for (unsigned i = 0; i < g_naddons; ++i) {
 		Addon *a = g_addons[i];
+
 		if (!a->dead && !a->unloading)
 			call_hook_0(a, &k_hook_frame, "frame");
 	}
@@ -1527,13 +1544,15 @@ void xi_frame_draw(const char *name)
 						  NULL;
 	if (!key) {
 		XiEvent e;
-		memset(&e, 0, sizeof e);
+
+		memset(&e, 0, sizeof(e));
 		e.name = name;
 		xi_raise(&e);
 		return;
 	}
-	for (unsigned i = 0; i < g_naddons; ++i) {
+	for (unsigned int i = 0; i < g_naddons; ++i) {
 		Addon *a = g_addons[i];
+
 		if (a->dead || a->unloading || !listens(a, name))
 			continue;
 		if (present)

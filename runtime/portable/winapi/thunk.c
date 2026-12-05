@@ -15,6 +15,10 @@
 #define stricmp_ strcasecmp
 #endif
 
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+
 typedef struct Thunk {
 	Shim shim;
 	ThunkPre pre; /* run before the shim (thunk_pre_rule) */
@@ -333,8 +337,7 @@ static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 				pt->frame_tag = g_frame_tag;
 				pt->frame_ns = 0;
 				pt->frame_calls = 0;
-				if (g_ntouched <
-				    sizeof(g_touched) / sizeof(g_touched[0]))
+				if (g_ntouched < ARRAY_SIZE(g_touched))
 					g_touched[g_ntouched++] = idx;
 			}
 			pt->frame_ns += ns;

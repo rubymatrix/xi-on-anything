@@ -3243,6 +3243,7 @@ int main(int argc, char **argv)
 	((defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__))
 	/* FFXI_SAMPLE: sample this thread (tools/debug/sample_report.py) */
 	const char *sample = getenv("FFXI_SAMPLE");
+
 	if (sample && sample[0])
 		rt_log("[recomp] sampling the game thread to %s: %s\n", sample,
 		       sampler_start(sample) ? "on" : "cannot write it");

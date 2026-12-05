@@ -192,20 +192,21 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 	__m256d b1v = _mm256_cvtps_pd(_mm_loadu_ps(mb + 4));
 	__m256d b2v = _mm256_cvtps_pd(_mm_loadu_ps(mb + 8));
 	__m256d b3 = _mm256_cvtps_pd(_mm_loadu_ps(mb + 12));
+	__m256d s, r, u, q;
 
 	memcpy(v, GUEST_PTR_B(gb, ecx - 0x14u), sizeof(v));
-	__m256d s = _mm256_mul_pd(b3, _mm256_set1_pd(v[7]));
+	s = _mm256_mul_pd(b3, _mm256_set1_pd(v[7]));
 	s = rt_skin_fma_pd(b1v, _mm256_set1_pd(v[3]), s);
 	s = rt_skin_fma_pd(b0, _mm256_set1_pd(v[1]), s);
 	s = rt_skin_fma_pd(b2v, _mm256_set1_pd(v[5]), s);
-	__m256d r = _mm256_mul_pd(a3, _mm256_set1_pd(v[6]));
+	r = _mm256_mul_pd(a3, _mm256_set1_pd(v[6]));
 	r = rt_skin_fma_pd(a2, _mm256_set1_pd(v[4]), r);
 	r = rt_skin_fma_pd(a1, _mm256_set1_pd(v[2]), r);
 	r = rt_skin_fma_pd(a0, _mm256_set1_pd(v[0]), r);
-	__m256d u = _mm256_mul_pd(b2v, _mm256_set1_pd(v[13]));
+	u = _mm256_mul_pd(b2v, _mm256_set1_pd(v[13]));
 	u = rt_skin_fma_pd(b1v, _mm256_set1_pd(v[11]), u);
 	u = rt_skin_fma_pd(b0, _mm256_set1_pd(v[9]), u);
-	__m256d q = _mm256_mul_pd(a2, _mm256_set1_pd(v[12]));
+	q = _mm256_mul_pd(a2, _mm256_set1_pd(v[12]));
 	q = rt_skin_fma_pd(a1, _mm256_set1_pd(v[10]), q);
 	q = rt_skin_fma_pd(a0, _mm256_set1_pd(v[8]), q);
 	rt_skin_store3_ps(gb, out1, cv ? cv : NULL,
@@ -233,20 +234,21 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 	__m256d d1 = _mm256_cvtps_pd(_mm_loadu_ps(md + 4));
 	__m256d d2 = _mm256_cvtps_pd(_mm_loadu_ps(md + 8));
 	__m256d d3 = _mm256_cvtps_pd(_mm_loadu_ps(md + 12));
+	__m256d x, y, z, ww;
 
 	memcpy(p, GUEST_PTR_B(gb, pv), sizeof(p));
-	__m256d x = _mm256_mul_pd(c0, _mm256_set1_pd(p[0]));
+	x = _mm256_mul_pd(c0, _mm256_set1_pd(p[0]));
 	x = rt_skin_fma_pd(c1, _mm256_set1_pd(p[2]), x);
 	x = rt_skin_fma_pd(c3, _mm256_set1_pd(p[6]), x);
 	x = rt_skin_fma_pd(c2, _mm256_set1_pd(p[4]), x);
-	__m256d y = _mm256_mul_pd(d0, _mm256_set1_pd(p[1]));
+	y = _mm256_mul_pd(d0, _mm256_set1_pd(p[1]));
 	y = rt_skin_fma_pd(d1, _mm256_set1_pd(p[3]), y);
 	y = rt_skin_fma_pd(d3, _mm256_set1_pd(p[7]), y);
 	y = rt_skin_fma_pd(d2, _mm256_set1_pd(p[5]), y);
-	__m256d z = _mm256_mul_pd(d0, _mm256_set1_pd(p[9]));
+	z = _mm256_mul_pd(d0, _mm256_set1_pd(p[9]));
 	z = rt_skin_fma_pd(d2, _mm256_set1_pd(p[13]), z);
 	z = rt_skin_fma_pd(d1, _mm256_set1_pd(p[11]), z);
-	__m256d ww = _mm256_mul_pd(c0, _mm256_set1_pd(p[8]));
+	ww = _mm256_mul_pd(c0, _mm256_set1_pd(p[8]));
 	ww = rt_skin_fma_pd(c2, _mm256_set1_pd(p[12]), ww);
 	ww = rt_skin_fma_pd(c1, _mm256_set1_pd(p[10]), ww);
 	rt_skin_store3_ps(gb, out3, cv ? cv + 6 : NULL,
@@ -290,6 +292,7 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 {
 	float v[14];
 	__m128d al[4], ah[4], bl[4], bh[4];
+	__m128d sl, sh, rl, rh, ul, uh, ql, qh;
 
 	rt_skin_load_mat_pd2((const float *)GUEST_PTR_B(gb, mt + b1 * 4u), al,
 			     ah);
@@ -297,8 +300,8 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 			     bh);
 	memcpy(v, GUEST_PTR_B(gb, ecx - 0x14u), sizeof(v));
 
-	__m128d sl = _mm_mul_pd(bl[3], _mm_set1_pd(v[7]));
-	__m128d sh = _mm_mul_pd(bh[3], _mm_set1_pd(v[7]));
+	sl = _mm_mul_pd(bl[3], _mm_set1_pd(v[7]));
+	sh = _mm_mul_pd(bh[3], _mm_set1_pd(v[7]));
 	sl = rt_skin_fma_pd2(bl[1], _mm_set1_pd(v[3]), sl);
 	sh = rt_skin_fma_pd2(bh[1], _mm_set1_pd(v[3]), sh);
 	sl = rt_skin_fma_pd2(bl[0], _mm_set1_pd(v[1]), sl);
@@ -306,8 +309,8 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 	sl = rt_skin_fma_pd2(bl[2], _mm_set1_pd(v[5]), sl);
 	sh = rt_skin_fma_pd2(bh[2], _mm_set1_pd(v[5]), sh);
 
-	__m128d rl = _mm_mul_pd(al[3], _mm_set1_pd(v[6]));
-	__m128d rh = _mm_mul_pd(ah[3], _mm_set1_pd(v[6]));
+	rl = _mm_mul_pd(al[3], _mm_set1_pd(v[6]));
+	rh = _mm_mul_pd(ah[3], _mm_set1_pd(v[6]));
 	rl = rt_skin_fma_pd2(al[2], _mm_set1_pd(v[4]), rl);
 	rh = rt_skin_fma_pd2(ah[2], _mm_set1_pd(v[4]), rh);
 	rl = rt_skin_fma_pd2(al[1], _mm_set1_pd(v[2]), rl);
@@ -315,15 +318,15 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 	rl = rt_skin_fma_pd2(al[0], _mm_set1_pd(v[0]), rl);
 	rh = rt_skin_fma_pd2(ah[0], _mm_set1_pd(v[0]), rh);
 
-	__m128d ul = _mm_mul_pd(bl[2], _mm_set1_pd(v[13]));
-	__m128d uh = _mm_mul_pd(bh[2], _mm_set1_pd(v[13]));
+	ul = _mm_mul_pd(bl[2], _mm_set1_pd(v[13]));
+	uh = _mm_mul_pd(bh[2], _mm_set1_pd(v[13]));
 	ul = rt_skin_fma_pd2(bl[1], _mm_set1_pd(v[11]), ul);
 	uh = rt_skin_fma_pd2(bh[1], _mm_set1_pd(v[11]), uh);
 	ul = rt_skin_fma_pd2(bl[0], _mm_set1_pd(v[9]), ul);
 	uh = rt_skin_fma_pd2(bh[0], _mm_set1_pd(v[9]), uh);
 
-	__m128d ql = _mm_mul_pd(al[2], _mm_set1_pd(v[12]));
-	__m128d qh = _mm_mul_pd(ah[2], _mm_set1_pd(v[12]));
+	ql = _mm_mul_pd(al[2], _mm_set1_pd(v[12]));
+	qh = _mm_mul_pd(ah[2], _mm_set1_pd(v[12]));
 	ql = rt_skin_fma_pd2(al[1], _mm_set1_pd(v[10]), ql);
 	qh = rt_skin_fma_pd2(ah[1], _mm_set1_pd(v[10]), qh);
 	ql = rt_skin_fma_pd2(al[0], _mm_set1_pd(v[8]), ql);
@@ -347,6 +350,7 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 {
 	float p[14];
 	__m128d cl[4], ch[4], dl[4], dh[4];
+	__m128d xl, xh, yl, yh, zl, zh, wl, wh;
 
 	rt_skin_load_mat_pd2((const float *)GUEST_PTR_B(gb, mt + esi * 4u), cl,
 			     ch);
@@ -354,8 +358,8 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 			     dh);
 	memcpy(p, GUEST_PTR_B(gb, pv), sizeof(p));
 
-	__m128d xl = _mm_mul_pd(cl[0], _mm_set1_pd(p[0]));
-	__m128d xh = _mm_mul_pd(ch[0], _mm_set1_pd(p[0]));
+	xl = _mm_mul_pd(cl[0], _mm_set1_pd(p[0]));
+	xh = _mm_mul_pd(ch[0], _mm_set1_pd(p[0]));
 	xl = rt_skin_fma_pd2(cl[1], _mm_set1_pd(p[2]), xl);
 	xh = rt_skin_fma_pd2(ch[1], _mm_set1_pd(p[2]), xh);
 	xl = rt_skin_fma_pd2(cl[3], _mm_set1_pd(p[6]), xl);
@@ -363,8 +367,8 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 	xl = rt_skin_fma_pd2(cl[2], _mm_set1_pd(p[4]), xl);
 	xh = rt_skin_fma_pd2(ch[2], _mm_set1_pd(p[4]), xh);
 
-	__m128d yl = _mm_mul_pd(dl[0], _mm_set1_pd(p[1]));
-	__m128d yh = _mm_mul_pd(dh[0], _mm_set1_pd(p[1]));
+	yl = _mm_mul_pd(dl[0], _mm_set1_pd(p[1]));
+	yh = _mm_mul_pd(dh[0], _mm_set1_pd(p[1]));
 	yl = rt_skin_fma_pd2(dl[1], _mm_set1_pd(p[3]), yl);
 	yh = rt_skin_fma_pd2(dh[1], _mm_set1_pd(p[3]), yh);
 	yl = rt_skin_fma_pd2(dl[3], _mm_set1_pd(p[7]), yl);
@@ -372,15 +376,15 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 	yl = rt_skin_fma_pd2(dl[2], _mm_set1_pd(p[5]), yl);
 	yh = rt_skin_fma_pd2(dh[2], _mm_set1_pd(p[5]), yh);
 
-	__m128d zl = _mm_mul_pd(dl[0], _mm_set1_pd(p[9]));
-	__m128d zh = _mm_mul_pd(dh[0], _mm_set1_pd(p[9]));
+	zl = _mm_mul_pd(dl[0], _mm_set1_pd(p[9]));
+	zh = _mm_mul_pd(dh[0], _mm_set1_pd(p[9]));
 	zl = rt_skin_fma_pd2(dl[2], _mm_set1_pd(p[13]), zl);
 	zh = rt_skin_fma_pd2(dh[2], _mm_set1_pd(p[13]), zh);
 	zl = rt_skin_fma_pd2(dl[1], _mm_set1_pd(p[11]), zl);
 	zh = rt_skin_fma_pd2(dh[1], _mm_set1_pd(p[11]), zh);
 
-	__m128d wl = _mm_mul_pd(cl[0], _mm_set1_pd(p[8]));
-	__m128d wh = _mm_mul_pd(ch[0], _mm_set1_pd(p[8]));
+	wl = _mm_mul_pd(cl[0], _mm_set1_pd(p[8]));
+	wh = _mm_mul_pd(ch[0], _mm_set1_pd(p[8]));
 	wl = rt_skin_fma_pd2(cl[2], _mm_set1_pd(p[12]), wl);
 	wh = rt_skin_fma_pd2(ch[2], _mm_set1_pd(p[12]), wh);
 	wl = rt_skin_fma_pd2(cl[1], _mm_set1_pd(p[10]), wl);
@@ -519,6 +523,7 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 {
 	float v[14];
 	float64x2_t al[4], ah[4], bl[4], bh[4];
+	float64x2_t sl, sh, rl, rh, ul, uh, ql, qh;
 
 	rt_skin_load_mat_f64x2((const float *)GUEST_PTR_B(gb, mt + b1 * 4u), al,
 			       ah);
@@ -526,27 +531,37 @@ RT_INLINE void rt_skin_first_f64(unsigned char *gb, uint32_t ecx, uint32_t mt,
 			       bh);
 	memcpy(v, GUEST_PTR_B(gb, ecx - 0x14u), sizeof(v));
 
-	float64x2_t sl = vmulq_n_f64(bl[3], v[7]),
-		    sh = vmulq_n_f64(bh[3], v[7]);
-	sl = vfmaq_n_f64(sl, bl[1], v[3]), sh = vfmaq_n_f64(sh, bh[1], v[3]);
-	sl = vfmaq_n_f64(sl, bl[0], v[1]), sh = vfmaq_n_f64(sh, bh[0], v[1]);
-	sl = vfmaq_n_f64(sl, bl[2], v[5]), sh = vfmaq_n_f64(sh, bh[2], v[5]);
+	sl = vmulq_n_f64(bl[3], v[7]);
+	sh = vmulq_n_f64(bh[3], v[7]);
+	sl = vfmaq_n_f64(sl, bl[1], v[3]);
+	sh = vfmaq_n_f64(sh, bh[1], v[3]);
+	sl = vfmaq_n_f64(sl, bl[0], v[1]);
+	sh = vfmaq_n_f64(sh, bh[0], v[1]);
+	sl = vfmaq_n_f64(sl, bl[2], v[5]);
+	sh = vfmaq_n_f64(sh, bh[2], v[5]);
 
-	float64x2_t rl = vmulq_n_f64(al[3], v[6]),
-		    rh = vmulq_n_f64(ah[3], v[6]);
-	rl = vfmaq_n_f64(rl, al[2], v[4]), rh = vfmaq_n_f64(rh, ah[2], v[4]);
-	rl = vfmaq_n_f64(rl, al[1], v[2]), rh = vfmaq_n_f64(rh, ah[1], v[2]);
-	rl = vfmaq_n_f64(rl, al[0], v[0]), rh = vfmaq_n_f64(rh, ah[0], v[0]);
+	rl = vmulq_n_f64(al[3], v[6]);
+	rh = vmulq_n_f64(ah[3], v[6]);
+	rl = vfmaq_n_f64(rl, al[2], v[4]);
+	rh = vfmaq_n_f64(rh, ah[2], v[4]);
+	rl = vfmaq_n_f64(rl, al[1], v[2]);
+	rh = vfmaq_n_f64(rh, ah[1], v[2]);
+	rl = vfmaq_n_f64(rl, al[0], v[0]);
+	rh = vfmaq_n_f64(rh, ah[0], v[0]);
 
-	float64x2_t ul = vmulq_n_f64(bl[2], v[13]),
-		    uh = vmulq_n_f64(bh[2], v[13]);
-	ul = vfmaq_n_f64(ul, bl[1], v[11]), uh = vfmaq_n_f64(uh, bh[1], v[11]);
-	ul = vfmaq_n_f64(ul, bl[0], v[9]), uh = vfmaq_n_f64(uh, bh[0], v[9]);
+	ul = vmulq_n_f64(bl[2], v[13]);
+	uh = vmulq_n_f64(bh[2], v[13]);
+	ul = vfmaq_n_f64(ul, bl[1], v[11]);
+	uh = vfmaq_n_f64(uh, bh[1], v[11]);
+	ul = vfmaq_n_f64(ul, bl[0], v[9]);
+	uh = vfmaq_n_f64(uh, bh[0], v[9]);
 
-	float64x2_t ql = vmulq_n_f64(al[2], v[12]),
-		    qh = vmulq_n_f64(ah[2], v[12]);
-	ql = vfmaq_n_f64(ql, al[1], v[10]), qh = vfmaq_n_f64(qh, ah[1], v[10]);
-	ql = vfmaq_n_f64(ql, al[0], v[8]), qh = vfmaq_n_f64(qh, ah[0], v[8]);
+	ql = vmulq_n_f64(al[2], v[12]);
+	qh = vmulq_n_f64(ah[2], v[12]);
+	ql = vfmaq_n_f64(ql, al[1], v[10]);
+	qh = vfmaq_n_f64(qh, ah[1], v[10]);
+	ql = vfmaq_n_f64(ql, al[0], v[8]);
+	qh = vfmaq_n_f64(qh, ah[0], v[8]);
 
 	rt_skin_store3_f32x4(gb, out1, cv ? cv : NULL,
 			     rt_skin_pack_f64x2(vaddq_f64(sl, rl),
@@ -566,6 +581,7 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 {
 	float p[14];
 	float64x2_t cl[4], ch[4], dl[4], dh[4];
+	float64x2_t xl, xh, yl, yh, zl, zh, wl, wh;
 
 	rt_skin_load_mat_f64x2((const float *)GUEST_PTR_B(gb, mt + esi * 4u),
 			       cl, ch);
@@ -573,27 +589,37 @@ RT_INLINE void rt_skin_second_f64(unsigned char *gb, uint32_t pv, uint32_t mt,
 			       dl, dh);
 	memcpy(p, GUEST_PTR_B(gb, pv), sizeof(p));
 
-	float64x2_t xl = vmulq_n_f64(cl[0], p[0]),
-		    xh = vmulq_n_f64(ch[0], p[0]);
-	xl = vfmaq_n_f64(xl, cl[1], p[2]), xh = vfmaq_n_f64(xh, ch[1], p[2]);
-	xl = vfmaq_n_f64(xl, cl[3], p[6]), xh = vfmaq_n_f64(xh, ch[3], p[6]);
-	xl = vfmaq_n_f64(xl, cl[2], p[4]), xh = vfmaq_n_f64(xh, ch[2], p[4]);
+	xl = vmulq_n_f64(cl[0], p[0]);
+	xh = vmulq_n_f64(ch[0], p[0]);
+	xl = vfmaq_n_f64(xl, cl[1], p[2]);
+	xh = vfmaq_n_f64(xh, ch[1], p[2]);
+	xl = vfmaq_n_f64(xl, cl[3], p[6]);
+	xh = vfmaq_n_f64(xh, ch[3], p[6]);
+	xl = vfmaq_n_f64(xl, cl[2], p[4]);
+	xh = vfmaq_n_f64(xh, ch[2], p[4]);
 
-	float64x2_t yl = vmulq_n_f64(dl[0], p[1]),
-		    yh = vmulq_n_f64(dh[0], p[1]);
-	yl = vfmaq_n_f64(yl, dl[1], p[3]), yh = vfmaq_n_f64(yh, dh[1], p[3]);
-	yl = vfmaq_n_f64(yl, dl[3], p[7]), yh = vfmaq_n_f64(yh, dh[3], p[7]);
-	yl = vfmaq_n_f64(yl, dl[2], p[5]), yh = vfmaq_n_f64(yh, dh[2], p[5]);
+	yl = vmulq_n_f64(dl[0], p[1]);
+	yh = vmulq_n_f64(dh[0], p[1]);
+	yl = vfmaq_n_f64(yl, dl[1], p[3]);
+	yh = vfmaq_n_f64(yh, dh[1], p[3]);
+	yl = vfmaq_n_f64(yl, dl[3], p[7]);
+	yh = vfmaq_n_f64(yh, dh[3], p[7]);
+	yl = vfmaq_n_f64(yl, dl[2], p[5]);
+	yh = vfmaq_n_f64(yh, dh[2], p[5]);
 
-	float64x2_t zl = vmulq_n_f64(dl[0], p[9]),
-		    zh = vmulq_n_f64(dh[0], p[9]);
-	zl = vfmaq_n_f64(zl, dl[2], p[13]), zh = vfmaq_n_f64(zh, dh[2], p[13]);
-	zl = vfmaq_n_f64(zl, dl[1], p[11]), zh = vfmaq_n_f64(zh, dh[1], p[11]);
+	zl = vmulq_n_f64(dl[0], p[9]);
+	zh = vmulq_n_f64(dh[0], p[9]);
+	zl = vfmaq_n_f64(zl, dl[2], p[13]);
+	zh = vfmaq_n_f64(zh, dh[2], p[13]);
+	zl = vfmaq_n_f64(zl, dl[1], p[11]);
+	zh = vfmaq_n_f64(zh, dh[1], p[11]);
 
-	float64x2_t wl = vmulq_n_f64(cl[0], p[8]),
-		    wh = vmulq_n_f64(ch[0], p[8]);
-	wl = vfmaq_n_f64(wl, cl[2], p[12]), wh = vfmaq_n_f64(wh, ch[2], p[12]);
-	wl = vfmaq_n_f64(wl, cl[1], p[10]), wh = vfmaq_n_f64(wh, ch[1], p[10]);
+	wl = vmulq_n_f64(cl[0], p[8]);
+	wh = vmulq_n_f64(ch[0], p[8]);
+	wl = vfmaq_n_f64(wl, cl[2], p[12]);
+	wh = vfmaq_n_f64(wh, ch[2], p[12]);
+	wl = vfmaq_n_f64(wl, cl[1], p[10]);
+	wh = vfmaq_n_f64(wh, ch[1], p[10]);
 
 	rt_skin_store3_f32x4(gb, out3, cv ? cv + 6 : NULL,
 			     rt_skin_pack_f64x2(vaddq_f64(xl, yl),

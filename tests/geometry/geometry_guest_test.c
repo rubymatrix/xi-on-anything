@@ -9,7 +9,7 @@
 
 unsigned char *rt_guest_base;
 uint32_t rt_reloc_delta, rt_image_lo, rt_image_hi;
-volatile uint32_t rt_lock_contended;
+uint32_t rt_lock_contended;
 /* stand-ins for the scheduler (gthread.c) and the guest window (gwin.c) */
 static int noyield_depth;
 static int owner = 1;

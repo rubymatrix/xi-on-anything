@@ -91,12 +91,12 @@ static inline uint32_t asu(float f)
 }
 
 /* one float of guest memory as a double (fld dword) */
-MF_INLINE double LD(uint32_t a)
+static MF_INLINE MF_ALWAYS double LD(uint32_t a)
 {
 	return (double)asf(rd32(a));
 }
 
-MF_INLINE float LDF(uint32_t a)
+static MF_INLINE MF_ALWAYS float LDF(uint32_t a)
 {
 	return asf(rd32(a));
 }
@@ -126,7 +126,8 @@ static uint32_t nans_in(uint32_t a, unsigned int n)
  * T = A x B (guest addresses) stored over A; eax, edx as the game's copy leaves
  * them. bd is B as host doubles, or NULL.
  */
-MF_INLINE void mul_at(struct Guest *g, uint32_t A, uint32_t B, double *bd)
+static MF_INLINE MF_ALWAYS void mul_at(struct Guest *g, uint32_t A, uint32_t B,
+				       double *bd)
 {
 	double a[16];
 	float T[16];
@@ -150,8 +151,8 @@ MF_INLINE void mul_at(struct Guest *g, uint32_t A, uint32_t B, double *bd)
 	g->edx = asu(T[14]);
 }
 
-MF_INLINE void mul_at_f32(struct Guest *g, uint32_t A, uint32_t B,
-			  const float *bf)
+static MF_INLINE MF_ALWAYS void mul_at_f32(struct Guest *g, uint32_t A,
+					   uint32_t B, const float *bf)
 {
 	float a[16], b[16], T[16];
 

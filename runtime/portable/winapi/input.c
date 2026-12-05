@@ -283,6 +283,7 @@ void input_sdl_event(const void *ev)
 		break;
 	case SDL_EVENT_GAMEPAD_REMOVED: {
 		SDL_Gamepad *p = SDL_GetGamepadFromID(e->gdevice.which);
+
 		g_pad_count = 0;
 		g_pad_total = 0;
 		g_pad_dirty = 1;
@@ -771,6 +772,7 @@ int input_pad_dinput(int index, uint8_t state[80], uint32_t xbits[32])
 		axes[5] = 32768;
 	memcpy(state, axes, sizeof axes);
 	uint32_t pov = pad_pov(p);
+
 	memcpy(state + 32, &pov, 4);
 	memset(state + 36, 0xFF, 12); /* the other three POVs: centred */
 	return 1;

@@ -89,11 +89,13 @@ static int find_exe_cb(struct dl_phdr_info *info, size_t size, void *data)
 		return 0;
 	g_img_base = (uintptr_t)info->dlpi_addr;
 	for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
-		const ElfW(Phdr) *p = &info->dlpi_phdr[i];
-		if (p->p_type != PT_LOAD || !(p->p_flags & PF_X))
+		uintptr_t lo, hi;
+
+		if (info->dlpi_phdr[i].p_type != PT_LOAD ||
+		    !(info->dlpi_phdr[i].p_flags & PF_X))
 			continue;
-		uintptr_t lo = g_img_base + (uintptr_t)p->p_vaddr;
-		uintptr_t hi = lo + (uintptr_t)p->p_memsz;
+		lo = g_img_base + (uintptr_t)info->dlpi_phdr[i].p_vaddr;
+		hi = lo + (uintptr_t)info->dlpi_phdr[i].p_memsz;
 		if (!g_exec_lo || lo < g_exec_lo)
 			g_exec_lo = lo;
 		if (hi > g_exec_hi)
@@ -233,6 +235,7 @@ static void sampler_sigprof(int sig, siginfo_t *si, void *uc)
 	uint32_t need = 1u + n;
 	uint32_t head = atomic_load_explicit(&g_head, memory_order_relaxed);
 	uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
+
 	if ((uint32_t)(head - tail) + need > RING_WORDS)
 		return;
 
@@ -264,12 +267,13 @@ static size_t sampler_drain(void)
 
 static void *sampler_writer(void *unused)
 {
-	unsigned ticks = 0;
+	unsigned int ticks = 0;
 	size_t pending = 0;
 
 	(void)unused;
 	while (!atomic_load_explicit(&g_stop, memory_order_acquire)) {
 		struct timespec ts = { 0, 50000000L }; /* 50 ms */
+
 		while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
 			;
 		pending += sampler_drain();
@@ -301,6 +305,7 @@ static void sampler_stop(void)
 #endif
 	if (g_use_itimer) {
 		struct itimerval off;
+
 		memset(&off, 0, sizeof(off));
 		setitimer(ITIMER_PROF, &off, NULL);
 		g_use_itimer = 0;
@@ -339,6 +344,7 @@ static int arm_timer(void)
 	}
 #endif
 	struct itimerval it;
+
 	it.it_interval.tv_sec = 0;
 	it.it_interval.tv_usec = 1000;
 	it.it_value = it.it_interval;

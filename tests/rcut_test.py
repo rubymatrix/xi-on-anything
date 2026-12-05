@@ -58,7 +58,7 @@ MEMK = 0x4000          # the "read-only data" taken as literals
 RET = b'\xc3'
 # What the translations need of the runtime, written into the first case
 # file. (tests/rcut_test.c defines the rest.)
-STUBS = '''volatile uint32_t rt_lock_contended;
+STUBS = '''uint32_t rt_lock_contended;
 unsigned char *rt_guest_base;
 uint32_t rt_reloc_delta;
 void rt_safepoint(void) {}

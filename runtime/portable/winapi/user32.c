@@ -394,6 +394,7 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 	}
 #endif
 	Msg *m = &q->m[(q->head + q->count++) % QUEUE_LEN];
+
 	g_qtotal++;
 #ifdef FFXI_WII
 	/* A new deepest is logged from a quarter full, at powers of two. */
@@ -568,7 +569,7 @@ static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 			if (k == 0) {
 				q->head = (q->head + 1) % QUEUE_LEN;
 			} else {
-				for (unsigned j = k; j + 1 < q->count; ++j)
+				for (unsigned int j = k; j + 1 < q->count; ++j)
 					q->m[(q->head + j) % QUEUE_LEN] =
 						q->m[(q->head + j + 1) %
 						     QUEUE_LEN];
@@ -968,6 +969,7 @@ static void pump(int force)
 	if (!g_sdl_up)
 		return;
 	uint64_t now_ns = rt_monotonic_ns();
+
 	if (!force && g_last_pump_ns && now_ns - g_last_pump_ns < 250000ull)
 		return;
 	g_last_pump_ns = now_ns;

@@ -1341,16 +1341,14 @@ class Verifier:
                         f'in f_{owner25:08x}; insn `{insn}`')
 
         # 5 non-entry return addresses in wii.json.
+        fx_gen = fmt_hex(self.wii_wraps['fx_generate'])
+        pose_fn = fmt_hex(self.wii_wraps['pose'])
         ret_checks = [
             ('dancer_draw_ret', r'^call dword ptr \[edx \+ 0x118\]$'),
-            ('fx_foot_ret',
-             f'^call {fmt_hex(self.wii_wraps["fx_generate"])}$'),
-            ('fx_spawn_ret1',
-             f'^call {fmt_hex(self.wii_wraps["fx_generate"])}$'),
-            ('fx_spawn_ret2',
-             f'^call {fmt_hex(self.wii_wraps["fx_generate"])}$'),
-            ('pose_hidden_ret',
-             f'^call {fmt_hex(self.wii_wraps["pose"])}$'),
+            ('fx_foot_ret', f'^call {fx_gen}$'),
+            ('fx_spawn_ret1', f'^call {fx_gen}$'),
+            ('fx_spawn_ret2', f'^call {fx_gen}$'),
+            ('pose_hidden_ret', f'^call {pose_fn}$'),
         ]
         for key, prev_pat in ret_checks:
             va26 = int(self.wii26['addresses'][key], 16)

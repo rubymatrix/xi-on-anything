@@ -15,6 +15,9 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 /* The globals every translated function reads, defined in host64 itself. On desktop Linux, a
  * position-independent executable (#74), they would otherwise be read through the GOT: an extra load
@@ -167,7 +170,7 @@ RT_INLINE void wrf64_b(unsigned char *b, uint32_t a, double v)
  * source pattern like x86, so they keep the element loop.
  */
 RT_INLINE void rt_rep_movs(unsigned char *gb, uint32_t edi, uint32_t esi,
-			   uint32_t n, unsigned df, uint32_t stride)
+			   uint32_t n, unsigned int df, uint32_t stride)
 {
 	uint64_t bytes = (uint64_t)n * stride;
 
@@ -189,6 +192,7 @@ RT_INLINE void rt_rep_movs(unsigned char *gb, uint32_t edi, uint32_t esi,
 		}
 	}
 	uint32_t step = df ? (uint32_t)-stride : stride;
+
 	if (stride == 1u) {
 		while (n--) {
 			wr8_b(gb, edi, rd8_b(gb, esi));
@@ -211,13 +215,14 @@ RT_INLINE void rt_rep_movs(unsigned char *gb, uint32_t edi, uint32_t esi,
 }
 
 RT_INLINE void rt_rep_stos8(unsigned char *gb, uint32_t edi, uint8_t v,
-			    uint32_t n, unsigned df)
+			    uint32_t n, unsigned int df)
 {
 	if (!df && (uint64_t)edi + n <= 0x100000000ull) {
 		memset(GUEST_PTR_B(gb, edi), v, n);
 		return;
 	}
 	uint32_t step = df ? (uint32_t)-1 : 1u;
+
 	while (n--) {
 		wr8_b(gb, edi, v);
 		edi += step;
@@ -225,7 +230,7 @@ RT_INLINE void rt_rep_stos8(unsigned char *gb, uint32_t edi, uint8_t v,
 }
 
 RT_INLINE void rt_rep_stos16(unsigned char *gb, uint32_t edi, uint16_t v,
-			     uint32_t n, unsigned df)
+			     uint32_t n, unsigned int df)
 {
 	uint64_t bytes = (uint64_t)n * 2u;
 
@@ -241,6 +246,7 @@ RT_INLINE void rt_rep_stos16(unsigned char *gb, uint32_t edi, uint16_t v,
 		return;
 	}
 	uint32_t step = df ? (uint32_t)-2 : 2u;
+
 	while (n--) {
 		wr16_b(gb, edi, v);
 		edi += step;
@@ -248,7 +254,7 @@ RT_INLINE void rt_rep_stos16(unsigned char *gb, uint32_t edi, uint16_t v,
 }
 
 RT_INLINE void rt_rep_stos32(unsigned char *gb, uint32_t edi, uint32_t v,
-			     uint32_t n, unsigned df)
+			     uint32_t n, unsigned int df)
 {
 	uint64_t bytes = (uint64_t)n * 4u;
 
@@ -264,6 +270,7 @@ RT_INLINE void rt_rep_stos32(unsigned char *gb, uint32_t edi, uint32_t v,
 		return;
 	}
 	uint32_t step = df ? (uint32_t)-4 : 4u;
+
 	while (n--) {
 		wr32_b(gb, edi, v);
 		edi += step;
@@ -632,12 +639,20 @@ void rt_rdtsc(Guest *g);
  * call at every back edge cost 7-10% of the game thread, since the sound
  * threads keep the lock contended nearly all the time.
  */
-extern RT_HOT_GLOBAL volatile uint32_t rt_lock_contended;
+extern RT_HOT_GLOBAL uint32_t rt_lock_contended;
 void rt_safepoint(void);
+RT_INLINE uint32_t rt_load32_relaxed(const uint32_t *p)
+{
+#if defined(_MSC_VER)
+	return (uint32_t)__iso_volatile_load32((const int *)p);
+#else
+	return __atomic_load_n(p, __ATOMIC_RELAXED);
+#endif
+}
 #define RT_SAFEPOINT_EVERY 64u
 #define RT_SAFEPOINT                                          \
 	do {                                                  \
-		if (rt_lock_contended &&                      \
+		if (rt_load32_relaxed(&rt_lock_contended) &&  \
 		    !(++rt_sp_n & (RT_SAFEPOINT_EVERY - 1u))) \
 			rt_safepoint();                       \
 	} while (0)

@@ -24,8 +24,8 @@ static RT_TLS int t_noyield;
 #define GT_ALIGN64 __attribute__((aligned(64)))
 #endif
 
-static GT_ALIGN64 volatile uint32_t g_next_ticket;
-static GT_ALIGN64 volatile uint32_t g_now_serving;
+static GT_ALIGN64 uint32_t g_next_ticket;
+static GT_ALIGN64 uint32_t g_now_serving;
 /*
  * Unless lock_fifo, a free lock goes to whichever waiter is running, not to
  * the next ticket. With tickets, one sleeping waiter whose turn came held up
@@ -40,14 +40,14 @@ static GT_ALIGN64 uint32_t g_game_wants;
 static GT_ALIGN64 uint32_t g_hungry;
 static GT_ALIGN64 uint64_t g_acquired_at;
 
-static inline uint32_t load32_sc(const volatile uint32_t *p)
+static inline uint32_t load32_sc(const uint32_t *p)
 {
 #ifdef _MSC_VER
 #if defined(_M_ARM64)
-	return (uint32_t)__ldar32((const volatile unsigned __int32 *)p);
+	return (uint32_t)__ldar32((const unsigned __int32 *)p);
 #else
 	_ReadWriteBarrier();
-	return (uint32_t)__iso_volatile_load32((const volatile int *)p);
+	return (uint32_t)__iso_volatile_load32((const int *)p);
 #endif
 #else
 	return __atomic_load_n(p, __ATOMIC_SEQ_CST);
@@ -195,7 +195,8 @@ static void fifo_lock(void)
 	uint32_t t = plat_atomic_add32(&g_next_ticket, 1);
 	uint64_t w0 = 0;
 	for (unsigned spin = 0;; ++spin) {
-		uint32_t cur = g_now_serving;
+		uint32_t cur = load32_sc(&g_now_serving);
+
 		if (cur == t) {
 			if (w0)
 				t_wait_ns += rt_monotonic_ns() - w0;
@@ -430,6 +431,7 @@ void gt_restore(const GtSaved *s)
 static void yield_if_due(void)
 {
 	static RT_TLS unsigned t_skip;
+
 	if (!t_held || t_noyield || !load32_sc(&rt_lock_contended) ||
 	    (++t_skip & 3u) ||
 	    rt_monotonic_ns() - g_acquired_at <

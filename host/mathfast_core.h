@@ -25,9 +25,11 @@
 #endif
 
 #if defined(_MSC_VER)
-#define MF_INLINE static __forceinline
+#define MF_INLINE __forceinline
+#define MF_ALWAYS
 #else
-#define MF_INLINE static __attribute__((always_inline)) inline
+#define MF_INLINE inline
+#define MF_ALWAYS __attribute__((always_inline))
 #endif
 
 #if defined(MATHFAST_MUTATE)
@@ -35,7 +37,7 @@ extern int mathfast_mut;
 #endif
 
 /* The test's deliberate fault n is on (never outside the test). */
-MF_INLINE int mf_mut(int n)
+static MF_INLINE MF_ALWAYS int mf_mut(int n)
 {
 #if defined(MATHFAST_MUTATE)
 	return mathfast_mut == n;
@@ -51,8 +53,9 @@ MF_INLINE int mf_mut(int n)
  * stored, as the game makes it in its frame and copies it over A afterwards (so
  * A and B may overlap)
  */
-MF_INLINE void mf_mul_col(const double *A, double b0, double b1, double b2,
-			  double b3, float *T, int c)
+static MF_INLINE MF_ALWAYS void mf_mul_col(const double *A, double b0,
+					   double b1, double b2, double b3,
+					   float *T, int c)
 {
 	if (mf_mut(1))
 		T[c] = (float)(((A[0] * b0 + A[1] * b1) + b2 * A[2]) +
@@ -73,7 +76,8 @@ MF_INLINE void mf_mul_col(const double *A, double b0, double b1, double b2,
 }
 
 /* T = A x B for B in host memory */
-MF_INLINE void mf_mul(const double *A, const double *B, float *T)
+static MF_INLINE MF_ALWAYS void mf_mul(const double *A, const double *B,
+				       float *T)
 {
 	mf_mul_col(A, B[0], B[4], B[8], B[12], T, 0);
 	mf_mul_col(A, B[1], B[5], B[9], B[13], T, 1);
@@ -87,7 +91,7 @@ MF_INLINE void mf_mul(const double *A, const double *B, float *T)
  * fcos on the float angle widened); axis 0 x (f_10027b80), 1 y (f_10027bd0), 2
  * z (f_10027c20)
  */
-MF_INLINE void mf_turn_matrix(int axis, float angle, double *R)
+static MF_INLINE MF_ALWAYS void mf_turn_matrix(int axis, float angle, double *R)
 {
 	double a = (double)angle;
 	double s = sin(a), c = cos(a);
@@ -119,7 +123,8 @@ MF_INLINE void mf_turn_matrix(int axis, float angle, double *R)
  * other two in the x87's order (j = 0: M[8] v2 then v0 M[0]; the others M[j] v0
  * then M[8+j] v2); the float is stored by the caller
  */
-MF_INLINE double mf_xform_elem(int j, const double *M, const double *v)
+static MF_INLINE MF_ALWAYS double mf_xform_elem(int j, const double *M,
+						const double *v)
 {
 	switch (j) {
 	case 0:
@@ -142,7 +147,8 @@ MF_INLINE double mf_xform_elem(int j, const double *M, const double *v)
  * Every multiply and add rounds to float in the same order as the translation
  * (caller disables FP contraction so no FMA changes rounding).
  */
-MF_INLINE void mf_mul_f32(const float *A, const float *B, float *T)
+static MF_INLINE MF_ALWAYS void mf_mul_f32(const float *A, const float *B,
+					   float *T)
 {
 #if defined(MF_HAVE_SSE2) && !defined(MATHFAST_MUTATE)
 	__m128 b0 = _mm_loadu_ps(B);
@@ -193,7 +199,8 @@ MF_INLINE void mf_mul_f32(const float *A, const float *B, float *T)
 #endif
 }
 
-MF_INLINE void mf_turn_matrix_f32(int axis, float angle, float *R)
+static MF_INLINE MF_ALWAYS void mf_turn_matrix_f32(int axis, float angle,
+						   float *R)
 {
 	double a = (double)angle;
 	double s = sin(a), c = cos(a);
@@ -219,7 +226,8 @@ MF_INLINE void mf_turn_matrix_f32(int axis, float angle, float *R)
 	}
 }
 
-MF_INLINE float mf_xform_elem_f32(int j, const float *M, const float *v)
+static MF_INLINE MF_ALWAYS float mf_xform_elem_f32(int j, const float *M,
+						   const float *v)
 {
 	switch (j) {
 	case 0:
@@ -237,7 +245,8 @@ MF_INLINE float mf_xform_elem_f32(int j, const float *M, const float *v)
 	}
 }
 
-MF_INLINE void mf_xform_f32(const float *M, const float *v, float *out)
+static MF_INLINE MF_ALWAYS void mf_xform_f32(const float *M, const float *v,
+					     float *out)
 {
 #if defined(MF_HAVE_SSE2) && !defined(MATHFAST_MUTATE)
 	__m128 m0 = _mm_loadu_ps(M);

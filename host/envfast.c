@@ -62,9 +62,13 @@ static inline double ef(uint32_t a)
 static inline float fq32(float f)
 {
 #if defined(_MSC_VER)
-	volatile double d = f;
+	uint32_t u;
 
-	return (float)d;
+	memcpy(&u, &f, sizeof(u));
+	if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu))
+		u |= 0x00400000u;
+	memcpy(&f, &u, sizeof(f));
+	return f;
 #else
 	double d = f;
 

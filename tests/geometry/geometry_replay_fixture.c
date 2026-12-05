@@ -8,7 +8,7 @@
 #include <string.h>
 unsigned char *rt_guest_base;
 uint32_t rt_reloc_delta, rt_image_lo, rt_image_hi;
-volatile uint32_t rt_lock_contended;
+uint32_t rt_lock_contended;
 static unsigned char mapped[1u << 17];
 static int depth;
 extern const GuestFn rt_orig_geometry_parent;

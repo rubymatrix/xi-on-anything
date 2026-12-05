@@ -1090,8 +1090,12 @@ static void DSB_AddRef(Guest *g)
 	uint32_t self = ARG(0), idx = buf_index(self);
 	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-	uint32_t n = b ? (uint32_t)++b->refs : 0;
+	uint32_t n = 0;
 
+	if (b) {
+		b->refs++;
+		n = (uint32_t)b->refs;
+	}
 	mix_unlock(dropped);
 	RET(n, 1);
 }
@@ -1119,15 +1123,19 @@ static void DSB_Release(Guest *g)
 	Buf *b = buf_at(self, idx);
 	uint32_t n = 0;
 
-	if (b && (n = (uint32_t)--b->refs) == 0) {
-		if (b->data && --b->data->refs == 0) {
-			free_data = b->data;
-			free_mem = b->data->mem;
+	if (b) {
+		b->refs--;
+		n = (uint32_t)b->refs;
+		if (n == 0) {
+			if (b->data && --b->data->refs == 0) {
+				free_data = b->data;
+				free_mem = b->data->mem;
+			}
+			free_guest = b->guest;
+			free_notify = b->notify_guest;
+			memset(b, 0, sizeof(*b));
+			g_st.live--;
 		}
-		free_guest = b->guest;
-		free_notify = b->notify_guest;
-		memset(b, 0, sizeof(*b));
-		g_st.live--;
 	}
 	mix_unlock(dropped);
 	if (free_mem)
