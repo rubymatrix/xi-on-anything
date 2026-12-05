@@ -136,8 +136,18 @@
 #include "addons/addons.h"
 #include "addons/game.h"
 #include "addons/host.h"
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || \
+	((defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__))
 #include "sampler.h"
+#endif
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__) && \
+	!defined(__ANDROID__)
+/* Overridden when a POSIX sampler is linked into the build. */
+__attribute__((weak)) int sampler_start(const char *path)
+{
+	(void)path;
+	return 0;
+}
 #endif
 #include "../runtime/portable/winapi/thunk.h"
 #include "../runtime/portable/winapi/user32.h"
@@ -462,13 +472,21 @@ static void frame60_frame(void)
 	}
 	if (!g_frame60_n)
 		return;
-	const char *env = getenv("FFXI_FRAME60");
+	static int env_mode = -1; /* 0: off, 1: always, 2: auto */
+
+	if (env_mode < 0) {
+		const char *env = getenv("FFXI_FRAME60");
+
+		env_mode = env && !strcmp(env, "always") ? 1 :
+			   env && !strcmp(env, "0")	 ? 0 :
+							   2;
+	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
 					   g_fps_divisor;
-	int on = env && !strcmp(env, "always") ? 1 :
-		 env && !strcmp(env, "0") ? 0 :
-					    want == 1 && g_addons_on &&
-						    xi_game_login_status() == 2;
+	int on = env_mode == 1 ? 1 :
+		 env_mode == 0 ? 0 :
+				 want == 1 && g_addons_on &&
+					 xi_game_login_status() == 2;
 	for (int i = 0; i < g_frame60_n; ++i)
 		if (*g_frame60[i] != on)
 			*g_frame60[i] =
@@ -3190,14 +3208,13 @@ int main(int argc, char **argv)
 	frametrace_setup(data_dir);
 	/* IFFXiEntry::GameStart(pCore, &pFFXiMessage): the game runs inside this call */
 	rt_log("[recomp] GameStart\n");
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || \
+	((defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__))
 	/* FFXI_SAMPLE: sample this thread (tools/debug/sample_report.py) */
-	if (getenv("FFXI_SAMPLE") && getenv("FFXI_SAMPLE")[0])
-		rt_log("[recomp] sampling the game thread to %s: %s\n",
-		       getenv("FFXI_SAMPLE"),
-		       sampler_start(getenv("FFXI_SAMPLE")) ?
-			       "on" :
-			       "cannot write it");
+	const char *sample = getenv("FFXI_SAMPLE");
+	if (sample && sample[0])
+		rt_log("[recomp] sampling the game thread to %s: %s\n", sample,
+		       sampler_start(sample) ? "on" : "cannot write it");
 #endif
 	uint32_t start[2] = { gamecore_object(), out };
 	xi_host_game_started = 1;

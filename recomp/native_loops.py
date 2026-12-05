@@ -9,8 +9,8 @@ keeps the translation.
 The translation calls the native version right after the run's first
 instruction, the last one before the loop's head. If the native version
 ran the loop, the function goes on at the exit with the registers it gives
-back. It declines at the x87's 24-bit precision. With FFXI_SKIN_CHECK=1 it
-only computes, the translated loop runs, and the exit compares the two.
+back. With FFXI_SKIN_CHECK=1 it only computes, the translated loop runs,
+and the exit compares the two.
 
 On with XI_TRANSLATE_FAST=1 (the Switch's build sets it),
 XI_TRANSLATE_WII=1 or XI_NATIVE_LOOPS=1. XI_NATIVE_LOOPS=0 leaves all loops

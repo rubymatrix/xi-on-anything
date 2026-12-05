@@ -164,7 +164,7 @@ static uint64_t wait_until(uint64_t when, uint64_t now, uint64_t *woke)
 	}
 	*woke = now;
 	while ((now = rt_monotonic_ns()) < when)
-		;
+		plat_pause();
 	if (held)
 		gt_lock();
 	gfx_cpu_leave(GFX_CPU_PACE);
@@ -320,6 +320,32 @@ static void frame_pace(Guest *g)
 	}
 }
 
+enum { SITE_EMPTY, SITE_FLOAT, SITE_WHOLE, SITE_ONE };
+#define DT_CACHE_SIZE 256u
+static struct {
+	uint32_t ret;
+	uint8_t kind;
+} g_dt_cache[DT_CACHE_SIZE];
+
+static uint8_t classify_dt_site(uint32_t ret)
+{
+	if (g_mode == MODE_SPLIT) {
+		if (ret == CAM_ONCE[0] || ret == CAM_ONCE[1] ||
+		    ret == CAM_ONCE[2] || ret == CAM_ONCE[3])
+			return SITE_ONE;
+#ifdef FFXI_FRAME_ONCE_SITE_COUNT
+		for (unsigned int i = 0; i < FFXI_FRAME_ONCE_SITE_COUNT; ++i)
+			if (ret == ONCE_SITES[i])
+				return SITE_ONE;
+#endif
+	}
+	int whole = g_mode == MODE_WHOLE ||
+		    (g_mode == MODE_SPLIT && int_site(ret));
+	if (g_nflip && flipped(ret))
+		whole = !whole;
+	return whole ? SITE_WHOLE : SITE_FLOAT;
+}
+
 /* fld [game+0x28], at least 1.0 (ecx the game object, eax FPU status) */
 static void frame_dt_value(Guest *g, const GuestFn orig)
 {
@@ -330,32 +356,18 @@ static void frame_dt_value(Guest *g, const GuestFn orig)
 	uint32_t ret = rd32(g->esp);
 	if (g_log >= 2)
 		seen(ret);
-	/*
-	 * The third-person camera steps once every frame, scaled to the
-	 * frame's length (cam_ease and the hooks after it). So it moves with
-	 * the character it follows, not a whole sixtieth at a time.
-	 */
-	if (g_mode == MODE_SPLIT &&
-	    (ret == CAM_ONCE[0] || ret == CAM_ONCE[1] || ret == CAM_ONCE[2] ||
-	     ret == CAM_ONCE[3])) {
-		fpush(g, 1.0);
-		rt_return(g, g->eax, 0);
-		return;
+	unsigned int h = ((ret * 2654435761u) >> 24) & (DT_CACHE_SIZE - 1u);
+	uint8_t kind = g_dt_cache[h].kind;
+
+	if (kind == SITE_EMPTY || g_dt_cache[h].ret != ret) {
+		kind = classify_dt_site(ret);
+		g_dt_cache[h].ret = ret;
+		g_dt_cache[h].kind = kind;
 	}
-#ifdef FFXI_FRAME_ONCE_SITE_COUNT
-	for (unsigned int i = 0;
-	     g_mode == MODE_SPLIT && i < FFXI_FRAME_ONCE_SITE_COUNT; ++i)
-		if (ret == ONCE_SITES[i]) {
-			fpush(g, 1.0);
-			rt_return(g, g->eax, 0);
-			return;
-		}
-#endif
-	int whole = g_mode == MODE_WHOLE ||
-		    (g_mode == MODE_SPLIT && int_site(ret));
-	if (g_nflip && flipped(ret))
-		whole = !whole;
-	fpush(g, whole ? (double)g_whole : g_dt);
+	double v = kind == SITE_ONE   ? 1.0 :
+		   kind == SITE_WHOLE ? (double)g_whole :
+					g_dt;
+	fpush(g, v);
 	rt_return(g, g->eax, 0);
 }
 
@@ -527,10 +539,44 @@ static double ease_frames(void)
 	return (g_on ? g_dt : 1.0) * (g_menus30 ? 0.5 : 1.0);
 }
 
+/*
+ * Direct-mapped cache for pow(base, exp) keyed by exact IEEE-754 bits.
+ * Per-actor hooks reuse the same few smoothing constants with this frame's
+ * g_dt, so hits replace libm pow() with a table lookup.
+ */
+#define POW_CACHE_SIZE 64u
+static struct {
+	uint64_t base_bits, exp_bits;
+	double val;
+} g_pow_cache[POW_CACHE_SIZE];
+
+static double pow_cached(double base, double exp)
+{
+	uint64_t b, e;
+
+	memcpy(&b, &base, sizeof(b));
+	memcpy(&e, &exp, sizeof(e));
+	uint64_t k = b * 0x9E3779B97F4A7C15ull ^ e;
+	unsigned int i =
+		(unsigned int)(((uint32_t)(k ^ (k >> 32)) * 2654435761u) >>
+			       26) &
+		(POW_CACHE_SIZE - 1u);
+
+	if (g_pow_cache[i].base_bits == b && g_pow_cache[i].exp_bits == e &&
+	    (b | e))
+		return g_pow_cache[i].val;
+	double v = pow(base, exp);
+
+	g_pow_cache[i].base_bits = b;
+	g_pow_cache[i].exp_bits = e;
+	g_pow_cache[i].val = v;
+	return v;
+}
+
 /* Scales a per-frame fraction k to this frame's length */
 static double ease_step(double k, double frames)
 {
-	return 1.0 - pow(1.0 - k, frames);
+	return 1.0 - pow_cached(1.0 - k, frames);
 }
 
 static void frame_ease(Guest *g)
@@ -650,7 +696,7 @@ static void frame_look1(Guest *g)
 		look_ease(g, 0.25);
 	} else {
 		/* frames are sixtieths: 0.75 of the lag is left after one */
-		a = pow(0.75, frames);
+		a = pow_cached(0.75, frames);
 		keep = (1.0 - a) / (-log(0.75) * frames);
 		for (i = 0; i < 3; ++i) {
 			double lag = g_look_target[i] - look[i];
@@ -787,7 +833,7 @@ static void frame_klerp(Guest *g)
 	double f = loop_frames(), t = rdf32(g->esp + 0xc);
 
 	if (f && t > 0.0 && t < 1.0)
-		wrf32(g->esp + 0xc, (float)pow(t, f));
+		wrf32(g->esp + 0xc, (float)pow_cached(t, f));
 }
 
 /* the velocity loops' count, about to be stored: one step */
@@ -939,7 +985,7 @@ static void frame_ema_keep(Guest *g)
 	double a = rdf32(rd32(FFXI_HOOK_FRAME_EMA_KEEP + 2));
 
 	if (blend_on() && a > 0.0)
-		ST(0) *= pow(a, g_dt) / a;
+		ST(0) *= pow_cached(a, g_dt) / a;
 }
 
 /* before fmul [1 - a], the new value on the x87 stack */
@@ -949,7 +995,7 @@ static void frame_ema_take(Guest *g)
 	double b = rdf32(rd32(FFXI_HOOK_FRAME_EMA_TAKE + 2));
 
 	if (blend_on() && b > 0.0)
-		ST(0) *= (1.0 - pow(a, g_dt)) / b;
+		ST(0) *= (1.0 - pow_cached(a, g_dt)) / b;
 }
 #endif
 
@@ -1138,6 +1184,7 @@ void frame_setup(void)
 	       FFXI_BUILD);
 #endif
 #if HAVE_FRAME
+	memset(g_dt_cache, 0, sizeof(g_dt_cache));
 	rt_hook_frame_pace = frame_pace;
 	rt_hook_frame_ease = frame_ease;
 	rt_hook_frame_cam1 = frame_cam1, rt_hook_frame_cam2 = frame_cam2;

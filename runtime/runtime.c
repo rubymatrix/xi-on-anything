@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
 #endif
 
 /* rt_table (table.c, generated): every translated function, sorted by guest address. */
@@ -97,6 +99,56 @@ void rt_mat_mul_c(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 		first(a), MAT_ADD(b), MAT_ADD(c), MAT_ADD(d);       \
 		res[i] = vcvt_high_f32_f64(vcvt_f32_f64(lo), hi);   \
 	} while (0)
+#elif defined(__SSE2__) || defined(_M_X64)
+#define SSE_FIRST(e)                           \
+	do {                                   \
+		lo = _mm_mul_pd(rl[e], sv[e]); \
+		hi = _mm_mul_pd(rh[e], sv[e]); \
+	} while (0)
+#define SSE_ADD(e)                                             \
+	do {                                                   \
+		lo = _mm_add_pd(lo, _mm_mul_pd(rl[e], sv[e])); \
+		hi = _mm_add_pd(hi, _mm_mul_pd(rh[e], sv[e])); \
+	} while (0)
+#define SSE_ZERO(e)                         \
+	do {                                \
+		lo = hi = _mm_setzero_pd(); \
+		SSE_ADD(e);                 \
+	} while (0)
+#define SSE_ROW(i, first, a, b, c, d)                                       \
+	do {                                                                \
+		__m128 lv = _mm_loadu_ps(                                   \
+			(const float *)(gb + (uint32_t)(l + 16u * (i))));   \
+		__m128d ml = _mm_cvtps_pd(lv);                              \
+		__m128d mh = _mm_cvtps_pd(_mm_movehl_ps(lv, lv));           \
+		__m128d sv[4] = { _mm_unpacklo_pd(ml, ml),                  \
+				  _mm_unpackhi_pd(ml, ml),                  \
+				  _mm_unpacklo_pd(mh, mh),                  \
+				  _mm_unpackhi_pd(mh, mh) };                \
+		first(a);                                                   \
+		SSE_ADD(b);                                                 \
+		SSE_ADD(c);                                                 \
+		SSE_ADD(d);                                                 \
+		res[i] = _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi)); \
+	} while (0)
+#if !defined(__FMA__)
+#define SSEF_SPLAT(v, e) _mm_shuffle_ps((v), (v), _MM_SHUFFLE(e, e, e, e))
+#define SSEF_FIRST(e) acc = _mm_mul_ps(rf[e], SSEF_SPLAT(lv, e))
+#define SSEF_ADD(e) acc = _mm_add_ps(acc, _mm_mul_ps(rf[e], SSEF_SPLAT(lv, e)))
+#define SSEF_ZERO(e) \
+	acc = _mm_add_ps(_mm_setzero_ps(), _mm_mul_ps(rf[e], SSEF_SPLAT(lv, e)))
+#define SSEF_ROW(i, first, a, b, c, d)                                    \
+	do {                                                              \
+		__m128 lv = _mm_loadu_ps(                                 \
+			(const float *)(gb + (uint32_t)(l + 16u * (i)))); \
+		__m128 acc;                                               \
+		first(a);                                                 \
+		SSEF_ADD(b);                                              \
+		SSEF_ADD(c);                                              \
+		SSEF_ADD(d);                                              \
+		res[i] = acc;                                             \
+	} while (0)
+#endif
 #endif
 
 void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
@@ -133,6 +185,68 @@ void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 				  res[k]);
 		return;
 	}
+#elif defined(__SSE2__) || defined(_M_X64)
+	if ((cw >> 8) & 3u) {
+		__m128d rl[4], rh[4], lo, hi;
+		__m128 res[4];
+
+		for (uint32_t k = 0; k < 4; ++k) {
+			__m128 v = _mm_loadu_ps(
+				(const float *)(gb + (uint32_t)(r + 16u * k)));
+
+			rl[k] = _mm_cvtps_pd(v);
+			rh[k] = _mm_cvtps_pd(_mm_movehl_ps(v, v));
+		}
+		if (kind == RT_MAT_THIS_ARG) {
+			SSE_ROW(0, SSE_FIRST, 2, 1, 0, 3);
+			SSE_ROW(1, SSE_FIRST, 1, 2, 0, 3);
+			SSE_ROW(2, SSE_FIRST, 2, 0, 3, 1);
+			SSE_ROW(3, SSE_FIRST, 0, 3, 2, 1);
+		} else if (kind == RT_MAT_ARG_THIS) {
+			SSE_ROW(0, SSE_FIRST, 2, 1, 3, 0);
+			SSE_ROW(1, SSE_FIRST, 0, 2, 3, 1);
+			SSE_ROW(2, SSE_FIRST, 3, 2, 1, 0);
+			SSE_ROW(3, SSE_FIRST, 3, 1, 2, 0);
+		} else {
+			SSE_ROW(0, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(1, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(2, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(3, SSE_ZERO, 0, 1, 2, 3);
+		}
+		for (uint32_t k = 0; k < 4; ++k)
+			_mm_storeu_ps((float *)(gb + (uint32_t)(out + 16u * k)),
+				      res[k]);
+		return;
+	}
+#if !defined(__FMA__)
+	{
+		__m128 rf[4], res[4];
+
+		for (uint32_t k = 0; k < 4; ++k)
+			rf[k] = _mm_loadu_ps(
+				(const float *)(gb + (uint32_t)(r + 16u * k)));
+		if (kind == RT_MAT_THIS_ARG) {
+			SSEF_ROW(0, SSEF_FIRST, 2, 1, 0, 3);
+			SSEF_ROW(1, SSEF_FIRST, 1, 2, 0, 3);
+			SSEF_ROW(2, SSEF_FIRST, 2, 0, 3, 1);
+			SSEF_ROW(3, SSEF_FIRST, 0, 3, 2, 1);
+		} else if (kind == RT_MAT_ARG_THIS) {
+			SSEF_ROW(0, SSEF_FIRST, 2, 1, 3, 0);
+			SSEF_ROW(1, SSEF_FIRST, 0, 2, 3, 1);
+			SSEF_ROW(2, SSEF_FIRST, 3, 2, 1, 0);
+			SSEF_ROW(3, SSEF_FIRST, 3, 1, 2, 0);
+		} else {
+			SSEF_ROW(0, SSEF_ZERO, 0, 1, 2, 3);
+			SSEF_ROW(1, SSEF_ZERO, 0, 1, 2, 3);
+			SSEF_ROW(2, SSEF_ZERO, 0, 1, 2, 3);
+			SSEF_ROW(3, SSEF_ZERO, 0, 1, 2, 3);
+		}
+		for (uint32_t k = 0; k < 4; ++k)
+			_mm_storeu_ps((float *)(gb + (uint32_t)(out + 16u * k)),
+				      res[k]);
+		return;
+	}
+#endif
 #endif
 	rt_mat_mul_c(gb, cw, out, l, r, kind);
 }
@@ -372,20 +486,26 @@ typedef struct {
 	jmp_buf jb;
 } SjSlot;
 static LOOKUP_TLS SjSlot t_sj[SJ_SLOTS];
-static LOOKUP_TLS uint32_t t_sj_clock;
+static LOOKUP_TLS uint32_t t_sj_clock, t_sj_count;
 
 jmp_buf *rt_setjmp_slot(Guest *g, uint32_t resume)
 {
 	SjSlot *s = NULL;
-	for (unsigned i = 0; i < SJ_SLOTS && !s; ++i)
-		if (t_sj[i].stamp && t_sj[i].resume == resume &&
-		    t_sj[i].esp == g->esp)
+
+	for (unsigned int i = 0; i < t_sj_count; ++i)
+		if (t_sj[i].resume == resume && t_sj[i].esp == g->esp) {
 			s = &t_sj[i];
+			break;
+		}
 	if (!s) {
-		s = &t_sj[0];
-		for (unsigned i = 1; i < SJ_SLOTS; ++i)
-			if (t_sj[i].stamp < s->stamp)
-				s = &t_sj[i];
+		if (t_sj_count < SJ_SLOTS) {
+			s = &t_sj[t_sj_count++];
+		} else {
+			s = &t_sj[0];
+			for (unsigned int i = 1; i < SJ_SLOTS; ++i)
+				if (t_sj[i].stamp < s->stamp)
+					s = &t_sj[i];
+		}
 	}
 	s->resume = resume;
 	s->esp = g->esp;
@@ -395,11 +515,12 @@ jmp_buf *rt_setjmp_slot(Guest *g, uint32_t resume)
 
 void rt_longjmp_check(Guest *g, uint32_t target)
 {
-	if (!t_sj_clock)
+	unsigned int n = t_sj_count;
+
+	if (!n)
 		return;
-	for (unsigned i = 0; i < SJ_SLOTS; ++i)
-		if (t_sj[i].stamp && t_sj[i].resume == target &&
-		    t_sj[i].esp == g->esp)
+	for (unsigned int i = 0; i < n; ++i)
+		if (t_sj[i].resume == target && t_sj[i].esp == g->esp)
 			longjmp(t_sj[i].jb, 1);
 }
 
@@ -408,12 +529,13 @@ void rt_call_indirect(Guest *g, uint32_t target)
 #if defined(RT_WATERMARK)
 	watermark_probe(g, target);
 #endif
-#if defined(__SWITCH__)
-	/* an import's or a COM method's thunk (thunk.h, THUNK_BASE): above any image or module, so never translated and
-     * never in the cache below, which every D3D call missed */
+	/*
+	 * Imports and COM thunks live at THUNK_BASE (0xFFF00000) and above,
+	 * outside every guest image and module, so they bypass the lookup
+	 * cache and setjmp scan.
+	 */
 	if (target >= 0xFFF00000u && g_native && g_native(g, target))
 		return;
-#endif
 	GuestFn fn = rt_lookup_any(target);
 	if (fn) {
 		fn(g);
@@ -443,8 +565,13 @@ void rt_call_indirect(Guest *g, uint32_t target)
 
 /* Nonzero while a guest thread waits for the guest lock; the platform bridge maintains it and
  * installs the yield. Without a bridge (tests/runtime/difftest.c) there is one thread and no lock. */
-volatile uint32_t rt_lock_contended;
-static void (*g_yield)(void);
+#if defined(_MSC_VER)
+__declspec(align(64)) volatile uint32_t rt_lock_contended;
+static __declspec(align(64)) void (*g_yield)(void);
+#else
+volatile uint32_t rt_lock_contended __attribute__((aligned(64)));
+static void (*g_yield)(void) __attribute__((aligned(64)));
+#endif
 
 void rt_set_yield(void (*yield)(void))
 {

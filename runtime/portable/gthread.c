@@ -18,16 +18,41 @@ static RT_TLS int t_held;
 static RT_TLS int t_noyield;
 
 /* --- the guest lock, with a quantum (bridge.c has the history) --- */
-static volatile uint32_t g_next_ticket, g_now_serving;
+#if defined(_MSC_VER)
+#define GT_ALIGN64 __declspec(align(64))
+#else
+#define GT_ALIGN64 __attribute__((aligned(64)))
+#endif
+
+static GT_ALIGN64 volatile uint32_t g_next_ticket;
+static GT_ALIGN64 volatile uint32_t g_now_serving;
 /*
  * Unless lock_fifo, a free lock goes to whichever waiter is running, not to
  * the next ticket. With tickets, one sleeping waiter whose turn came held up
  * every thread behind it, the game's too, until the scheduler woke it. g_word
- * is 1 while held. g_seq counts releases and acquires, for waiters to sleep
- * on. Read them with plat_load32.
+ * is 1 while held. g_seq counts contended releases and acquires, for waiters
+ * to sleep on. Each hot word sits on its own cache line to avoid false
+ * sharing.
  */
-static uint32_t g_word, g_seq, g_game_wants, g_hungry;
-static uint64_t g_acquired_at;
+static GT_ALIGN64 uint32_t g_word;
+static GT_ALIGN64 uint32_t g_seq;
+static GT_ALIGN64 uint32_t g_game_wants;
+static GT_ALIGN64 uint32_t g_hungry;
+static GT_ALIGN64 uint64_t g_acquired_at;
+
+static inline uint32_t load32_sc(const volatile uint32_t *p)
+{
+#ifdef _MSC_VER
+#if defined(_M_ARM64)
+	return (uint32_t)__ldar32((const volatile unsigned __int32 *)p);
+#else
+	_ReadWriteBarrier();
+	return (uint32_t)__iso_volatile_load32((const volatile int *)p);
+#endif
+#else
+	return __atomic_load_n(p, __ATOMIC_SEQ_CST);
+#endif
+}
 /*
  * How long a thread keeps the lock while others wait. The game thread (the one
  * that called gt_init, which runs GameStart) keeps it longest. Each time it
@@ -202,7 +227,7 @@ static void bar_lock(int game)
 	if (game)
 		plat_atomic_add32(&g_game_wants, 1);
 	for (unsigned int spin = 0;; ++spin) {
-		uint32_t seq = plat_load32(&g_seq);
+		uint32_t seq = load32_sc(&g_seq);
 		int may;
 
 		/* The game thread first, unless a thread is hungry. */
@@ -212,7 +237,7 @@ static void bar_lock(int game)
 			may = 0;
 		else
 			may = game || !plat_load32(&g_game_wants);
-		if (may && !plat_load32(&g_word) &&
+		if (may && !load32_sc(&g_word) &&
 		    !plat_atomic_cas32(&g_word, 0, 1))
 			break;
 		uint64_t now = rt_monotonic_ns();
@@ -241,20 +266,38 @@ static void bar_lock(int game)
 
 void gt_lock(void)
 {
-	int game = gt_hold_log && t_quantum_ns == GAME_QUANTUM_NS;
+	const int is_game = t_quantum_ns == GAME_QUANTUM_NS;
+	const int fifo = lock_fifo();
+
+	/*
+	 * Uncontended fast path: when no thread is in bar_lock, g_hungry and
+	 * g_game_wants are both zero, so a single CAS takes the lock without
+	 * dirtying rt_lock_contended or g_seq.
+	 */
+	if (!fifo && !gt_hold_log && !load32_sc(&rt_lock_contended) &&
+	    !plat_load32(&g_word) && !plat_atomic_cas32(&g_word, 0, 1)) {
+		t_held = 1;
+		g_acquired_at = rt_monotonic_ns();
+		t_hold_in = NULL;
+		t_hold_in_ns = 0;
+		return;
+	}
+
+	int game = gt_hold_log && is_game;
 	uint64_t g0 = game ? rt_monotonic_ns() : 0;
 
 	if (game)
 		plat_atomic_add32(&g_game_waits, 1);
 	plat_atomic_add32(&rt_lock_contended, 1);
-	if (lock_fifo())
+	if (fifo)
 		fifo_lock();
 	else
-		bar_lock(t_quantum_ns == GAME_QUANTUM_NS);
+		bar_lock(is_game);
 	plat_atomic_add32(&rt_lock_contended, (uint32_t)-1);
 	t_held = 1;
 	g_acquired_at = rt_monotonic_ns();
-	t_hold_in = NULL, t_hold_in_ns = 0;
+	t_hold_in = NULL;
+	t_hold_in_ns = 0;
 	if (!gt_hold_log)
 		return;
 	g_hold_tid = plat_thread_id();
@@ -309,13 +352,14 @@ void gt_unlock(void)
 	t_held = 0;
 	if (!lock_fifo()) {
 		plat_atomic_cas32(&g_word, 1, 0);
-		plat_atomic_add32(&g_seq, 1);
-		if (rt_lock_contended)
+		if (load32_sc(&rt_lock_contended)) {
+			plat_atomic_add32(&g_seq, 1);
 			plat_wake_all32(&g_seq);
+		}
 		return;
 	}
 	plat_atomic_add32(&g_now_serving, 1);
-	if (rt_lock_contended)
+	if (load32_sc(&rt_lock_contended))
 		plat_wake_all32(&g_now_serving);
 }
 
@@ -324,11 +368,12 @@ int gt_holds(void)
 	return t_held;
 }
 
-#ifdef FFXI_WII
 int gt_is_game(void)
 {
 	return t_quantum_ns == GAME_QUANTUM_NS;
 }
+
+#ifdef FFXI_WII
 
 /* Only the game thread writes these. 32-bit, so a reader sees whole values. */
 static uint32_t g_game_sleeps, g_game_slept_us, g_game_lock_us;
@@ -385,11 +430,12 @@ void gt_restore(const GtSaved *s)
 static void yield_if_due(void)
 {
 	static RT_TLS unsigned t_skip;
-	if (!t_held || t_noyield || !rt_lock_contended || (++t_skip & 3u) ||
+	if (!t_held || t_noyield || !load32_sc(&rt_lock_contended) ||
+	    (++t_skip & 3u) ||
 	    rt_monotonic_ns() - g_acquired_at <
 		    (t_quantum_ns ? t_quantum_ns : QUANTUM_NS))
 		return;
-	uint32_t seq = plat_load32(&g_seq);
+	uint32_t seq = load32_sc(&g_seq);
 
 	gt_unlock();
 	/*
@@ -399,15 +445,15 @@ static void yield_if_due(void)
 	if (!lock_fifo()) {
 		uint64_t t0 = rt_monotonic_ns();
 
-		for (unsigned int spin = 0;
-		     rt_lock_contended && plat_load32(&g_seq) - seq < 2;
+		for (unsigned int spin = 0; load32_sc(&rt_lock_contended) &&
+					    load32_sc(&g_seq) - seq < 2;
 		     ++spin) {
 			if (rt_monotonic_ns() - t0 > 1000000ull)
 				break;
 			if (spin < 256)
 				plat_pause();
 			else
-				plat_wait32_ms(&g_seq, plat_load32(&g_seq), 1);
+				plat_wait32_ms(&g_seq, load32_sc(&g_seq), 1);
 		}
 	}
 	gt_lock();
@@ -418,6 +464,8 @@ void gt_init(void)
 	const char *e = getenv("FFXI_GT_HOLD_LOG");
 
 	gt_hold_log = e && *e && strcmp(e, "0");
+	(void)lock_fifo();
+	(void)gt_spin_yields();
 	t_quantum_ns = GAME_QUANTUM_NS;
 	rt_set_yield(yield_if_due);
 }

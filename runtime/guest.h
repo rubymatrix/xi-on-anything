@@ -51,11 +51,17 @@ extern RT_HOT_GLOBAL unsigned char *rt_guest_base;
  * never changes once the window is reserved, and a store into guest memory (a char store, which may alias
  * anything) made the compiler load the global again before the next access: on the Switch, 352,000 such
  * reloads in the translated code, two accesses in three a dependent load longer (docs/switch.md). */
+#if defined(__APPLE__)
+#define RT_ASM_SYM(s) "_" s
+#else
+#define RT_ASM_SYM(s) s
+#endif
+
 #if defined(RT_GUEST_WINDOW) && defined(RT_LOCAL_BASE)
 /* Translated code built with RT_LOCAL_BASE (build_switch.py's generated files): RT_GB is rt_gb, at file scope the
  * global itself under a second name (an asm label), which is what the inline helpers here and in runtime.h use, and
  * in a translated function the copy REGS_DECL makes, which shadows it */
-extern RT_HOT_GLOBAL unsigned char *rt_gb __asm__("rt_guest_base");
+extern RT_HOT_GLOBAL unsigned char *rt_gb __asm__(RT_ASM_SYM("rt_guest_base"));
 #define RT_GB rt_gb
 #define RT_GB_DECL                                  \
 	unsigned char *const rt_gb = rt_guest_base; \
@@ -147,6 +153,142 @@ RT_INLINE void wrf64_b(unsigned char *b, uint32_t a, double v)
 #define wrf32(a, v) wrf32_b(RT_GB, (a), (v))
 #define wrf64(a, v) wrf64_b(RT_GB, (a), (v))
 
+/*
+ * Fast paths for rep movs/stos when df == 0 and the range stays within the
+ * 4 GB guest window. Overlapping forward copies with edi > esi repeat the
+ * source pattern like x86, so they keep the element loop.
+ */
+RT_INLINE void rt_rep_movs(unsigned char *gb, uint32_t edi, uint32_t esi,
+			   uint32_t n, unsigned df, uint32_t stride)
+{
+	uint64_t bytes = (uint64_t)n * stride;
+
+	if (!df && bytes <= (uint64_t)(size_t)-1 &&
+	    (uint64_t)edi + bytes <= 0x100000000ull &&
+	    (uint64_t)esi + bytes <= 0x100000000ull) {
+		if (edi == esi)
+			return;
+		if ((uint64_t)edi + bytes <= (uint64_t)esi ||
+		    (uint64_t)esi + bytes <= (uint64_t)edi) {
+			memcpy(GUEST_PTR_B(gb, edi), GUEST_PTR_B(gb, esi),
+			       (size_t)bytes);
+			return;
+		}
+		if (edi < esi) {
+			memmove(GUEST_PTR_B(gb, edi), GUEST_PTR_B(gb, esi),
+				(size_t)bytes);
+			return;
+		}
+	}
+	uint32_t step = df ? (uint32_t)-stride : stride;
+	if (stride == 1u) {
+		while (n--) {
+			wr8_b(gb, edi, rd8_b(gb, esi));
+			esi += step;
+			edi += step;
+		}
+	} else if (stride == 2u) {
+		while (n--) {
+			wr16_b(gb, edi, rd16_b(gb, esi));
+			esi += step;
+			edi += step;
+		}
+	} else {
+		while (n--) {
+			wr32_b(gb, edi, rd32_b(gb, esi));
+			esi += step;
+			edi += step;
+		}
+	}
+}
+
+RT_INLINE void rt_rep_stos8(unsigned char *gb, uint32_t edi, uint8_t v,
+			    uint32_t n, unsigned df)
+{
+	if (!df && (uint64_t)edi + n <= 0x100000000ull) {
+		memset(GUEST_PTR_B(gb, edi), v, n);
+		return;
+	}
+	uint32_t step = df ? (uint32_t)-1 : 1u;
+	while (n--) {
+		wr8_b(gb, edi, v);
+		edi += step;
+	}
+}
+
+RT_INLINE void rt_rep_stos16(unsigned char *gb, uint32_t edi, uint16_t v,
+			     uint32_t n, unsigned df)
+{
+	uint64_t bytes = (uint64_t)n * 2u;
+
+	if (!df && bytes <= (uint64_t)(size_t)-1 &&
+	    (uint64_t)edi + bytes <= 0x100000000ull) {
+		if ((v & 0xFFu) == (v >> 8)) {
+			memset(GUEST_PTR_B(gb, edi), (int)(v & 0xFFu),
+			       (size_t)bytes);
+			return;
+		}
+		for (uint32_t i = 0; i < n; ++i)
+			wr16_b(gb, edi + i * 2u, v);
+		return;
+	}
+	uint32_t step = df ? (uint32_t)-2 : 2u;
+	while (n--) {
+		wr16_b(gb, edi, v);
+		edi += step;
+	}
+}
+
+RT_INLINE void rt_rep_stos32(unsigned char *gb, uint32_t edi, uint32_t v,
+			     uint32_t n, unsigned df)
+{
+	uint64_t bytes = (uint64_t)n * 4u;
+
+	if (!df && bytes <= (uint64_t)(size_t)-1 &&
+	    (uint64_t)edi + bytes <= 0x100000000ull) {
+		if (v == (uint32_t)(uint8_t)v * 0x01010101u) {
+			memset(GUEST_PTR_B(gb, edi), (int)(v & 0xFFu),
+			       (size_t)bytes);
+			return;
+		}
+		for (uint32_t i = 0; i < n; ++i)
+			wr32_b(gb, edi + i * 4u, v);
+		return;
+	}
+	uint32_t step = df ? (uint32_t)-4 : 4u;
+	while (n--) {
+		wr32_b(gb, edi, v);
+		edi += step;
+	}
+}
+
+/* Bit scan helpers for bsf/bsr; caller guarantees v != 0. */
+RT_INLINE uint32_t rt_bsf32(uint32_t v)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return (uint32_t)__builtin_ctz(v);
+#else
+	uint32_t i = 0;
+
+	while (!((v >> i) & 1u))
+		i++;
+	return i;
+#endif
+}
+
+RT_INLINE uint32_t rt_bsr32(uint32_t v)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return 31u - (uint32_t)__builtin_clz(v);
+#else
+	uint32_t i = 31;
+
+	while (!((v >> i) & 1u))
+		i--;
+	return i;
+#endif
+}
+
 typedef struct Guest {
 	uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
 	uint8_t cf, pf, af, zf, sf, of, df;
@@ -175,7 +317,7 @@ extern uint32_t rt_image_lo, rt_image_hi; /* runtime range of the image */
  * Otherwise the global is reloaded after every guest store (54 times in
  * f_1002efe0 alone). rt_rd at file scope is the global under a second name.
  */
-extern RT_HOT_GLOBAL uint32_t rt_rd __asm__("rt_reloc_delta");
+extern RT_HOT_GLOBAL uint32_t rt_rd __asm__(RT_ASM_SYM("rt_reloc_delta"));
 #define RD rt_rd
 #define RT_RD_DECL                             \
 	const uint32_t rt_rd = rt_reloc_delta; \

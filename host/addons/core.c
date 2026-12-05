@@ -158,7 +158,7 @@ static int hexval(int c)
  * The cache stays valid because:
  * - The code changes only by a code patch. xi_code_changes counts a write
  *   through xi.memory at once, and any other store when the watcher next
- *   looks, within 30 frames.
+ *   looks, once a second.
  * - The headers are compared with a copy taken at the first scan.
  * - The bytes at the match are checked again on every hit.
  *
@@ -508,10 +508,12 @@ static struct sigaction g_old_segv, g_old_bus;
 
 static void on_fault(int sig, siginfo_t *si, void *ctx)
 {
-	if (t_guard) {
+	sigjmp_buf *jb = t_guard;
+	if (jb) {
+		t_guard = NULL;
 		t_fault_sig = sig;
 		t_fault_addr = (uintptr_t)si->si_addr;
-		siglongjmp(*t_guard, 1);
+		siglongjmp(*jb, 1);
 	}
 	/*
 	 * Not ours. Pass it to whoever had it before, by default a crash
@@ -537,7 +539,12 @@ static void guard_install(void)
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
 	sa.sa_sigaction = on_fault;
-	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	/*
+	 * SA_NODEFER leaves SIGSEGV/SIGBUS unblocked across siglongjmp so
+	 * guarded_pcall can use sigsetjmp(jb, 0) without a sigprocmask
+	 * syscall on every Lua entry.
+	 */
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGSEGV, &sa, &g_old_segv);
 	sigaction(SIGBUS, &sa, &g_old_bus);
@@ -616,7 +623,7 @@ static int guarded_pcall(Addon *a, lua_State *L, int nargs, int nres,
 #if !defined(_WIN32)
 	sigjmp_buf jb, *saved = t_guard;
 	guard_altstack();
-	if (sigsetjmp(jb, 1)) {
+	if (sigsetjmp(jb, 0)) {
 		t_guard = saved;
 		gt_restore(&guest);
 		char msg[200];
@@ -682,6 +689,46 @@ static int traceback(lua_State *L)
 	return 1;
 }
 
+int xi_prof_active(void);
+
+/* Registry lightuserdata keys for cached traceback and hook closures. */
+static char k_traceback, k_hook_frame, k_hook_raise, k_hook_present,
+	k_hook_postrender;
+
+static void push_traceback(lua_State *L)
+{
+	lua_pushlightuserdata(L, &k_traceback);
+	lua_rawget(L, LUA_REGISTRYINDEX);
+	if (!lua_isfunction(L, -1)) {
+		lua_pop(L, 1);
+		lua_pushcfunction(L, traceback);
+	}
+}
+
+static void cache_hook(lua_State *L, int hooks_ref, const char *name, void *key)
+{
+	lua_rawgeti(L, LUA_REGISTRYINDEX, hooks_ref);
+	lua_getfield(L, -1, name);
+	if (lua_isfunction(L, -1)) {
+		lua_pushlightuserdata(L, key);
+		lua_insert(L, -2);
+		lua_rawset(L, LUA_REGISTRYINDEX);
+	} else {
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+}
+
+static int push_hook_key(Addon *a, void *key)
+{
+	lua_pushlightuserdata(a->L, key);
+	lua_rawget(a->L, LUA_REGISTRYINDEX);
+	if (lua_isfunction(a->L, -1))
+		return 1;
+	lua_pop(a->L, 1);
+	return 0;
+}
+
 /*
  * Calls the function under the top nargs values on a's state, protected
  * and guarded. On error the message is reported. Returns 1 on success,
@@ -691,7 +738,7 @@ static int call(Addon *a, int nargs, int nres, const char *where)
 {
 	lua_State *L = a->L;
 	int base = lua_gettop(L) - nargs;
-	lua_pushcfunction(L, traceback);
+	push_traceback(L);
 	lua_insert(L, base);
 	if (g_depth >= (int)(sizeof g_running / sizeof *g_running)) {
 		lua_settop(L, base - 1);
@@ -701,10 +748,13 @@ static int call(Addon *a, int nargs, int nres, const char *where)
 	g_running[g_depth++] = a;
 	if (g_depth == 1)
 		gt_noyield(1);
+	int prof = xi_prof_active();
 	XiProfMark mark;
-	xi_prof_begin(&mark, a);
+	if (prof)
+		xi_prof_begin(&mark, a);
 	int r = guarded_pcall(a, L, nargs, nres, base);
-	xi_prof_end(&mark, a, where);
+	if (prof)
+		xi_prof_end(&mark, a, where);
 	if (--g_depth == 0)
 		gt_noyield(0);
 	if (r == -1)
@@ -717,6 +767,47 @@ static int call(Addon *a, int nargs, int nres, const char *where)
 		return 0;
 	}
 	lua_remove(L, base);
+	return 1;
+}
+
+/* Calls a cached zero-argument hook without lua_insert/lua_remove churn. */
+static int call_hook_0(Addon *a, void *key, const char *where)
+{
+	lua_State *L = a->L;
+	int top = lua_gettop(L);
+	int base = top + 1;
+	push_traceback(L);
+	if (!push_hook_key(a, key)) {
+		lua_settop(L, top);
+		return 0;
+	}
+	if (g_depth >= (int)(sizeof g_running / sizeof *g_running)) {
+		lua_settop(L, top);
+		xi_addon_error(a, where, "calls nested too deeply");
+		return 0;
+	}
+	g_running[g_depth++] = a;
+	if (g_depth == 1)
+		gt_noyield(1);
+	int prof = xi_prof_active();
+	XiProfMark mark;
+	if (prof)
+		xi_prof_begin(&mark, a);
+	int r = guarded_pcall(a, L, 0, 0, base);
+	if (prof)
+		xi_prof_end(&mark, a, where);
+	if (--g_depth == 0)
+		gt_noyield(0);
+	if (r == -1)
+		return 0;
+	if (r) {
+		xi_addon_error(a, where,
+			       lua_tostring(L, -1) ? lua_tostring(L, -1) :
+						     "error");
+		lua_settop(L, top);
+		return 0;
+	}
+	lua_settop(L, top);
 	return 1;
 }
 
@@ -967,6 +1058,9 @@ int xi_addon_load(const char *name, int kind)
 	}
 	a->L = L;
 	luaL_openlibs(L);
+	lua_pushlightuserdata(L, &k_traceback);
+	lua_pushcfunction(L, traceback);
+	lua_rawset(L, LUA_REGISTRYINDEX);
 #if !defined(_WIN32)
 	wall_os_clock(L);
 #endif
@@ -996,11 +1090,20 @@ int xi_addon_load(const char *name, int kind)
 	lua_pushstring(L, g_data_dir);
 	lua_setfield(L, -2, "data_dir");
 	int ok = run_embedded(a, "xi", 2, 1) && lua_istable(L, -1);
-	if (ok)
+	if (ok) {
 		a->hooks = luaL_ref(L, LUA_REGISTRYINDEX);
+		cache_hook(L, a->hooks, "frame", &k_hook_frame);
+		cache_hook(L, a->hooks, "raise", &k_hook_raise);
+		cache_hook(L, a->hooks, "present", &k_hook_present);
+		cache_hook(L, a->hooks, "postrender", &k_hook_postrender);
+	}
 	if (ok && a->kind != XI_KIND_XI) {
 		lua_rawgeti(L, LUA_REGISTRYINDEX, a->hooks);
 		ok = run_embedded(a, xi_kind_name[a->kind], 1, 0);
+	}
+	if (ok && !a->dead) {
+		/* Snapshot .text before any addon code can patch it. */
+		(void)xi_code_watched();
 	}
 	if (ok && !a->dead) {
 		if (luaL_loadbuffer(L, src, size,
@@ -1204,8 +1307,29 @@ static int listens(const Addon *a, const char *name)
 	if (a->listen_all)
 		return 1;
 	for (unsigned i = 0; i < a->nlisten; ++i)
-		if (!strcmp(a->listen[i], name))
+		if (a->listen[i][0] == name[0] && !strcmp(a->listen[i], name))
 			return 1;
+	return 0;
+}
+
+int xi_any_listens(const char *name)
+{
+	for (unsigned i = 0; i < g_naddons; ++i) {
+		const Addon *a = g_addons[i];
+		if (!a->dead && !a->unloading && listens(a, name))
+			return 1;
+	}
+	return 0;
+}
+
+int xi_any_imgui_listener(void)
+{
+	for (unsigned i = 0; i < g_naddons; ++i) {
+		const Addon *a = g_addons[i];
+		if (!a->dead && !a->unloading && listens(a, "__imgui") &&
+		    listens(a, "present"))
+			return 1;
+	}
 	return 0;
 }
 
@@ -1228,6 +1352,8 @@ void xi_listen(Addon *a, const char *name, int on)
 
 void xi_raise_kind(XiEvent *e, int kind)
 {
+	if (!g_naddons)
+		return;
 	for (unsigned i = 0; i < g_naddons; ++i) {
 		Addon *a = g_addons[i];
 		if (a->dead || a->unloading || (kind >= 0 && a->kind != kind) ||
@@ -1235,7 +1361,7 @@ void xi_raise_kind(XiEvent *e, int kind)
 			continue;
 		lua_State *L = a->L;
 		int top = lua_gettop(L);
-		if (!push_hook(a, "raise"))
+		if (!push_hook_key(a, &k_hook_raise))
 			continue;
 		push_event(L, e);
 		lua_pushvalue(L, -1);
@@ -1243,9 +1369,11 @@ void xi_raise_kind(XiEvent *e, int kind)
 		int drawing = !strcmp(e->name, "present");
 		if (drawing)
 			xi_gui_addon_begin();
-		const XiEvent *outer = xi_prof_event(e);
+		int prof = xi_prof_active();
+		const XiEvent *outer = prof ? xi_prof_event(e) : NULL;
 		int ok = call(a, 1, 1, e->name);
-		xi_prof_event(outer);
+		if (prof)
+			xi_prof_event(outer);
 		if (drawing)
 			xi_gui_addon_end(a);
 		if (ok) {
@@ -1352,8 +1480,8 @@ void addons_frame(void)
 	xi_hooks_frame();
 	for (unsigned i = 0; i < g_naddons; ++i) {
 		Addon *a = g_addons[i];
-		if (!a->dead && !a->unloading && push_hook(a, "frame"))
-			call(a, 0, 0, "frame");
+		if (!a->dead && !a->unloading)
+			call_hook_0(a, &k_hook_frame, "frame");
 	}
 	process_unloads();
 	/*
@@ -1391,10 +1519,30 @@ void xi_ui_size(uint32_t *w, uint32_t *h)
 /* The frame's drawing events, inside the overlay's frame. */
 void xi_frame_draw(const char *name)
 {
-	XiEvent e;
-	memset(&e, 0, sizeof e);
-	e.name = name;
-	xi_raise(&e);
+	if (!g_naddons)
+		return;
+	int present = !strcmp(name, "present");
+	void *key = present			? &k_hook_present :
+		    !strcmp(name, "postrender") ? &k_hook_postrender :
+						  NULL;
+	if (!key) {
+		XiEvent e;
+		memset(&e, 0, sizeof e);
+		e.name = name;
+		xi_raise(&e);
+		return;
+	}
+	for (unsigned i = 0; i < g_naddons; ++i) {
+		Addon *a = g_addons[i];
+		if (a->dead || a->unloading || !listens(a, name))
+			continue;
+		if (present)
+			xi_gui_addon_begin();
+		call_hook_0(a, key, name);
+		if (present)
+			xi_gui_addon_end(a);
+	}
+	process_unloads();
 }
 
 void addons_shutdown(void)

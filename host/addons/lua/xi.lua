@@ -35,6 +35,17 @@ local native, info = ...
 local xi = native
 xi.info = info
 
+-- Mark addons that request the ImGui binding so the host can skip ImGui frames
+-- when only non-ImGui addons (such as xireplay) listen to present.
+if native.ui and native.ui.imgui then
+    local raw_imgui = native.ui.imgui
+    native.ui.imgui = function(...)
+        native.listen('__imgui', true)
+        native.ui.imgui = raw_imgui
+        return raw_imgui(...)
+    end
+end
+
 local traceback = debug.traceback
 local co_create, co_resume, co_status, co_yield, co_running =
     coroutine.create, coroutine.resume, coroutine.status, coroutine.yield, coroutine.running
@@ -354,6 +365,7 @@ end
 ------------------------------------------------------------------------- events
 
 local handlers = {} -- name -> list of { key, fn, co }
+local dispatching = {} -- name -> active raise() depth (copy-on-write)
 local tasks = {}    -- running coroutines: { co, wake (clock), wakef (frame), args }
 local frame_no = 0
 
@@ -361,12 +373,23 @@ local function report(err, where)
     native.error(tostring(err), where)
 end
 
+local function cow(name)
+    local list = handlers[name]
+    if list and (dispatching[name] or 0) > 0 then
+        local copy = {}
+        for i = 1, #list do copy[i] = list[i] end
+        handlers[name] = copy
+        return copy
+    end
+    return list
+end
+
 local events = {}
 xi.events = events
 
 function events.on(name, fn, key, opts)
     assert(type(fn) == 'function', 'xi.events.on: a function')
-    local list = handlers[name]
+    local list = cow(name)
     if not list then
         list = {}
         handlers[name] = list
@@ -385,6 +408,7 @@ function events.off(name, key)
     if not list then return false end
     for i = #list, 1, -1 do
         if list[i].key == key or list[i].fn == key then
+            list = cow(name)
             table.remove(list, i)
             if #list == 0 then native.listen(name, false) end
             return true
@@ -446,11 +470,11 @@ end
 local function raise(name, ...)
     local list = handlers[name]
     if not list or #list == 0 then return nil end
+    local depth = (dispatching[name] or 0) + 1
+    dispatching[name] = depth
     local any
-    -- Copy the list, since handlers may add or remove handlers while running.
-    local copy = { unpack(list) }
-    for i = 1, #copy do
-        local h = copy[i]
+    for i = 1, #list do
+        local h = list[i]
         local r
         if h.co then
             r = run_co(h.fn, name, ...)
@@ -459,6 +483,7 @@ local function raise(name, ...)
         end
         if r == true then any = true end
     end
+    dispatching[name] = depth - 1
     return any
 end
 events.raise = raise
@@ -556,8 +581,26 @@ end
 
 local function run_tasks()
     frame_no = frame_no + 1
-    if #tasks == 0 then return end
-    local now = native.clock()
+    local n = #tasks
+    if n == 0 then return end
+    local now
+    local any_due = false
+    for i = 1, n do
+        local t = tasks[i]
+        if t.cancelled or (t.wakef and frame_no >= t.wakef) then
+            any_due = true
+            break
+        end
+        if t.wake then
+            now = now or native.clock()
+            if now >= t.wake then
+                any_due = true
+                break
+            end
+        end
+    end
+    if not any_due then return end
+    now = now or native.clock()
     local list = tasks
     tasks = {}
     for i = 1, #list do
@@ -612,6 +655,19 @@ local hooks = {}
 function hooks.raise(e)
     local r = raise(e.name, e)
     return r
+end
+
+local present_ev = { name = 'present', mode = 0, injected = false, blocked = false, id = 0, sequence = 0 }
+local postrender_ev = { name = 'postrender', mode = 0, injected = false, blocked = false, id = 0, sequence = 0 }
+
+function hooks.present()
+    present_ev.blocked = false
+    return raise('present', present_ev)
+end
+
+function hooks.postrender()
+    postrender_ev.blocked = false
+    return raise('postrender', postrender_ev)
 end
 
 function hooks.frame()

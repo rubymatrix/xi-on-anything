@@ -308,6 +308,8 @@ typedef struct Queue {
 } Queue;
 static Queue g_queues[16];
 static volatile uint32_t g_qlock;
+/* Messages across all queues; updated under g_qlock. */
+static uint32_t g_qtotal;
 #ifdef FFXI_WII
 /* Messages a full queue refused, and the most a queue has held. */
 static uint32_t g_queue_full, g_queue_deepest;
@@ -329,6 +331,7 @@ static int drop_a_move(Queue *q)
 			q->m[(q->head + j) % QUEUE_LEN] =
 				q->m[(q->head + j + 1) % QUEUE_LEN];
 		--q->count;
+		--g_qtotal;
 		return 1;
 	}
 	return 0;
@@ -391,6 +394,7 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 	}
 #endif
 	Msg *m = &q->m[(q->head + q->count++) % QUEUE_LEN];
+	g_qtotal++;
 #ifdef FFXI_WII
 	/* A new deepest is logged from a quarter full, at powers of two. */
 	if (q->count > g_queue_deepest) {
@@ -550,6 +554,8 @@ static void size_window(Wnd *w)
 static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 		int remove, Msg *out)
 {
+	if (!plat_load32(&g_qtotal))
+		return 0;
 	qlock();
 	Queue *q = queue_of(tid);
 	for (unsigned k = 0; q && k < q->count; ++k) {
@@ -559,10 +565,16 @@ static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 			continue;
 		*out = *m;
 		if (remove) {
-			for (unsigned j = k; j + 1 < q->count; ++j)
-				q->m[(q->head + j) % QUEUE_LEN] =
-					q->m[(q->head + j + 1) % QUEUE_LEN];
+			if (k == 0) {
+				q->head = (q->head + 1) % QUEUE_LEN;
+			} else {
+				for (unsigned j = k; j + 1 < q->count; ++j)
+					q->m[(q->head + j) % QUEUE_LEN] =
+						q->m[(q->head + j + 1) %
+						     QUEUE_LEN];
+			}
 			q->count--;
+			g_qtotal--;
 		}
 		qunlock();
 		return 1;
@@ -573,6 +585,8 @@ static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 
 static unsigned queued(uint32_t tid)
 {
+	if (!plat_load32(&g_qtotal))
+		return 0;
 	qlock();
 	Queue *q = queue_of(tid);
 	unsigned n = q ? q->count : 0;
@@ -942,11 +956,21 @@ static SDL_MouseButtonFlags g_overlay_buttons;
 
 static void cursor_overlay(int on);
 
-/* Pumps SDL on the window's thread and turns its events into queued messages. */
-static void pump(void)
+/*
+ * Pumps SDL on the window's thread and turns its events into queued messages.
+ * Non-blocking polls (PeekMessageA, GetQueueStatus) skip pumping within 250 us
+ * of the last pump so draining a burst does not hammer SDL_PollEvent.
+ */
+static uint64_t g_last_pump_ns;
+
+static void pump(int force)
 {
 	if (!g_sdl_up)
 		return;
+	uint64_t now_ns = rt_monotonic_ns();
+	if (!force && g_last_pump_ns && now_ns - g_last_pump_ns < 250000ull)
+		return;
+	g_last_pump_ns = now_ns;
 #if defined(__APPLE__) && TARGET_OS_OSX
 	menu_keys(g_cmd_ctrl);
 #endif
@@ -1202,7 +1226,7 @@ static void pump(void)
 	 * Checked after the events, which may say it was given. The compositor
 	 * keeps its own.
 	 */
-	uint64_t now = now_ms();
+	uint64_t now = now_ns / 1000000u;
 	for (int i = 0; i < MAX_WINDOWS; ++i) {
 		Wnd *w = &g_wnds[i];
 		if (w->used && w->sdl && w->asked_until &&
@@ -1801,7 +1825,7 @@ static void write_msg(uint32_t p, const Msg *m)
 /* PeekMessageA(msg, hwnd, min, max, remove) */
 static void sh_PeekMessageA(Guest *g)
 {
-	pump();
+	pump(0);
 	Msg m;
 	if (!take(gt_self()->tid, ARG(1), ARG(2), ARG(3), (ARG(4) & 1) != 0,
 		  &m))
@@ -1816,7 +1840,7 @@ static void sh_GetMessageA(Guest *g)
 	Msg m;
 	uint32_t tid = gt_self()->tid;
 	for (;;) {
-		pump();
+		pump(1);
 		if (take(tid, ARG(1), ARG(2), ARG(3), 1, &m))
 			break;
 		gt_unlock();
@@ -1865,7 +1889,7 @@ static void sh_PostQuitMessage(Guest *g)
 
 static void sh_GetQueueStatus(Guest *g)
 {
-	pump();
+	pump(0);
 	unsigned n = queued(gt_self()->tid);
 	RET(n ? (ARG(0) << 16) | ARG(0) : 0, 1);
 }
@@ -1880,7 +1904,7 @@ static void sh_MsgWaitForMultipleObjects(Guest *g)
 	uint64_t deadline =
 		ms == 0xFFFFFFFFu ? ~0ull : rt_monotonic_ns() / 1000000u + ms;
 	for (;;) {
-		pump();
+		pump(1);
 		if (queued(tid))
 			RET(n, 5); /* WAIT_OBJECT_0 + n: input */
 		uint64_t now = rt_monotonic_ns() / 1000000u;

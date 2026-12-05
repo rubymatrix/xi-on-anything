@@ -16,16 +16,16 @@
 #endif
 
 typedef struct Thunk {
-	char name[96]; /* DLL!name */
 	Shim shim;
 	ThunkPre pre; /* run before the shim (thunk_pre_rule) */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	void (*table_pre)(void); /* thunk_register_pre's */
+#endif
+	char name[96]; /* DLL!name */
 	uint64_t prof_ns,
 		prof_calls; /* the game thread's time in it since the last report */
 	uint64_t frame_ns; /* ... in this frame (thunk_frame_end), when frame_tag is the frame's */
 	uint32_t frame_calls, frame_tag;
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	void (*table_pre)(void); /* thunk_register_pre's */
-#endif
 } Thunk;
 
 static uint32_t g_frame_tag = 1;
@@ -265,69 +265,81 @@ void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 	g_frame_tag++, g_ntouched = 0;
 }
 
-static int dispatch(Guest *g, uint32_t target, const char *name)
+static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 {
-	Shim s = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].shim;
-	ThunkPre pre = g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].pre;
+	const Thunk *t = &g_thunks[idx];
+	Shim s = t->shim;
+	ThunkPre pre = t->pre;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	void (*table_pre)(void) =
-		g_thunks[(target - THUNK_BASE) / THUNK_STRIDE].table_pre;
+	void (*table_pre)(void) = t->table_pre;
 
 	if (table_pre)
 		table_pre();
 #endif
 	if (gt_hold_log)
-		gt_shim_in(name);
+		gt_shim_in(g_thunks[idx].name);
 	if (pre && s)
-		pre((target - THUNK_BASE) / THUNK_STRIDE);
+		pre(idx);
 	if (!s) {
 		char buf[160];
-		snprintf(buf, sizeof buf,
-			 "no shim yet for %s (called from %08x)", name,
-			 rd32(g->esp));
+
+		snprintf(buf, sizeof(buf),
+			 "no shim yet for %s (called from %08x)",
+			 g_thunks[idx].name, rd32(g->esp));
 		rt_fatal(g, target, buf);
 	}
-	if (g_trace < 0) {
-		const char *e = getenv("FFXI_RECOMP_TRACE");
-		g_trace = e && *e == '1';
+	if (g_trace != 0) {
+		if (g_trace < 0) {
+			const char *e = getenv("FFXI_RECOMP_TRACE");
+
+			g_trace = e && *e == '1';
+		}
+		if (g_trace) {
+			uint32_t site = rd32(g->esp), a0 = rd32(g->esp + 4),
+				 a1 = rd32(g->esp + 8), a2 = rd32(g->esp + 12),
+				 a3 = rd32(g->esp + 16);
+
+			s(g);
+			rt_log("[trace] %08x %-44s (%08x %08x %08x %08x) = %08x\n",
+			       site, g_thunks[idx].name, a0, a1, a2, a3,
+			       g->eax);
+			return 1;
+		}
 	}
-	if (g_trace) {
-		uint32_t site = rd32(g->esp), a0 = rd32(g->esp + 4),
-			 a1 = rd32(g->esp + 8), a2 = rd32(g->esp + 12),
-			 a3 = rd32(g->esp + 16);
+	if (!thunk_timer) {
+		/*
+		 * Depth belongs to the timer; on the Switch each TLS read is a
+		 * helper call.
+		 */
 		s(g);
-		rt_log("[trace] %08x %-44s (%08x %08x %08x %08x) = %08x\n",
-		       site, name, a0, a1, a2, a3, g->eax);
 		return 1;
 	}
-	if (thunk_timer && !t_depth) {
+	if (!t_depth) {
 		uint64_t t0 = rt_monotonic_ns();
+		uint64_t ns;
+
 		t_depth++;
 		s(g);
 		t_depth--;
-		uint64_t ns = rt_monotonic_ns() - t0;
+		ns = rt_monotonic_ns() - t0;
 		thunk_timer(ns);
-		gt_note_shim(name, ns);
+		gt_note_shim(g_thunks[idx].name, ns);
 		if (plat_thread_id() == thunk_prof_thread) {
-			Thunk *t =
-				&g_thunks[(target - THUNK_BASE) / THUNK_STRIDE];
-			t->prof_ns += ns, t->prof_calls++;
-			if (t->frame_tag != g_frame_tag) {
-				t->frame_tag = g_frame_tag, t->frame_ns = 0,
-				t->frame_calls = 0;
+			Thunk *pt = &g_thunks[idx];
+
+			pt->prof_ns += ns;
+			pt->prof_calls++;
+			if (pt->frame_tag != g_frame_tag) {
+				pt->frame_tag = g_frame_tag;
+				pt->frame_ns = 0;
+				pt->frame_calls = 0;
 				if (g_ntouched <
-				    sizeof g_touched / sizeof g_touched[0])
-					g_touched[g_ntouched++] =
-						(target - THUNK_BASE) /
-						THUNK_STRIDE;
+				    sizeof(g_touched) / sizeof(g_touched[0]))
+					g_touched[g_ntouched++] = idx;
 			}
-			t->frame_ns += ns, t->frame_calls++;
+			pt->frame_ns += ns;
+			pt->frame_calls++;
 		}
-		return 1;
-	}
-	if (!thunk_timer) /* (the depth is the timer's; a thread-local's every access is a call on the Switch) */
-	{
-		s(g);
 		return 1;
 	}
 	t_depth++;
@@ -338,7 +350,8 @@ static int dispatch(Guest *g, uint32_t target, const char *name)
 
 int thunk_dispatch(Guest *g, uint32_t target)
 {
-	const char *name = thunk_name(target);
+	uint32_t off = target - THUNK_BASE;
+	uint32_t idx;
 	/*
 	 * Read once: a trace can stop while a shim blocks (a guest thread's
 	 * wait), and the leave must not read the cleared pointer.
@@ -346,13 +359,16 @@ int thunk_dispatch(Guest *g, uint32_t target)
 	void (*scope)(const char *, int) = thunk_scope;
 	int r;
 
-	if (!name)
+	if (target < THUNK_BASE || (off & (THUNK_STRIDE - 1u)))
+		return 0;
+	idx = off / THUNK_STRIDE;
+	if (idx >= g_count)
 		return 0;
 	if (!scope)
-		return dispatch(g, target, name);
-	scope(name, 1);
-	r = dispatch(g, target, name);
-	scope(name, 0);
+		return dispatch(g, target, idx);
+	scope(g_thunks[idx].name, 1);
+	r = dispatch(g, target, idx);
+	scope(g_thunks[idx].name, 0);
 	return r;
 }
 

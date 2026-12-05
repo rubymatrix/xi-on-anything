@@ -472,53 +472,63 @@ static int hook(const void *ev, int ww, int wh)
  * A press an addon blocks is kept from the game until released, as with
  * xinput_button: its XPad bits are cleared in the pad the game gets.
  */
-static uint32_t dinput_pad(void)
+int xi_any_listens(const char *name);
+
+static uint8_t g_di_last[80];
+static uint32_t g_di_held[33]; /* per button, and the POV's [32] */
+static int g_di_connected;
+
+static uint32_t dinput_pad(int want_btn, int want_st)
 {
-	static uint8_t last[80];
-	static uint32_t held_bits[33]; /* per button, and the POV's [32] */
-	static int connected;
 	uint8_t now[80];
 	uint32_t xbits[32];
 	if (!input_pad_dinput(0, now, xbits)) {
-		connected = 0;
-		memset(held_bits, 0, sizeof held_bits);
+		g_di_connected = 0;
+		memset(g_di_held, 0, sizeof g_di_held);
 		return 0;
 	}
-	if (!connected) /* nothing pressed, the D-pad centred, as when it was last seen */
-	{
-		connected = 1;
-		memset(last, 0, sizeof last);
-		memset(last + 32, 0xFF, 16);
+	if (want_btn) {
+		if (!g_di_connected) {
+			/* Nothing pressed, D-pad centred. */
+			g_di_connected = 1;
+			memset(g_di_last, 0, sizeof g_di_last);
+			memset(g_di_last + 32, 0xFF, 16);
+		}
+		for (unsigned i = 0; i < 33; ++i) {
+			unsigned ofs = i < 32 ? 48 + i : 32;
+			uint32_t v = 0, was = 0;
+			memcpy(&v, now + ofs, i < 32 ? 1 : 4);
+			memcpy(&was, g_di_last + ofs, i < 32 ? 1 : 4);
+			if (v == was)
+				continue;
+			XiEvent e;
+			memset(&e, 0, sizeof e);
+			e.name = "dinput_button";
+			e.key = ofs, e.id = v,
+			e.down = i < 32 ? v != 0 : v != 0xFFFFFFFFu;
+			xi_raise(&e);
+			if (e.down && (e.blocked || e.handled))
+				g_di_held[i] = i < 32 ? xbits[i] : 0x000F;
+			if (!e.down)
+				g_di_held[i] = 0;
+		}
+		memcpy(g_di_last, now, sizeof g_di_last);
+	} else if (g_di_connected) {
+		g_di_connected = 0;
+		memset(g_di_held, 0, sizeof g_di_held);
 	}
-	for (unsigned i = 0; i < 33; ++i) {
-		unsigned ofs = i < 32 ? 48 + i : 32;
-		uint32_t v = 0, was = 0;
-		memcpy(&v, now + ofs, i < 32 ? 1 : 4);
-		memcpy(&was, last + ofs, i < 32 ? 1 : 4);
-		if (v == was)
-			continue;
-		XiEvent e;
-		memset(&e, 0, sizeof e);
-		e.name = "dinput_button";
-		e.key = ofs, e.id = v,
-		e.down = i < 32 ? v != 0 : v != 0xFFFFFFFFu;
-		xi_raise(&e);
-		if (e.down && (e.blocked || e.handled))
-			held_bits[i] =
-				i < 32 ? xbits[i] :
-					 0x000F; /* the POV: the D-pad's bits */
-		if (!e.down)
-			held_bits[i] = 0;
+	if (want_st) {
+		XiEvent st;
+		memset(&st, 0, sizeof st);
+		st.name = "dinput_state";
+		st.data = now, st.size = sizeof now;
+		xi_raise(&st);
 	}
-	memcpy(last, now, sizeof last);
-	XiEvent st;
-	memset(&st, 0, sizeof st);
-	st.name = "dinput_state";
-	st.data = now, st.size = sizeof now;
-	xi_raise(&st);
+	if (!want_btn)
+		return 0;
 	uint32_t held = 0;
 	for (unsigned i = 0; i < 33; ++i)
-		held |= held_bits[i];
+		held |= g_di_held[i];
 	return held;
 }
 
@@ -532,34 +542,43 @@ static void xpad(uint32_t user, XPad *pad)
 	static uint16_t last[4], held[4];
 	if (user > 3)
 		return;
-	if (user == 0 &&
-	    xi_addon_count()) /* no addon, no DIJOYSTATE to build each read */
-	{
-		uint32_t kept = dinput_pad();
-		pad->buttons &= (uint16_t)~kept;
-		if (kept & INPUT_XPAD_LT)
-			pad->lt = 0;
-		if (kept & INPUT_XPAD_RT)
-			pad->rt = 0;
+	if (user == 0) {
+		int want_btn = xi_any_listens("dinput_button");
+		int want_st = xi_any_listens("dinput_state");
+		if (want_btn || want_st) {
+			uint32_t kept = dinput_pad(want_btn, want_st);
+			pad->buttons &= (uint16_t)~kept;
+			if (kept & INPUT_XPAD_LT)
+				pad->lt = 0;
+			if (kept & INPUT_XPAD_RT)
+				pad->rt = 0;
+		} else if (g_di_connected) {
+			g_di_connected = 0;
+			memset(g_di_held, 0, sizeof g_di_held);
+		}
 	}
 	uint16_t now = pad->buttons, changed = (uint16_t)(now ^ last[user]);
-	for (unsigned b = 0; changed && b < 16; ++b) {
-		uint16_t m = (uint16_t)(1u << b);
-		if (!(changed & m))
-			continue;
-		int down = (now & m) != 0;
-		XiEvent e;
-		memset(&e, 0, sizeof e);
-		e.name = "xinput_button";
-		e.key = b, e.down = down, e.id = user;
-		xi_raise(&e);
-		if (down && (e.blocked || e.handled))
-			held[user] |= m;
-		if (!down)
-			held[user] &= (uint16_t)~m;
+	if (xi_any_listens("xinput_button")) {
+		for (unsigned b = 0; changed && b < 16; ++b) {
+			uint16_t m = (uint16_t)(1u << b);
+			if (!(changed & m))
+				continue;
+			int down = (now & m) != 0;
+			XiEvent e;
+			memset(&e, 0, sizeof e);
+			e.name = "xinput_button";
+			e.key = b, e.down = down, e.id = user;
+			xi_raise(&e);
+			if (down && (e.blocked || e.handled))
+				held[user] |= m;
+			if (!down)
+				held[user] &= (uint16_t)~m;
+		}
+		pad->buttons &= (uint16_t)~held[user];
+	} else {
+		held[user] = 0;
 	}
 	last[user] = now;
-	pad->buttons &= (uint16_t)~held[user];
 }
 
 static void quit(void)

@@ -13,7 +13,7 @@
  * applied, chosen while the patched bytes are in place. Writes through
  * xi.memory are logged as they happen, with the addon that made them. Other
  * writes, such as a raw ffi store, are found by comparing the code with a
- * snapshot every half second.
+ * snapshot once a second while addons are loaded.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,10 +31,6 @@ uint32_t xi_code_changes(void)
 {
 	return g_changes;
 }
-int xi_code_watched(void)
-{
-	return g_snap != NULL;
-}
 
 static void snapshot(void)
 {
@@ -46,6 +42,12 @@ static void snapshot(void)
 	g_snap = (uint8_t *)malloc(g_size);
 	if (g_snap)
 		memcpy(g_snap, GUEST_PTR(g_text), g_size);
+}
+
+int xi_code_watched(void)
+{
+	snapshot();
+	return g_snap != NULL;
 }
 
 /* The translated function with the nearest entry at or below a code address. */
@@ -124,10 +126,11 @@ void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n)
 	g_pending_hi = hi > g_pending_hi ? hi : g_pending_hi;
 }
 
+#define WATCH_INTERVAL_NS 1000000000ull
+
 void xi_patch_watch(void)
 {
-	static unsigned frame;
-	snapshot(); /* the first frame, before any addon has run */
+	static uint64_t last_scan;
 	if (g_pending_hi) {
 		/*
 		 * Runs after the write (xi_code_patch runs before it). Select
@@ -136,10 +139,15 @@ void xi_patch_watch(void)
 		update_variants(g_pending_lo, g_pending_hi);
 		g_pending_lo = 0xFFFFFFFFu, g_pending_hi = 0;
 	}
-	if (++frame % 30)
+	if (!xi_addon_count())
 		return;
+	snapshot();
 	if (!g_snap)
 		return;
+	uint64_t now_ns = rt_monotonic_ns();
+	if (last_scan && now_ns - last_scan < WATCH_INTERVAL_NS)
+		return;
+	last_scan = now_ns;
 	const uint8_t *now = GUEST_PTR(g_text);
 	if (!memcmp(now, g_snap, g_size))
 		return;

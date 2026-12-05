@@ -68,8 +68,12 @@ import thirdparty  # noqa: E402
 ROOT = build.ROOT
 GEN_FFXI_IMAGE = build.FFXI_IMAGE
 CC, CXX = thirdparty.CC, thirdparty.CXX
-CFLAGS = ['-O2', '-std=c11', '-g', '-DRT_GUEST_WINDOW', '-fno-strict-aliasing', '-I', 'runtime', '-I', 'runtime/portable',
-          '-I', 'generated', '-I', 'third_party/stb']
+CFLAGS = [
+    '-O3', '-DNDEBUG', '-std=c11', '-g', '-fno-omit-frame-pointer',
+    '-fno-math-errno', '-DRT_GUEST_WINDOW', '-DRT_LOCAL_BASE',
+    '-fno-strict-aliasing', '-I', 'runtime', '-I', 'runtime/portable',
+    '-I', 'generated', '-I', 'third_party/stb',
+]
 if sys.platform != 'darwin':
     CFLAGS.append('-D_GNU_SOURCE')  # glibc hides POSIX (strdup, getaddrinfo, sigaction) under -std=c11
 CFLAGS += shlex.split(os.environ.get('XI_CFLAGS', ''))  # e.g. -DRT_WATERMARK
@@ -78,6 +82,11 @@ PIE_LINK = ['-pie'] if thirdparty.PIE else []  # host64 above 4 GB (thirdparty.P
 # the generated C: every label and local is emitted whether used or not
 GEN_WARNINGS = ['-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-unused-function',
                 '-Wno-parentheses-equality', '-Wno-unreachable-code']
+# Keep generated f_* functions out of .dynsym (-rdynamic) so intra-binary
+# calls avoid PLT indirection while host/runtime FFI exports stay visible.
+GEN_CFLAGS = ['-fvisibility=hidden']
+# POSIX sampling profiler (desktop Linux/macOS only; Switch/Wii/Web skip it).
+SAMPLER_SOURCES = ['runtime/portable/sampler_posix.c']
 # the graphics back end: Metal on macOS (R3.2), Vulkan elsewhere.
 # XI_GFX=vulkan on macOS builds build/host64-vk with Vulkan (MoltenVK or
 # KosmicKrisp), beside the Metal build.
@@ -315,7 +324,10 @@ def prepare(game):
 
 def translate():
     if build.BUILD is None:
-        raise SystemExit('run: python3 tools/build_posix.py prepare --game <folder>')
+        raise SystemExit(
+            'run: python3 tools/build_posix.py prepare --game <folder>')
+    os.environ.setdefault('XI_TRANSLATE_FAST', '1')
+    os.environ.setdefault('XI_RECOMP_X87CMP', '1')
     build.write_build_h()
     build.recomp('generated/all', ['--all'])
 
@@ -324,7 +336,8 @@ def boot64(game):
     translate()
     # objects live apart from the binaries (build/boot64 is the program); the translation's are
     # shared with host64
-    objs = compile_stale(generated('all'), 'build/all64', ['-I', 'generated/all'])
+    objs = compile_stale(generated('all'), 'build/all64',
+                         ['-I', 'generated/all'] + GEN_CFLAGS)
     objs += compile_stale(PORTABLE + ['tests/runtime/boot64.c'], 'build/obj/boot64', [])
     run(CC + ['-o', 'build/boot64'] + objs + ['-lm', '-lpthread'])
     run(['build/boot64', build.RETAIL, game])
@@ -366,7 +379,7 @@ def kit(out):
     sdl_cflags, sdl_libs = sdl()
     tls_cflags, tls_libs = tls()
     addon_cflags, addon_libs = addons()
-    every = PORTABLE + HOST_SOURCES + ADDON_SOURCES
+    every = PORTABLE + HOST_SOURCES + ADDON_SOURCES + SAMPLER_SOURCES
     device = [s for s in every if not s.startswith('generated/') and names_build(s)]
     objs = compile_stale([s for s in every if s not in device], 'build/kit-obj', sdl_cflags + tls_cflags + addon_cflags)
     lib = os.path.join(out, 'lib', 'libxi.a')
@@ -421,8 +434,10 @@ def host64_kit(game, kitdir):
     run([sys.executable, 'recomp/recomp.py', '--meta', build.FFXI_META, '--image', GEN_FFXI_IMAGE, '--retail',
          build.FFXI_RETAIL, '--module', 'ffxi', '--out', 'generated/ffxi', '--all'])
     phase('compile')
-    objs = compile_stale(generated('all'), 'build/all64', ['-I', 'generated/all'])
-    objs += compile_stale(generated('ffxi'), 'build/ffxi64', ['-I', 'generated/ffxi'])
+    objs = compile_stale(generated('all'), 'build/all64',
+                         ['-I', 'generated/all'] + GEN_CFLAGS)
+    objs += compile_stale(generated('ffxi'), 'build/ffxi64',
+                          ['-I', 'generated/ffxi'] + GEN_CFLAGS)
     # the headers: SDL3's public ones are the same on every platform (third_party/sdl3/include)
     addon_cflags, _ = addons(make=False)
     inc = ['-I', 'third_party/sdl3/include'] + thirdparty.flags('mbedtls') + addon_cflags
@@ -446,13 +461,15 @@ def host64(game):
     sdl_cflags, sdl_libs = sdl()
     tls_cflags, tls_libs = tls()
     phase('compile')
-    objs = compile_stale(generated('all'), 'build/all64', ['-I', 'generated/all'])
-    objs += compile_stale(generated('ffxi'), 'build/ffxi64', ['-I', 'generated/ffxi'])
+    objs = compile_stale(generated('all'), 'build/all64',
+                         ['-I', 'generated/all'] + GEN_CFLAGS)
+    objs += compile_stale(generated('ffxi'), 'build/ffxi64',
+                          ['-I', 'generated/ffxi'] + GEN_CFLAGS)
     addon_cflags, addon_libs = addons()
     objdir = 'build/obj/host64-vk' if VK_ON_MAC else 'build/obj/host64'
-    objs += compile_stale(PORTABLE + HOST_SOURCES + ADDON_SOURCES, objdir,
-                          sdl_cflags + tls_cflags + addon_cflags +
-                          GFX_CFLAGS)
+    objs += compile_stale(
+        PORTABLE + HOST_SOURCES + ADDON_SOURCES + SAMPLER_SOURCES, objdir,
+        sdl_cflags + tls_cflags + addon_cflags + GFX_CFLAGS)
     # -export_dynamic: addons' ffi.C finds D3DX and Win32 (host/addons/d3d_ffi.c, win32_ffi.c) with
     # dlsym(RTLD_DEFAULT), so their symbols stay in the executable's export table
     export = ['-Wl,-export_dynamic'] if sys.platform == 'darwin' else ['-rdynamic']
