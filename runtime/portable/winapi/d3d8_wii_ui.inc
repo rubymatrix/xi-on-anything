@@ -1,6 +1,6 @@
 /*
- * Included by d3d8.c on the Wii: the interface's quads as batches, and its
- * sprite and glyph writers.
+ * Included by d3d8.c: the interface's quads as batches, its sprite and glyph
+ * writers, and the 3D particle/effect auto-batcher.
  */
 
 /*
@@ -103,11 +103,18 @@ static int ub_rs_unread(int i)
 static void ub_key_fill(struct UbKey *k)
 {
 	const State *s = &g_dev.cur;
+	int n = 0;
 
+	while (n < 8 && s->tss[n][1] != 1)
+		n++;
 	memcpy(k->tex, s->tex, sizeof(k->tex));
 	memcpy(k->vp, s->vp, sizeof(k->vp));
-	memcpy(k->tss, s->tss, sizeof(k->tss));
-	memcpy(k->texm, s->xf[16], sizeof(k->texm));
+	/* Stage 0 is always copied because ub_fast_same reads k->tss[0]. */
+	memcpy(k->tss[0], s->tss[0], (size_t)(n ? n : 1) * sizeof(k->tss[0]));
+	if (n < 8)
+		k->tss[n][1] = 1;
+	if (n)
+		memcpy(k->texm, s->xf[16], (size_t)n * sizeof(k->texm[0]));
 	memcpy(k->rs, s->rs, sizeof(k->rs));
 }
 
@@ -126,18 +133,25 @@ static int ub_key_differs(const struct UbKey *k)
 	for (int i = 0; i < n; ++i)
 		if (k->tex[i] != s->tex[i])
 			return D3D8_UB_TEXTURE;
-	if (memcmp(k->vp, s->vp, sizeof(k->vp)))
+	if (!eq_24(k->vp, s->vp))
 		return D3D8_UB_VIEWPORT;
 	for (int i = 0; i < n; ++i)
-		if (memcmp(k->tss[i], s->tss[i], sizeof(k->tss[i])) ||
-		    memcmp(k->texm[i], s->xf[16 + i], sizeof(k->texm[i])))
+		if (!eq_u64n(k->tss[i], s->tss[i], 16) ||
+		    !eq_64(k->texm[i], s->xf[16 + i]))
 			return D3D8_UB_STATE;
 	if (n < 8 && s->tss[n][1] != 1)
 		return D3D8_UB_STATE;
-	if (memcmp(k->rs, s->rs, sizeof(k->rs)))
-		for (int i = 0; i < 256; ++i)
-			if (k->rs[i] != s->rs[i] && !ub_rs_unread(i))
-				return D3D8_UB_STATE;
+	for (int i = 0; i < 256; i += 2) {
+		uint64_t a, b;
+
+		memcpy(&a, k->rs + i, 8);
+		memcpy(&b, s->rs + i, 8);
+		if (a == b)
+			continue;
+		if ((k->rs[i] != s->rs[i] && !ub_rs_unread(i)) ||
+		    (k->rs[i + 1] != s->rs[i + 1] && !ub_rs_unread(i + 1)))
+			return D3D8_UB_STATE;
+	}
 	return 0;
 }
 
@@ -205,7 +219,16 @@ static int ub_fast_same(void)
 /* the join's key: 0 the state is the batch's key's, else why not (D3D8_UB_*) */
 static int ub_key_why(void)
 {
-	if (!g_ub_native || !g_uip.key)
+	if (!g_ub_native) {
+		if (!(g_uip.mut & D3D8_UIP_MUT_KEY) && ub_fast_same())
+			return 0;
+		const int why = ub_key_differs(&g_ub.key);
+
+		if (!why)
+			g_ub.vgen = g_ub_sgen;
+		return why;
+	}
+	if (!g_uip.key)
 		return ub_key_differs(&g_ub.key);
 	const int fast = ub_fast_same();
 
@@ -231,9 +254,12 @@ int d3d8_ui_pkt_ok(uint32_t dev)
 {
 	const Obj *o = obj(dev);
 
-	return o && o->kind == O_DEVICE && !g_dev.rec && !g_cap &&
-	       !gpu_sites() && !g_drawkinds && !g_call_trace && !g_up_trace &&
-	       !g_ui_trace && !g_gpu_skip;
+	return o && o->kind == O_DEVICE && !defer_on() && !g_dev.rec &&
+	       !g_cap && !gpu_sites() &&
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	       !g_drawkinds &&
+#endif
+	       !g_call_trace && !g_up_trace && !g_ui_trace && !g_gpu_skip;
 }
 void d3d8_ui_pkt_key(int mode)
 {
@@ -269,6 +295,10 @@ void d3d8_ui_rs(uint32_t i, uint32_t v)
 {
 	if (i >= 256)
 		return;
+	if (!g_state_touch && g_dev.cur.rs[i] == v) {
+		zq_entry_hook();
+		return;
+	}
 	State *s = ui_target();
 
 	if (!ub_fast_rs(i))
@@ -279,6 +309,10 @@ void d3d8_ui_tss(uint32_t stage, uint32_t type, uint32_t v)
 {
 	if (stage >= 8 || type >= 32)
 		return;
+	if (!g_state_touch && g_dev.cur.tss[stage][type] == v) {
+		zq_entry_hook();
+		return;
+	}
 	State *s = ui_target();
 
 	if (!ub_fast_tss(stage, type))
@@ -289,6 +323,10 @@ void d3d8_ui_tex(uint32_t stage, uint32_t iface)
 {
 	if (stage >= 8)
 		return;
+	if (!g_state_touch && g_dev.cur.tex[stage] == iface) {
+		zq_entry_hook();
+		return;
+	}
 	State *s = ui_target();
 
 	if (stage)
@@ -306,9 +344,18 @@ void d3d8_ui_vs(uint32_t handle)
 		d3d8_host_vs(handle);
 		return;
 	}
+	if (!g_state_touch && g_dev.cur.vs == handle) {
+		zq_entry_hook();
+		return;
+	}
 	/* (the shader is not in the key: ub_quad reads it for each quad) */
 	State *s = ui_target();
 
+	if (s->vs != handle) {
+		g_pb_sgen++;
+		g_u_gen++;
+		g_pipe_gen++;
+	}
 	s->vs = handle;
 }
 void d3d8_ui_draw(uint32_t data)
@@ -350,8 +397,7 @@ static int ub_quad(uint32_t prim, uint32_t count, uint32_t up_data,
 	    s->vs != 0x144 || s->ps || s->rs[8] != 3 /* SOLID */ || g_cap ||
 	    gpu_sites() || g_gpu_skip || g_probe_sky)
 		return -1;
-	if (user32_ui_squeeze(g_dev.hwnd) < 1.0f ||
-	    user32_ui_squeeze_y(g_dev.hwnd) < 1.0f || wr_target())
+	if (g_ui_squeezed || wr_target())
 		return -1;
 	uint32_t rhw = rd32(up_data + 12);
 
@@ -360,7 +406,7 @@ static int ub_quad(uint32_t prim, uint32_t count, uint32_t up_data,
 	    rd32(up_data + 3 * UB_STRIDE + 12) != rhw)
 		return -1;
 	/* (read per quad by draw_packet even with stage 0 disabled) */
-	const Obj *t0 = obj(s->tex[0]);
+	const Obj *t0 = cur_tex(0);
 
 	if (t0 && (t0->usage & USAGE_RENDERTARGET))
 		return -1;
@@ -368,11 +414,14 @@ static int ub_quad(uint32_t prim, uint32_t count, uint32_t up_data,
 
 	/* the stages up to the first disabled one */
 	for (int i = 0; i < 8 && s->tss[i][1] != 1; ++i) {
-		const Obj *t = obj(s->tex[i]);
+		const Obj *t = cur_tex((uint32_t)i);
 
 		if (!t)
 			continue;
-		if ((t->usage & USAGE_RENDERTARGET) || t->width > 1024)
+		if (t->usage & USAGE_RENDERTARGET)
+			return -1;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		if (t->width > 1024)
 			return -1;
 		/*
 		 * the size of what is drawn: a replacement's own (a texture
@@ -411,6 +460,10 @@ static int ub_quad(uint32_t prim, uint32_t count, uint32_t up_data,
 				 */
 				return -1;
 		}
+#else
+		if (t->dirty)
+			return -1;
+#endif
 	}
 	return half;
 }
@@ -443,10 +496,10 @@ static void ui_batch_flush(int why)
 	d->size[0] = g_ub.verts * UB_STRIDE;
 	d->u.stride[0] = UB_STRIDE;
 	d->prim = 5, d->count = g_ub.verts - 2;
-	gfx_set_targets(g_ub.tc, g_ub.tcf, g_ub.tcl, g_ub.tz);
-	g_targets.c = g_ub.tc, g_targets.z = g_ub.tz, g_targets.cf = g_ub.tcf,
-	g_targets.cl = g_ub.tcl;
+	set_targets_cached(g_ub.tc, g_ub.tcf, g_ub.tcl, g_ub.tz);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	g_z3c_serial++; /* (Z3's census: another draw) */
+#endif
 	gfx_draw(d);
 	g_ubc.draws++;
 	g_ubc.flushes[why]++;
@@ -454,8 +507,10 @@ static void ui_batch_flush(int why)
 		g_ubc.longest = g_ub.quads;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static int ui_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
 		   uint32_t n, uint32_t up_data, uint32_t up_stride);
+#endif
 
 /*
  * The quad (ub_quad's half) joins the pending batch: 1 when it did (or
@@ -487,6 +542,7 @@ static int ub_join(uint32_t prim, uint32_t count, uint32_t up_data,
 		return 0;
 	}
 	g_ubc.quads++;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (ui_direct() || ui_depth_off() || g_ui_frame_direct) {
 		int kept = g_ui_depth_kept;
 
@@ -508,6 +564,11 @@ static int ub_join(uint32_t prim, uint32_t count, uint32_t up_data,
 			return 1;
 		}
 	}
+#else
+	(void)prim;
+	(void)count;
+	(void)up_stride;
+#endif
 	scene_note(g_ub.d);
 	uint8_t *o = g_ub.v + g_ub.verts * UB_STRIDE;
 
@@ -526,6 +587,10 @@ static void ui_batch_present(void)
 {
 	if (g_ub_on <= 0 || ++g_ub_frames % 600)
 		return;
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	if (!ws_on())
+		return;
+#endif
 	struct D3d8UiBatchCounts c = g_ubc, p = g_ubc_logged;
 	uint32_t f[D3D8_UB_REASONS];
 
@@ -541,4 +606,385 @@ static void ui_batch_present(void)
 	       f[D3D8_UB_FREE], f[D3D8_UB_WORLD], f[D3D8_UB_GUARD],
 	       f[D3D8_UB_OTHER]);
 	g_ubc_logged = c;
+}
+
+/*
+ * --- 3D particle/effect auto-batcher (DrawPrimitiveUP and DrawPrimitive) ---
+ * Consecutive non-RHW TRIANGLELIST and TRIANGLESTRIP draws sharing render
+ * state, textures, viewport and camera are normalized to one TRIANGLELIST
+ * draw. Unlit pure-XYZ draws with affine world matrices and no camera-space
+ * texgen are transformed into world space on the CPU so billboard particles,
+ * spell ribbons and ground shadows with distinct D3DTS_WORLD matrices batch.
+ */
+enum {
+	PB_VERTS = 4092, /* multiple of 3 for TRIANGLELIST */
+	PB_MAX_STRIDE = 64,
+	PB_MAX_STRIP_TRIS = 64,
+	PB_MAX_LIST_TRIS = 85,
+	PB_MAX_DP_TRIS = 64,
+};
+
+static int g_pb_on = -1;
+static struct {
+	GfxDraw *d;
+	uint32_t rt, ds;
+	uint32_t vs, stride;
+	uint32_t sgen, vpgen, wgen, lit_gen;
+	uint32_t draws, verts;
+	int xform_world;
+	GfxTex *tc, *tz;
+	uint32_t tcf, tcl;
+	struct UbKey key;
+	uint32_t clip[6][4];
+	uint8_t *v;
+} g_pb;
+static int g_pb_cand; /* 0 none, 1 same-world, 2 xform-world */
+static uint32_t g_pb_src, g_pb_src_stride;
+static struct {
+	uint32_t draws, joined, batches, longest, frames;
+} g_pbc, g_pbc_logged;
+
+static int pb_on(void)
+{
+	if (g_pb_on < 0) {
+		const char *e = getenv("FFXI_PARTICLE_BATCH");
+
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		g_pb_on = e && e[0] == '1';
+#else
+		g_pb_on = !(e && e[0] == '0');
+#endif
+	}
+	return g_pb_on;
+}
+
+static int pb_world_is_id(const float *w)
+{
+	return w[12] == 0.0f && w[13] == 0.0f && w[14] == 0.0f &&
+	       w[0] == 1.0f && w[5] == 1.0f && w[10] == 1.0f && w[15] == 1.0f &&
+	       w[1] == 0.0f && w[2] == 0.0f && w[3] == 0.0f && w[4] == 0.0f &&
+	       w[6] == 0.0f && w[7] == 0.0f && w[8] == 0.0f && w[9] == 0.0f &&
+	       w[11] == 0.0f;
+}
+
+static int pb_can_xform_world(const State *s)
+{
+	const float *w = s->xf[24];
+
+	/* Normals are unused when unlit with no texgen. */
+	if (s->rs[137] || s->rs[152])
+		return 0;
+	if (w[3] != 0.0f || w[7] != 0.0f || w[11] != 0.0f || w[15] != 1.0f)
+		return 0;
+	for (int i = 0; i < 8 && s->tss[i][1] != 1; ++i)
+		if (s->tss[i][11] >> 16)
+			return 0;
+	return 1;
+}
+
+static const float *pb_view_proj(void)
+{
+	static uint32_t gen;
+	static int ok;
+	static float vp[16];
+
+	if (!ok || gen != g_xf_vp_gen) {
+		mat_mul(vp, g_dev.cur.xf[2], g_dev.cur.xf[3]);
+		gen = g_xf_vp_gen;
+		ok = 1;
+	}
+	return vp;
+}
+
+static void pb_xform_buf(uint8_t *dst, const uint8_t *src, uint32_t nv,
+			 uint32_t stride, const float *w)
+{
+	float w0 = w[0], w1 = w[1], w2 = w[2];
+	float w4 = w[4], w5 = w[5], w6 = w[6];
+	float w8 = w[8], w9 = w[9], w10 = w[10];
+	float w12 = w[12], w13 = w[13], w14 = w[14];
+
+	memcpy(dst, src, (size_t)nv * stride);
+	for (uint32_t k = 0; k < nv; ++k) {
+		uint8_t *v = dst + (size_t)k * stride;
+		float p[3], o[3];
+
+		memcpy(p, v, 12);
+		o[0] = p[0] * w0 + p[1] * w4 + p[2] * w8 + w12;
+		o[1] = p[0] * w1 + p[1] * w5 + p[2] * w9 + w13;
+		o[2] = p[0] * w2 + p[1] * w6 + p[2] * w10 + w14;
+		memcpy(v, o, 12);
+	}
+}
+
+/*
+ * Copies and optionally world-transforms count triangles into dst as a
+ * TRIANGLELIST. Odd strip triangles flip vertices 1 and 2 so winding and the
+ * provoking vertex (v[t]) match D3D8/Vulkan strip rules.
+ */
+static void pb_emit_verts(uint8_t *dst, const uint8_t *src, uint32_t prim,
+			  uint32_t count, uint32_t stride, int xform_world,
+			  const float *w)
+{
+	int do_xf = xform_world && !pb_world_is_id(w);
+
+	if (prim == 4) {
+		uint32_t nv = count * 3u;
+
+		if (do_xf)
+			pb_xform_buf(dst, src, nv, stride, w);
+		else
+			memcpy(dst, src, (size_t)nv * stride);
+		return;
+	}
+	uint8_t tmp[(PB_MAX_STRIP_TRIS + 2) * PB_MAX_STRIDE];
+	const uint8_t *base = src;
+
+	if (do_xf) {
+		pb_xform_buf(tmp, src, count + 2u, stride, w);
+		base = tmp;
+	}
+	for (uint32_t t = 0; t < count; ++t) {
+		const uint8_t *v0 = base + (size_t)t * stride;
+		const uint8_t *v1 = base + (size_t)(t + 1u + (t & 1u)) * stride;
+		const uint8_t *v2 = base + (size_t)(t + 2u - (t & 1u)) * stride;
+		uint8_t *o = dst + (size_t)(t * 3u) * stride;
+
+		memcpy(o, v0, stride);
+		memcpy(o + stride, v1, stride);
+		memcpy(o + 2u * stride, v2, stride);
+	}
+}
+
+static int pb_key_differs(const struct UbKey *k, const uint32_t clip[6][4])
+{
+	const State *s = &g_dev.cur;
+	int n = 0;
+
+	while (n < 8 && k->tss[n][1] != 1)
+		n++;
+	for (int i = 0; i < n; ++i)
+		if (k->tex[i] != s->tex[i])
+			return 1;
+	if (!eq_24(k->vp, s->vp))
+		return 1;
+	for (int i = 0; i < n; ++i)
+		if (!eq_u64n(k->tss[i], s->tss[i], 16) ||
+		    !eq_64(k->texm[i], s->xf[16 + i]))
+			return 1;
+	if (n < 8 && s->tss[n][1] != 1)
+		return 1;
+	if (s->rs[137]) {
+		if (!eq_u64n(k->rs, s->rs, 128))
+			return 1;
+	} else {
+		for (int i = 0; i < 256; i += 2) {
+			uint64_t a, b;
+
+			memcpy(&a, k->rs + i, 8);
+			memcpy(&b, s->rs + i, 8);
+			if (a == b)
+				continue;
+			if (k->rs[i] != s->rs[i] ||
+			    (i + 1 != 139 && k->rs[i + 1] != s->rs[i + 1]))
+				return 1;
+		}
+	}
+	if (s->rs[152] && !eq_u64n(clip, s->clip, 12))
+		return 1;
+	return 0;
+}
+
+static int pb_cand(uint32_t prim, uint32_t count, uint32_t stride)
+{
+	const State *s = &g_dev.cur;
+
+	if (prim == 5) {
+		if (!count || count > PB_MAX_STRIP_TRIS)
+			return 0;
+	} else if (prim == 4) {
+		if (!count || count > PB_MAX_LIST_TRIS)
+			return 0;
+	} else {
+		return 0;
+	}
+	if (stride < 12 || stride > PB_MAX_STRIDE || (stride & 3u) ||
+	    (s->vs & 1u) || (s->vs & 0xEu) != 2u || s->ps ||
+	    s->rs[8] != 3 /* SOLID */ || s->rs[151] || s->rs[167] || g_cap ||
+	    gpu_sites() || g_gpu_skip || g_probe_sky || wr_target())
+		return 0;
+	return pb_can_xform_world(s) ? 2 : 1;
+}
+
+static int pb_cand_dp(uint32_t prim, uint32_t start, uint32_t count,
+		      uint32_t *out_data, uint32_t *out_stride)
+{
+	const State *s = &g_dev.cur;
+
+	if ((prim != 4 && prim != 5) || !count || count > PB_MAX_DP_TRIS ||
+	    !s->stream[0])
+		return 0;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (g_zone_fn)
+		return 0;
+#endif
+	Obj *vb = cur_stream(0);
+	uint32_t stride = s->stride[0];
+
+	if (!vb || vb->kind != O_VB || !vb->mem || vb->water || stride < 12 ||
+	    stride > PB_MAX_STRIDE || (stride & 3u))
+		return 0;
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	if (g_grass.on && s->vs == 0x152u && stride == 36 && !s->rs[27] &&
+	    !(vb->usage & 0x200u /* D3DUSAGE_DYNAMIC */))
+		return 0;
+#endif
+	uint32_t nv = prim == 5 ? count + 2u : count * 3u;
+
+	if (start > 0x10000000u ||
+	    (uint64_t)(start + nv) * (uint64_t)stride > vb->size)
+		return 0;
+	int cand = pb_cand(prim, count, stride);
+
+	if (!cand)
+		return 0;
+	*out_data = vb->mem + start * stride;
+	*out_stride = stride;
+	return cand;
+}
+
+static void pb_flush(void)
+{
+	if (!g_pb_pending)
+		return;
+	g_pb_pending = 0;
+	zseg_forget();
+	GfxDraw *d = g_pb.d;
+
+	d->buf[0] = NULL;
+	d->buf_off[0] = 0;
+	d->vertex_start = 0;
+	d->data[0] = g_pb.v;
+	d->size[0] = g_pb.verts * g_pb.stride;
+	d->u.stride[0] = (int32_t)g_pb.stride;
+	d->prim = 4;
+	d->count = g_pb.verts / 3;
+	set_targets_cached(g_pb.tc, g_pb.tcf, g_pb.tcl, g_pb.tz);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	g_z3c_serial++;
+#endif
+	gfx_draw(d);
+	g_pbc.batches++;
+	if (g_pb.draws > g_pbc.longest)
+		g_pbc.longest = g_pb.draws;
+}
+
+static int pb_begin(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t up_data,
+		    uint32_t up_stride, int cand)
+{
+	if (d->water || g_merge.on || d->scissor[2] ||
+	    (g_scene.draws == 1 && !g_scene.done && !d->depth.zwrite &&
+	     d->pipe.blend && !d->fs.fog && !d->vs.fog_vertex))
+		return 0;
+	if (!g_pb.v) {
+		g_pb.v = (uint8_t *)malloc(PB_VERTS * PB_MAX_STRIDE);
+		if (!g_pb.v)
+			return 0;
+	}
+	uint32_t nv = count * 3u;
+	const State *s = &g_dev.cur;
+
+	g_pb.d = d;
+	g_pb.rt = g_dev.rt;
+	g_pb.ds = g_dev.ds;
+	g_pb.vs = s->vs;
+	g_pb.stride = up_stride;
+	g_pb.sgen = g_pb_sgen;
+	g_pb.vpgen = g_xf_vp_gen;
+	g_pb.wgen = g_xf_world_gen;
+	g_pb.lit_gen = g_pb_lit_gen;
+	g_pb.xform_world = cand == 2;
+	g_pb.tc = g_targets.c;
+	g_pb.tz = g_targets.z;
+	g_pb.tcf = g_targets.cf;
+	g_pb.tcl = g_targets.cl;
+	ub_key_fill(&g_pb.key);
+	if (s->rs[152])
+		memcpy(g_pb.clip, s->clip, sizeof(g_pb.clip));
+	pb_emit_verts(g_pb.v, (const uint8_t *)GUEST_PTR(up_data), prim, count,
+		      up_stride, g_pb.xform_world, s->xf[24]);
+	d->buf[0] = NULL;
+	d->buf_off[0] = 0;
+	d->vertex_start = 0;
+	if (g_pb.xform_world) {
+		memcpy(d->u.wv, s->xf[2], 64);
+		memcpy(d->u.wvp, pb_view_proj(), 64);
+		d->u_gen = 0;
+		if (d == &g_draw)
+			g_build_u_gen = 0;
+	}
+	g_pb.draws = 1;
+	g_pb.verts = nv;
+	g_pb_pending = 1;
+	g_pbc.draws++;
+	return 1;
+}
+
+static int pb_join(uint32_t prim, uint32_t count, uint32_t up_data,
+		   uint32_t up_stride, int cand)
+{
+	if (!g_pb_pending)
+		return 0;
+	const State *s = &g_dev.cur;
+	uint32_t add = count * 3u;
+	uint32_t nv = prim == 5 ? count + 2u : add;
+
+	if (g_dev.rt != g_pb.rt || g_dev.ds != g_pb.ds ||
+	    up_stride != g_pb.stride || s->vs != g_pb.vs ||
+	    g_xf_vp_gen != g_pb.vpgen || g_pb.verts + add > PB_VERTS) {
+		pb_flush();
+		return 0;
+	}
+	if (g_pb.xform_world) {
+		if (cand != 2) {
+			pb_flush();
+			return 0;
+		}
+	} else if (g_xf_world_gen != g_pb.wgen ||
+		   (s->rs[137] && g_pb_lit_gen != g_pb.lit_gen)) {
+		pb_flush();
+		return 0;
+	}
+	if (g_pb.sgen != g_pb_sgen) {
+		if (pb_key_differs(&g_pb.key, g_pb.clip)) {
+			pb_flush();
+			return 0;
+		}
+		g_pb.sgen = g_pb_sgen;
+	}
+	g_count_draws++;
+	g_count_verts += nv;
+	scene_note(g_pb.d);
+	pb_emit_verts(g_pb.v + (size_t)g_pb.verts * up_stride,
+		      (const uint8_t *)GUEST_PTR(up_data), prim, count,
+		      up_stride, g_pb.xform_world, s->xf[24]);
+	g_pb.verts += add;
+	g_pb.draws++;
+	g_pbc.draws++;
+	g_pbc.joined++;
+	return 1;
+}
+
+static void pb_present(void)
+{
+	if (g_pb_on <= 0 || ++g_pbc.frames % 600 || !ws_on())
+		return;
+	uint32_t dr = g_pbc.draws - g_pbc_logged.draws;
+	uint32_t ba = g_pbc.batches - g_pbc_logged.batches;
+	uint32_t jn = g_pbc.joined - g_pbc_logged.joined;
+
+	rt_log("[recomp] d3d8: 3d up batch: 600 frames: draws %u (%.1f a frame), batches %u (%.1f a frame), joined %u, longest %u\n",
+	       dr, (double)dr / 600.0, ba, (double)ba / 600.0, jn,
+	       g_pbc.longest);
+	g_pbc_logged = g_pbc;
 }

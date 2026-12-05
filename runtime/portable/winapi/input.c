@@ -27,6 +27,13 @@ static struct {
 static uint32_t g_seq =
 	1; /* DirectInput's sequence numbers are shared by every device */
 
+#define MAX_PADS 16
+static SDL_AtomicU32 g_prefer; /* input_prefer_pad */
+static SDL_Gamepad *g_pads[MAX_PADS];
+static int g_pad_count, g_pad_total, g_pad_dirty;
+static uint32_t g_pad_cached_prefer;
+static uint64_t g_pad_refresh_ns;
+
 static void lock(void)
 {
 	if (!g_lock)
@@ -259,6 +266,7 @@ void input_sdl_event(const void *ev)
 		else
 			rt_log("[recomp] input: gamepad %s\n",
 			       SDL_GetGamepadNameForID(e->gdevice.which));
+		g_pad_dirty = 1;
 		break;
 	case SDL_EVENT_JOYSTICK_ADDED:
 		/* one SDL has no gamepad mapping for: its sticks and buttons are never read (no
@@ -275,6 +283,10 @@ void input_sdl_event(const void *ev)
 		break;
 	case SDL_EVENT_GAMEPAD_REMOVED: {
 		SDL_Gamepad *p = SDL_GetGamepadFromID(e->gdevice.which);
+
+		g_pad_count = 0;
+		g_pad_total = 0;
+		g_pad_dirty = 1;
 		if (p)
 			SDL_CloseGamepad(p);
 		break;
@@ -378,36 +390,65 @@ void input_set_notify(int kind, void (*fn)(int kind))
 }
 
 /* --- gamepads -------------------------------------------------------------------------------------- */
-static SDL_AtomicU32 g_prefer; /* input_prefer_pad */
-
 void input_prefer_pad(uint32_t id)
 {
 	SDL_SetAtomicU32(&g_prefer, id);
 }
 
-static SDL_Gamepad *pad(int index)
+/* Under lock(): refreshes cached gamepad handles from SDL. */
+static void pad_refresh(uint32_t first, uint64_t now)
 {
 	int n = 0;
 	SDL_JoystickID *ids = SDL_GetGamepads(&n);
-	uint32_t first = SDL_GetAtomicU32(&g_prefer);
-	for (int i = 1; first && ids && i < n;
-	     ++i) /* the preferred one first, the rest in order */
+
+	for (int i = 1; first && ids && i < n; ++i) {
 		if (ids[i] == first) {
-			memmove(ids + 1, ids, sizeof *ids * (size_t)i);
+			memmove(ids + 1, ids, sizeof(*ids) * (size_t)i);
 			ids[0] = first;
 			break;
 		}
-	SDL_Gamepad *p = ids && index >= 0 && index < n ?
-				 SDL_GetGamepadFromID(ids[index]) :
-				 NULL;
+	}
+	int count = !ids || n <= 0 ? 0 : (n > MAX_PADS ? MAX_PADS : n);
+
+	for (int i = 0; i < count; ++i)
+		g_pads[i] = SDL_GetGamepadFromID(ids[i]);
+	g_pad_count = count;
+	g_pad_total = ids && n > 0 ? n : 0;
 	SDL_free(ids);
+	g_pad_cached_prefer = first;
+	g_pad_dirty = 0;
+	g_pad_refresh_ns = now;
+}
+
+static void pad_ensure(void)
+{
+	uint32_t first = SDL_GetAtomicU32(&g_prefer);
+	uint64_t now = rt_monotonic_ns();
+
+	if (g_pad_dirty || !g_pad_refresh_ns || first != g_pad_cached_prefer ||
+	    now - g_pad_refresh_ns >= 1000000000ull)
+		pad_refresh(first, now);
+}
+
+static SDL_Gamepad *pad(int index)
+{
+	SDL_Gamepad *p;
+
+	lock();
+	pad_ensure();
+	p = index >= 0 && index < g_pad_count ? g_pads[index] : NULL;
+	unlock();
 	return p;
 }
 
 int input_pad_count(void)
 {
-	int n = 0;
-	SDL_free(SDL_GetGamepads(&n));
+	int n;
+
+	lock();
+	pad_ensure();
+	n = g_pad_total;
+	unlock();
 	return n;
 }
 
@@ -556,6 +597,24 @@ static bool pad_button(SDL_Gamepad *p, SDL_GamepadButton b)
 	if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && zoom_on())
 		return g_zstate == Z_PASS || rt_monotonic_ns() < g_ztap_until;
 	return SDL_GetGamepadButton(p, b);
+}
+
+static uint32_t pad_pov(SDL_Gamepad *p)
+{
+	int up = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_UP);
+	int down = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+	int left = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+	int right = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+	int dx = right - left, dy = down - up;
+
+	if (dx || dy) {
+		static const uint32_t angle[3][3] = { { 31500, 0, 4500 },
+						      { 27000, 0xFFFFFFFFu,
+							9000 },
+						      { 22500, 18000, 13500 } };
+		return angle[dy + 1][dx + 1];
+	}
+	return 0xFFFFFFFFu;
 }
 
 static int16_t flip(int16_t v)
@@ -712,9 +771,9 @@ int input_pad_dinput(int index, uint8_t state[80], uint32_t xbits[32])
 		axes[2] = 32768 + (lt - rt) / 2, axes[3] = rx, axes[4] = ry,
 		axes[5] = 32768;
 	memcpy(state, axes, sizeof axes);
-	PadState s;
-	input_pad_state(index, &s);
-	memcpy(state + 32, &s.pov, 4);
+	uint32_t pov = pad_pov(p);
+
+	memcpy(state + 32, &pov, 4);
 	memset(state + 36, 0xFF, 12); /* the other three POVs: centred */
 	return 1;
 }
@@ -760,17 +819,6 @@ int input_pad_state(int index, PadState *s)
 	};
 	for (int i = 0; i < 11; ++i)
 		s->buttons[i] = pad_button(p, order[i]) ? 0x80 : 0;
-	int up = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_UP),
-	    down = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-	int left = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_LEFT),
-	    right = pad_button(p, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-	int dx = right - left, dy = down - up;
-	if (dx || dy) {
-		static const uint32_t angle[3][3] = { { 31500, 0, 4500 },
-						      { 27000, 0xFFFFFFFFu,
-							9000 },
-						      { 22500, 18000, 13500 } };
-		s->pov = angle[dy + 1][dx + 1];
-	}
+	s->pov = pad_pov(p);
 	return 1;
 }

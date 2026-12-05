@@ -218,6 +218,13 @@ enum {
 	OP_SET_MOGHOUSE,
 	OP_CALL,
 	OP_CHARS_DRAW,
+	OP_WORLD_DRAW,
+	OP_LAMPS,
+	OP_SHADOW_BEGIN,
+	OP_SET_FIXED_LIGHT,
+	OP_SET_WEATHER,
+	OP_GI_FRAME,
+	OP_WORLD_TIME,
 };
 
 /*
@@ -454,26 +461,37 @@ typedef struct DrawRec {
 } DrawRec;
 
 static void run_chars(const uint8_t *body);
+static void run_world(const uint8_t *body);
+static void run_shadow_begin(const uint8_t *body);
+static void run_gi_frame(const uint8_t *body);
 
 static void run_draw(const uint8_t *body)
 {
 	static GfxDraw d; /* the render thread's */
 	const DrawRec *r = (const DrawRec *)body;
 	memcpy(&d, r->head, sizeof r->head);
-	{
-		/*
-		 * u: the pieces changed since the last draw (u_delta). The
-		 * render thread's d keeps the rest.
-		 */
+	if (r->umask) {
+		size_t np = (r->need + U_PIECE - 1) / U_PIECE;
+		uint64_t all = np >= 64 ? ~0ull : ((1ull << np) - 1ull);
 		const uint8_t *src = body + sizeof(DrawRec);
-		for (size_t at = 0, i = 0; at < r->need; at += U_PIECE, ++i)
-			if (r->umask >> i & 1u) {
-				size_t len = r->need - at < U_PIECE ?
-						     r->need - at :
-						     U_PIECE;
-				memcpy((uint8_t *)&d.u + at, src, len);
-				src += len;
-			}
+
+		if (r->umask == all) {
+			memcpy(&d.u, src, r->need);
+		} else {
+			/*
+			 * u: the pieces changed since the last draw (u_delta).
+			 * The render thread's d keeps the rest.
+			 */
+			for (size_t at = 0, i = 0; at < r->need;
+			     at += U_PIECE, ++i)
+				if (r->umask >> i & 1u) {
+					size_t len = r->need - at < U_PIECE ?
+							     r->need - at :
+							     U_PIECE;
+					memcpy((uint8_t *)&d.u + at, src, len);
+					src += len;
+				}
+		}
 	}
 	memcpy(&d.tex, body + r->tail_off,
 	       sizeof(GfxDraw) - offsetof(GfxDraw, tex));
@@ -714,6 +732,31 @@ static void run_batch(Batch *b)
 		}
 		case OP_CHARS_DRAW:
 			run_chars(body);
+			break;
+		case OP_WORLD_DRAW:
+			run_world(body);
+			break;
+		case OP_LAMPS: {
+			uint32_t n = *(const uint32_t *)body;
+
+			gfx_lamps(n ? (const GfxWorldLight *)(body + 16) : NULL,
+				  n);
+			break;
+		}
+		case OP_SHADOW_BEGIN:
+			run_shadow_begin(body);
+			break;
+		case OP_SET_FIXED_LIGHT:
+			gfx_set_fixed_light(*(const int *)body);
+			break;
+		case OP_SET_WEATHER:
+			gfx_set_weather(*(const int *)body);
+			break;
+		case OP_GI_FRAME:
+			run_gi_frame(body);
+			break;
+		case OP_WORLD_TIME:
+			gfx_world_time(*(const int *)body);
 			break;
 		}
 #if defined(__SWITCH__)
@@ -1074,15 +1117,12 @@ void gfxq_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 	/*
 	 * d3d8.c sets the targets before every draw. The same targets again,
 	 * with only draws recorded since (draws don't change them), need no
-	 * command, which would also end a batch at every draw. Switch only;
-	 * elsewhere each is recorded.
+	 * command.
 	 */
-#if defined(__SWITCH__)
 	if (g_targets_valid && g_targets.color == color &&
 	    g_targets.depth == depth && g_targets.face == face &&
 	    g_targets.level == level)
 		return;
-#endif
 	uint8_t *p = (uint8_t *)rec(OP_SET_TARGETS, 2 * sizeof(void *) + 8);
 	g_targets.color = color, g_targets.depth = depth, g_targets.face = face,
 	g_targets.level = level;
@@ -1182,6 +1222,8 @@ static int same_state(const GfxDraw *a, const GfxDraw *b, size_t need)
 	    memcmp(&a->tex, &b->tex,
 		   offsetof(GfxDraw, data) - offsetof(GfxDraw, tex)))
 		return 0;
+	if (a->u_gen)
+		return 1;
 	/*
 	 * u within need, minus the blocks where both have the same version
 	 * (u_ver is in the heads, so equal heads mean equal versions).
@@ -1347,6 +1389,7 @@ static void count_vertex_copy(const void *p, size_t n)
  * thread runs draws in recorded order, so the two agree.
  */
 typedef char u_pieces_fit[(sizeof(GfxU) + U_PIECE - 1) / U_PIECE <= 64 ? 1 : -1];
+#if defined(__SWITCH__)
 static GfxU g_u_shadow;
 static int g_u_shadow_ok;
 /*
@@ -1417,16 +1460,16 @@ static size_t u_delta(const GfxDraw *d, size_t need, uint64_t *mask)
 			differs = x != 0;
 		} else
 			differs = memcmp(a + at, b + at, len) != 0;
-#if !defined(__SWITCH__)
-		differs =
-			1; /* (measured on the Switch alone: elsewhere every piece is sent, as before) */
-#endif
 		if (!g_u_shadow_ok || differs)
 			m |= 1ull << i, bytes += len;
 	}
 	*mask = m;
 	return bytes;
 }
+#else
+static uint64_t g_u_shadow_gen;
+static size_t g_u_shadow_need;
+#endif
 
 static void record_draw(const GfxDraw *d)
 {
@@ -1434,7 +1477,21 @@ static void record_draw(const GfxDraw *d)
 	       tail = sizeof(GfxDraw) - offsetof(GfxDraw, tex);
 	size_t data_bytes[GFX_NSTREAMS] = { 0 }, idx_bytes = 0;
 	uint64_t umask;
-	size_t usent = u_delta(d, need, &umask);
+	size_t usent;
+#if defined(__SWITCH__)
+	usent = u_delta(d, need, &umask);
+#else
+	if (d->u_gen && d->u_gen == g_u_shadow_gen && g_u_shadow_need >= need) {
+		umask = 0;
+		usent = 0;
+		g_u_known += need;
+	} else {
+		size_t np = (need + U_PIECE - 1) / U_PIECE;
+
+		umask = np >= 64 ? ~0ull : ((1ull << np) - 1ull);
+		usent = need;
+	}
+#endif
 	size_t off = ALIGN16(sizeof(DrawRec) + usent);
 	size_t tail_off = off;
 	off = ALIGN16(off + tail);
@@ -1461,6 +1518,7 @@ static void record_draw(const GfxDraw *d)
 	r->need = (uint32_t)need, r->tail_off = (uint32_t)tail_off;
 	g_u_bytes += usent + tail;
 	r->umask = umask;
+#if defined(__SWITCH__)
 	{
 		uint8_t *dst = body + sizeof(DrawRec);
 		for (size_t at = 0, i = 0; at < need; at += U_PIECE, ++i)
@@ -1483,6 +1541,13 @@ static void record_draw(const GfxDraw *d)
 			else if (g_uv_block[k].at < need)
 				g_shadow_ver[k] = 0;
 	}
+#else
+	if (usent) {
+		memcpy(body + sizeof(DrawRec), &d->u, need);
+		g_u_shadow_gen = d->u_gen;
+		g_u_shadow_need = d->u_gen ? need : 0;
+	}
+#endif
 	memcpy(body + tail_off, &d->tex, tail);
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
 		r->data_off[s] = 0;
@@ -1559,6 +1624,335 @@ static void run_chars(const uint8_t *body)
 						      sizeof *f.item)) :
 			 NULL;
 	gfx_chars_draw(&f);
+}
+
+/*
+ * Scene renderer zone batch (gfx_world_draw): copies the frame header,
+ * instances, items, and point lights. Handles are resolved on the render
+ * thread, preserving NULL textures for untextured submeshes.
+ */
+int gfxq_world_draw(const GfxWorldFrame *f)
+{
+	uint32_t ninst, nlight;
+	size_t hz, inz, itz, lz;
+	uint8_t *p;
+	GfxWorldFrame hdr;
+
+	if (!f || !f->nitem || !f->item)
+		return 0;
+	ninst = f->inst ? f->ninst : 0;
+	nlight = f->light ? f->nlight : 0;
+	hz = ALIGN16(sizeof(*f));
+	inz = ALIGN16((size_t)ninst * sizeof(GfxWorldInst));
+	itz = ALIGN16((size_t)f->nitem * sizeof(GfxWorldItem));
+	lz = (size_t)nlight * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_WORLD_DRAW, hz + inz + itz + lz);
+	hdr = *f;
+	hdr.ninst = ninst;
+	hdr.nlight = nlight;
+	hdr.inst = NULL;
+	hdr.item = NULL;
+	hdr.light = NULL;
+	memcpy(p, &hdr, sizeof(hdr));
+	if (ninst)
+		memcpy(p + hz, f->inst, (size_t)ninst * sizeof(GfxWorldInst));
+	memcpy(p + hz + inz, f->item, (size_t)f->nitem * sizeof(GfxWorldItem));
+	if (nlight)
+		memcpy(p + hz + inz + itz, f->light, lz);
+	done();
+	return 1;
+}
+
+static void run_world(const uint8_t *body)
+{
+	GfxWorldFrame f;
+	size_t hz, inz, itz;
+	GfxWorldItem *it;
+
+	memcpy(&f, body, sizeof(f));
+	hz = ALIGN16(sizeof(f));
+	inz = ALIGN16((size_t)f.ninst * sizeof(GfxWorldInst));
+	itz = ALIGN16((size_t)f.nitem * sizeof(GfxWorldItem));
+	f.inst = f.ninst ? (const GfxWorldInst *)(body + hz) : NULL;
+	it = (GfxWorldItem *)(uintptr_t)(body + hz + inz);
+	for (uint32_t i = 0; i < f.nitem; ++i) {
+		it[i].vb = real_buf(it[i].vb);
+		it[i].tex = real_tex(it[i].tex);
+	}
+	f.item = it;
+	f.light = f.nlight ? (const GfxWorldLight *)(body + hz + inz + itz) :
+			     NULL;
+	gfx_world_draw(&f);
+}
+
+void gfxq_lamps(const GfxWorldLight *l, uint32_t n)
+{
+	size_t bytes;
+	uint8_t *p;
+
+	if (!l)
+		n = 0;
+	bytes = (size_t)n * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_LAMPS, 16 + bytes);
+	*(uint32_t *)p = n;
+	if (n)
+		memcpy(p + 16, l, bytes);
+	done();
+}
+
+struct shadow_rec {
+	uint32_t valid;
+	uint32_t has_chars;
+	uint32_t wz, iz;
+	uint32_t chz, cpz, csz, ciz;
+};
+
+void gfxq_shadow_begin(const GfxShadowFrame *f)
+{
+	int need_zone;
+	uint32_t nw, ni, cb = 0, cs = 0, ci = 0;
+	size_t hz, wz, iz, chz = 0, cpz = 0, csz = 0, ciz = 0, off;
+	uint8_t *p;
+	struct shadow_rec *r;
+	GfxShadowFrame sf;
+
+	if (!f) {
+		r = (struct shadow_rec *)rec(OP_SHADOW_BEGIN, sizeof(*r));
+		memset(r, 0, sizeof(*r));
+		done();
+		return;
+	}
+	need_zone = f->redraw >= 0 || f->redraw_mask != 0;
+	nw = need_zone && f->world ? f->nworld : 0;
+	ni = need_zone && f->item ? f->nitem : 0;
+	hz = ALIGN16(sizeof(*r) + sizeof(sf));
+	wz = ALIGN16((size_t)nw * 64);
+	iz = ALIGN16((size_t)ni * sizeof(GfxWorldItem));
+	if (f->chars) {
+		chz = ALIGN16(sizeof(GfxCharFrame));
+		cb = f->chars->palette ? f->chars->nbones : 0;
+		cs = f->chars->state ? f->chars->nstate : 0;
+		ci = f->chars->item ? f->chars->nitem : 0;
+		cpz = ALIGN16((size_t)cb * 64);
+		csz = ALIGN16((size_t)cs * sizeof(GfxCharState));
+		ciz = (size_t)ci * sizeof(GfxCharItem);
+	}
+	p = (uint8_t *)rec(OP_SHADOW_BEGIN,
+			   hz + wz + iz + chz + cpz + csz + ciz);
+	r = (struct shadow_rec *)p;
+	r->valid = 1;
+	r->has_chars = f->chars != NULL;
+	r->wz = (uint32_t)wz;
+	r->iz = (uint32_t)iz;
+	r->chz = (uint32_t)chz;
+	r->cpz = (uint32_t)cpz;
+	r->csz = (uint32_t)csz;
+	r->ciz = (uint32_t)ciz;
+	sf = *f;
+	sf.nworld = nw;
+	sf.nitem = ni;
+	sf.world = NULL;
+	sf.item = NULL;
+	sf.chars = NULL;
+	memcpy(p + sizeof(*r), &sf, sizeof(sf));
+	off = hz;
+	if (nw)
+		memcpy(p + off, f->world, (size_t)nw * 64);
+	off += wz;
+	if (ni)
+		memcpy(p + off, f->item, (size_t)ni * sizeof(GfxWorldItem));
+	off += iz;
+	if (f->chars) {
+		GfxCharFrame cf = *f->chars;
+
+		cf.nbones = cb;
+		cf.nstate = cs;
+		cf.nitem = ci;
+		cf.nenv = 0;
+		cf.palette = NULL;
+		cf.state = NULL;
+		cf.item = NULL;
+		cf.env = NULL;
+		memcpy(p + off, &cf, sizeof(cf));
+		off += chz;
+		if (cb)
+			memcpy(p + off, f->chars->palette, (size_t)cb * 64);
+		off += cpz;
+		if (cs)
+			memcpy(p + off, f->chars->state,
+			       (size_t)cs * sizeof(GfxCharState));
+		off += csz;
+		if (ci)
+			memcpy(p + off, f->chars->item, ciz);
+	}
+	done();
+}
+
+static void run_shadow_begin(const uint8_t *body)
+{
+	const struct shadow_rec *r = (const struct shadow_rec *)body;
+	GfxShadowFrame f;
+	GfxCharFrame cf;
+	size_t off;
+
+	if (!r->valid) {
+		gfx_shadow_begin(NULL);
+		return;
+	}
+	memcpy(&f, body + sizeof(*r), sizeof(f));
+	off = ALIGN16(sizeof(*r) + sizeof(f));
+	if (f.nworld)
+		f.world = (const float *)(body + off);
+	off += r->wz;
+	if (f.nitem) {
+		GfxWorldItem *zit = (GfxWorldItem *)(uintptr_t)(body + off);
+
+		for (uint32_t i = 0; i < f.nitem; ++i) {
+			zit[i].vb = real_buf(zit[i].vb);
+			zit[i].tex = real_tex(zit[i].tex);
+		}
+		f.item = zit;
+	}
+	off += r->iz;
+	if (r->has_chars) {
+		memcpy(&cf, body + off, sizeof(cf));
+		off += r->chz;
+		if (cf.nbones)
+			cf.palette = (const float *)(body + off);
+		off += r->cpz;
+		if (cf.nstate)
+			cf.state = (const GfxCharState *)(body + off);
+		off += r->csz;
+		if (cf.nitem) {
+			GfxCharItem *cit =
+				(GfxCharItem *)(uintptr_t)(body + off);
+
+			for (uint32_t i = 0; i < cf.nitem; ++i) {
+				cit[i].vb = real_buf(cit[i].vb);
+				cit[i].uv = real_buf(cit[i].uv);
+				cit[i].ib = real_buf(cit[i].ib);
+				cit[i].tex = real_tex(cit[i].tex);
+				cit[i].env = 0;
+				cit[i].env_tex = NULL;
+			}
+			cf.item = cit;
+		}
+		f.chars = &cf;
+	}
+	gfx_shadow_begin(&f);
+}
+
+void gfxq_set_fixed_light(int fixed)
+{
+	*(int *)rec(OP_SET_FIXED_LIGHT, sizeof(int)) = fixed;
+	done();
+}
+
+void gfxq_set_weather(int weather)
+{
+	*(int *)rec(OP_SET_WEATHER, sizeof(int)) = weather;
+	done();
+}
+
+static void gi_zone_call(GfxqCall *c)
+{
+	const GfxGiZone *z = (const GfxGiZone *)c->p[0];
+
+	if (!z) {
+		gfx_gi_zone(NULL);
+	} else {
+		GfxGiZone tmp = *z;
+		GfxWorldItem *it = NULL;
+
+		if (tmp.nitem && tmp.item) {
+			it = (GfxWorldItem *)malloc((size_t)tmp.nitem *
+						    sizeof(*it));
+			if (it) {
+				memcpy(it, tmp.item,
+				       (size_t)tmp.nitem * sizeof(*it));
+				for (uint32_t i = 0; i < tmp.nitem; ++i) {
+					it[i].vb = real_buf(it[i].vb);
+					it[i].tex = real_tex(it[i].tex);
+				}
+				tmp.item = it;
+			} else {
+				tmp.nitem = 0;
+				tmp.item = NULL;
+			}
+		}
+		gfx_gi_zone(&tmp);
+		free(it);
+	}
+	gfxq_call_done(c);
+}
+
+void gfxq_gi_zone(const GfxGiZone *z)
+{
+	GfxqCall c = { gi_zone_call, { (void *)z } };
+
+	call_wait(&c);
+}
+
+void gfxq_gi_frame(const GfxGiFrame *f)
+{
+	uint32_t nl;
+	size_t hz, lz;
+	uint8_t *p;
+	GfxGiFrame hdr;
+
+	if (!f) {
+		p = (uint8_t *)rec(OP_GI_FRAME, 16);
+		*(uint32_t *)p = 0;
+		done();
+		return;
+	}
+	nl = f->light ? f->nlight : 0;
+	hz = ALIGN16(16 + sizeof(hdr));
+	lz = (size_t)nl * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_GI_FRAME, hz + lz);
+	*(uint32_t *)p = 1;
+	hdr = *f;
+	hdr.nlight = nl;
+	hdr.light = NULL;
+	memcpy(p + 16, &hdr, sizeof(hdr));
+	if (nl)
+		memcpy(p + hz, f->light, lz);
+	done();
+}
+
+static void run_gi_frame(const uint8_t *body)
+{
+	GfxGiFrame f;
+	size_t hz;
+
+	if (!*(const uint32_t *)body) {
+		gfx_gi_frame(NULL);
+		return;
+	}
+	memcpy(&f, body + 16, sizeof(f));
+	hz = ALIGN16(16 + sizeof(f));
+	f.light = f.nlight ? (const GfxWorldLight *)(body + hz) : NULL;
+	gfx_gi_frame(&f);
+}
+
+void gfxq_world_time(int pass)
+{
+	*(int *)rec(OP_WORLD_TIME, sizeof(int)) = pass;
+	done();
+}
+
+static void rt_supported_call(GfxqCall *c)
+{
+	c->result = gfx_rt_supported();
+	gfxq_call_done(c);
+}
+
+int gfxq_rt_supported(void)
+{
+	GfxqCall c = { rt_supported_call };
+
+	call_wait(&c);
+	return c.result;
 }
 
 void gfxq_fx_set(const char *key, float v)

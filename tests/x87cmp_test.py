@@ -43,7 +43,7 @@ FLAGA = 0x3000  # which path ran
 
 # What the translations need of the runtime, written into the first case
 # file. (tests/x87cmp_test.c defines the rest.)
-STUBS = '''volatile uint32_t rt_lock_contended;
+STUBS = '''uint32_t rt_lock_contended;
 unsigned char *rt_guest_base;
 uint32_t rt_reloc_delta;
 void rt_safepoint(void) {}

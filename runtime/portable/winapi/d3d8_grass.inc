@@ -19,7 +19,9 @@
 
 static struct {
 	struct grass g;
-	int on; /* the setting, at the last flush */
+	int on; /* the setting, at the last frame */
+	int fx_ready;
+	struct grass_conf conf;
 	GfxDraw tpl; /* a ground draw of this scene */
 	int have_tpl;
 	float view[16], proj[16];
@@ -33,6 +35,37 @@ static struct {
 	uint32_t sway_cap;
 	uint64_t t0;
 } g_grass;
+
+static void grass_drop(struct grass_cell *c, void *ctx);
+
+static void grass_fx_frame(void)
+{
+	int on = gfx_fx_get("grass") != 0.0f;
+
+	if (on != g_grass.on) {
+		if (!on)
+			grass_reset(&g_grass.g, grass_drop, NULL);
+		g_grass.on = on;
+	}
+	if (on) {
+		g_grass.conf = (struct grass_conf){
+			.radius = fminf(fmaxf(gfx_fx_get("grass_radius"), 4.0f),
+					200.0f),
+			.density =
+				fminf(fmaxf(gfx_fx_get("grass_density"), 0.1f),
+				      64.0f),
+			.height = fminf(
+				fmaxf(gfx_fx_get("grass_height"), 0.05f), 5.0f),
+			.width = fminf(fmaxf(gfx_fx_get("grass_width"), 0.05f),
+				       5.0f),
+			.slope = fminf(fmaxf(gfx_fx_get("grass_slope"), 5.0f),
+				       80.0f),
+			.wind = fminf(fmaxf(gfx_fx_get("grass_wind"), 0.0f),
+				      1.0f),
+		};
+	}
+	g_grass.fx_ready = 1;
+}
 
 /* d3d8.h: from the render queue, in order with the draws */
 void d3d8_grass_focus(const float *pos)
@@ -149,12 +182,12 @@ static void grass_note(const GfxDraw *d, uint32_t prim, uint32_t count,
 	    g_dev.cur.vs != 0x152u || g_dev.cur.stride[0] != 36)
 		return;
 
-	Obj *vb = obj(g_dev.cur.stream[0]);
+	Obj *vb = cur_stream(0);
 	uint32_t tint;
 
 	if (!vb || vb->kind != O_VB || !vb->mem || vb->water ||
 	    (vb->usage & 0x200u /* D3DUSAGE_DYNAMIC */) ||
-	    !grass_texture(obj(g_dev.cur.tex[0]), &tint))
+	    !grass_texture(cur_tex(0), &tint))
 		return;
 	grass_new_place();
 
@@ -168,20 +201,28 @@ static void grass_note(const GfxDraw *d, uint32_t prim, uint32_t count,
 	if (!grass_seen(&g_grass.g, gfx_key_hash(&key, sizeof(key))))
 		grass_take(vb, prim, count, first, tint);
 
-	/* the template: the ground's state, from the scene's target */
-	Obj *rt = obj(g_dev.rt), *ds = obj(g_dev.ds);
-	uint32_t df, dl;
+	/* the template: copied once per scene unless targets change */
+	Obj *rt = cur_rt(), *ds = cur_ds();
+	uint32_t cf, cl, df, dl;
+	GfxTex *color, *depth;
 
 	if (!rt || !ds)
 		return;
-	g_grass.color = surface_gpu(rt, &g_grass.cf, &g_grass.cl);
-	g_grass.depth = surface_gpu(ds, &df, &dl);
-	if (!g_grass.color || !g_grass.depth)
+	color = surface_gpu(rt, &cf, &cl);
+	depth = surface_gpu(ds, &df, &dl);
+	if (!color || !depth)
 		return;
-	g_grass.tpl = *d;
-	memcpy(g_grass.view, g_dev.cur.xf[2], 64);
-	memcpy(g_grass.proj, g_dev.cur.xf[3], 64);
-	g_grass.have_tpl = 1;
+	if (!g_grass.have_tpl || g_grass.color != color ||
+	    g_grass.depth != depth || g_grass.cf != cf || g_grass.cl != cl) {
+		g_grass.color = color;
+		g_grass.depth = depth;
+		g_grass.cf = cf;
+		g_grass.cl = cl;
+		g_grass.tpl = *d;
+		memcpy(g_grass.view, g_dev.cur.xf[2], 64);
+		memcpy(g_grass.proj, g_dev.cur.xf[3], 64);
+		g_grass.have_tpl = 1;
+	}
 }
 
 static GfxTex *grass_blade_texture(void)
@@ -231,29 +272,15 @@ static int grass_visible(const float *vp, const float *lo, const float *hi)
 /* The world's scene is done: grow and draw the grass into it. */
 static void grass_flush(void)
 {
-	int on = gfx_fx_get("grass") != 0.0f;
-
-	if (on != g_grass.on) {
-		if (!on)
-			grass_reset(&g_grass.g, grass_drop, NULL);
-		g_grass.on = on;
-	}
-	if (!on || !g_grass.have_tpl)
+	if (!g_grass.fx_ready)
+		grass_fx_frame();
+	if (!g_grass.on || !g_grass.have_tpl)
 		return;
 	g_grass.have_tpl = 0;
 	if (g_grass.color != g_scene.rt)
 		return;
 
-	struct grass_conf k = {
-		.radius =
-			fminf(fmaxf(gfx_fx_get("grass_radius"), 4.0f), 200.0f),
-		.density =
-			fminf(fmaxf(gfx_fx_get("grass_density"), 0.1f), 64.0f),
-		.height = fminf(fmaxf(gfx_fx_get("grass_height"), 0.05f), 5.0f),
-		.width = fminf(fmaxf(gfx_fx_get("grass_width"), 0.05f), 5.0f),
-		.slope = fminf(fmaxf(gfx_fx_get("grass_slope"), 5.0f), 80.0f),
-		.wind = fminf(fmaxf(gfx_fx_get("grass_wind"), 0.0f), 1.0f),
-	};
+	struct grass_conf k = g_grass.conf;
 	float at[3];
 
 	if (g_grass.has_focus) {
@@ -313,7 +340,8 @@ static void grass_flush(void)
 
 	float t = (float)((double)(rt_monotonic_ns() - g_grass.t0) * 1e-9);
 
-	gfx_set_targets(g_grass.color, g_grass.cf, g_grass.cl, g_grass.depth);
+	set_targets_cached(g_grass.color, g_grass.cf, g_grass.cl,
+			   g_grass.depth);
 	for (uint32_t i = 0; i < g_grass.g.ncell; ++i) {
 		struct grass_cell *c = &g_grass.g.cell[i];
 		float dist = grass_dist(c, at);

@@ -42,6 +42,7 @@ extern "C" {
 #include "d3d_ffi.h"
 #include "../modern.h"
 #include "plat.h"
+int xi_any_imgui_listener(void);
 }
 
 #include <SDL3/SDL.h>
@@ -199,6 +200,22 @@ extern "C" int xi_gui_texture_size(uint32_t id, int *w, int *h)
 
 /* --- text objects and primitives ------------------------------------------ */
 
+/*
+ * Split text into runs of one colour: Windower's \cs(r,g,b) ... \cr and
+ * Ashita's |cAARRGGBB| ... |r. Offsets index XiText::text.
+ */
+struct TextRun {
+	uint32_t off, len;
+	uint32_t color; /* ARGB */
+};
+
+/* Pre-split line segment with cached offset relative to (x + pad, y + pad). */
+struct TextSeg {
+	uint32_t off, len;
+	ImU32 col;
+	float dx, dy;
+};
+
 struct XiText {
 	uint32_t id;
 	Addon *owner;
@@ -221,6 +238,13 @@ struct XiText {
 	int em = 0; /* size is the em (Windows fonts), not ImGui's line */
 	float ext_w = 0, ext_h = 0; /* as drawn last */
 	uint32_t order;
+	/* Cached font, parsed runs, and measured bounds. */
+	ImFont *cached_font = NULL;
+	float cached_px = 0, cached_scale = 0;
+	float cached_w = 0, cached_h = 0;
+	int font_dirty = 1, runs_dirty = 1, metrics_dirty = 1, segs_dirty = 1;
+	std::vector<TextRun> cached_runs;
+	std::vector<TextSeg> cached_segs;
 };
 
 struct XiPrim {
@@ -307,17 +331,63 @@ extern "C" int xi_text_set(uint32_t id, const char *f, double n, const char *s)
 		return 0;
 #define NUM(name, field) \
 	else if (!strcmp(f, name)) t->field = (decltype(t->field))n
-	if (!strcmp(f, "text"))
-		t->text = s ? s : "";
-	else if (!strcmp(f, "font"))
-		t->family = s ? s : "Arial";
-	NUM("size", size);
-	NUM("bold", bold);
-	NUM("italic", italic);
+	if (!strcmp(f, "text")) {
+		const char *ns = s ? s : "";
+		if (t->text != ns) {
+			t->text = ns;
+			t->runs_dirty = 1;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "font")) {
+		const char *ns = s ? s : "Arial";
+		if (t->family != ns) {
+			t->family = ns;
+			t->font_dirty = 1;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "size")) {
+		float v = (float)n;
+		if (t->size != v) {
+			t->size = v;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "bold")) {
+		int v = (int)n;
+		if (t->bold != v) {
+			t->bold = v;
+			t->font_dirty = 1;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "italic")) {
+		int v = (int)n;
+		if (t->italic != v) {
+			t->italic = v;
+			t->font_dirty = 1;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "color")) {
+		uint32_t v = (uint32_t)n;
+		if (t->color != v) {
+			t->color = v;
+			t->runs_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	} else if (!strcmp(f, "em")) {
+		int v = (int)n;
+		if (t->em != v) {
+			t->em = v;
+			t->metrics_dirty = 1;
+			t->segs_dirty = 1;
+		}
+	}
 	NUM("visible", visible);
 	NUM("x", x);
 	NUM("y", y);
-	NUM("color", color);
 	NUM("stroke_color", stroke_color);
 	NUM("stroke", stroke);
 	NUM("bg_visible", bg_visible);
@@ -331,7 +401,6 @@ extern "C" int xi_text_set(uint32_t id, const char *f, double n, const char *s)
 	NUM("anchor", anchor);
 	NUM("locked", locked);
 	NUM("can_focus", can_focus);
-	NUM("em", em);
 	else return 0;
 #undef NUM
 	return 1;
@@ -758,29 +827,26 @@ static ImFont *font_for(const std::string &family, int bold, int italic)
 
 /* --- colour codes in text ------------------------------------------------- */
 
-/*
- * Split text into runs of one colour: Windower's \cs(r,g,b) ... \cr and
- * Ashita's |cAARRGGBB| ... |r.
- */
-struct Run {
-	const char *s, *e;
-	uint32_t color; /* ARGB */
-};
-
 static void runs_of(const std::string &text, uint32_t base,
-		    std::vector<Run> &out)
+		    std::vector<TextRun> &out)
 {
-	const char *p = text.c_str();
-	const char *start = p;
+	out.clear();
+	const char *begin = text.c_str();
+	const char *end = begin + text.size();
+	const char *p = begin;
+	const char *start = begin;
 	uint32_t cur = base;
-	while (*p) {
-		if (p[0] == '\\' && p[1] == 'c' && p[2] == 's' && p[3] == '(') {
+	while (p < end) {
+		if (p[0] == '\\' && p + 3 < end && p[1] == 'c' && p[2] == 's' &&
+		    p[3] == '(') {
 			int r, g, b, n = 0;
 			if (sscanf(p + 4, "%d ,%d ,%d )%n", &r, &g, &b, &n) ==
 				    3 &&
 			    n) {
 				if (p > start)
-					out.push_back({ start, p, cur });
+					out.push_back(
+						{ (uint32_t)(start - begin),
+						  (uint32_t)(p - start), cur });
 				cur = (base & 0xFF000000u) |
 				      (uint32_t)(r & 255) << 16 |
 				      (uint32_t)(g & 255) << 8 |
@@ -790,27 +856,32 @@ static void runs_of(const std::string &text, uint32_t base,
 				continue;
 			}
 		}
-		if (p[0] == '\\' && p[1] == 'c' && p[2] == 'r') {
+		if (p[0] == '\\' && p + 2 < end && p[1] == 'c' && p[2] == 'r') {
 			if (p > start)
-				out.push_back({ start, p, cur });
+				out.push_back({ (uint32_t)(start - begin),
+						(uint32_t)(p - start), cur });
 			cur = base;
 			p += 3;
 			start = p;
 			continue;
 		}
-		if (p[0] == '|' && p[1] == 'c' && strlen(p) >= 11 &&
+		if (p[0] == '|' && (size_t)(end - p) >= 11 && p[1] == 'c' &&
 		    p[10] == '|') {
 			if (p > start)
-				out.push_back({ start, p, cur });
-			cur = (uint32_t)strtoul(std::string(p + 2, 8).c_str(),
-						NULL, 16);
+				out.push_back({ (uint32_t)(start - begin),
+						(uint32_t)(p - start), cur });
+			char hex[9];
+			memcpy(hex, p + 2, 8);
+			hex[8] = 0;
+			cur = (uint32_t)strtoul(hex, NULL, 16);
 			p += 11;
 			start = p;
 			continue;
 		}
-		if (p[0] == '|' && p[1] == 'r') {
+		if (p[0] == '|' && p + 1 < end && p[1] == 'r') {
 			if (p > start)
-				out.push_back({ start, p, cur });
+				out.push_back({ (uint32_t)(start - begin),
+						(uint32_t)(p - start), cur });
 			cur = base;
 			p += 2;
 			start = p;
@@ -819,7 +890,8 @@ static void runs_of(const std::string &text, uint32_t base,
 		++p;
 	}
 	if (p > start)
-		out.push_back({ start, p, cur });
+		out.push_back({ (uint32_t)(start - begin),
+				(uint32_t)(p - start), cur });
 }
 
 static ImU32 im_color(uint32_t argb)
@@ -828,27 +900,89 @@ static ImU32 im_color(uint32_t argb)
 			argb >> 24);
 }
 
-/* The text's size without its box, line by line. Colour codes take no room. */
-static ImVec2 measure(ImFont *f, float size, const std::string &text)
+static int text_update_cache(XiText *t, int need_segs)
 {
-	std::vector<Run> runs;
-	runs_of(text, 0, runs);
-	std::string plain;
-	for (const Run &r : runs)
-		plain.append(r.s, r.e);
-	return f->CalcTextSizeA(size, FLT_MAX, 0.0f, plain.c_str());
+	if (!ImGui::GetCurrentContext())
+		return 0;
+	float scale = ImGui::GetIO().DisplayFramebufferScale.x;
+	if (t->font_dirty || !t->cached_font) {
+		t->cached_font = font_for(t->family, t->bold, t->italic);
+		t->font_dirty = 0;
+		t->metrics_dirty = 1;
+		t->segs_dirty = 1;
+	}
+	if (t->cached_scale != scale) {
+		t->cached_scale = scale;
+		t->metrics_dirty = 1;
+		t->segs_dirty = 1;
+	}
+	if (t->runs_dirty) {
+		runs_of(t->text, t->color, t->cached_runs);
+		t->runs_dirty = 0;
+		t->segs_dirty = 1;
+	}
+	if (t->metrics_dirty) {
+		ImFont *f = t->cached_font;
+		t->cached_px = text_px(f, t->size, t->em);
+		static std::string plain;
+		plain.clear();
+		const char *base = t->text.c_str();
+		for (const TextRun &r : t->cached_runs)
+			plain.append(base + r.off, r.len);
+		ImVec2 sz = f->CalcTextSizeA(t->cached_px, FLT_MAX, 0.0f,
+					     plain.c_str(),
+					     plain.c_str() + plain.size());
+		t->cached_w = sz.x;
+		t->cached_h = sz.y;
+		t->metrics_dirty = 0;
+		t->segs_dirty = 1;
+	}
+	if (need_segs && t->segs_dirty) {
+		t->cached_segs.clear();
+		ImFont *f = t->cached_font;
+		float px = t->cached_px;
+		float line_h = f->CalcTextSizeA(px, FLT_MAX, 0, "A").y;
+		float dx = 0.0f, dy = 0.0f;
+		const char *base = t->text.c_str();
+		for (const TextRun &r : t->cached_runs) {
+			const char *s = base + r.off;
+			const char *re = s + r.len;
+			ImU32 col = im_color(r.color);
+			while (s < re) {
+				const char *nl = (const char *)memchr(
+					s, '\n', (size_t)(re - s));
+				const char *e = nl ? nl : re;
+				if (e > s) {
+					t->cached_segs.push_back(
+						{ (uint32_t)(s - base),
+						  (uint32_t)(e - s), col, dx,
+						  dy });
+					dx += f->CalcTextSizeA(px, FLT_MAX, 0,
+							       s, e)
+						      .x;
+				}
+				if (nl) {
+					dx = 0.0f;
+					dy += line_h;
+					s = nl + 1;
+				} else {
+					s = e;
+				}
+			}
+		}
+		t->segs_dirty = 0;
+	}
+	return 1;
 }
 
 static void text_extents(XiText *t, float *w, float *h)
 {
-	if (!ImGui::GetCurrentContext()) {
+	if (!text_update_cache(t, 0)) {
 		*w = *h = 0;
 		return;
 	}
-	ImFont *f = font_for(t->family, t->bold, t->italic);
-	ImVec2 sz = measure(f, text_px(f, t->size, t->em), t->text);
-	*w = t->w_fixed > 0 ? t->w_fixed : sz.x + t->pad * 2;
-	*h = t->h_fixed > 0 ? t->h_fixed : sz.y + t->pad * 2;
+	*w = t->w_fixed > 0 ? t->w_fixed : t->cached_w + t->pad * 2;
+	*h = t->h_fixed > 0 ? t->h_fixed : t->cached_h + t->pad * 2;
 }
 
 /* The top left of a text object's box, following its parent and anchor. */
@@ -875,53 +1009,39 @@ static void text_origin(XiText *t, float w, float h, float *ox, float *oy,
 
 static void draw_text(ImDrawList *dl, XiText *t)
 {
-	ImFont *f = font_for(t->family, t->bold, t->italic);
-	float w, h, x, y;
-	text_extents(t, &w, &h);
+	if (!text_update_cache(t, 1))
+		return;
+	ImFont *f = t->cached_font;
+	float w = t->w_fixed > 0 ? t->w_fixed : t->cached_w + t->pad * 2;
+	float h = t->h_fixed > 0 ? t->h_fixed : t->cached_h + t->pad * 2;
+	float x, y;
 	text_origin(t, w, h, &x, &y, 0);
 	t->ext_w = w, t->ext_h = h;
 	if (t->bg_visible)
 		dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h),
 				  im_color(t->bg_color));
-	std::vector<Run> runs;
-	runs_of(t->text, t->color, runs);
-	const float px = text_px(f, t->size, t->em);
-	float cx = x + t->pad, cy = y + t->pad,
-	      line_h = f->CalcTextSizeA(px, FLT_MAX, 0, "A").y;
-	for (const Run &r : runs) {
-		const char *s = r.s;
-		while (s < r.e) {
-			const char *nl = (const char *)memchr(
-				s, '\n', (size_t)(r.e - s));
-			const char *e = nl ? nl : r.e;
-			if (e > s) {
-				if (t->stroke > 0) {
-					ImU32 sc = im_color(t->stroke_color);
-					float k = t->stroke;
-					for (int dy = -1; dy <= 1; ++dy)
-						for (int dx = -1; dx <= 1; ++dx)
-							if (dx || dy)
-								dl->AddText(
-									f, px,
-									ImVec2(cx + dx * k,
-									       cy + dy * k),
-									sc, s,
-									e);
-				}
-				dl->AddText(f, px, ImVec2(cx, cy),
-					    im_color(r.color), s, e);
-				if (t->bold && f == g_default_font)
-					dl->AddText(f, px, ImVec2(cx + 1, cy),
-						    im_color(r.color), s, e);
-				cx += f->CalcTextSizeA(px, FLT_MAX, 0, s, e).x;
-			}
-			if (nl) {
-				cx = x + t->pad;
-				cy += line_h;
-				s = nl + 1;
-			} else
-				s = e;
+	const float px = t->cached_px;
+	const float ox = x + t->pad, oy = y + t->pad;
+	const char *base = t->text.c_str();
+	const int fake_bold = t->bold && f == g_default_font;
+	const ImU32 sc = t->stroke > 0 ? im_color(t->stroke_color) : 0;
+	for (const TextSeg &seg : t->cached_segs) {
+		const char *s = base + seg.off;
+		const char *e = s + seg.len;
+		float cx = ox + seg.dx, cy = oy + seg.dy;
+		if (t->stroke > 0) {
+			float k = t->stroke;
+			for (int dy = -1; dy <= 1; ++dy)
+				for (int dx = -1; dx <= 1; ++dx)
+					if (dx || dy)
+						dl->AddText(f, px,
+							    ImVec2(cx + dx * k,
+								   cy + dy * k),
+							    sc, s, e);
 		}
+		dl->AddText(f, px, ImVec2(cx, cy), seg.col, s, e);
+		if (fake_bold)
+			dl->AddText(f, px, ImVec2(cx + 1, cy), seg.col, s, e);
 	}
 }
 
@@ -1070,6 +1190,8 @@ static void render_draw_data(ImDrawData *dd, uint32_t w, uint32_t h)
 	ImVec2 off = dd->DisplayPos, scale = dd->FramebufferScale;
 	for (int n = 0; n < dd->CmdListsCount; ++n) {
 		const ImDrawList *cl = dd->CmdLists[n];
+		if (!cl->VtxBuffer.Size || !cl->CmdBuffer.Size)
+			continue;
 		g_vtx.resize((size_t)cl->VtxBuffer.Size);
 		for (int i = 0; i < cl->VtxBuffer.Size; ++i) {
 			const ImDrawVert &v = cl->VtxBuffer[i];
@@ -1105,23 +1227,29 @@ static void render_draw_data(ImDrawData *dd, uint32_t w, uint32_t h)
 			d->scissor[2] = (int32_t)ceilf(x1) - d->scissor[0],
 			d->scissor[3] = (int32_t)ceilf(y1) - d->scissor[1];
 			/*
-			 * Pass only the vertices this command's indices reach,
-			 * not the whole list. The back end copies what it is
-			 * given, once per command.
+			 * Pass only the [lo..hi] vertex slice this command's
+			 * indices reach, shifting them via u.vofs = -lo so each
+			 * vertex is uploaded once instead of O(cmds * verts).
 			 */
-			uint32_t first = cmd.VtxOffset, top = 0;
+			uint32_t first = cmd.VtxOffset;
+			uint32_t lo = UINT32_MAX, hi = 0;
 			const ImDrawIdx *idx =
 				cl->IdxBuffer.Data + cmd.IdxOffset;
-			for (unsigned k = 0; k < cmd.ElemCount; ++k)
-				top = idx[k] > top ? idx[k] : top;
-			if (first + top >= g_vtx.size())
+			for (unsigned k = 0; k < cmd.ElemCount; ++k) {
+				uint32_t v = idx[k];
+				if (v < lo)
+					lo = v;
+				if (v > hi)
+					hi = v;
+			}
+			if (lo > hi || first + hi >= g_vtx.size())
 				continue;
-			d->data[0] = &g_vtx[first];
-			d->size[0] = (top + 1) * (uint32_t)sizeof(Vtx);
+			d->data[0] = &g_vtx[first + lo];
+			d->size[0] = (hi - lo + 1) * (uint32_t)sizeof(Vtx);
 			d->indices = idx;
 			d->index_size = sizeof(ImDrawIdx);
 			d->count = cmd.ElemCount / 3;
-			d->u.vofs = 0;
+			d->u.vofs = -(int32_t)lo;
 			d->vertex_start = 0;
 			gfx_draw(d);
 		}
@@ -1131,13 +1259,39 @@ static void render_draw_data(ImDrawData *dd, uint32_t w, uint32_t h)
 
 /* --- the frame ------------------------------------------------------------ */
 
-static int g_in_frame, g_up;
+static int g_in_frame, g_in_present, g_up, g_stopped;
+static int g_imgui_dirty; /* last ImGui frame had geometry or held capture */
+static int g_imgui_active; /* ImGui is live and draining input events */
+static int g_has_objects, g_has_d3d, g_has_imgui;
+static int g_d3d_reset;
+static uint32_t g_frame_w, g_frame_h;
+static float g_last_mouse_x, g_last_mouse_y;
+static int g_have_mouse;
 static ImGuiErrorRecoveryState g_recover;
+static ImGuiErrorRecoveryState g_addon_state;
 static ImDrawList *g_objects; /* text objects and primitives, drawn under ImGui */
+
+static void begin_imgui_frame(uint32_t w, uint32_t h);
 
 extern "C" int xi_gui_in_frame(void)
 {
+	if (!g_stopped && g_in_present && !g_in_frame && g_frame_w &&
+	    g_frame_h) {
+		begin_imgui_frame(g_frame_w, g_frame_h);
+		ImGui::ErrorRecoveryStoreState(&g_addon_state);
+	}
 	return g_in_frame;
+}
+
+static int has_visible_objects(void)
+{
+	for (const XiText *t : g_texts)
+		if (t->visible && !t->text.empty())
+			return 1;
+	for (const XiPrim *p : g_prims)
+		if (p->visible)
+			return 1;
+	return 0;
 }
 
 /*
@@ -1168,30 +1322,25 @@ static void overlay(GfxTex *bb, uint32_t w, uint32_t h)
 {
 	if (!g_up)
 		return;
+	int has_obj = g_has_objects && g_objects && g_objects->CmdBuffer.Size;
+	int has_d3d = g_has_d3d && g_d3d && g_d3d->CmdBuffer.Size;
+	ImDrawData *dd = g_has_imgui ? ImGui::GetDrawData() : NULL;
+	int has_im = dd && dd->CmdListsCount > 0 && dd->TotalVtxCount > 0;
+	if (!has_obj && !has_d3d && !has_im)
+		return;
 	gfx_set_targets(bb, 0, 0, NULL);
 	draw_setup(w, h);
 	/* Text objects and primitives, in creation order. */
-	ImDrawData objects;
-	ImDrawList *lists[1] = { g_objects };
-	if (g_objects && g_objects->CmdBuffer.Size) {
-		objects.Valid = true;
-		objects.CmdListsCount = 1;
-		objects.CmdLists.Data = lists;
-		objects.CmdLists.Size = objects.CmdLists.Capacity = 1;
-		objects.DisplayPos = ImVec2(0, 0);
-		objects.DisplaySize = ImVec2((float)w, (float)h);
-		objects.FramebufferScale =
-			ImGui::GetIO().DisplayFramebufferScale;
-		render_draw_data(&objects, w, h);
-		objects.CmdLists.Data = NULL; /* not ImGui's to free */
-		objects.CmdLists.Size = objects.CmdLists.Capacity = 0;
-	}
+	if (has_obj)
+		render_list(g_objects, w, h);
 	/* Then the addons' Direct3D draws (d3d_ffi.c), in call order. */
-	if (g_d3d && g_d3d->CmdBuffer.Size) {
+	if (has_d3d) {
 		render_list(g_d3d, w, h);
-		draw_setup(w, h); /* their blend states undone */
+		if (has_im)
+			draw_setup(w, h); /* their blend states undone */
 	}
-	render_draw_data(ImGui::GetDrawData(), w, h);
+	if (has_im)
+		render_draw_data(dd, w, h);
 }
 
 /*
@@ -1301,12 +1450,15 @@ static void ensure_up(void)
 
 static int g_close_popups;
 
-extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
+static void begin_imgui_frame(uint32_t w, uint32_t h)
 {
-	if (!w || !h)
-		return;
 	ensure_up();
 	ImGuiIO &io = ImGui::GetIO();
+	if (!g_imgui_active) {
+		io.ClearInputKeys();
+		io.AddMousePosEvent(g_have_mouse ? g_last_mouse_x : -FLT_MAX,
+				    g_have_mouse ? g_last_mouse_y : -FLT_MAX);
+	}
 	/*
 	 * w x h are the addons' pixels. Each is xi_ui_scale() back buffer
 	 * pixels, so ImGui's text is made at that density (crisp, not
@@ -1317,7 +1469,8 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 	io.DisplayFramebufferScale = ImVec2(s, s);
 	static uint64_t last;
 	uint64_t now = rt_monotonic_ns();
-	io.DeltaTime = last ? (float)((now - last) / 1e9) : 1.0f / 60.0f;
+	io.DeltaTime = (g_imgui_active && last) ? (float)((now - last) / 1e9) :
+						  1.0f / 60.0f;
 	if (io.DeltaTime <= 0)
 		io.DeltaTime = 1.0f / 60.0f;
 	last = now;
@@ -1328,11 +1481,26 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 		ImGui::ClosePopupsExceptModals(), g_close_popups = 0;
 	ImGui::ErrorRecoveryStoreState(&g_recover);
 	g_in_frame = 1;
-	/* The addons' Direct3D draws start over each frame. */
-	g_d3d->_ResetForNewFrame();
-	g_d3d->PushClipRect(ImVec2(0, 0), io.DisplaySize);
-	g_d3d->PushTexture(io.Fonts->TexRef);
+}
+
+extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
+{
+	if (!w || !h)
+		return;
+	g_frame_w = w;
+	g_frame_h = h;
+	g_in_present = 1;
 	++g_d3d_frame;
+	g_d3d_reset = 0;
+	g_has_d3d = 0;
+	if (!modern_pad_window() && !xi_any_imgui_listener() &&
+	    !has_visible_objects() && !g_imgui_dirty) {
+		g_has_imgui = 0;
+		g_has_objects = 0;
+		g_imgui_active = 0;
+		return;
+	}
+	begin_imgui_frame(w, h);
 }
 
 /*
@@ -1340,8 +1508,6 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
  * its End, a style pushed and never popped) is closed before the next addon
  * draws, and logged once against it.
  */
-static ImGuiErrorRecoveryState g_addon_state;
-
 extern "C" void xi_gui_addon_begin(void)
 {
 	if (g_in_frame)
@@ -1377,31 +1543,37 @@ extern "C" void xi_gui_addon_end(Addon *a)
  * ImGui renders, so a new glyph size they ask for is baked into the atlas this
  * frame.
  */
-static void build_objects(void)
+static int build_objects(void)
 {
 	g_objects->_ResetForNewFrame();
-	g_objects->PushClipRect(ImVec2(0, 0), ImGui::GetIO().DisplaySize);
-	g_objects->PushTexture(ImGui::GetIO().Fonts->TexRef);
 	struct Item {
 		uint32_t order;
 		XiText *t;
 		XiPrim *p;
 	};
-	std::vector<Item> items;
+	static std::vector<Item> items;
+	items.clear();
 	for (XiText *t : g_texts)
 		if (t->visible && !t->text.empty())
 			items.push_back({ t->order, t, NULL });
 	for (XiPrim *p : g_prims)
 		if (p->visible)
 			items.push_back({ p->order, NULL, p });
-	std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
-		return a.order < b.order;
-	});
+	if (items.empty())
+		return 0;
+	g_objects->PushClipRect(ImVec2(0, 0), ImGui::GetIO().DisplaySize);
+	g_objects->PushTexture(ImGui::GetIO().Fonts->TexRef);
+	if (items.size() > 1)
+		std::sort(items.begin(), items.end(),
+			  [](const Item &a, const Item &b) {
+				  return a.order < b.order;
+			  });
 	for (const Item &it : items)
 		if (it.t)
 			draw_text(g_objects, it.t);
 		else
 			draw_prim(g_objects, it.p);
+	return g_objects->VtxBuffer.Size > 0;
 }
 
 /*
@@ -1412,8 +1584,13 @@ static void build_objects(void)
  */
 extern "C" void xi_gui_gamepad(void)
 {
-	if (!g_in_frame || !modern_pad_window())
+	if (!modern_pad_window())
 		return;
+	if (!g_in_frame) {
+		if (!g_frame_w || !g_frame_h)
+			return;
+		begin_imgui_frame(g_frame_w, g_frame_h);
+	}
 	modern_pad_window_frame();
 	ImGuiIO &io = ImGui::GetIO();
 	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
@@ -1506,14 +1683,21 @@ extern "C" void xi_gui_gamepad(void)
 
 extern "C" void xi_gui_end(void)
 {
-	if (!g_in_frame)
+	g_in_present = 0;
+	if (!g_in_frame && (has_visible_objects() || g_has_d3d) && g_frame_w &&
+	    g_frame_h)
+		begin_imgui_frame(g_frame_w, g_frame_h);
+	if (!g_in_frame) {
+		g_has_imgui = 0;
+		g_has_objects = 0;
 		return;
+	}
 	/*
 	 * Close whatever an addon left open (a Begin without its End, a push
 	 * never popped) and log the error, so the frame ends cleanly.
 	 */
 	ImGui::ErrorRecoveryTryToRecoverState(&g_recover);
-	build_objects();
+	g_has_objects = build_objects();
 	ImGui::Render();
 	g_in_frame = 0;
 	ImDrawData *dd = ImGui::GetDrawData();
@@ -1521,6 +1705,13 @@ extern "C" void xi_gui_end(void)
 		for (ImTextureData *td : *dd->Textures)
 			if (td->Status != ImTextureStatus_OK)
 				update_texture(td);
+	g_has_imgui = dd && dd->CmdListsCount > 0 && dd->TotalVtxCount > 0;
+	ImGuiIO &io = ImGui::GetIO();
+	g_imgui_dirty = g_has_imgui || g_has_objects || io.WantCaptureMouse ||
+			io.WantCaptureKeyboard || io.WantTextInput ||
+			(GImGui && GImGui->OpenPopupStack.Size > 0);
+	g_imgui_active = g_imgui_dirty || xi_any_imgui_listener() ||
+			 modern_pad_window();
 }
 
 /* --- input ---------------------------------------------------------------- */
@@ -1668,8 +1859,13 @@ static int drag(int msg, int x, int y)
 
 extern "C" int xi_gui_mouse(int msg, int x, int y, int delta)
 {
+	g_last_mouse_x = (float)x;
+	g_last_mouse_y = (float)y;
+	g_have_mouse = 1;
 	if (!ImGui::GetCurrentContext())
 		return 0;
+	if (!g_imgui_active && !g_in_frame)
+		return drag(msg, x, y);
 	ImGuiIO &io = ImGui::GetIO();
 	io.AddMousePosEvent((float)x, (float)y);
 	/*
@@ -1714,7 +1910,7 @@ extern "C" int xi_gui_mouse(int msg, int x, int y, int delta)
 extern "C" int xi_gui_key(uint32_t scancode, int down, uint32_t dik)
 {
 	(void)dik;
-	if (!ImGui::GetCurrentContext())
+	if (!ImGui::GetCurrentContext() || (!g_imgui_active && !g_in_frame))
 		return 0;
 	ImGuiIO &io = ImGui::GetIO();
 	SDL_Keymod m = SDL_GetModState();
@@ -1748,11 +1944,11 @@ extern "C" int xi_gui_key(uint32_t scancode, int down, uint32_t dik)
  */
 extern "C" void xi_gui_focus(int on)
 {
-	if (!ImGui::GetCurrentContext())
-		return;
-	ImGui::GetIO().AddFocusEvent(on != 0);
 	if (!on)
 		g_drag_text = NULL, g_drag_prim = NULL;
+	if (!ImGui::GetCurrentContext() || (!g_imgui_active && !g_in_frame))
+		return;
+	ImGui::GetIO().AddFocusEvent(on != 0);
 }
 
 /*
@@ -1763,13 +1959,15 @@ extern "C" void xi_gui_focus(int on)
  */
 extern "C" void xi_gui_mouse_leave(void)
 {
-	if (ImGui::GetCurrentContext() && !ImGui::IsAnyMouseDown())
+	g_have_mouse = 0;
+	if (ImGui::GetCurrentContext() && (g_imgui_active || g_in_frame) &&
+	    !ImGui::IsAnyMouseDown())
 		ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 }
 
 extern "C" int xi_gui_text(const char *utf8)
 {
-	if (!ImGui::GetCurrentContext())
+	if (!ImGui::GetCurrentContext() || (!g_imgui_active && !g_in_frame))
 		return 0;
 	ImGuiIO &io = ImGui::GetIO();
 	if (!io.WantTextInput)
@@ -1780,16 +1978,27 @@ extern "C" int xi_gui_text(const char *utf8)
 
 extern "C" int xi_gui_wants_keyboard(void)
 {
-	return ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureKeyboard;
+	return (g_imgui_active || g_in_frame) && ImGui::GetCurrentContext() &&
+	       ImGui::GetIO().WantCaptureKeyboard;
 }
 extern "C" int xi_gui_wants_mouse(void)
 {
-	return ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse;
+	return (g_imgui_active || g_in_frame) && ImGui::GetCurrentContext() &&
+	       ImGui::GetIO().WantCaptureMouse;
 }
 
 extern "C" void xi_gui_stop(void)
 {
+	g_stopped = 1;
 	g_up = 0;
+	g_in_frame = 0;
+	g_in_present = 0;
+	g_imgui_dirty = 0;
+	g_imgui_active = 0;
+	g_has_objects = 0;
+	g_has_d3d = 0;
+	g_has_imgui = 0;
+	g_d3d_reset = 0;
 }
 
 extern "C" void xi_gui_free_owned(Addon *a)
@@ -1896,7 +2105,27 @@ static void set_blend(const ImDrawList *, const ImDrawCmd *cmd)
 
 static int d3d_ready(void)
 {
-	return g_up && g_d3d && ImGui::GetCurrentContext();
+	if (g_stopped || !ImGui::GetCurrentContext())
+		return 0;
+	ensure_up();
+	if (!g_d3d)
+		return 0;
+	if (!g_d3d_reset) {
+		ImGuiIO &io = ImGui::GetIO();
+		if (g_frame_w && g_frame_h) {
+			float s = xi_ui_scale();
+			io.DisplaySize =
+				ImVec2((float)g_frame_w, (float)g_frame_h);
+			io.DisplayFramebufferScale = ImVec2(s, s);
+		}
+		g_d3d->_ResetForNewFrame();
+		g_d3d->PushClipRect(ImVec2(0, 0), io.DisplaySize);
+		g_d3d->PushTexture(io.Fonts->TexRef);
+		g_d3d_blend = D3D_BLEND_DEFAULT;
+		g_d3d_reset = 1;
+	}
+	g_has_d3d = 1;
+	return 1;
 }
 
 static void d3d_blend(uintptr_t b)
@@ -1990,8 +2219,8 @@ extern "C" void xi_gui_d3d_prim_object(uint32_t id)
 /* This frame's draw list, for tests: the number of commands and vertices. */
 extern "C" void xi_gui_d3d_stats(uint32_t *cmds, uint32_t *verts)
 {
-	*cmds = g_d3d ? (uint32_t)g_d3d->CmdBuffer.Size : 0;
-	*verts = g_d3d ? (uint32_t)g_d3d->VtxBuffer.Size : 0;
+	*cmds = (g_d3d && g_d3d_reset) ? (uint32_t)g_d3d->CmdBuffer.Size : 0;
+	*verts = (g_d3d && g_d3d_reset) ? (uint32_t)g_d3d->VtxBuffer.Size : 0;
 }
 
 /*

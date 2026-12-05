@@ -49,20 +49,33 @@ static inline void km_put32(uint8_t *p, uint32_t v)
 	p[3] = (uint8_t)(v >> 24);
 }
 
+#ifndef FFXI_OFFSET_KM_TABLE
+#define FFXI_OFFSET_KM_TABLE 0x9868u
+#endif
+#ifndef FFXI_OFFSET_KM_TABLE1
+#define FFXI_OFFSET_KM_TABLE1 0x9894u
+#endif
+#ifndef FFXI_OFFSET_KM_SIZES
+#define FFXI_OFFSET_KM_SIZES 0x19891u
+#endif
+#ifndef FFXI_OFFSET_KM_SERIAL
+#define FFXI_OFFSET_KM_SERIAL 0x198c8u
+#endif
+
 enum {
 	KM_SLOTS = 0x51, /* the loop's count (cmp al, 0x51) */
 	/* the first container's slot 0, from the item index's base */
 	KM_ITEM_BYTES = 0x2c,
-	KM_TABLE = 0x9868,
-	KM_TABLE1 = 0x9894, /* its slot 1 (f_100eba10's start) */
+	KM_TABLE = FFXI_OFFSET_KM_TABLE,
+	KM_TABLE1 = FFXI_OFFSET_KM_TABLE1, /* its slot 1 (f_100eba10's start) */
 	/*
 	 *  the sizes' bytes, from the base (f_100eba80: base + cont +
 	 *  this)
 	 */
-	KM_SIZES = 0x19891,
+	KM_SIZES = FFXI_OFFSET_KM_SIZES,
 	KM_CONTS = 18, /* the containers OnCalc runs */
 	/* the index's update count (f_1021d990) */
-	KM_SERIAL = 0x198c8,
+	KM_SERIAL = FFXI_OFFSET_KM_SERIAL,
 };
 
 /* f_100eb5d0's address of a slot, in the translation's 32-bit arithmetic */

@@ -42,12 +42,19 @@
  */
 #include "kzpose_core.h"
 
+#pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "runtime.h"
+
+#if defined(__SSE2__) || defined(_M_X64) || \
+	(defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define KZF_HAVE_SSE2 1
+#endif
 
 #define NB KZPOSE_MAX_BONES
 
@@ -480,6 +487,34 @@ static void mat_mul_ps(float *T, const float *A, const float *B)
 }
 #define KZF_HAVE_PS 1
 static int g_ps; /* set by kzpose_fast_ps_set once the self-test passed */
+#elif defined(KZF_HAVE_SSE2)
+static inline __m128 kzf_mul_ps(__m128 a, __m128 b)
+{
+	__m128 p = _mm_mul_ps(a, b);
+#if defined(__GNUC__) || defined(__clang__)
+	__asm__("" : "+x"(p));
+#endif
+	return p;
+}
+
+static void mat_mul_sse2(float *T, const float *A, const float *B)
+{
+	__m128 b0 = _mm_loadu_ps(B);
+	__m128 b1 = _mm_loadu_ps(B + 4);
+	__m128 b2 = _mm_loadu_ps(B + 8);
+	__m128 b3 = _mm_loadu_ps(B + 12);
+
+	for (int r = 0; r < 4; ++r) {
+		const float *ar = A + 4 * r;
+		__m128 v = kzf_mul_ps(b0, _mm_set1_ps(ar[0]));
+
+		v = _mm_add_ps(kzf_mul_ps(b1, _mm_set1_ps(ar[1])), v);
+		v = _mm_add_ps(kzf_mul_ps(b2, _mm_set1_ps(ar[2])), v);
+		v = _mm_add_ps(kzf_mul_ps(b3, _mm_set1_ps(ar[3])), v);
+		_mm_storeu_ps(T + 4 * r, v);
+	}
+}
+static const int g_ps;
 #else
 static const int g_ps;
 #endif
@@ -491,6 +526,9 @@ static inline void mat_mul(float *T, const float *A, const float *B)
 		mat_mul_ps(T, A, B);
 		return;
 	}
+#elif defined(KZF_HAVE_SSE2)
+	mat_mul_sse2(T, A, B);
+	return;
 #endif
 	mat_mul_c(T, A, B);
 }
@@ -516,7 +554,7 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 {
 	if (why && nwhy)
 		why[0] = 0;
-#if defined(KZF_HAVE_PS)
+#if defined(KZF_HAVE_PS) || defined(KZF_HAVE_SSE2)
 	/*
 	 * rotations and scales with translations, as the bones have them; T = A
 	 * x B apart, and in A's place
@@ -538,7 +576,11 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 		A[3] = A[7] = A[11] = 0.0f;
 		A[15] = 1.0f;
 		mat_mul_c(T1, A, B);
+#if defined(KZF_HAVE_PS)
 		mat_mul_ps(T2, A, B);
+#else
+		mat_mul_sse2(T2, A, B);
+#endif
 		if (k & 1) {
 			/*
 			 * (T as A, as no caller has it but the product allows)
@@ -546,7 +588,11 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 			memcpy(T1, A, sizeof(A));
 			memcpy(T2, A, sizeof(A));
 			mat_mul_c(T1, T1, B);
+#if defined(KZF_HAVE_PS)
 			mat_mul_ps(T2, T2, B);
+#else
+			mat_mul_sse2(T2, T2, B);
+#endif
 		}
 		for (int i = 0; i < 16; ++i) {
 			float tol = fabsf(T1[i]) > 1e-3f ? 0.0f : 1e-6f;
@@ -556,7 +602,7 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 				if (why && nwhy)
 					snprintf(
 						why, nwhy,
-						"case %d, word %d: scalar %08x, paired %08x",
+						"case %d, word %d: scalar %08x, simd %08x",
 						k, i, (unsigned int)asu(T1[i]),
 						(unsigned int)asu(T2[i]));
 				return 0;

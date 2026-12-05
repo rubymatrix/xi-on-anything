@@ -1,8 +1,6 @@
 /* Direct3D 8 for 64-bit hosts (d3d8.c): the D3D8 front end the Metal renderer goes under. */
 #pragma once
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include <stddef.h>
-#endif
 #include <stdint.h>
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #include "gfx_zpkt.h"
@@ -33,13 +31,11 @@ uint32_t d3d8_window(void);
 /* The size the frame is shown at: the device window's client area, else the back buffer's; 0x0
  * before the device exists. */
 void d3d8_screen_size(uint32_t *w, uint32_t *h);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * the game's draw calls and the vertices they asked for since the start
  * (host/levers.inc counts its windows' with them)
  */
 void d3d8_draw_counts(uint64_t *draws, uint64_t *verts);
-#endif
 /* The back buffer's size (0x0 before the device exists). */
 void d3d8_backbuffer_size(uint32_t *w, uint32_t *h);
 /* The device's current transform (D3DTS_*) and render state as the game last set them (read only;
@@ -231,6 +227,7 @@ struct D3d8UiCounts {
 	int direct, depth_off;
 };
 void d3d8_ui_counts(struct D3d8UiCounts *out);
+#endif
 
 /*
  * The UI as batches: a DrawPrimitiveUP quad of the interface whose state equals
@@ -330,6 +327,7 @@ struct D3d8UiSnap {
 	uint32_t vs, ps;
 };
 void d3d8_ui_snap(struct D3d8UiSnap *out);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The character shadow's render target: the one the game makes from the
  * shadow's constructor (f_10033520: the CreateTexture whose caller's caller
@@ -356,6 +354,7 @@ void d3d8_test_next_site(uint64_t site);
  */
 void d3d8_set_shadow_inset(int on);
 int d3d8_shadow_inset(void);
+#endif
 /*
  * whether the ground shadow's footprint cull changes no pixel under the
  * device's state now (shadowbox level 2); *why a reason: the first test failed,
@@ -371,6 +370,7 @@ int d3d8_shadow_cull_cop(uint32_t i, uint32_t out[4], uint32_t *other,
 			 int take); /* (slot i, 0: none in it) */
 void d3d8_shadow_cull_cop_last(uint32_t out[3]);
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * Draws whose vertices are the caller's: while a tag is set, an indexed draw of
  * 16-bit indices from its index buffer whose stream 0 is one of its passes'
@@ -419,6 +419,7 @@ struct D3d8NativeBackend {
 };
 void d3d8_native_backend(const struct D3d8NativeBackend *b);
 const struct D3d8NativeBackend *d3d8_native_backend_get(void);
+#endif
 /*
  * Stage B: the device's state set from the host as the COM setters set it (the
  * same stores, state blocks included), values in the host's words:
@@ -430,6 +431,12 @@ void d3d8_host_texture(uint32_t stage, uint32_t iface); /* SetTexture */
 void d3d8_host_light(
 	uint32_t index,
 	const uint32_t words[26]); /* SetLight: a D3DLIGHT8's 26 words */
+/*
+ * whether the device's light i holds these 26 words, a store of them changing
+ * nothing (host/gxworld.c's sun once a body: its store of the same sun at every
+ * submesh left out)
+ */
+int d3d8_host_light_held(uint32_t i, const uint32_t words[26]);
 void d3d8_host_material(
 	const uint32_t words[17]); /* SetMaterial: a D3DMATERIAL8's 17 words */
 void d3d8_host_transform(
@@ -497,6 +504,7 @@ int d3d8_native_shape_ok(uint32_t vs);
  * for it)
  */
 uint32_t d3d8_world_index_size(uint32_t iface);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * A group of native draws (gfx.h struct GfxNative.nops: a segment of a
  * character mesh, both its halves) given to the back end as one packet under
@@ -509,11 +517,13 @@ uint32_t d3d8_world_index_size(uint32_t iface);
  */
 int d3d8_native_group(const struct GfxNative *g, uint32_t draws,
 		      uint32_t verts);
+#endif
 /*
  * 1 when a native group's boxes would be read now (the current target's drawn
  * rectangle is followed for a fading actor)
  */
 int d3d8_native_needs_box(void);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * An actor's ground shadow as one packet (gfx.h struct GfxNative.shadow;
  * host/gxshadow.inc, FFXI_GX_SHADOWZ1=1): the records' draws (struct
@@ -525,6 +535,7 @@ int d3d8_native_needs_box(void);
  * nothing drawn, the caller draws the records one by one.
  */
 int d3d8_native_shadow(struct GfxNative *g);
+#endif
 /*
  * The device's state, saved and compared (the B dry check: the game's draws
  * against the walk's): its size, a copy of it (render and stage states,
@@ -601,6 +612,7 @@ void d3d8_set_buffer_hook(void (*fn)(uint32_t iface));
  * writing; called after the hook above (four at most: 1 set, 0 none left)
  */
 int d3d8_add_buffer_watch(void (*fn)(uint32_t iface, int released));
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The zone's draws: a DrawPrimitive (no indices, D3DPT_TRIANGLELIST or
  * TRIANGLESTRIP) of a fixed-function vertex buffer of the game's static zone
@@ -868,12 +880,6 @@ void d3d8_zone4_deferred_stats(uint64_t out[3]);
  * elsewhere made first (another stage's or stream's bind inside a segment)
  */
 void d3d8_zone4_deferred_dry(uint64_t out[4]);
-/*
- * whether the device's light i holds these 26 words, a store of them changing
- * nothing (host/gxworld.c's sun once a body: its store of the same sun at every
- * submesh left out)
- */
-int d3d8_host_light_held(uint32_t i, const uint32_t words[26]);
 /*
  * (tests) the front's exit hook mutation: the hook left out of the COM entries
  * (d3d8.c's thunk pre-call)

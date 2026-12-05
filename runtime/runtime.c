@@ -1,4 +1,5 @@
 /* Runtime for generated code: indirect-call dispatch, traps, CPU identification. */
+#define RT_RUNTIME_IMPL
 #include "runtime.h"
 
 #include <stdarg.h>
@@ -6,6 +7,10 @@
 #include <stdlib.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__AVX__)
+#include <immintrin.h>
+#elif defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
 #endif
 
 /* rt_table (table.c, generated): every translated function, sorted by guest address. */
@@ -29,11 +34,11 @@ GuestFn rt_lookup(uint32_t addr)
 	return i >= 0 ? rt_table[i].fn : NULL;
 }
 
-static RtNativeHandler g_native = NULL;
+RT_HOT_GLOBAL RtNativeHandler rt_native_fn;
 
 void rt_set_native_handler(RtNativeHandler h)
 {
-	g_native = h;
+	rt_native_fn = h;
 }
 
 uint32_t rt_reloc_delta;
@@ -97,6 +102,111 @@ void rt_mat_mul_c(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 		first(a), MAT_ADD(b), MAT_ADD(c), MAT_ADD(d);       \
 		res[i] = vcvt_high_f32_f64(vcvt_f32_f64(lo), hi);   \
 	} while (0)
+#elif defined(__SSE2__) || defined(_M_X64)
+#if defined(__AVX__)
+static inline __m256d avx_fma_pd(__m256d a, __m256d b, __m256d acc)
+{
+#if defined(__FMA__)
+	return _mm256_fmadd_pd(a, b, acc);
+#else
+	return _mm256_add_pd(acc, _mm256_mul_pd(a, b));
+#endif
+}
+
+static inline __m128 avx_mat_row(const unsigned char *gb, uint32_t row_addr,
+				 const __m256d rv[4], int zero, int a, int b,
+				 int c, int d)
+{
+	float lv[4];
+	__m256d acc;
+
+	memcpy(lv, gb + row_addr, sizeof(lv));
+	if (zero)
+		acc = avx_fma_pd(rv[a], _mm256_set1_pd((double)lv[a]),
+				 _mm256_setzero_pd());
+	else
+		acc = _mm256_mul_pd(rv[a], _mm256_set1_pd((double)lv[a]));
+	acc = avx_fma_pd(rv[b], _mm256_set1_pd((double)lv[b]), acc);
+	acc = avx_fma_pd(rv[c], _mm256_set1_pd((double)lv[c]), acc);
+	acc = avx_fma_pd(rv[d], _mm256_set1_pd((double)lv[d]), acc);
+	return _mm256_cvtpd_ps(acc);
+}
+#else
+#define SSE_FIRST(e)                           \
+	do {                                   \
+		lo = _mm_mul_pd(rl[e], sv[e]); \
+		hi = _mm_mul_pd(rh[e], sv[e]); \
+	} while (0)
+#define SSE_ADD(e)                                             \
+	do {                                                   \
+		lo = _mm_add_pd(lo, _mm_mul_pd(rl[e], sv[e])); \
+		hi = _mm_add_pd(hi, _mm_mul_pd(rh[e], sv[e])); \
+	} while (0)
+#define SSE_ZERO(e)                         \
+	do {                                \
+		lo = hi = _mm_setzero_pd(); \
+		SSE_ADD(e);                 \
+	} while (0)
+#define SSE_ROW(i, first, a, b, c, d)                                       \
+	do {                                                                \
+		__m128 lv = _mm_loadu_ps(                                   \
+			(const float *)(gb + (uint32_t)(l + 16u * (i))));   \
+		__m128d ml = _mm_cvtps_pd(lv);                              \
+		__m128d mh = _mm_cvtps_pd(_mm_movehl_ps(lv, lv));           \
+		__m128d sv[4] = { _mm_unpacklo_pd(ml, ml),                  \
+				  _mm_unpackhi_pd(ml, ml),                  \
+				  _mm_unpacklo_pd(mh, mh),                  \
+				  _mm_unpackhi_pd(mh, mh) };                \
+		first(a);                                                   \
+		SSE_ADD(b);                                                 \
+		SSE_ADD(c);                                                 \
+		SSE_ADD(d);                                                 \
+		res[i] = _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi)); \
+	} while (0)
+#endif
+#if !defined(__FMA__) || defined(__GNUC__) || defined(__clang__)
+/*
+ * Prevent FMA contraction on the 24-bit path so each multiply rounds to float
+ * before the add, matching x87 24-bit precision.
+ */
+static inline __m128 ssef_mul_ps(__m128 a, __m128 b)
+{
+	__m128 p = _mm_mul_ps(a, b);
+#if defined(__GNUC__) || defined(__clang__)
+	__asm__("" : "+x"(p));
+#endif
+	return p;
+}
+
+static inline __m128 ssef_splat(__m128 v, int e)
+{
+	switch (e) {
+	case 0:
+		return _mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 0));
+	case 1:
+		return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 1, 1));
+	case 2:
+		return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 2, 2));
+	default:
+		return _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 3, 3, 3));
+	}
+}
+
+static inline __m128 ssef_mat_row(const unsigned char *gb, uint32_t row_addr,
+				  const __m128 rf[4], int zero, int a, int b,
+				  int c, int d)
+{
+	__m128 lv = _mm_loadu_ps((const float *)(gb + row_addr));
+	__m128 acc = ssef_mul_ps(rf[a], ssef_splat(lv, a));
+
+	if (zero)
+		acc = _mm_add_ps(_mm_setzero_ps(), acc);
+	acc = _mm_add_ps(acc, ssef_mul_ps(rf[b], ssef_splat(lv, b)));
+	acc = _mm_add_ps(acc, ssef_mul_ps(rf[c], ssef_splat(lv, c)));
+	acc = _mm_add_ps(acc, ssef_mul_ps(rf[d], ssef_splat(lv, d)));
+	return acc;
+}
+#endif
 #endif
 
 void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
@@ -133,12 +243,122 @@ void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 				  res[k]);
 		return;
 	}
+#elif defined(__SSE2__) || defined(_M_X64)
+	if ((cw >> 8) & 3u) {
+#if defined(__AVX__)
+		__m256d rv[4];
+		__m128 res[4];
+
+		for (uint32_t k = 0; k < 4; ++k)
+			rv[k] = _mm256_cvtps_pd(_mm_loadu_ps(
+				(const float *)(gb + (uint32_t)(r + 16u * k))));
+		if (kind == RT_MAT_THIS_ARG) {
+			res[0] = avx_mat_row(gb, l + 0u, rv, 0, 2, 1, 0, 3);
+			res[1] = avx_mat_row(gb, l + 16u, rv, 0, 1, 2, 0, 3);
+			res[2] = avx_mat_row(gb, l + 32u, rv, 0, 2, 0, 3, 1);
+			res[3] = avx_mat_row(gb, l + 48u, rv, 0, 0, 3, 2, 1);
+		} else if (kind == RT_MAT_ARG_THIS) {
+			res[0] = avx_mat_row(gb, l + 0u, rv, 0, 2, 1, 3, 0);
+			res[1] = avx_mat_row(gb, l + 16u, rv, 0, 0, 2, 3, 1);
+			res[2] = avx_mat_row(gb, l + 32u, rv, 0, 3, 2, 1, 0);
+			res[3] = avx_mat_row(gb, l + 48u, rv, 0, 3, 1, 2, 0);
+		} else {
+			res[0] = avx_mat_row(gb, l + 0u, rv, 1, 0, 1, 2, 3);
+			res[1] = avx_mat_row(gb, l + 16u, rv, 1, 0, 1, 2, 3);
+			res[2] = avx_mat_row(gb, l + 32u, rv, 1, 0, 1, 2, 3);
+			res[3] = avx_mat_row(gb, l + 48u, rv, 1, 0, 1, 2, 3);
+		}
+		for (uint32_t k = 0; k < 4; ++k)
+			_mm_storeu_ps((float *)(gb + (uint32_t)(out + 16u * k)),
+				      res[k]);
+		return;
+#else
+		__m128d rl[4], rh[4], lo, hi;
+		__m128 res[4];
+
+		for (uint32_t k = 0; k < 4; ++k) {
+			__m128 v = _mm_loadu_ps(
+				(const float *)(gb + (uint32_t)(r + 16u * k)));
+
+			rl[k] = _mm_cvtps_pd(v);
+			rh[k] = _mm_cvtps_pd(_mm_movehl_ps(v, v));
+		}
+		if (kind == RT_MAT_THIS_ARG) {
+			SSE_ROW(0, SSE_FIRST, 2, 1, 0, 3);
+			SSE_ROW(1, SSE_FIRST, 1, 2, 0, 3);
+			SSE_ROW(2, SSE_FIRST, 2, 0, 3, 1);
+			SSE_ROW(3, SSE_FIRST, 0, 3, 2, 1);
+		} else if (kind == RT_MAT_ARG_THIS) {
+			SSE_ROW(0, SSE_FIRST, 2, 1, 3, 0);
+			SSE_ROW(1, SSE_FIRST, 0, 2, 3, 1);
+			SSE_ROW(2, SSE_FIRST, 3, 2, 1, 0);
+			SSE_ROW(3, SSE_FIRST, 3, 1, 2, 0);
+		} else {
+			SSE_ROW(0, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(1, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(2, SSE_ZERO, 0, 1, 2, 3);
+			SSE_ROW(3, SSE_ZERO, 0, 1, 2, 3);
+		}
+		for (uint32_t k = 0; k < 4; ++k)
+			_mm_storeu_ps((float *)(gb + (uint32_t)(out + 16u * k)),
+				      res[k]);
+		return;
+#endif
+	}
+#if !defined(__FMA__) || defined(__GNUC__) || defined(__clang__)
+	{
+		__m128 rf[4], res[4];
+
+		for (uint32_t k = 0; k < 4; ++k)
+			rf[k] = _mm_loadu_ps(
+				(const float *)(gb + (uint32_t)(r + 16u * k)));
+		if (kind == RT_MAT_THIS_ARG) {
+			res[0] = ssef_mat_row(gb, l + 0u, rf, 0, 2, 1, 0, 3);
+			res[1] = ssef_mat_row(gb, l + 16u, rf, 0, 1, 2, 0, 3);
+			res[2] = ssef_mat_row(gb, l + 32u, rf, 0, 2, 0, 3, 1);
+			res[3] = ssef_mat_row(gb, l + 48u, rf, 0, 0, 3, 2, 1);
+		} else if (kind == RT_MAT_ARG_THIS) {
+			res[0] = ssef_mat_row(gb, l + 0u, rf, 0, 2, 1, 3, 0);
+			res[1] = ssef_mat_row(gb, l + 16u, rf, 0, 0, 2, 3, 1);
+			res[2] = ssef_mat_row(gb, l + 32u, rf, 0, 3, 2, 1, 0);
+			res[3] = ssef_mat_row(gb, l + 48u, rf, 0, 3, 1, 2, 0);
+		} else {
+			res[0] = ssef_mat_row(gb, l + 0u, rf, 1, 0, 1, 2, 3);
+			res[1] = ssef_mat_row(gb, l + 16u, rf, 1, 0, 1, 2, 3);
+			res[2] = ssef_mat_row(gb, l + 32u, rf, 1, 0, 1, 2, 3);
+			res[3] = ssef_mat_row(gb, l + 48u, rf, 1, 0, 1, 2, 3);
+		}
+		for (uint32_t k = 0; k < 4; ++k)
+			_mm_storeu_ps((float *)(gb + (uint32_t)(out + 16u * k)),
+				      res[k]);
+		return;
+	}
+#endif
 #endif
 	rt_mat_mul_c(gb, cw, out, l, r, kind);
 }
 
+#if !defined(RT_GUEST_WINDOW) || defined(FFXI_WII)
 static volatile uint32_t g_lookup_gen =
 	1; /* rt_lookup_any's cache: bumped when code is placed */
+
+static void lookup_cache_clear(void)
+{
+	g_lookup_gen++;
+}
+#else
+#if defined(_MSC_VER)
+__declspec(align(64)) RT_HOT_GLOBAL struct rt_ic_set rt_ic_cache[RT_IC_SETS];
+#else
+RT_HOT_GLOBAL struct rt_ic_set rt_ic_cache[RT_IC_SETS]
+	__attribute__((aligned(64)));
+#endif
+
+static void lookup_cache_clear(void)
+{
+	memset(rt_ic_cache, 0, sizeof(rt_ic_cache));
+}
+#endif
 
 void rt_set_image(uint32_t runtime_base)
 {
@@ -153,7 +373,7 @@ void rt_set_image(uint32_t runtime_base)
 		exit(1);
 	}
 #endif
-	g_lookup_gen++;
+	lookup_cache_clear();
 	rt_reloc_delta = runtime_base - rt_image_base;
 	rt_image_lo = runtime_base;
 	rt_image_hi = runtime_base + rt_image_size;
@@ -170,7 +390,7 @@ static unsigned g_nmodules;
 void rt_add_module(const RtModule *m, uint32_t runtime_base)
 {
 	if (g_nmodules < sizeof g_modules / sizeof g_modules[0]) {
-		g_lookup_gen++;
+		lookup_cache_clear();
 		*m->delta = runtime_base - m->base;
 		g_modules[g_nmodules].m = m;
 		g_modules[g_nmodules].lo = runtime_base;
@@ -223,6 +443,8 @@ static GuestFn lookup_uncached(uint32_t target)
 #else
 #define LOOKUP_TLS _Thread_local
 #endif
+
+#if !defined(RT_GUEST_WINDOW) || defined(FFXI_WII)
 #define LOOKUP_CACHE 4096u /* entries; a power of two */
 typedef struct {
 	uint32_t target, gen;
@@ -341,6 +563,40 @@ static void lookup_keep_native(uint32_t target)
 }
 
 #endif
+#else
+static void ic_insert(uint32_t target, GuestFn fn)
+{
+	struct rt_ic_set *s = &rt_ic_cache[rt_ic_index(target)];
+	uint32_t slot = s->next & 3u;
+
+	s->next = slot + 1u;
+	s->target[slot] = target;
+	s->fn[slot] = fn;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static GuestFn lookup_miss(uint32_t target)
+{
+	GuestFn fn = lookup_uncached(target);
+
+	if (fn && (uint32_t)(target - 1u) < 0xFFEFFFFFu)
+		ic_insert(target, fn);
+	return fn;
+}
+
+GuestFn rt_lookup_any(uint32_t target)
+{
+	if (RT_LIKELY((uint32_t)(target - 1u) < 0xFFEFFFFFu)) {
+		GuestFn fn = rt_ic_probe(target);
+
+		if (RT_LIKELY(fn != NULL))
+			return fn;
+	}
+	return lookup_miss(target);
+}
+#endif
 #if defined(RT_WATERMARK)
 void watermark_probe(Guest *g,
 		     uint32_t target); /* runtime/portable/watermark.c */
@@ -372,20 +628,26 @@ typedef struct {
 	jmp_buf jb;
 } SjSlot;
 static LOOKUP_TLS SjSlot t_sj[SJ_SLOTS];
-static LOOKUP_TLS uint32_t t_sj_clock;
+static LOOKUP_TLS uint32_t t_sj_clock, t_sj_count;
 
 jmp_buf *rt_setjmp_slot(Guest *g, uint32_t resume)
 {
 	SjSlot *s = NULL;
-	for (unsigned i = 0; i < SJ_SLOTS && !s; ++i)
-		if (t_sj[i].stamp && t_sj[i].resume == resume &&
-		    t_sj[i].esp == g->esp)
+
+	for (unsigned int i = 0; i < t_sj_count; ++i)
+		if (t_sj[i].resume == resume && t_sj[i].esp == g->esp) {
 			s = &t_sj[i];
+			break;
+		}
 	if (!s) {
-		s = &t_sj[0];
-		for (unsigned i = 1; i < SJ_SLOTS; ++i)
-			if (t_sj[i].stamp < s->stamp)
-				s = &t_sj[i];
+		if (t_sj_count < SJ_SLOTS) {
+			s = &t_sj[t_sj_count++];
+		} else {
+			s = &t_sj[0];
+			for (unsigned int i = 1; i < SJ_SLOTS; ++i)
+				if (t_sj[i].stamp < s->stamp)
+					s = &t_sj[i];
+		}
 	}
 	s->resume = resume;
 	s->esp = g->esp;
@@ -395,12 +657,43 @@ jmp_buf *rt_setjmp_slot(Guest *g, uint32_t resume)
 
 void rt_longjmp_check(Guest *g, uint32_t target)
 {
-	if (!t_sj_clock)
+	unsigned int n = t_sj_count;
+
+	if (!n)
 		return;
-	for (unsigned i = 0; i < SJ_SLOTS; ++i)
-		if (t_sj[i].stamp && t_sj[i].resume == target &&
-		    t_sj[i].esp == g->esp)
+	for (unsigned int i = 0; i < n; ++i)
+		if (t_sj[i].resume == target && t_sj[i].esp == g->esp)
 			longjmp(t_sj[i].jb, 1);
+}
+
+#if defined(RT_GUEST_WINDOW) && !defined(FFXI_WII)
+RT_HOT_GLOBAL
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void rt_call_indirect_slow(Guest *g, uint32_t target)
+{
+	if (RT_LIKELY(target >= 0xFFF00000u)) {
+		if (RT_LIKELY(rt_native_fn != NULL) && rt_native_fn(g, target))
+			return;
+		rt_longjmp_check(g, target);
+		rt_fatal(
+			g, target,
+			"indirect call/jump to an address with no translation");
+	}
+	{
+		GuestFn fn = lookup_miss(target);
+
+		if (fn) {
+			fn(g);
+			return;
+		}
+	}
+	rt_longjmp_check(g, target);
+	if (rt_native_fn && rt_native_fn(g, target))
+		return;
+	rt_fatal(g, target,
+		 "indirect call/jump to an address with no translation");
 }
 
 void rt_call_indirect(Guest *g, uint32_t target)
@@ -408,12 +701,43 @@ void rt_call_indirect(Guest *g, uint32_t target)
 #if defined(RT_WATERMARK)
 	watermark_probe(g, target);
 #endif
-#if defined(__SWITCH__)
-	/* an import's or a COM method's thunk (thunk.h, THUNK_BASE): above any image or module, so never translated and
-     * never in the cache below, which every D3D call missed */
-	if (target >= 0xFFF00000u && g_native && g_native(g, target))
-		return;
+	if (RT_LIKELY((uint32_t)(target - 1u) < 0xFFEFFFFFu)) {
+		const struct rt_ic_set *s = &rt_ic_cache[rt_ic_index(target)];
+#if defined(__SSE2__) || defined(_M_X64)
+		__m128i keys = _mm_load_si128((const __m128i *)s->target);
+		__m128i cmp =
+			_mm_cmpeq_epi32(keys, _mm_set1_epi32((int)target));
+		uint32_t mask =
+			(uint32_t)_mm_movemask_ps(_mm_castsi128_ps(cmp));
+
+		if (RT_LIKELY(mask != 0u)) {
+			s->fn[rt_bsf32(mask)](g);
+			return;
+		}
+#else
+		GuestFn fn = rt_ic_probe(target);
+
+		if (RT_LIKELY(fn != NULL)) {
+			fn(g);
+			return;
+		}
 #endif
+	}
+	rt_call_indirect_slow(g, target);
+}
+#else
+void rt_call_indirect(Guest *g, uint32_t target)
+{
+#if defined(RT_WATERMARK)
+	watermark_probe(g, target);
+#endif
+	/*
+	 * Imports and COM thunks live at THUNK_BASE (0xFFF00000) and above,
+	 * outside every guest image and module, so they bypass the lookup
+	 * cache and setjmp scan.
+	 */
+	if (target >= 0xFFF00000u && rt_native_fn && rt_native_fn(g, target))
+		return;
 	GuestFn fn = rt_lookup_any(target);
 	if (fn) {
 		fn(g);
@@ -422,7 +746,7 @@ void rt_call_indirect(Guest *g, uint32_t target)
 #ifdef FFXI_WII
 	if (__atomic_load_n(&rt_lookup_neg, __ATOMIC_RELAXED) &&
 	    lookup_is_native(target)) {
-		if (g_native && g_native(g, target))
+		if (rt_native_fn && rt_native_fn(g, target))
 			return;
 	} else {
 		rt_longjmp_check(g, target);
@@ -435,16 +759,22 @@ void rt_call_indirect(Guest *g, uint32_t target)
 #endif
 	/* Not a translated function: an import (IAT slot holding a host API address) or a bug.
      * The platform layer decides; without one this is fatal. */
-	if (g_native && g_native(g, target))
+	if (rt_native_fn && rt_native_fn(g, target))
 		return;
 	rt_fatal(g, target,
 		 "indirect call/jump to an address with no translation");
 }
+#endif
 
 /* Nonzero while a guest thread waits for the guest lock; the platform bridge maintains it and
  * installs the yield. Without a bridge (tests/runtime/difftest.c) there is one thread and no lock. */
-volatile uint32_t rt_lock_contended;
-static void (*g_yield)(void);
+#if defined(_MSC_VER)
+__declspec(align(64)) uint32_t rt_lock_contended;
+static __declspec(align(64)) void (*g_yield)(void);
+#else
+uint32_t rt_lock_contended __attribute__((aligned(64)));
+static void (*g_yield)(void) __attribute__((aligned(64)));
+#endif
 
 void rt_set_yield(void (*yield)(void))
 {

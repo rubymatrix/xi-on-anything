@@ -36,7 +36,7 @@
 #include <string.h>
 
 #include "build.h"
-#include "d3d8.h"
+#include "../runtime/portable/winapi/d3d8.h"
 #include "runtime.h"
 
 #ifndef ARRAY_SIZE
@@ -213,7 +213,7 @@ struct Stats {
 	uint32_t shadows; /* dry: the ground shadow's host walks watched */
 };
 static struct Stats g_st, g_st0;
-static int g_on, g_dry, g_c9, g_off, g_bad, g_checked;
+static int g_on, g_dry, g_log, g_c9, g_off, g_bad, g_checked;
 static uint64_t g_since;
 static uint32_t g_frames;
 static char g_first[240];
@@ -1778,7 +1778,18 @@ void kzdraw_setup(void)
 	const char *on = getenv("FFXI_KZDRAW");
 	const char *dr = getenv("FFXI_KZDRAW_DRY");
 	const char *li = getenv("FFXI_KZDRAW_LIGHTS");
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	if (!on || !*on)
+		on = "1";
+#endif
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_KZDRAW_LOG");
 
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
+#endif
 	g_on = on && on[0] == '1', g_dry = dr && dr[0] == '1',
 	g_c9 = li && li[0] == '1', g_off = 0;
 	if (!g_on && !g_dry) {
@@ -1833,6 +1844,8 @@ void kzdraw_dry_counts(uint32_t *compared, uint32_t *different, char *first,
 
 void kzdraw_frame(void)
 {
+	if (!g_dry && !g_log)
+		return;
 	if (!rt_wrap_kz_draw && !g_st.calls)
 		return;
 	g_frames++;

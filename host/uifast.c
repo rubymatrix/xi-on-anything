@@ -39,6 +39,7 @@
 #endif
 
 static uint64_t g_since;
+static int g_ui_log;
 
 #if defined(HAVE_KMITEM)
 struct KmStats {
@@ -386,6 +387,16 @@ static void n2_log(uint64_t now)
 void uifast_setup(void)
 {
 	const char *v;
+	const char *uf = getenv("FFXI_UIFAST");
+	const int uf_off = uf && uf[0] == '0';
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_UIFAST_LOG");
+
+	g_ui_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_ui_log = 1;
+#endif
 #if defined(HAVE_KMITEM)
 	if (!km_check_code())
 		fprintf(stderr,
@@ -394,20 +405,23 @@ void uifast_setup(void)
 		v = getenv("FFXI_KMITEM_DRY");
 		if (v && v[0] == '1') {
 			g_km_dry = 1;
-		} else {
+		} else if (!uf_off) {
 			v = getenv("FFXI_KMITEM");
 			if (v && v[0] == '1')
 				g_km_on = 1;
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+			else if (!v || !*v)
+				g_km_on = 1;
+#endif
 			/*
-			 *  the PS2's m_UpdateCount gate (off by default; it
-			 *  brings the native tail with it for the calls it lets
-			 *  by)
+			 *  the PS2's m_UpdateCount gate (it brings the native
+			 *  tail with it for the calls it lets by)
 			 */
 			v = getenv("FFXI_KMITEM_GATE");
 			if (v && v[0] == '1')
 				g_km_gate = 1;
-#if defined(FFXI_WII)
-			/* On by default on the Wii; FFXI_KMITEM_GATE=0 off. */
+#if !defined(XI_WII_HOST_TEST)
+			/* On by default; FFXI_KMITEM_GATE=0 disables it. */
 			else if (!v || !*v)
 				g_km_gate = 1;
 #endif
@@ -421,13 +435,15 @@ void uifast_setup(void)
 	v = getenv("FFXI_NAME2_DRY");
 	if (v && v[0] == '1')
 		g_n2_dry = 1;
-	else if (n2 && n2[0] == '1')
-		g_n2_on = 1;
-#if defined(FFXI_WII)
-	/* On by default on the Wii; FFXI_NAME2=0 turns it off. */
-	else if (!n2 || !*n2)
-		g_n2_on = 1;
+	else if (!uf_off) {
+		if (n2 && n2[0] == '1')
+			g_n2_on = 1;
+#if !defined(XI_WII_HOST_TEST)
+		/* On by default; FFXI_NAME2=0 or FFXI_UIFAST=0 turns it off. */
+		else if (!n2 || !*n2)
+			g_n2_on = 1;
 #endif
+	}
 	n2_install();
 #endif
 	g_since = rt_monotonic_ns();
@@ -535,6 +551,15 @@ unsigned int uifast_dry_calls(void)
 
 void uifast_frame(void)
 {
+	int any_dry = 0;
+#if defined(HAVE_KMITEM)
+	any_dry |= g_km_dry;
+#endif
+#if defined(HAVE_NAME2)
+	any_dry |= g_n2_dry;
+#endif
+	if (!any_dry && !g_ui_log)
+		return;
 	int shown = 0;
 	const uint64_t now = rt_monotonic_ns();
 

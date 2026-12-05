@@ -27,7 +27,7 @@
 #include <string.h>
 
 #include "../ui/datui.h"
-#include "gfx.h"
+#include "../../runtime/portable/gfx/gfx_queue.h"
 #include "keychain.h"
 #include "../prefpath.h"
 #include "lsb_login.h"

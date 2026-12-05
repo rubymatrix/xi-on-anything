@@ -32,19 +32,26 @@
 #include <string.h>
 
 #include "build.h"
-#include "d3d8.h"
+#include "../runtime/portable/winapi/d3d8.h"
+#if defined(FFXI_WII) || defined(NUI_GX_TEST)
 /*
  *  (FFXI_GX_NATIVE_UI=1: the writers' GX instance, runtime/portable/gx_nui.c)
  */
 #include "gx_nui.h"
+#endif
 #include "runtime.h"
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #endif
 
-#pragma GCC optimize( \
-	"fp-contract=off") /* (the x87 rounds each operation: no fused multiply-add) */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
 
 #if defined(FFXI_WRAP_UI_SPRITE) && defined(FFXI_WRAP_UI_BUILD) &&     \
 	defined(FFXI_WRAP_UI_BUILD2) && defined(FFXI_WRAP_UI_GLYPH) && \
@@ -108,7 +115,7 @@ struct Stats {
 	uint32_t uv_ulp;
 };
 static struct Stats g_st, g_st0;
-static int g_on, g_dry, g_ok, g_depth, g_key;
+static int g_on, g_dry, g_log, g_ok, g_depth, g_key;
 static uint64_t g_since;
 
 struct Out {
@@ -346,13 +353,13 @@ static void native_body(Guest *g, int w, uint32_t W, struct Out *o)
 		n_sprite(self, a[0], a[1], a[2], a[3], a[4], W, o);
 		break;
 	case W_BUILD:
-		n_build(self, a, W, o);
+		n_build(self, a, W, g->fcw, o);
 		break;
 	case W_BUILD2:
-		n_build2(self, a, W, o);
+		n_build2(self, a, W, g->fcw, o);
 		break;
 	case W_GLYPH:
-		n_glyph(self, a, o);
+		n_glyph(self, a, g->fcw, o);
 		break;
 	default:
 		n_scaled(g, self, a, W, o);
@@ -375,13 +382,13 @@ static void native_body_gx(Guest *g, int w, uint32_t W, struct Out *o)
 		n_sprite_gx(self, a[0], a[1], a[2], a[3], a[4], W, o);
 		break;
 	case W_BUILD:
-		n_build_gx(self, a, W, o);
+		n_build_gx(self, a, W, g->fcw, o);
 		break;
 	case W_BUILD2:
-		n_build2_gx(self, a, W, o);
+		n_build2_gx(self, a, W, g->fcw, o);
 		break;
 	case W_GLYPH:
-		n_glyph_gx(self, a, o);
+		n_glyph_gx(self, a, g->fcw, o);
 		break;
 	default:
 		n_scaled_gx(g, self, a, W, o);
@@ -419,8 +426,6 @@ static __attribute__((noinline)) void wrap_gx(Guest *g, int w, uint32_t W)
 /* -1: native; else why the game's (FB_*) */
 static int handoff(Guest *g, int w, uint32_t *W)
 {
-	if (((g->fcw >> 8) & 3u) == 0)
-		return FB_FCW;
 	const uint32_t wr = rd32(A_(FFXI_SCENE_DEV));
 
 	if (!wr || !d3d8_ui_pkt_ok(rd32(wr + 0xc)))
@@ -465,8 +470,10 @@ static void trace(int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 	}
 }
 
+#if defined(__GNUC__) || defined(__clang__)
 static void note(int w, int kind, const char *fmt, ...)
 	__attribute__((format(printf, 3, 4)));
+#endif
 static void note(int w, int kind, const char *fmt, ...)
 {
 	g_st.diff[kind]++;
@@ -767,14 +774,22 @@ void uipkt_setup(void)
 	const char *v = getenv("FFXI_UI_PKT");
 
 	g_ok = check_image();
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_UI_PKT_LOG");
+
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
+#endif
 	if (dry && dry[0] == '1') {
 		g_dry = 1;
 	} else if (v && (v[0] == '1' || v[0] == '2')) {
 		g_on = 1;
 		g_key = v[0] - '0';
 	}
-#if defined(FFXI_WII)
-	/* On by default on the Wii (key 1); FFXI_UI_PKT=0 the game's own. */
+#if !defined(XI_WII_HOST_TEST)
+	/* On by default (key 1); FFXI_UI_PKT=0 uses the game's own. */
 	else if (!v || !*v) {
 		g_on = 1;
 		g_key = 1;
@@ -861,7 +876,7 @@ void uipkt_frame(void)
 #if defined(NUI_BUILT)
 	nui_frame(); /* (the [nui] line, every 600 frames while it is on) */
 #endif
-	if (!(g_on || g_dry))
+	if (!(g_on || g_dry) || (!g_dry && !g_log))
 		return;
 	const uint64_t now = rt_monotonic_ns();
 

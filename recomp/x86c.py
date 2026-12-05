@@ -195,6 +195,10 @@ def hexu(v, bits=32):
     return '0x%Xu' % (v & mask(bits))
 
 
+_REGS_PUT_RE = re.compile(r'\bREGS_PUT\(0x([0-9A-F]+)u\);')
+_REGS_GET_RE = re.compile(r'\bREGS_GET\(0x([0-9A-F]+)u\);')
+
+
 class FunctionTranslator(wii_cuts.WiiCuts):
     """Translates one guest function (see the module's docstring)."""
 
@@ -207,6 +211,46 @@ class FunctionTranslator(wii_cuts.WiiCuts):
         self.insns = []
         self.labels = set()
         self.uses_x87 = False     # then the function keeps the x87 stack in locals (x87_locals)
+
+    def is_call(self, ins, text):
+        return ins.mnemonic == 'call' and (
+            'REGS_STORE' in text or 'REGS_PUT(' in text)
+
+    def flags_live(self, infos, succ, nf):
+        if nf:
+            return super().flags_live(infos, succ, nf)
+        n = len(infos)
+        use, kill = [0] * n, [0] * n
+        fbit = regs_across_calls.FLAGS_BIT
+        for k, (ins, stmts, falls) in enumerate(infos):
+            text = ' '.join(stmts)
+            u, d = self.stmt_flags(stmts)
+            reads_fl = ('REGS_STORE;' in text or any(
+                int(m, 16) & fbit for m in _REGS_PUT_RE.findall(text)))
+            if self.is_call(ins, text):
+                writes_fl = ('REGS_LOAD;' in text or any(
+                    int(m, 16) & fbit for m in _REGS_GET_RE.findall(text)))
+                u = wii_cuts.ALL_FLAGS if reads_fl else 0
+                d = wii_cuts.ALL_FLAGS if writes_fl else 0
+            elif (reads_fl or 'RT_UNIMPL' in text or 'RT_BADJUMP' in text or
+                  'RT_DIVIDE' in text or 'RT_TRAP' in text or
+                  self.falls_out(ins, falls)):
+                u = wii_cuts.ALL_FLAGS
+            if ins.address in self.ctx.hooks:
+                u = wii_cuts.ALL_FLAGS
+            use[k], kill[k] = u, d
+        live = [0] * n
+        changed = True
+        while changed:
+            changed = False
+            for k in range(n - 1, -1, -1):
+                out = 0
+                for s in succ[k]:
+                    out |= live[s]
+                v = use[k] | (out & ~kill[k])
+                if v != live[k]:
+                    live[k], changed = v, True
+        return live
 
     # ------------------------------------------------------------------ decoding
 
@@ -785,8 +829,12 @@ class FunctionTranslator(wii_cuts.WiiCuts):
             d, s = ops
             if self.bits_of(d) != 32:
                 raise Unsupported('16-bit bsf/bsr')
-            loop = 'for (i = 0; !((v >> i) & 1u); i++) ;' if mn == 'bsf' else 'for (i = 31; !((v >> i) & 1u); i--) ;'
-            return pro + ['{ uint32_t v = %s; zf = v == 0; if (v) { unsigned i; %s %s } }' % (self.rd(ins, s), loop, self.wr(ins, d, 'i'))], True
+            fn = 'rt_bsf32' if mn == 'bsf' else 'rt_bsr32'
+            return pro + [
+                '{ uint32_t v = %s; zf = v == 0; if (v) { '
+                'uint32_t i = %s(v); %s } }'
+                % (self.rd(ins, s), fn, self.wr(ins, d, 'i'))
+            ], True
         if mn == 'bswap':
             d, = ops
             b = self.rd(ins, d)
@@ -1025,7 +1073,21 @@ class FunctionTranslator(wii_cuts.WiiCuts):
                 T, w, w, T, ' '.join(self.flags_sub('a', 'b', 'r', w)), step, step)
         if prefix is None:
             return [body]
-        if prefix == 'rep' and kind in ('movs', 'stos', 'lods'):
+        if prefix == 'rep' and kind == 'movs':
+            return [
+                'if (ecx) { uint32_t n_ = ecx; '
+                'rt_rep_movs(RT_GB, edi, esi, n_, df, %du); '
+                'uint32_t d_ = df ? (uint32_t)-(n_ * %du) : n_ * %du; '
+                'esi += d_; edi += d_; ecx = 0; }' % (n, n, n)
+            ]
+        if prefix == 'rep' and kind == 'stos':
+            return [
+                'if (ecx) { uint32_t n_ = ecx; '
+                'rt_rep_stos%d(RT_GB, edi, (%s)%s, n_, df); '
+                'edi += df ? (uint32_t)-(n_ * %du) : n_ * %du; ecx = 0; }'
+                % (w, T, acc, n, n)
+            ]
+        if prefix == 'rep' and kind == 'lods':
             return ['while (ecx) { %s ecx--; }' % body]
         if prefix in ('rep', 'repe', 'repz') and kind in ('scas', 'cmps'):
             return ['while (ecx) { %s ecx--; if (!zf) break; }' % body]

@@ -136,8 +136,18 @@
 #include "addons/addons.h"
 #include "addons/game.h"
 #include "addons/host.h"
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || \
+	((defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__))
 #include "sampler.h"
+#endif
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__) && \
+	!defined(__ANDROID__)
+/* Overridden when a POSIX sampler is linked into the build. */
+__attribute__((weak)) int sampler_start(const char *path)
+{
+	(void)path;
+	return 0;
+}
 #endif
 #include "../runtime/portable/winapi/thunk.h"
 #include "../runtime/portable/winapi/user32.h"
@@ -153,23 +163,23 @@
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
 #include "scene.h"
-#ifdef FFXI_WII
-#include "wii_wide.h"
 #include "calclight.h"
 #include "envfast.h"
-#include "fastsqrt.h"
 #include "ftol.h"
+#include "kzdraw.h"
+#include "kzpose.h"
+#include "mathfast.h"
+#include "uifast.h"
+#include "uipkt.h"
+#ifdef FFXI_WII
+#include "wii_wide.h"
+#include "fastsqrt.h"
 #include "gxchars.h"
 #include "gxchars_core.h"
 #include "gxworld.h"
 #include "gxzone.h"
 #include "host_wii.h"
-#include "kzdraw.h"
-#include "kzpose.h"
-#include "mathfast.h"
 #include "memsites.h"
-#include "uifast.h"
-#include "uipkt.h"
 void codesets_frame(void); /* runtime/portable/codesets.c */
 #endif
 #include "ps2fix.h"
@@ -462,13 +472,21 @@ static void frame60_frame(void)
 	}
 	if (!g_frame60_n)
 		return;
-	const char *env = getenv("FFXI_FRAME60");
+	static int env_mode = -1; /* 0: off, 1: always, 2: auto */
+
+	if (env_mode < 0) {
+		const char *env = getenv("FFXI_FRAME60");
+
+		env_mode = env && !strcmp(env, "always") ? 1 :
+			   env && !strcmp(env, "0")	 ? 0 :
+							   2;
+	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
 					   g_fps_divisor;
-	int on = env && !strcmp(env, "always") ? 1 :
-		 env && !strcmp(env, "0") ? 0 :
-					    want == 1 && g_addons_on &&
-						    xi_game_login_status() == 2;
+	int on = env_mode == 1 ? 1 :
+		 env_mode == 0 ? 0 :
+				 want == 1 && g_addons_on &&
+					 xi_game_login_status() == 2;
 	for (int i = 0; i < g_frame60_n; ++i)
 		if (*g_frame60[i] != on)
 			*g_frame60[i] =
@@ -1208,24 +1226,29 @@ static int cull_site(uint32_t ret)
 	return -1;
 }
 
+static void cull_prime_log_flush(void)
+{
+	if (!g_prime_log ||
+	    !(g_prime_count[0][1] | g_prime_count[1][1] | g_prime_count[2][1] |
+	      g_prime_count[3][1] | g_prime_count[4][1] | g_prime_count[5][1] |
+	      g_prime_count[6][1]))
+		return;
+	char line[256];
+	int n = 0;
+
+	for (int i = 0; i < 7; ++i)
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " %u/%u",
+			      g_prime_count[i][0], g_prime_count[i][1]);
+	rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
+	       line);
+	memset(g_prime_count, 0, sizeof(g_prime_count));
+}
+
 static void cull_test(Guest *g)
 {
 	float c[3], r = gfx_sun_prime(c);
 	if (r <= 0.0f) {
-		if (g_prime_log && (g_prime_count[0][1] | g_prime_count[1][1] |
-				    g_prime_count[2][1] | g_prime_count[3][1] |
-				    g_prime_count[4][1] | g_prime_count[5][1] |
-				    g_prime_count[6][1])) {
-			char line[256];
-			int n = 0;
-			for (int i = 0; i < 7; ++i)
-				n += snprintf(line + n, sizeof line - (size_t)n,
-					      " %u/%u", g_prime_count[i][0],
-					      g_prime_count[i][1]);
-			rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
-			       line);
-			memset(g_prime_count, 0, sizeof g_prime_count);
-		}
+		cull_prime_log_flush();
 		return;
 	}
 	int site = cull_site(rd32(g->esp) - RD);
@@ -1269,6 +1292,28 @@ static void cull_test(Guest *g)
 }
 #endif
 
+static void cull_prime_frame(void)
+{
+#ifdef HAVE_CULL_PRIME
+	if (!g_cull_pass)
+		return;
+	float c[3];
+
+	/*
+	 * Keep both cull hooks cleared when the back end is not asking to
+	 * prime out-of-view casters, avoiding hook traffic on every box test.
+	 */
+	if (gfx_sun_prime(c) > 0.0f) {
+		rt_hook_cull_test = cull_test;
+		rt_hook_cull_test2 = cull_test;
+	} else if (rt_hook_cull_test || rt_hook_cull_test2) {
+		rt_hook_cull_test = NULL;
+		rt_hook_cull_test2 = NULL;
+		cull_prime_log_flush();
+	}
+#endif
+}
+
 static void setup_cull_prime(void)
 {
 #ifdef HAVE_CULL_PRIME
@@ -1285,16 +1330,17 @@ static void setup_cull_prime(void)
 	uint32_t bits;
 	memcpy(&bits, &one, 4);
 	wr32(g_cull_pass + 0x3c, bits);
-	rt_hook_cull_test = cull_test;
-	rt_hook_cull_test2 = cull_test;
+	rt_hook_cull_test = NULL;
+	rt_hook_cull_test2 = NULL;
 #else
 	rt_log("[recomp] shadows: build %s has no map culling hook; what is behind the camera casts once seen\n",
 	       FFXI_BUILD);
 #endif
 }
 #ifdef FFXI_WII
-
 #include "ps2limits.inc"
+#else
+#include "gxshadow.inc"
 #endif
 
 /*
@@ -1864,13 +1910,11 @@ static void present_hook(void)
 	fix_aspect();
 	fix_draw_distance();
 	lod_frame();
+	cull_prime_frame();
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
-#ifdef FFXI_WII
-	gxzone_frame();
 	kzpose_frame();
-	dispobj_frame();
 	mathfast_frame();
 	kzdraw_frame();
 	calclight_frame();
@@ -1878,9 +1922,12 @@ static void present_hook(void)
 	uifast_frame();
 	uipkt_frame();
 	envfast_frame();
+	gxshadow_frame();
+#ifdef FFXI_WII
+	gxzone_frame();
+	dispobj_frame();
 	fastsqrt_frame();
 	gxworld_frame();
-	gxshadow_frame();
 #endif
 	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
 	modern_frame();
@@ -3079,8 +3126,6 @@ int main(int argc, char **argv)
 	texload_setup();
 	texcache_setup(data_dir);
 	scene_setup();
-#ifdef FFXI_WII
-	gxzone_setup();
 	kzpose_setup();
 	mathfast_setup();
 	kzdraw_setup();
@@ -3089,6 +3134,8 @@ int main(int argc, char **argv)
 	uifast_setup();
 	uipkt_setup();
 	envfast_setup();
+#ifdef FFXI_WII
+	gxzone_setup();
 	{
 		/* rt_lookup_any keeps the thunks' targets. */
 		const char *ln = getenv("FFXI_LOOKUP_NEG");
@@ -3103,6 +3150,8 @@ int main(int argc, char **argv)
 	setup_cull_prime();
 #ifdef FFXI_WII
 	setup_ps2_heap();
+#else
+	gxshadow_setup();
 #endif
 	cexi_init(cexi, game);
 	addons_packet_tap(moghouse_tap);
@@ -3190,14 +3239,14 @@ int main(int argc, char **argv)
 	frametrace_setup(data_dir);
 	/* IFFXiEntry::GameStart(pCore, &pFFXiMessage): the game runs inside this call */
 	rt_log("[recomp] GameStart\n");
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || \
+	((defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__))
 	/* FFXI_SAMPLE: sample this thread (tools/debug/sample_report.py) */
-	if (getenv("FFXI_SAMPLE") && getenv("FFXI_SAMPLE")[0])
-		rt_log("[recomp] sampling the game thread to %s: %s\n",
-		       getenv("FFXI_SAMPLE"),
-		       sampler_start(getenv("FFXI_SAMPLE")) ?
-			       "on" :
-			       "cannot write it");
+	const char *sample = getenv("FFXI_SAMPLE");
+
+	if (sample && sample[0])
+		rt_log("[recomp] sampling the game thread to %s: %s\n", sample,
+		       sampler_start(sample) ? "on" : "cannot write it");
 #endif
 	uint32_t start[2] = { gamecore_object(), out };
 	xi_host_game_started = 1;

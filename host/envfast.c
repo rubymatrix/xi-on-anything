@@ -19,6 +19,13 @@
  * and the status word, which callers reload. The NaN payload of a product of
  * two NaNs follows the compiler's operand order, as in the translation.
  */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
 #include "envfast.h"
 
 #include <stdio.h>
@@ -54,10 +61,20 @@ static inline double ef(uint32_t a)
  */
 static inline float fq32(float f)
 {
+#if defined(_MSC_VER)
+	uint32_t u;
+
+	memcpy(&u, &f, sizeof(u));
+	if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu))
+		u |= 0x00400000u;
+	memcpy(&f, &u, sizeof(f));
+	return f;
+#else
 	double d = f;
 
 	__asm__ __volatile__("" : "+m"(d));
 	return (float)d;
+#endif
 }
 
 /* f_1018a880's st0 */
@@ -252,7 +269,7 @@ struct EnvStats {
 	uint32_t calls[4], bad[4], refused;
 };
 static struct EnvStats g_env, g_env0;
-static int g_env_on, g_env_dry;
+static int g_env_on, g_env_dry, g_env_log;
 static uint64_t g_env_since;
 enum { E_FOG, E_DIST, E_LIGHT, E_CLIP };
 static const char *const E_NAME[4] = { "fog", "dist", "light", "clip" };
@@ -443,12 +460,24 @@ void envfast_setup(void)
 	const char *dry = getenv("FFXI_ENVGET_DRY");
 	const char *v = getenv("FFXI_ENVGET");
 
+	if (!v || !*v)
+		v = getenv("FFXI_ENVFAST");
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_ENVFAST_LOG");
+
+	if (!lg || !*lg)
+		lg = getenv("FFXI_ENVGET_LOG");
+	g_env_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_env_log = 1;
+#endif
 	if (dry && dry[0] == '1')
 		g_env_dry = 1;
 	else if (v && v[0] == '1')
 		g_env_on = 1;
-#if defined(FFXI_WII)
-	/* On by default on the Wii; FFXI_ENVGET=0 turns it off. */
+#if !defined(XI_WII_HOST_TEST)
+	/* On by default; FFXI_ENVFAST=0 or FFXI_ENVGET=0 turns it off. */
 	else if (!v || !*v)
 		g_env_on = 1;
 #endif
@@ -504,6 +533,8 @@ unsigned int envfast_dry_calls(void)
 void envfast_frame(void)
 {
 #if defined(HAVE_ENV)
+	if (!g_env_dry && !g_env_log)
+		return;
 	if (!g_env_on && !g_env_dry)
 		return;
 	const uint64_t now = rt_monotonic_ns();

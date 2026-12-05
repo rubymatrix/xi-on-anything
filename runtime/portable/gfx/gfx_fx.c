@@ -197,7 +197,8 @@ static const struct {
 	 * Not an effect: the scene renderer (host/scene.c) draws the zone from
 	 * the game's data instead of the game's draws. 0 off (the game's
 	 * draws), 1 lit per vertex as the game lights it, 2 lit per pixel.
-	 * Works with or without the effects.
+	 * Defaults to 1 on desktop back ends with gfx_world_supported()
+	 * (fx_config). Works with or without the effects.
 	 */
 	{ "scene", offsetof(GfxFxSettings, scene), 0.0f },
 	/*
@@ -651,6 +652,57 @@ static const char *const FX_FIXED[] = { "fx",	  "gameshadows",
 					"rays",	  "bloom",
 					"fog",	  "scene_shadow_chars" };
 
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define FX_NSETTINGS ARRAY_SIZE(FX_SETTINGS)
+
+enum { FX_HT_SIZE = 512, FX_HT_MASK = FX_HT_SIZE - 1 };
+_Static_assert(FX_NSETTINGS * 2 <= FX_HT_SIZE, "FX_HT_SIZE holds FX_SETTINGS");
+static uint16_t g_fx_ht[FX_HT_SIZE];
+static int g_fx_ht_ready;
+
+static uint32_t fx_hash(const char *s)
+{
+	uint32_t h = 2166136261u;
+
+	for (; *s; ++s)
+		h = (h ^ (uint8_t)*s) * 16777619u;
+	return h;
+}
+
+static void fx_ht_init(void)
+{
+	if (g_fx_ht_ready)
+		return;
+	for (size_t i = 0; i < FX_NSETTINGS; ++i) {
+		uint32_t h = fx_hash(FX_SETTINGS[i].key) & FX_HT_MASK;
+
+		while (g_fx_ht[h])
+			h = (h + 1) & FX_HT_MASK;
+		g_fx_ht[h] = (uint16_t)(i + 1);
+	}
+	g_fx_ht_ready = 1;
+}
+
+static int fx_index(const char *key)
+{
+	if (!key)
+		return -1;
+	if (!g_fx_ht_ready)
+		fx_ht_init();
+	uint32_t h = fx_hash(key) & FX_HT_MASK;
+
+	while (g_fx_ht[h]) {
+		int idx = (int)g_fx_ht[h] - 1;
+
+		if (!strcmp(FX_SETTINGS[idx].key, key))
+			return idx;
+		h = (h + 1) & FX_HT_MASK;
+	}
+	return -1;
+}
+
 static int fx_fixed(const char *key)
 {
 	for (size_t i = 0; i < sizeof FX_FIXED / sizeof FX_FIXED[0]; ++i)
@@ -661,10 +713,10 @@ static int fx_fixed(const char *key)
 
 static float *fx_setting(const char *key)
 {
-	for (size_t i = 0; i < sizeof FX_SETTINGS / sizeof FX_SETTINGS[0]; ++i)
-		if (!strcmp(FX_SETTINGS[i].key, key))
-			return (float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-	return NULL;
+	int idx = fx_index(key);
+
+	return idx >= 0 ? (float *)((char *)&g_fxs + FX_SETTINGS[idx].at) :
+			  NULL;
 }
 
 /*
@@ -840,7 +892,6 @@ int gfx_sun_shadows_on(void)
 
 static char g_fx_file[1024];
 static struct timespec g_fx_mtime;
-#define FX_NSETTINGS (sizeof FX_SETTINGS / sizeof FX_SETTINGS[0])
 static float g_fx_start
 	[FX_NSETTINGS]; /* each setting as the environment and defaults gave it */
 static uint8_t g_fx_from_file[FX_NSETTINGS]; /* set by the file's last read */
@@ -1003,12 +1054,14 @@ void fx_reload(void)
 
 	for (size_t i = 0; i < FX_NSETTINGS; ++i)
 		before[i] = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-	while (fgets(line, sizeof line, f))
-		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2)
-			for (size_t i = 0; i < FX_NSETTINGS; ++i)
-				if (!strcmp(FX_SETTINGS[i].key, key) &&
-				    !fx_fixed(key))
-					fx_file_set(i, v, seen);
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2) {
+			int idx = fx_index(key);
+
+			if (idx >= 0 && !fx_fixed(key))
+				fx_file_set((size_t)idx, v, seen);
+		}
+	}
 	fclose(f);
 	/*
 	 * A line removed from the file: reset its key to the start value, not
@@ -1042,22 +1095,20 @@ void fx_reload(void)
 /* Whether key was set in the environment or the fx file. */
 static int fx_given(const char *key)
 {
-	for (size_t i = 0; i < FX_NSETTINGS; ++i)
-		if (!strcmp(FX_SETTINGS[i].key, key))
-			return g_fx_env[i] || g_fx_from_file[i];
-	return 0;
+	int idx = fx_index(key);
+
+	return idx >= 0 && (g_fx_env[idx] || g_fx_from_file[idx]);
 }
 
 void gfx_fx_default(const char *key, float v)
 {
-	for (size_t i = 0; i < FX_NSETTINGS; ++i) {
-		if (strcmp(FX_SETTINGS[i].key, key) || g_fx_env[i] ||
-		    g_fx_from_file[i])
-			continue;
-		g_fx_start[i] = v;
-		*(float *)((char *)&g_fxs + FX_SETTINGS[i].at) = v;
-		fx_layers_apply();
-	}
+	int idx = fx_index(key);
+
+	if (idx < 0 || g_fx_env[idx] || g_fx_from_file[idx])
+		return;
+	g_fx_start[idx] = v;
+	*(float *)((char *)&g_fxs + FX_SETTINGS[idx].at) = v;
+	fx_layers_apply();
 }
 
 float gfx_render_scale(void)
@@ -1119,7 +1170,15 @@ void fx_config(void)
 	}
 	gfx_trace.pass_names = k_pass_name;
 	gfx_trace.npasses = GFX_NPASSES;
+	fx_ht_init();
 	fx_layers_apply();
+#if !defined(FFXI_WII) && !defined(__SWITCH__) && !defined(__ANDROID__) &&    \
+	!defined(FFXI_ANDROID_VULKAN) && !defined(FFXI_MOBILE) &&             \
+	!defined(FFXI_IOS) && !defined(XI_WEB) && !defined(__EMSCRIPTEN__) && \
+	!defined(GFX_GL)
+	if (gfx_world_supported())
+		gfx_fx_default("scene", 1.0f);
+#endif
 }
 
 /* --- GPU time per pass --- */

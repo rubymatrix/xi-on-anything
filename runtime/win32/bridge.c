@@ -98,7 +98,7 @@ static void lock_release(void)
 	t_held = 0;
 	g_holder_tid = 0;
 	InterlockedIncrement(&g_now_serving);
-	if (rt_lock_contended)
+	if (rt_load32_relaxed(&rt_lock_contended))
 		WakeByAddressAll((PVOID)&g_now_serving);
 }
 
@@ -106,7 +106,7 @@ static void lock_release(void)
  * first. Run at safepoints and around leaf calls. */
 static void lock_yield(void)
 {
-	if (!t_held || !rt_lock_contended ||
+	if (!t_held || !rt_load32_relaxed(&rt_lock_contended) ||
 	    __rdtsc() - g_acquired_at < g_quantum_ticks)
 		return;
 	lock_release();
@@ -929,13 +929,14 @@ static DWORD WINAPI watchdog(LPVOID unused)
 		Sleep(1000);
 		unsigned long long at = g_acquired_at;
 		DWORD holder = g_holder_tid;
-		if (!holder || !rt_lock_contended ||
+
+		if (!holder || !rt_load32_relaxed(&rt_lock_contended) ||
 		    __rdtsc() - at < g_quantum_ticks * 2500 || at == reported)
 			continue;
 		reported = at;
 		rt_log("\n[recomp] watchdog: thread %lu has held the guest lock for %llu ms with %u waiting\n",
 		       holder, (__rdtsc() - at) / (g_quantum_ticks / 2),
-		       rt_lock_contended);
+		       rt_load32_relaxed(&rt_lock_contended));
 		HANDLE h =
 			OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT,
 				   FALSE, holder);

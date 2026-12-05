@@ -11,7 +11,6 @@
 #include <stdint.h>
 
 #include "datui.h"
-#include "gfx.h"
 #include "../../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: calls go via the render queue */
 
 typedef struct UiTex {
