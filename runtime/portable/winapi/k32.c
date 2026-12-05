@@ -9,9 +9,6 @@
 #include <string.h>
 
 #include "../gthread.h"
-#ifndef FFXI_WII
-int gt_is_game(void);
-#endif
 #include "../gwin.h"
 #ifdef FFXI_WII
 #include "../memsites.h"

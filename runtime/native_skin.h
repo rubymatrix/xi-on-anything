@@ -953,6 +953,87 @@ RT_INLINE void rt_skin_two_bone_check(unsigned char *gb)
 RT_INLINE void rt_xform3(unsigned char *gb, unsigned cw, uint32_t m, uint32_t v,
 			 uint32_t out, int point)
 {
+#if defined(__SSE2__)
+	/*
+	 * Vectorize when out does not overlap v or m. Overlapping writes must
+	 * run component by component because x87 reads each input just before
+	 * storing its component.
+	 */
+	if ((uint32_t)(out - v) >= 12u && (uint32_t)(v - out) >= 12u &&
+	    (uint32_t)(out - m) >= 64u && (uint32_t)(m - out) >= 12u) {
+		const float *mp = (const float *)GUEST_PTR_B(gb, m);
+		float vx = rdf32_b(gb, v);
+		float vy = rdf32_b(gb, v + 4u);
+		float vz = rdf32_b(gb, v + 8u);
+
+		if (((cw >> 8) & 3u) == 0u) {
+			__m128 a =
+				_mm_add_ps(rt_skin_mul_ps(_mm_loadu_ps(mp + 8),
+							  _mm_set1_ps(vz)),
+					   rt_skin_mul_ps(_mm_loadu_ps(mp + 4),
+							  _mm_set1_ps(vy)));
+
+			a = _mm_add_ps(a, rt_skin_mul_ps(_mm_set1_ps(vx),
+							 _mm_loadu_ps(mp)));
+			if (point)
+				a = _mm_add_ps(a, _mm_loadu_ps(mp + 12));
+			rt_skin_store3_ps(gb, out, NULL, a);
+			return;
+		}
+#if defined(__AVX__)
+		{
+			__m256d a = _mm256_mul_pd(
+				_mm256_cvtps_pd(_mm_loadu_ps(mp + 8)),
+				_mm256_set1_pd(vz));
+
+			a = rt_skin_fma_pd(
+				_mm256_cvtps_pd(_mm_loadu_ps(mp + 4)),
+				_mm256_set1_pd(vy), a);
+			a = rt_skin_fma_pd(_mm256_set1_pd(vx),
+					   _mm256_cvtps_pd(_mm_loadu_ps(mp)),
+					   a);
+			if (point)
+				a = _mm256_add_pd(
+					a,
+					_mm256_cvtps_pd(_mm_loadu_ps(mp + 12)));
+			rt_skin_store3_ps(gb, out, NULL, _mm256_cvtpd_ps(a));
+			return;
+		}
+#else
+		{
+			__m128 f2 = _mm_loadu_ps(mp + 8);
+			__m128 f1 = _mm_loadu_ps(mp + 4);
+			__m128 f0 = _mm_loadu_ps(mp);
+			__m128d lo =
+				_mm_mul_pd(_mm_cvtps_pd(f2), _mm_set1_pd(vz));
+			__m128d hi =
+				_mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(f2, f2)),
+					   _mm_set1_pd(vz));
+
+			lo = rt_skin_fma_pd2(_mm_cvtps_pd(f1), _mm_set1_pd(vy),
+					     lo);
+			hi = rt_skin_fma_pd2(
+				_mm_cvtps_pd(_mm_movehl_ps(f1, f1)),
+				_mm_set1_pd(vy), hi);
+			lo = rt_skin_fma_pd2(_mm_set1_pd(vx), _mm_cvtps_pd(f0),
+					     lo);
+			hi = rt_skin_fma_pd2(
+				_mm_set1_pd(vx),
+				_mm_cvtps_pd(_mm_movehl_ps(f0, f0)), hi);
+			if (point) {
+				__m128 f3 = _mm_loadu_ps(mp + 12);
+
+				lo = _mm_add_pd(lo, _mm_cvtps_pd(f3));
+				hi = _mm_add_pd(hi, _mm_cvtps_pd(_mm_movehl_ps(
+							    f3, f3)));
+			}
+			rt_skin_store3_ps(gb, out, NULL,
+					  rt_skin_pack_pd2(lo, hi));
+			return;
+		}
+#endif
+	}
+#endif
 	for (uint32_t k = 0; k < 3; ++k) {
 		double a = fr_cw(cw, (double)rdf32_b(gb, m + 0x20u + 4u * k) *
 					     rdf32_b(gb, v + 8u));

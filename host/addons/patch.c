@@ -12,8 +12,8 @@
  * Known patches can then get translated variants: the function with the patch
  * applied, chosen while the patched bytes are in place. Writes through
  * xi.memory are logged as they happen, with the addon that made them. Other
- * writes, such as a raw ffi store, are found by comparing the code with a
- * snapshot once a second while addons are loaded.
+ * writes, such as a raw ffi store, are found by checking known patch sites
+ * and sweeping the code snapshot in small chunks while addons are loaded.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,7 +71,7 @@ static uint32_t function_of(uint32_t a)
  */
 static void update_variants(uint32_t lo, uint32_t hi)
 {
-	for (unsigned i = 0; i < rt_patch_count; ++i) {
+	for (unsigned int i = 0; i < rt_patch_count; ++i) {
 		const RtPatch *p = &rt_patches[i];
 		if (!p->group || p->addr + p->size <= lo || p->addr >= hi)
 			continue;
@@ -126,37 +126,20 @@ void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n)
 	g_pending_hi = hi > g_pending_hi ? hi : g_pending_hi;
 }
 
-#define WATCH_INTERVAL_NS 1000000000ull
+#define WATCH_INTERVAL_NS 500000000ull
+#define WATCH_CHUNK_BYTES 16384u
 
-void xi_patch_watch(void)
+static void watch_range(const uint8_t *now, uint32_t lo, uint32_t hi)
 {
-	static uint64_t last_scan;
-	if (g_pending_hi) {
-		/*
-		 * Runs after the write (xi_code_patch runs before it). Select
-		 * the variants the new bytes match.
-		 */
-		update_variants(g_pending_lo, g_pending_hi);
-		g_pending_lo = 0xFFFFFFFFu, g_pending_hi = 0;
-	}
-	if (!xi_addon_count())
+	if (!memcmp(now + lo, g_snap + lo, hi - lo))
 		return;
-	snapshot();
-	if (!g_snap)
-		return;
-	uint64_t now_ns = rt_monotonic_ns();
-	if (last_scan && now_ns - last_scan < WATCH_INTERVAL_NS)
-		return;
-	last_scan = now_ns;
-	const uint8_t *now = GUEST_PTR(g_text);
-	if (!memcmp(now, g_snap, g_size))
-		return;
-	for (uint32_t i = 0; i < g_size;) {
+	for (uint32_t i = lo; i < hi;) {
 		if (now[i] == g_snap[i]) {
 			++i;
 			continue;
 		}
 		uint32_t j = i;
+
 		while (j < g_size &&
 		       (now[j] != g_snap[j] ||
 			(j + 1 < g_size && now[j + 1] != g_snap[j + 1])))
@@ -167,4 +150,48 @@ void xi_patch_watch(void)
 		update_variants(g_text + i, g_text + j);
 		i = j;
 	}
+}
+
+void xi_patch_watch(void)
+{
+	static uint64_t last_scan;
+	static uint32_t cursor;
+
+	if (g_pending_hi) {
+		/*
+		 * Runs after the write (xi_code_patch runs before it). Select
+		 * the variants the new bytes match.
+		 */
+		update_variants(g_pending_lo, g_pending_hi);
+		g_pending_lo = 0xFFFFFFFFu;
+		g_pending_hi = 0;
+	}
+	if (!xi_addon_count())
+		return;
+	snapshot();
+	if (!g_snap)
+		return;
+	uint64_t now_ns = rt_monotonic_ns();
+
+	if (last_scan && now_ns - last_scan < WATCH_INTERVAL_NS)
+		return;
+	last_scan = now_ns;
+	const uint8_t *now = GUEST_PTR(g_text);
+
+	for (unsigned int i = 0; i < rt_patch_count; ++i) {
+		const RtPatch *p = &rt_patches[i];
+
+		if (p->addr >= g_text && p->addr + p->size <= g_text + g_size) {
+			uint32_t off = p->addr - g_text;
+
+			watch_range(now, off, off + p->size);
+		}
+	}
+	uint32_t end = cursor + WATCH_CHUNK_BYTES;
+
+	if (end > g_size)
+		end = g_size;
+	if (cursor < end)
+		watch_range(now, cursor, end);
+	cursor = end < g_size ? end : 0;
 }

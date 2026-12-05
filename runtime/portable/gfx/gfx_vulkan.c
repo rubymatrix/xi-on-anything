@@ -79,6 +79,10 @@
 
 #include "../cachedir.h"
 #include "../gfx.h"
+#if defined(GFX_QUEUE)
+#define GFX_QUEUE_IMPL
+#include "gfx_queue.h"
+#endif
 #include "gfx_fx.h"
 #include "gfx_key.h"
 #include "gfx_msl.h"
@@ -266,6 +270,8 @@ static uint64_t g_submits;
 static Frame g_frames[FRAMES];
 static uint32_t g_frame;
 static uint64_t g_serial = 1; /* the frame being recorded */
+static _Atomic uint64_t g_serial_pub = 1;
+static _Atomic int g_dev_ready;
 static uint64_t g_completed; /* the last frame the GPU finished */
 static int g_frame_open;
 static VkCommandBuffer g_cb; /* the frame's commands being recorded */
@@ -321,7 +327,7 @@ static VkPipelineLayout g_layout, g_util_layout;
 static VkPipelineCache g_vkcache;
 static VkBuffer g_dummy;
 static VmaAllocation g_dummy_mem;
-static GfxTex *g_dummy2d, *g_dummycube;
+static GfxTex *g_dummy2d, *g_white2d, *g_dummycube;
 static VkSampler g_lin_samp, g_near_samp,
 	g_cmp_samp; /* the fixed samplers (gfx_init) */
 
@@ -357,9 +363,8 @@ static struct {
 
 /*
  * Pushed descriptors and last uniform block for draw_encode. valid resets with
- * g_dyn.valid whenever another pipeline layout or pass runs. last_u stays
- * valid for the whole frame (g_serial) since the upload ring lives until
- * submit.
+ * g_dyn.valid whenever another pipeline layout or pass runs. The last ring
+ * slice stays valid for the whole frame (g_serial) and is reused by u_gen.
  */
 static struct {
 	int valid;
@@ -369,10 +374,10 @@ static struct {
 	VkDescriptorImageInfo tex[8];
 	uint8_t tex_set;
 	uint64_t last_u_serial;
+	uint64_t last_u_gen;
 	size_t last_u_need;
 	VkBuffer last_u_buf;
 	VkDeviceSize last_u_off;
-	GfxU last_u;
 } g_draw_desc;
 
 static SDL_Window *g_window;
@@ -459,13 +464,14 @@ static Map g_pipes, g_samplers;
 int gfx_profiling;
 
 typedef struct Prof {
-	uint64_t frames, draws, bytes, pipelines, front_ns, draw_ns, sem_ns,
-		acquire_ns, present_ns, since_ns;
-	uint64_t skips[GFX_NSKIPS];
+	uint64_t frames, draws, bytes, pipelines, draw_ns, sem_ns, acquire_ns,
+		present_ns, since_ns;
 	uint64_t shim_ns, probe_ns;
 } Prof;
 
 static Prof g_prof;
+static _Atomic uint64_t g_prof_front_ns;
+static _Atomic uint64_t g_prof_skips[GFX_NSKIPS];
 static pthread_t g_present_thread;
 
 uint64_t gfx_now_ns(void)
@@ -477,12 +483,13 @@ uint64_t gfx_now_ns(void)
 
 void gfx_prof_front(uint64_t ns)
 {
-	g_prof.front_ns += ns;
+	atomic_fetch_add_explicit(&g_prof_front_ns, ns, memory_order_relaxed);
 }
 void gfx_prof_skip(int reason)
 {
 	if (reason >= 0 && reason < GFX_NSKIPS)
-		g_prof.skips[reason]++;
+		atomic_fetch_add_explicit(&g_prof_skips[reason], 1,
+					  memory_order_relaxed);
 }
 
 void gfx_prof_shim(uint64_t ns)
@@ -503,8 +510,9 @@ static void prof_frame(uint64_t present_start)
 		return;
 	double f = (double)g_prof.frames, ms = 1e-6 / f;
 	double frame = (double)(now - g_prof.since_ns) * ms;
-	double front = (double)g_prof.front_ns * ms,
-	       enc = (double)g_prof.draw_ns * ms;
+	uint64_t front_ns = atomic_exchange_explicit(&g_prof_front_ns, 0,
+						     memory_order_relaxed);
+	double front = (double)front_ns * ms, enc = (double)g_prof.draw_ns * ms;
 	double sem = (double)g_prof.sem_ns * ms,
 	       acq = (double)g_prof.acquire_ns * ms,
 	       pres = (double)g_prof.present_ns * ms;
@@ -521,11 +529,16 @@ static void prof_frame(uint64_t present_start)
 		"pipeline not ready", "no target"
 	};
 	int any = 0;
-	for (int i = 0; i < GFX_NSKIPS; ++i)
-		if (g_prof.skips[i])
+
+	for (int i = 0; i < GFX_NSKIPS; ++i) {
+		uint64_t sk = atomic_exchange_explicit(&g_prof_skips[i], 0,
+						       memory_order_relaxed);
+
+		if (sk)
 			fprintf(stderr, "%s%s %llu",
 				any++ ? ", " : "[gfx]   skipped draws (2 s): ",
-				WHY[i], (unsigned long long)g_prof.skips[i]);
+				WHY[i], (unsigned long long)sk);
+	}
 	if (any)
 		fprintf(stderr, "\n");
 	memset(&g_prof, 0, sizeof g_prof);
@@ -918,6 +931,8 @@ static void frame_begin(void)
 	f->cur = 0;
 	f->serial = g_serial;
 	f->value = 0;
+	g_draw_desc.last_u_gen = 0;
+	g_draw_desc.last_u_serial = 0;
 	g_frame_open = 1;
 }
 
@@ -1060,6 +1075,11 @@ static uint32_t bindless_tex(GfxTex *t)
 	vkUpdateDescriptorSets(g_dev, 1, &w, 0, NULL);
 	t->bindless = slot;
 	return slot;
+}
+
+static inline uint32_t bindless_tex_fast(GfxTex *t)
+{
+	return t && t->bindless ? t->bindless : bindless_tex(t);
 }
 
 static uint32_t bindless_samp_reg(VkSampler s)
@@ -1434,6 +1454,13 @@ static void tex_sample(GfxTex *t)
 		       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
+static inline void tex_sample_fast(GfxTex *t)
+{
+	if (t && (t->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+		  (t->last_access & WRITE_ACCESS_BITS)))
+		tex_sample(t);
+}
+
 static int begin_pass(void);
 
 /*
@@ -1756,7 +1783,12 @@ void gfx_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 		size = b->size;
 	sun_cache_forget(
 		b->b); /* new contents: the cache's copy no longer matches */
+#if defined(GFX_QUEUE)
+	/* Queued uploads pass transient batch memory recycled after run. */
+	b->cpu = NULL, b->cpu_size = 0;
+#else
 	b->cpu = (const uint8_t *)data, b->cpu_size = size;
+#endif
 	if (b->up_last != g_serial)
 		b->up_prev = b->up_last, b->up_last = g_serial;
 	if (b->used > completed()) {
@@ -3121,17 +3153,17 @@ static VkPipeline pipeline_for(const PipeKey *k, const uint32_t *vs_tokens,
 	void *st;
 	VkPipeline p;
 
-	if (g_pipe_mru.n &&
-	    !memcmp(&g_pipe_mru.key[g_pipe_mru.ord[0]], k, sizeof(*k)))
-		return g_pipe_mru.pipe[g_pipe_mru.ord[0]];
 	h = gfx_key_hash(k, sizeof(*k));
-	for (uint8_t i = 1; i < g_pipe_mru.n; ++i) {
+	for (uint8_t i = 0; i < g_pipe_mru.n; ++i) {
 		uint8_t s = g_pipe_mru.ord[i];
 
 		if (g_pipe_mru.hash[s] == h &&
 		    !memcmp(&g_pipe_mru.key[s], k, sizeof(*k))) {
-			memmove(&g_pipe_mru.ord[1], &g_pipe_mru.ord[0], i);
-			g_pipe_mru.ord[0] = s;
+			if (i) {
+				memmove(&g_pipe_mru.ord[1], &g_pipe_mru.ord[0],
+					i);
+				g_pipe_mru.ord[0] = s;
+			}
 			return g_pipe_mru.pipe[s];
 		}
 	}
@@ -3176,25 +3208,84 @@ static uint8_t topo_class(uint32_t prim)
 							       2;
 }
 
+/*
+ * Two-way set-associative pipeline cache keyed by GfxDraw.pipe_gen and target
+ * state. Skips PipeKey construction and hashing on repeated front-end states.
+ */
+enum { PIPE_GEN_SETS = 32 };
+struct pipe_gen_ent {
+	uint64_t gen;
+	VkPipeline pipe;
+	uint32_t color, depth, flags;
+};
+static struct pipe_gen_ent g_pipe_gen[PIPE_GEN_SETS][2];
+
 static VkPipeline pipeline(const GfxDraw *d, GfxTex *depth, int *water)
 {
+	uint32_t color = (uint32_t)g_rt->vf;
+	uint32_t dfmt = depth ? (uint32_t)depth->vf : 0;
+	uint8_t has_st = depth && depth->has_stencil ? 1 : 0;
+	uint8_t x8 = (uint8_t)g_rt->x8;
+	uint8_t topo = topo_class(d->prim);
+	uint8_t fill = (uint8_t)(d->fill == 2 && topo == 2 && g_has_lines);
+	uint8_t pixel = 0;
+	uint8_t wmode = (uint8_t)*water;
+	uint32_t flags;
+	struct pipe_gen_ent *set = NULL;
 	PipeKey k;
-	memset(&k, 0, sizeof k);
-	k.lib.vs = d->vs, k.lib.fs = d->fs, k.pipe = d->pipe;
-	k.lib.vs.water = *water == 1,
-	k.lib.fs.water = (uint8_t)*water; /* water_mode */
+	VkPipeline p;
+
 	/* The world's lit draws are lit per pixel (gfx_msl.c pixel_lit). */
 	if (g_fxs.fx != 0.0f && g_fxs.light != 0.0f && d->vs.lighting &&
 	    !d->vs.rhw && !d->vs.prog && !d->vs.flat)
-		k.lib.vs.pixel = g_fxs.light >= 2.0f ? 2 : 1;
-	k.color = (uint32_t)g_rt->vf;
-	k.depth = depth ? (uint32_t)depth->vf : 0;
-	k.stencil = depth && depth->has_stencil ? k.depth : 0;
-	k.x8 = (uint8_t)g_rt->x8;
-	k.topo = topo_class(d->prim);
-	k.fill = d->fill == 2 && k.topo == 2 && g_has_lines;
-	VkPipeline p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
-	if (!p && k.lib.vs.pixel) {
+		pixel = g_fxs.light >= 2.0f ? 2 : 1;
+	flags = (uint32_t)has_st | ((uint32_t)x8 << 1) | ((uint32_t)topo << 2) |
+		((uint32_t)fill << 4) | ((uint32_t)wmode << 5) |
+		((uint32_t)pixel << 7);
+	if (d->pipe_gen) {
+		uint64_t h = d->pipe_gen ^ ((uint64_t)color << 11) ^
+			     ((uint64_t)dfmt << 22) ^ ((uint64_t)flags << 33);
+		uint32_t idx = (uint32_t)((h * 0x9E3779B97F4A7C15ull) >> 59);
+
+		set = g_pipe_gen[idx];
+		if (set[0].gen == d->pipe_gen && set[0].color == color &&
+		    set[0].depth == dfmt && set[0].flags == flags)
+			return set[0].pipe;
+		if (set[1].gen == d->pipe_gen && set[1].color == color &&
+		    set[1].depth == dfmt && set[1].flags == flags) {
+			struct pipe_gen_ent tmp = set[1];
+
+			set[1] = set[0];
+			set[0] = tmp;
+			return tmp.pipe;
+		}
+	}
+	memset(&k, 0, sizeof(k));
+	k.lib.vs = d->vs;
+	k.lib.fs = d->fs;
+	k.pipe = d->pipe;
+	k.lib.vs.water = wmode == 1;
+	k.lib.fs.water = wmode;
+	k.lib.vs.pixel = pixel;
+	k.color = color;
+	k.depth = dfmt;
+	k.stencil = has_st ? dfmt : 0;
+	k.x8 = x8;
+	k.topo = topo;
+	k.fill = fill;
+	p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
+	if (p) {
+		if (set) {
+			set[1] = set[0];
+			set[0].gen = d->pipe_gen;
+			set[0].pipe = p;
+			set[0].color = color;
+			set[0].depth = dfmt;
+			set[0].flags = flags;
+		}
+		return p;
+	}
+	if (k.lib.vs.pixel) {
 		/*
 		 * Per-pixel lighting still building: light per vertex
 		 * meanwhile.
@@ -3204,7 +3295,8 @@ static VkPipeline pipeline(const GfxDraw *d, GfxTex *depth, int *water)
 	}
 	if (!p && *water) {
 		/* Water still building: draw it as the game did meanwhile. */
-		k.lib.vs.water = k.lib.fs.water = 0, *water = 0;
+		k.lib.vs.water = k.lib.fs.water = 0;
+		*water = 0;
 		p = pipeline_for(&k, d->vs_tokens, d->ps_tokens);
 	}
 	return p;
@@ -3260,9 +3352,9 @@ static uint64_t sampler_pack_key(const GfxSampler *k)
 	       (ml << 24) | (lc << 32);
 }
 
-static VkSampler sampler_ex(const GfxSampler *k, uint32_t *bindless_id)
+static VkSampler sampler_by_key(const GfxSampler *k, uint64_t pk,
+				uint32_t *bindless_id)
 {
-	uint64_t pk = sampler_pack_key(k);
 	uint32_t slot = (uint32_t)((pk * 0x9E3779B97F4A7C15ull) >> 58) &
 			(SAMP_DM_SIZE - 1);
 	struct samp_entry *e;
@@ -3321,6 +3413,11 @@ static VkSampler sampler_ex(const GfxSampler *k, uint32_t *bindless_id)
 	if (bindless_id)
 		*bindless_id = e->bindless;
 	return e->s;
+}
+
+static VkSampler sampler_ex(const GfxSampler *k, uint32_t *bindless_id)
+{
+	return sampler_by_key(k, sampler_pack_key(k), bindless_id);
 }
 
 static VkSampler sampler(const GfxSampler *k)
@@ -3753,8 +3850,13 @@ static int draw_clip0(const GfxDraw *d, float out[4])
 			const uint8_t *p = b->cpu ? b->cpu :
 						    (const uint8_t *)b->p;
 			uint32_t n = b->cpu ? b->cpu_size : b->size;
-			base[s] = p + d->buf_off[s],
-			have[s] = n > d->buf_off[s] ? n - d->buf_off[s] : 0;
+
+			if (p) {
+				base[s] = p + d->buf_off[s];
+				have[s] = n > d->buf_off[s] ?
+						  n - d->buf_off[s] :
+						  0;
+			}
 		} else if (d->data[s])
 			base[s] = (const uint8_t *)d->data[s],
 			have[s] = d->size[s];
@@ -3842,7 +3944,7 @@ static void draw_encode(const GfxDraw *d)
 
 		if (wanted && t && t != g_rt && t->use != GFX_USE_DEPTH &&
 		    !fsr[i])
-			tex_sample(t);
+			tex_sample_fast(t);
 	}
 	if (!begin_pass()) {
 		gfx_prof_skip(GFX_SKIP_NO_TARGET);
@@ -4032,30 +4134,19 @@ static void draw_encode(const GfxDraw *d)
 			if (d->vs.el[r].used && rem[d->vs.el[r].stream])
 				adj_off[r] += (int32_t)rem[d->vs.el[r].stream];
 	}
-	u_same = g_draw_desc.last_u_serial == g_serial &&
+	u_same = d->u_gen && !any_rem &&
+		 g_draw_desc.last_u_serial == g_serial &&
+		 g_draw_desc.last_u_gen == d->u_gen &&
 		 g_draw_desc.last_u_need >= need;
-	if (u_same) {
-		if (!any_rem)
-			u_same = !memcmp(&g_draw_desc.last_u, &d->u, need);
-		else
-			u_same = !memcmp(&g_draw_desc.last_u, &d->u, off_pos) &&
-				 !memcmp(g_draw_desc.last_u.offset, adj_off,
-					 sizeof(adj_off)) &&
-				 (need <= off_end ||
-				  !memcmp((const uint8_t *)&g_draw_desc.last_u +
-						  off_end,
-					  (const uint8_t *)&d->u + off_end,
-					  need - off_end));
-	}
 	if (u_same) {
 		ub = g_draw_desc.last_u_buf;
 		uoff = g_draw_desc.last_u_off;
 	} else {
 		GfxU *u = (GfxU *)ring_ubo(need, sizeof(GfxU), &ub, &uoff);
 
-		if (!any_rem)
+		if (!any_rem) {
 			memcpy(u, &d->u, need);
-		else {
+		} else {
 			memcpy(u, &d->u, off_pos);
 			memcpy((uint8_t *)u + off_pos, adj_off,
 			       sizeof(adj_off));
@@ -4064,10 +4155,7 @@ static void draw_encode(const GfxDraw *d)
 				       (const uint8_t *)&d->u + off_end,
 				       need - off_end);
 		}
-		memcpy(&g_draw_desc.last_u, &d->u, need);
-		if (any_rem)
-			memcpy(g_draw_desc.last_u.offset, adj_off,
-			       sizeof(adj_off));
+		g_draw_desc.last_u_gen = any_rem ? 0 : d->u_gen;
 		g_draw_desc.last_u_serial = g_serial;
 		g_draw_desc.last_u_need = need;
 		g_draw_desc.last_u_buf = ub;
@@ -4076,7 +4164,10 @@ static void draw_encode(const GfxDraw *d)
 	if (rec) {
 		rec->ub = ub;
 		rec->uoff = uoff;
-		memcpy(&g_caster_u[g_ncasters - 1], &g_draw_desc.last_u, need);
+		memcpy(&g_caster_u[g_ncasters - 1], &d->u, need);
+		if (any_rem)
+			memcpy(g_caster_u[g_ncasters - 1].offset, adj_off,
+			       sizeof(adj_off));
 	}
 	bi[0] = (VkDescriptorBufferInfo){ ub, uoff, sizeof(GfxU) };
 	if (!dvalid || g_draw_desc.u.buffer != ub ||
@@ -5214,10 +5305,14 @@ void gfx_set_moghouse(int in)
  * The last frame the sun's shadows were drawn at a quarter or more of a day's
  * strength (scene_fx)
  */
-static uint64_t g_sun_shown;
+static _Atomic uint64_t g_sun_shown;
 int gfx_sun_shadows_shown(void)
 {
-	return g_sun_shown && g_serial - g_sun_shown <= 30;
+	uint64_t sh = atomic_load_explicit(&g_sun_shown, memory_order_relaxed);
+	uint64_t ser =
+		atomic_load_explicit(&g_serial_pub, memory_order_relaxed);
+
+	return sh && ser >= sh && ser - sh <= 30;
 }
 float gfx_sun_prime(float *center)
 {
@@ -8671,7 +8766,7 @@ int gfx_sdf_supported(void)
 
 int gfx_world_supported(void)
 {
-	return g_dev != VK_NULL_HANDLE;
+	return atomic_load_explicit(&g_dev_ready, memory_order_acquire) != 0;
 }
 
 void gfx_world_time(int pass)
@@ -8859,7 +8954,13 @@ static struct {
 	uint32_t nitems, capitems;
 	uint32_t lnch;
 	uint64_t lserial;
-	/* Last palette and state upload from gfx_chars_draw for reuse */
+	/*
+	 * Frame-ring palette and state slices kept across batches until
+	 * shadow_frame_end runs at frame end.
+	 */
+	uint64_t lc_serial;
+	VkDescriptorBufferInfo lc_pal_bi, lc_st_bi;
+	/* Last palette and state upload from gfx_shadow_begin for reuse */
 	uint64_t saved_serial;
 	const float *saved_pal_ptr;
 	const GfxCharState *saved_st_ptr;
@@ -8964,6 +9065,10 @@ static void char_lag(const GfxCharFrame *cf, const GfxCharItem *it, float d[4])
  */
 static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 {
+	uint64_t last_pk = 0;
+	VkSampler last_sp = VK_NULL_HANDLE;
+	uint32_t last_sid = 0;
+
 	if (g_shd.nitems + (cf->nitem - from) > g_shd.capitems)
 		g_shd.capitems = (g_shd.nitems + (cf->nitem - from)) * 2,
 		g_shd.items = (ShItem *)realloc(
@@ -8971,6 +9076,7 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 	for (uint32_t i = from; i < cf->nitem; ++i) {
 		const GfxCharItem *it = &cf->item[i];
 		uint32_t ic = 1;
+		uint64_t pk;
 		ShItem *o;
 
 		if (!it->vb || !it->uv || !it->ib || !it->tex || !it->count ||
@@ -8986,8 +9092,14 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 		o = &g_shd.items[g_shd.nitems++];
 		o->vb = it->vb->b, o->uv = it->uv->b, o->ib = it->ib->b,
 		o->tex = it->tex->view;
-		o->tex_id = bindless_tex(it->tex);
-		o->samp = sampler_ex(&it->samp, &o->samp_id);
+		o->tex_id = bindless_tex_fast(it->tex);
+		pk = sampler_pack_key(&it->samp);
+		if (pk != last_pk) {
+			last_sp = sampler_by_key(&it->samp, pk, &last_sid);
+			last_pk = pk;
+		}
+		o->samp = last_sp;
+		o->samp_id = last_sid;
 		o->inst_count = ic;
 		o->index_size = it->index_size, o->first = it->first,
 		o->count = it->count, o->prim = it->prim;
@@ -9384,6 +9496,10 @@ static uint32_t shadow_zone(const GfxShadowFrame *f)
 		uint32_t no = 0;
 		VkDescriptorBufferInfo none = { 0 };
 
+		uint64_t last_pk = 0;
+		VkSampler last_sp = VK_NULL_HANDLE;
+		uint32_t last_sid = 0;
+
 		if (f->nitem > ocap) {
 			ocap = f->nitem < 1024 ? 1024 : f->nitem * 2;
 			ord = (struct sort_key *)realloc(ord,
@@ -9391,15 +9507,16 @@ static uint32_t shadow_zone(const GfxShadowFrame *f)
 		}
 		for (uint32_t i = 0; i < f->nitem; ++i) {
 			const GfxWorldItem *it = &f->item[i];
+			GfxTex *tex = it->tex ? it->tex : g_white2d;
 			int at;
 			uint64_t vb_h, tid;
 
 			if (!it->vb || !it->count || it->inst >= f->nworld)
 				continue;
-			at = (it->flags & GFX_WORLD_ATEST) && it->tex &&
-			     it->tex->type == GFX_TEX_2D;
+			at = (it->flags & GFX_WORLD_ATEST) && tex &&
+			     tex->type == GFX_TEX_2D;
 			vb_h = ((uintptr_t)it->vb->b >> 4) & 0xffffffffull;
-			tid = at ? (uint64_t)bindless_tex(it->tex) : 0;
+			tid = at ? (uint64_t)bindless_tex_fast(tex) : 0;
 			ord[no].key = ((uint64_t)at << 62) |
 				      ((uint64_t)(it->prim == GFX_TRIANGLESTRIP)
 				       << 61) |
@@ -9412,22 +9529,30 @@ static uint32_t shadow_zone(const GfxShadowFrame *f)
 			   VK_NULL_HANDLE);
 		for (uint32_t k = 0; k < no; ++k) {
 			const GfxWorldItem *it = &f->item[ord[k].idx];
-			int at = (it->flags & GFX_WORLD_ATEST) && it->tex &&
-				 it->tex->type == GFX_TEX_2D;
+			GfxTex *tex = it->tex ? it->tex : g_white2d;
+			int at = (it->flags & GFX_WORLD_ATEST) && tex &&
+				 tex->type == GFX_TEX_2D;
 			uint32_t tid = 0, sid = 0;
 			VkSampler sp = VK_NULL_HANDLE;
 
 			if (at) {
-				it->tex->used = g_serial;
-				it->tex->rec = g_cb_index;
-				tid = bindless_tex(it->tex);
-				sp = sampler_ex(&it->samp, &sid);
+				uint64_t pk = sampler_pack_key(&it->samp);
+
+				tex->used = g_serial;
+				tex->rec = g_cb_index;
+				tid = bindless_tex_fast(tex);
+				if (pk != last_pk) {
+					last_sp = sampler_by_key(&it->samp, pk,
+								 &last_sid);
+					last_pk = pk;
+				}
+				sp = last_sp;
+				sid = last_sid;
 			}
 			it->vb->used = g_serial;
 			cast_zone(&c, it->vb->b,
-				  at ? it->tex->view : VK_NULL_HANDLE, sp, tid,
-				  sid, it->inst, it->first, it->count,
-				  it->prim);
+				  at ? tex->view : VK_NULL_HANDLE, sp, tid, sid,
+				  it->inst, it->first, it->count, it->prim);
 		}
 	}
 	pass_close(ts);
@@ -9604,23 +9729,45 @@ static void shadow_frame_end(void)
 			memcpy(g_shd.lag.at[h], g_shd.items[i].at, 12);
 		}
 	}
-	cmd();
-	{
-		const GfxCharFrame *cf = &g_shd.lc;
-		VkDescriptorBufferInfo pal, st;
+	/*
+	 * Sort character casters once by topology, buffers, and texture so
+	 * every cascade layer and lamp cube face reuses bindings across actors.
+	 */
+	if (g_shd.nitems > 1) {
+		static struct sort_key *sord;
+		static ShItem *stmp;
+		static uint32_t scap;
 
-		if (g_shd.saved_serial == g_serial &&
-		    g_shd.saved_pal_ptr == cf->palette &&
-		    g_shd.saved_nbones == cf->nbones &&
-		    g_shd.saved_st_ptr == cf->state &&
-		    g_shd.saved_nstate == cf->nstate) {
-			pal = g_shd.saved_pal_bi;
-			st = g_shd.saved_st_bi;
-		} else {
-			pal = ring_put(cf->palette, (size_t)cf->nbones * 64);
-			st = ring_put(cf->state, (size_t)cf->nstate *
-							 sizeof(GfxCharState));
+		if (g_shd.nitems > scap) {
+			scap = g_shd.nitems < 512 ? 512 : g_shd.nitems * 2;
+			sord = (struct sort_key *)realloc(sord,
+							  scap * sizeof(*sord));
+			stmp = (ShItem *)realloc(stmp, scap * sizeof(*stmp));
 		}
+		for (uint32_t i = 0; i < g_shd.nitems; ++i) {
+			const ShItem *it = &g_shd.items[i];
+			uint64_t vbh = ((uintptr_t)it->vb >> 4) & 0xffffffull;
+			uint64_t uvh = ((uintptr_t)it->uv >> 4) & 0xfffull;
+			uint64_t ibh = ((uintptr_t)it->ib >> 4) & 0x3fffull;
+
+			sord[i].key = ((uint64_t)(it->prim == GFX_TRIANGLESTRIP)
+				       << 63) |
+				      (vbh << 39) | (uvh << 27) | (ibh << 13) |
+				      (it->tex_id & 0x1fffull);
+			sord[i].idx = i;
+		}
+		sort_keys(sord, g_shd.nitems);
+		for (uint32_t i = 0; i < g_shd.nitems; ++i)
+			stmp[i] = g_shd.items[sord[i].idx];
+		memcpy(g_shd.items, stmp, g_shd.nitems * sizeof(*stmp));
+	}
+	cmd();
+	if (g_shd.lc_serial == g_serial && g_shd.lc_pal_bi.buffer &&
+	    g_shd.lc_st_bi.buffer) {
+		const GfxCharFrame *cf = &g_shd.lc;
+		VkDescriptorBufferInfo pal = g_shd.lc_pal_bi;
+		VkDescriptorBufferInfo st = g_shd.lc_st_bi;
+
 		shadow_chars_pass(cf, pal, st, f->cam, g_shd.cmap,
 				  &g_shd.cmap_dirty,
 				  (const float (*)[16])g_shd.lag.cm, n, reach);
@@ -9724,11 +9871,58 @@ void gfx_shadow_begin(const GfxShadowFrame *f)
 			}
 		}
 		g_shd.cdone = f->chars->nitem;
-		g_shd.lf = *f, g_shd.lc = *f->chars, g_shd.lf.chars = &g_shd.lc,
-		g_shd.lnch = nch, g_shd.lserial = g_serial;
-	} else if (f->chars && g_shd.lserial == g_serial)
-		g_shd.lc =
-			*f->chars; /* (the frame's characters so far, in arrays the host may have grown since) */
+		g_shd.lf = *f;
+		g_shd.lf.world = NULL;
+		g_shd.lf.item = NULL;
+		g_shd.lc = *f->chars;
+		g_shd.lc.palette = NULL;
+		g_shd.lc.state = NULL;
+		g_shd.lc.item = NULL;
+		g_shd.lc.env = NULL;
+		g_shd.lf.chars = &g_shd.lc;
+		g_shd.lnch = nch;
+		g_shd.lserial = g_serial;
+		if (f->chars->nbones && f->chars->nstate && f->chars->palette &&
+		    f->chars->state) {
+			g_shd.lc_pal_bi =
+				ring_put(f->chars->palette,
+					 (size_t)f->chars->nbones * 64);
+			g_shd.lc_st_bi = ring_put(f->chars->state,
+						  (size_t)f->chars->nstate *
+							  sizeof(GfxCharState));
+			g_shd.lc_serial = g_serial;
+			g_shd.saved_serial = g_serial;
+			g_shd.saved_pal_ptr = f->chars->palette;
+			g_shd.saved_st_ptr = f->chars->state;
+			g_shd.saved_nbones = f->chars->nbones;
+			g_shd.saved_nstate = f->chars->nstate;
+			g_shd.saved_pal_bi = g_shd.lc_pal_bi;
+			g_shd.saved_st_bi = g_shd.lc_st_bi;
+		}
+	} else if (f->chars && g_shd.lserial == g_serial) {
+		g_shd.lc = *f->chars;
+		g_shd.lc.palette = NULL;
+		g_shd.lc.state = NULL;
+		g_shd.lc.item = NULL;
+		g_shd.lc.env = NULL;
+		if (f->chars->nbones && f->chars->nstate && f->chars->palette &&
+		    f->chars->state) {
+			g_shd.lc_pal_bi =
+				ring_put(f->chars->palette,
+					 (size_t)f->chars->nbones * 64);
+			g_shd.lc_st_bi = ring_put(f->chars->state,
+						  (size_t)f->chars->nstate *
+							  sizeof(GfxCharState));
+			g_shd.lc_serial = g_serial;
+			g_shd.saved_serial = g_serial;
+			g_shd.saved_pal_ptr = f->chars->palette;
+			g_shd.saved_st_ptr = f->chars->state;
+			g_shd.saved_nbones = f->chars->nbones;
+			g_shd.saved_nstate = f->chars->nstate;
+			g_shd.saved_pal_bi = g_shd.lc_pal_bi;
+			g_shd.saved_st_bi = g_shd.lc_st_bi;
+		}
+	}
 	if (f->redraw >= 0 && f->redraw < (int32_t)nc)
 		shadow_zone(f); /* between the game's draws; resumed after */
 	/* The characters' layers they read: last frame's, if it drew them */
@@ -9910,6 +10104,8 @@ static struct {
 	GfxTex *irr, *dis;
 	RtBuf ps, pc, rb;
 	int clear; /* ps and pc zeroed before the next update */
+	int scrolled; /* last_base holds the grid origin already scrolled */
+	int32_t last_base[3];
 	uint32_t quality;
 	uint32_t failed; /* qualities that failed, a bit each: not retried */
 	uint64_t updated; /* the frame they were last traced */
@@ -10102,7 +10298,7 @@ static const char SAO_GLSL[] =
 	"  for (int r = 0; r < nr; ++r) {\n"
 	"    float u1 = fract(n0 + float(r) / float(nr)), u2 = fract(n1 + float(r) * 0.618034);\n" /* cosine-weighted */
 	"    float sr = sqrt(u1), ph = 6.2831853 * u2;\n"
-	"    vec3 d = normalize(T * (sr * cos(ph)) + B * (sr * sin(ph)) + Nw * sqrt(max(1.0 - u1, 0.0)));\n"
+	"    vec3 d = T * (sr * cos(ph)) + B * (sr * sin(ph)) + Nw * sqrt(max(1.0 - u1, 0.0));\n"
 	"    rayQueryEXT q;\n"
 	"    rayQueryInitializeEXT(q, gas, gl_RayFlagsOpaqueEXT, 0xFFu, o, 0.0, d, R);\n"
 	"    while (rayQueryProceedEXT(q)) {}\n"
@@ -10733,25 +10929,45 @@ static void lamp_zone_collect(const GfxWorldFrame *f)
 	for (uint32_t i = 0; i < f->ninst; ++i)
 		memcpy(g_lamps.zw[base + i], f->inst[i].world, 64);
 	g_lamps.nzw += f->ninst;
+	uint64_t last_pk = 0;
+	VkSampler last_sp = VK_NULL_HANDLE;
+	uint32_t last_sid = 0;
+
 	for (uint32_t i = 0; i < f->nitem; ++i) {
 		const GfxWorldItem *it = &f->item[i];
+		GfxTex *tex;
+		LampZoneItem *o;
+		int at;
+
 		if (!it->vb || !it->count || it->inst >= f->ninst ||
 		    (it->flags & GFX_WORLD_BLEND))
 			continue;
-		LampZoneItem *o = &g_lamps.zi[g_lamps.nzi++];
-		int at = (it->flags & GFX_WORLD_ATEST) && it->tex &&
-			 it->tex->type == GFX_TEX_2D;
+		tex = it->tex ? it->tex : g_white2d;
+		o = &g_lamps.zi[g_lamps.nzi++];
+		at = (it->flags & GFX_WORLD_ATEST) && tex &&
+		     tex->type == GFX_TEX_2D;
 		o->vb = it->vb->b;
-		o->tex = at ? it->tex->view : VK_NULL_HANDLE;
-		o->tex_id = at ? bindless_tex(it->tex) : 0;
+		o->tex = at ? tex->view : VK_NULL_HANDLE;
+		o->tex_id = at ? bindless_tex_fast(tex) : 0;
 		o->samp_id = 0;
-		o->samp = at ? sampler_ex(&it->samp, &o->samp_id) :
-			       VK_NULL_HANDLE;
+		if (at) {
+			uint64_t pk = sampler_pack_key(&it->samp);
+
+			if (pk != last_pk) {
+				last_sp = sampler_by_key(&it->samp, pk,
+							 &last_sid);
+				last_pk = pk;
+			}
+			o->samp = last_sp;
+			o->samp_id = last_sid;
+		} else {
+			o->samp = VK_NULL_HANDLE;
+		}
 		o->first = it->first, o->count = it->count, o->prim = it->prim,
 		o->inst = base + it->inst;
 		it->vb->used = g_serial;
 		if (at)
-			it->tex->used = g_serial;
+			tex->used = g_serial;
 	}
 }
 
@@ -11243,9 +11459,19 @@ int gfx_world_draw(const GfxWorldFrame *f)
 		tex_sample(g_lamps.zlsm);
 		tex_sample(g_lamps.dummy);
 	}
-	for (uint32_t i = 0; i < f->nitem; ++i)
-		if (f->item[i].tex && f->item[i].tex->type == GFX_TEX_2D)
-			tex_sample(f->item[i].tex);
+	{
+		GfxTex *prev = NULL;
+
+		for (uint32_t i = 0; i < f->nitem; ++i) {
+			GfxTex *t = f->item[i].tex;
+
+			if (t && t != prev) {
+				prev = t;
+				if (t->type == GFX_TEX_2D)
+					tex_sample_fast(t);
+			}
+		}
+	}
 	if (!begin_pass()) {
 		g_pass_next = -1;
 		return 0;
@@ -11288,6 +11514,9 @@ int gfx_world_draw(const GfxWorldFrame *f)
 		VkBuffer last_vb = VK_NULL_HANDLE;
 		VkImageView last_tex = VK_NULL_HANDLE;
 		VkSampler last_samp = VK_NULL_HANDLE;
+		uint64_t last_pk = 0;
+		VkSampler last_sp = VK_NULL_HANDLE;
+		uint32_t last_sid = 0;
 
 		desc_write(&w[0], W_FRAME, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 			   &bi[0], NULL);
@@ -11316,10 +11545,11 @@ int gfx_world_draw(const GfxWorldFrame *f)
 		}
 		for (uint32_t i = 0; i < f->nitem; ++i) {
 			const GfxWorldItem *it = &f->item[i];
+			GfxTex *tex = it->tex ? it->tex : g_white2d;
 			uint32_t run_start;
 
-			if (!it->vb || !it->tex || !it->count ||
-			    it->tex->type != GFX_TEX_2D)
+			if (!it->vb || !tex || !it->count ||
+			    tex->type != GFX_TEX_2D)
 				continue;
 			if (it->flags & GFX_WORLD_BLEND) {
 				ord[no].key = 0;
@@ -11329,10 +11559,11 @@ int gfx_world_draw(const GfxWorldFrame *f)
 			run_start = no;
 			while (i < f->nitem) {
 				const GfxWorldItem *q = &f->item[i];
+				GfxTex *qt = q->tex ? q->tex : g_white2d;
 				uint64_t at, c, stp, vbh, tid;
 
-				if (!q->vb || !q->tex || !q->count ||
-				    q->tex->type != GFX_TEX_2D) {
+				if (!q->vb || !qt || !q->count ||
+				    qt->type != GFX_TEX_2D) {
 					++i;
 					continue;
 				}
@@ -11348,8 +11579,8 @@ int gfx_world_draw(const GfxWorldFrame *f)
 				vbh = ((uintptr_t)q->vb->b >> 4) &
 				      0xffffffffull;
 				tid = g_has_bindless ?
-					      (uint64_t)bindless_tex(q->tex) :
-					      (((uintptr_t)q->tex >> 4) &
+					      (uint64_t)bindless_tex_fast(qt) :
+					      (((uintptr_t)qt >> 4) &
 					       0xfffffull);
 				ord[no].key = (at << 62) | (c << 60) |
 					      (stp << 59) | (vbh << 20) |
@@ -11361,25 +11592,27 @@ int gfx_world_draw(const GfxWorldFrame *f)
 		}
 		for (uint32_t k = 0; k < no; ++k) {
 			const GfxWorldItem *it = &f->item[ord[k].idx];
+			GfxTex *tex = it->tex ? it->tex : g_white2d;
 			int blend = (it->flags & GFX_WORLD_BLEND) != 0;
 			int at = (it->flags & GFX_WORLD_ATEST) != 0;
-			int pk = blend << 1 | at;
+			int pk_idx = blend << 1 | at;
 			VkPipeline p;
 			int c, zb, strip;
 			GfxSampler sk;
-			uint32_t sid = 0, tid, inw = 0;
+			uint64_t spk;
+			uint32_t sid, tid, inw = 0;
 			VkSampler sp;
 			VkWriteDescriptorSet iw[2];
 			VkDescriptorImageInfo ii;
 			uint32_t dc[4];
 
-			if (!(found >> pk & 1)) {
-				pipes[pk] = world_pipeline(
+			if (!(found >> pk_idx & 1)) {
+				pipes[pk_idx] = world_pipeline(
 					0, wk | (at ? WK_ATEST : 0), sv, blend,
 					depth);
-				found |= 1u << pk;
+				found |= 1u << pk_idx;
 			}
-			p = pipes[pk];
+			p = pipes[pk_idx];
 			if (!p)
 				continue;
 			if (p != cur) {
@@ -11419,21 +11652,23 @@ int gfx_world_draw(const GfxWorldFrame *f)
 			sk.addr_u = sk.addr_v = sk.addr_w =
 				(it->flags & GFX_WORLD_CLAMP) ? 3 : 1;
 			if (g_fxs.fx != 0.0f && g_fxs.aniso > 1.0f &&
-			    it->tex->levels > 1 && it->tex->levels < 32 &&
+			    tex->levels > 1 && tex->levels < 32 &&
 			    sk.min >= 2 &&
-			    it->tex->filled == (1u << it->tex->levels) - 1) {
+			    tex->filled == (1u << tex->levels) - 1) {
 				sk.min = 3;
 				sk.mip = 2;
 				sk.max_aniso = (uint8_t)(g_fxs.aniso > 16.0f ?
 								 16.0f :
 								 g_fxs.aniso);
 			}
-			sp = sampler_ex(&sk, &sid);
-			tid = bindless_tex(it->tex);
-			ii = (VkDescriptorImageInfo){
-				sp, it->tex->view,
-				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			};
+			spk = sampler_pack_key(&sk);
+			if (spk != last_pk) {
+				last_sp = sampler_by_key(&sk, spk, &last_sid);
+				last_pk = spk;
+			}
+			sp = last_sp;
+			sid = last_sid;
+			tid = bindless_tex_fast(tex);
 			if (it->vb->b != last_vb) {
 				bi[3] = (VkDescriptorBufferInfo){
 					it->vb->b, 0, VK_WHOLE_SIZE
@@ -11444,10 +11679,14 @@ int gfx_world_draw(const GfxWorldFrame *f)
 				last_vb = it->vb->b;
 			}
 			if (!g_has_bindless &&
-			    (it->tex->view != last_tex || sp != last_samp)) {
+			    (tex->view != last_tex || sp != last_samp)) {
+				ii = (VkDescriptorImageInfo){
+					sp, tex->view,
+					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+				};
 				desc_write(&iw[inw++], W_TEX, COMB_SAMP_TYPE,
 					   NULL, &ii);
-				last_tex = it->tex->view;
+				last_tex = tex->view;
 				last_samp = sp;
 			}
 			if (inw)
@@ -11462,8 +11701,8 @@ int gfx_world_draw(const GfxWorldFrame *f)
 						   VK_SHADER_STAGE_FRAGMENT_BIT,
 					   0, sizeof(dc), dc);
 			it->vb->used = g_serial;
-			it->tex->used = g_serial;
-			it->tex->rec = g_cb_index;
+			tex->used = g_serial;
+			tex->rec = g_cb_index;
 			vkCmdDraw(cb, vertex_count(it->prim, it->count), 1,
 				  it->first, 0);
 			++drew;
@@ -11505,14 +11744,25 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		tex_sample(g_lamps.zlsm);
 		tex_sample(g_lamps.dummy);
 	}
-	for (uint32_t i = 0; i < f->nitem; ++i) {
-		if (f->item[i].tex && f->item[i].tex->type == GFX_TEX_2D)
-			tex_sample(f->item[i].tex);
-		if (f->item[i].env && f->item[i].env_tex &&
-		    f->item[i].env_tex != g_rt &&
-		    (f->item[i].env_tex->type == GFX_TEX_2D ||
-		     f->item[i].env_tex->type == GFX_TEX_CUBE))
-			tex_sample(f->item[i].env_tex);
+	{
+		GfxTex *prev = NULL, *prev_e = NULL;
+
+		for (uint32_t i = 0; i < f->nitem; ++i) {
+			GfxTex *t = f->item[i].tex;
+			GfxTex *et = f->item[i].env ? f->item[i].env_tex : NULL;
+
+			if (t && t != prev) {
+				prev = t;
+				if (t->type == GFX_TEX_2D)
+					tex_sample_fast(t);
+			}
+			if (et && et != prev_e) {
+				prev_e = et;
+				if (et != g_rt && (et->type == GFX_TEX_2D ||
+						   et->type == GFX_TEX_CUBE))
+					tex_sample_fast(et);
+			}
+		}
 	}
 	if (!begin_pass()) {
 		g_pass_next = -1;
@@ -11556,16 +11806,19 @@ int gfx_chars_draw(const GfxCharFrame *f)
 		 0,
 		 0 };
 
-	bi[0] = ring_put(f->palette, psz);
-	bi[1] = ring_put(f->state, ssz);
-	/* Keep palette/state ring slices so shadow_frame_end reuses them. */
-	g_shd.saved_serial = g_serial;
-	g_shd.saved_pal_ptr = f->palette;
-	g_shd.saved_st_ptr = f->state;
-	g_shd.saved_nbones = f->nbones;
-	g_shd.saved_nstate = f->nstate;
-	g_shd.saved_pal_bi = bi[0];
-	g_shd.saved_st_bi = bi[1];
+#if !defined(GFX_QUEUE)
+	if (g_shd.saved_serial == g_serial &&
+	    g_shd.saved_pal_ptr == f->palette &&
+	    g_shd.saved_nbones == f->nbones && g_shd.saved_st_ptr == f->state &&
+	    g_shd.saved_nstate == f->nstate) {
+		bi[0] = g_shd.saved_pal_bi;
+		bi[1] = g_shd.saved_st_bi;
+	} else
+#endif
+	{
+		bi[0] = ring_put(f->palette, psz);
+		bi[1] = ring_put(f->state, ssz);
+	}
 	desc_write(&w[nw++], W_INST, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bi[0],
 		   NULL);
 	desc_write(&w[nw++], W_LIGHTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -11606,140 +11859,214 @@ int gfx_chars_draw(const GfxCharFrame *f)
 	vkCmdSetDepthWriteEnable(cb, depth ? VK_TRUE : VK_FALSE);
 	vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
 	vkCmdSetDepthBias(cb, 0.0f, 0.0f, 0.0f);
-	for (uint32_t i = 0; i < f->nitem; ++i) {
-		const GfxCharItem *it = &f->item[i];
-		GfxTex *et;
-		int use_env, strip, ecube = 0;
-		VkPipeline p = p_plain;
-		uint32_t ic = 1, sid = 0, tid, esid = 0, etid = 0, inw = 0;
-		VkSampler sp, esp = VK_NULL_HANDLE;
-		VkWriteDescriptorSet iw[4];
-		VkDescriptorImageInfo ii[2];
-		VkIndexType itype;
+	{
+		static struct sort_key *ord;
+		static uint32_t ocap;
+		uint32_t no = 0;
+		uint64_t last_pk = 0, last_epk = 0;
+		VkSampler last_sp = VK_NULL_HANDLE, last_esp = VK_NULL_HANDLE;
+		uint32_t last_sid = 0, last_esid = 0;
+		const VkImageLayout ro =
+			VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		const VkPrimitiveTopology t_strip =
+			VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+		const VkPrimitiveTopology t_list =
+			VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-		if (!it->vb || !it->uv || !it->ib || !it->tex || !it->count ||
-		    it->tex->type != GFX_TEX_2D || it->state >= f->nstate ||
-		    it->palette >= f->nbones)
-			continue;
-		et = it->env && it->env - 1 < f->nenv && f->env ? it->env_tex :
-								  NULL;
-		use_env = et && et != g_rt &&
-			  (et->type == GFX_TEX_2D || et->type == GFX_TEX_CUBE);
-		if (use_env) {
-			if (!p_env)
+		if (f->nitem > ocap) {
+			ocap = f->nitem < 1024 ? 1024 : f->nitem * 2;
+			ord = (struct sort_key *)realloc(ord,
+							 ocap * sizeof(*ord));
+		}
+		for (uint32_t i = 0; i < f->nitem; ++i) {
+			const GfxCharItem *it = &f->item[i];
+			GfxTex *et;
+			int use_env;
+			uint32_t first_idx = i, ic = 1;
+			uint64_t vbh, uvh, ibh, tid;
+
+			if (!it->vb || !it->uv || !it->ib || !it->tex ||
+			    !it->count || it->tex->type != GFX_TEX_2D ||
+			    it->state >= f->nstate || it->palette >= f->nbones)
+				continue;
+			et = it->env && it->env - 1 < f->nenv && f->env ?
+				     it->env_tex :
+				     NULL;
+			use_env = et && et != g_rt &&
+				  (et->type == GFX_TEX_2D ||
+				   et->type == GFX_TEX_CUBE);
+			if (use_env && !p_env)
 				p_env = world_pipeline(1, x.wk | WK_ENV, sv, 0,
 						       depth);
-			if (!p_env)
+			if (use_env && !p_env)
 				use_env = 0;
-			else
-				p = p_env;
-		}
-		if (p != cur_pipe) {
-			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
-					  p);
-			cur_pipe = p;
-		}
-		if (i + 1 < f->nitem && chars_can_pair(it, &f->item[i + 1])) {
-			ic = 2;
-			++i;
-		}
-		strip = it->prim == GFX_TRIANGLESTRIP;
-		if (strip != topo) {
-			vkCmdSetPrimitiveTopology(
-				cb,
-				strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP :
-					VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-			topo = strip;
-		}
-		tid = bindless_tex(it->tex);
-		sp = sampler_ex(&it->samp, &sid);
-		if (use_env) {
-			ecube = et->type == GFX_TEX_CUBE;
-			etid = bindless_tex(et);
-			esp = sampler_ex(&it->env_samp, &esid);
-			et->used = g_serial;
-			et->rec = g_cb_index;
-		}
-		if (it->vb->b != last_vb) {
-			bi[2] = (VkDescriptorBufferInfo){ it->vb->b, 0,
-							  VK_WHOLE_SIZE };
-			desc_write(&iw[inw++], W_VB,
-				   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bi[2],
-				   NULL);
-			last_vb = it->vb->b;
-		}
-		if (it->uv->b != last_uv) {
-			bi[3] = (VkDescriptorBufferInfo){ it->uv->b, 0,
-							  VK_WHOLE_SIZE };
-			desc_write(&iw[inw++], W_UV,
-				   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bi[3],
-				   NULL);
-			last_uv = it->uv->b;
-		}
-		if (!g_has_bindless) {
-			VkImageLayout ro =
-				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			VkDescriptorType dt =
-				VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-
-			if (it->tex->view != last_tex || sp != last_samp) {
-				ii[0] = (VkDescriptorImageInfo){ sp,
-								 it->tex->view,
-								 ro };
-				desc_write(&iw[inw++], W_TEX, dt, NULL, &ii[0]);
-				last_tex = it->tex->view;
-				last_samp = sp;
+			if (i + 1 < f->nitem &&
+			    chars_can_pair(it, &f->item[i + 1])) {
+				ic = 2;
+				++i;
 			}
+			vbh = ((uintptr_t)it->vb->b >> 4) & 0xffffffull;
+			uvh = ((uintptr_t)it->uv->b >> 4) & 0xfffull;
+			ibh = ((uintptr_t)it->ib->b >> 4) & 0x3fffull;
+			tid = g_has_bindless ?
+				      (uint64_t)bindless_tex_fast(it->tex) :
+				      (((uintptr_t)it->tex >> 4) & 0xfffull);
+			ord[no].key = ((uint64_t)(use_env != 0) << 63) |
+				      ((uint64_t)(it->prim == GFX_TRIANGLESTRIP)
+				       << 62) |
+				      (vbh << 38) | (uvh << 26) | (ibh << 12) |
+				      (tid & 0xfffull);
+			ord[no++].idx = first_idx |
+					(ic == 2 ? 0x80000000u : 0u);
+		}
+		if (depth && no > 1)
+			sort_keys(ord, no);
+		for (uint32_t k = 0; k < no; ++k) {
+			uint32_t idx = ord[k].idx & 0x7fffffffu;
+			uint32_t ic = (ord[k].idx >> 31) + 1u;
+			const GfxCharItem *it = &f->item[idx];
+			GfxTex *et;
+			int use_env, strip, ecube = 0;
+			VkPipeline p = p_plain;
+			uint32_t sid, tid, esid = 0, etid = 0, inw = 0;
+			uint64_t pk;
+			VkSampler sp, esp = VK_NULL_HANDLE;
+			VkWriteDescriptorSet iw[4];
+			VkDescriptorImageInfo ii[2];
+			VkIndexType itype;
+
+			et = it->env && it->env - 1 < f->nenv && f->env ?
+				     it->env_tex :
+				     NULL;
+			use_env = et && et != g_rt && p_env &&
+				  (et->type == GFX_TEX_2D ||
+				   et->type == GFX_TEX_CUBE);
+			if (use_env)
+				p = p_env;
+			if (p != cur_pipe) {
+				vkCmdBindPipeline(
+					cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+				cur_pipe = p;
+			}
+			strip = it->prim == GFX_TRIANGLESTRIP;
+			if (strip != topo) {
+				vkCmdSetPrimitiveTopology(cb, strip ? t_strip :
+								      t_list);
+				topo = strip;
+			}
+			tid = bindless_tex_fast(it->tex);
+			pk = sampler_pack_key(&it->samp);
+			if (pk != last_pk) {
+				last_sp = sampler_by_key(&it->samp, pk,
+							 &last_sid);
+				last_pk = pk;
+			}
+			sp = last_sp;
+			sid = last_sid;
 			if (use_env) {
-				if (ecube && (et->view != last_ecube ||
-					      esp != last_ecsamp)) {
-					ii[1] = (VkDescriptorImageInfo){
-						esp, et->view, ro
+				uint64_t epk = sampler_pack_key(&it->env_samp);
+
+				ecube = et->type == GFX_TEX_CUBE;
+				etid = bindless_tex_fast(et);
+				if (epk != last_epk) {
+					last_esp = sampler_by_key(
+						&it->env_samp, epk, &last_esid);
+					last_epk = epk;
+				}
+				esp = last_esp;
+				esid = last_esid;
+				et->used = g_serial;
+				et->rec = g_cb_index;
+			}
+			if (it->vb->b != last_vb) {
+				bi[2] = (VkDescriptorBufferInfo){
+					it->vb->b, 0, VK_WHOLE_SIZE
+				};
+				desc_write(&iw[inw++], W_VB,
+					   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+					   &bi[2], NULL);
+				last_vb = it->vb->b;
+			}
+			if (it->uv->b != last_uv) {
+				bi[3] = (VkDescriptorBufferInfo){
+					it->uv->b, 0, VK_WHOLE_SIZE
+				};
+				desc_write(&iw[inw++], W_UV,
+					   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+					   &bi[3], NULL);
+				last_uv = it->uv->b;
+			}
+			if (!g_has_bindless) {
+				VkDescriptorType dt = COMB_SAMP_TYPE;
+
+				if (it->tex->view != last_tex ||
+				    sp != last_samp) {
+					ii[0] = (VkDescriptorImageInfo){
+						sp, it->tex->view, ro
 					};
-					desc_write(&iw[inw++], W_ENV_CUBE, dt,
-						   NULL, &ii[1]);
-					last_ecube = et->view;
-					last_ecsamp = esp;
-				} else if (!ecube && (et->view != last_etex ||
-						      esp != last_esamp)) {
-					ii[1] = (VkDescriptorImageInfo){
-						esp, et->view, ro
-					};
-					desc_write(&iw[inw++], W_ENV_TEX, dt,
-						   NULL, &ii[1]);
-					last_etex = et->view;
-					last_esamp = esp;
+					desc_write(&iw[inw++], W_TEX, dt, NULL,
+						   &ii[0]);
+					last_tex = it->tex->view;
+					last_samp = sp;
+				}
+				if (use_env) {
+					if (ecube && (et->view != last_ecube ||
+						      esp != last_ecsamp)) {
+						ii[1] = (VkDescriptorImageInfo){
+							esp, et->view, ro
+						};
+						desc_write(&iw[inw++],
+							   W_ENV_CUBE, dt, NULL,
+							   &ii[1]);
+						last_ecube = et->view;
+						last_ecsamp = esp;
+					} else if (!ecube &&
+						   (et->view != last_etex ||
+						    esp != last_esamp)) {
+						ii[1] = (VkDescriptorImageInfo){
+							esp, et->view, ro
+						};
+						desc_write(&iw[inw++],
+							   W_ENV_TEX, dt, NULL,
+							   &ii[1]);
+						last_etex = et->view;
+						last_esamp = esp;
+					}
 				}
 			}
+			if (inw)
+				p_push(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				       g_world.layout, 0, inw, iw);
+			pc.palette = it->palette;
+			pc.state = it->state;
+			pc.mirror = it->mirror;
+			pc.tex = (sid << 16) | (tid & 0xffffu);
+			pc.env = use_env ? ((ecube ? 0x80000000u : 0u) |
+					    it->env) :
+					   0u;
+			pc.env_tex = 0u;
+			if (use_env)
+				pc.env_tex = (esid << 16) | (etid & 0xffffu);
+			if (shadow)
+				char_lag(f, it, pc.lag);
+			vkCmdPushConstants(cb, g_world.layout,
+					   VK_SHADER_STAGE_VERTEX_BIT |
+						   VK_SHADER_STAGE_FRAGMENT_BIT,
+					   0, sizeof(pc), &pc);
+			itype = it->index_size == 4 ? VK_INDEX_TYPE_UINT32 :
+						      VK_INDEX_TYPE_UINT16;
+			if (it->ib->b != last_ib || itype != last_itype) {
+				vkCmdBindIndexBuffer(cb, it->ib->b, 0, itype);
+				last_ib = it->ib->b;
+				last_itype = itype;
+			}
+			it->vb->used = it->uv->used = it->ib->used = g_serial;
+			it->tex->used = g_serial;
+			it->tex->rec = g_cb_index;
+			vkCmdDrawIndexed(cb, vertex_count(it->prim, it->count),
+					 ic, it->first, 0, 0);
+			++drew;
 		}
-		if (inw)
-			p_push(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
-			       g_world.layout, 0, inw, iw);
-		pc.palette = it->palette;
-		pc.state = it->state;
-		pc.mirror = it->mirror;
-		pc.tex = (sid << 16) | (tid & 0xffffu);
-		pc.env = use_env ? ((ecube ? 0x80000000u : 0u) | it->env) : 0u;
-		pc.env_tex = use_env ? ((esid << 16) | (etid & 0xffffu)) : 0u;
-		if (shadow)
-			char_lag(f, it, pc.lag);
-		vkCmdPushConstants(cb, g_world.layout,
-				   VK_SHADER_STAGE_VERTEX_BIT |
-					   VK_SHADER_STAGE_FRAGMENT_BIT,
-				   0, sizeof(pc), &pc);
-		itype = it->index_size == 4 ? VK_INDEX_TYPE_UINT32 :
-					      VK_INDEX_TYPE_UINT16;
-		if (it->ib->b != last_ib || itype != last_itype) {
-			vkCmdBindIndexBuffer(cb, it->ib->b, 0, itype);
-			last_ib = it->ib->b;
-			last_itype = itype;
-		}
-		it->vb->used = it->uv->used = it->ib->used = g_serial;
-		it->tex->used = g_serial;
-		it->tex->rec = g_cb_index;
-		vkCmdDrawIndexed(cb, vertex_count(it->prim, it->count), ic,
-				 it->first, 0, 0);
-		++drew;
 	}
 	g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
 done:
@@ -11957,21 +12284,20 @@ static const char GI_KERNELS_GLSL[] =
 	 * used).
 	 */
 	"float gi_cascade(vec3 X, vec3 n) {\n"
-	"  float d = length(X - S.cam.xyz);\n"
+	"  float d = length(X - S.cam.xyz), w = float(textureSize(zm, 0).x);\n"
 	"  for (uint c = 0u; c < uint(S.info.x); ++c) {\n"
 	"    if (S.cas[c].w == 0.0 || d > S.cas[c].x) continue;\n"
 	"    float t = S.cas[c].y;\n"
 	"    vec4 h = S.m[c] * vec4(X + n * (2.0 * t) + S.sdir.xyz * t, 1.0);\n"
 	"    if (abs(h.x) > 0.99 || abs(h.y) > 0.99) continue;\n"
-	"    float w = float(textureSize(zm, 0).x);\n"
 	"    ivec2 px = ivec2(clamp(vec2(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5) * w, 0.0, w - 1.0));\n"
 	"    return h.z <= texelFetch(zm, ivec3(px, int(c)), 0).r ? 1.0 : 0.0;\n"
 	"  }\n"
 	"  return -1.0;\n"
 	"}\n"
 	"void main() {\n"
-	"  uint r = gl_GlobalInvocationID.x, u = gl_GlobalInvocationID.y, l = u * G.n.y + G.n.z;\n"
-	"  if (r >= G.n.x || l >= uint(G.dims.w)) return;\n"
+	"  uint idx = gl_GlobalInvocationID.x, u = idx / G.n.x, r = idx - u * G.n.x, l = u * G.n.y + G.n.z;\n"
+	"  if (l >= uint(G.dims.w)) return;\n"
 	"  vec3 o = vec3(gi_cell(l)) * G.org.w, d = gi_ray(r);\n"
 	"  vec4 res = vec4(0.0, 0.0, 0.0, 1e4);\n"
 	"  rayQueryEXT q;\n"
@@ -12003,17 +12329,17 @@ static const char GI_KERNELS_GLSL[] =
 	"      for (uint i = 0u; i < G.n.w; ++i) {\n"
 	"        GL lt = LT[i];\n"
 	"        vec3 v = lt.pos.xyz - X;\n"
-	"        float dist = length(v);\n"
-	"        if (dist >= lt.pos.w) continue;\n"
-	"        float qq = dist / lt.pos.w, win = sat(1.0 - qq * qq * qq * qq);\n" /* the range's edge, smoothed */
-	"        float a = win * win / max(lt.att.x + lt.att.y * dist + lt.att.z * dist * dist, 1e-6);\n"
+	"        float d2 = dot(v, v), r2 = lt.pos.w * lt.pos.w;\n"
+	"        if (d2 >= r2) continue;\n"
+	"        float dist = sqrt(d2), q2 = d2 / r2, win = sat(1.0 - q2 * q2);\n" /* the range's edge, smoothed */
+	"        float a = win * win / max(lt.att.x + lt.att.y * dist + lt.att.z * d2, 1e-6);\n"
 	"        E += lt.ambient.rgb * a + lt.diffuse.rgb * a * max(dot(n, v / max(dist, 1e-6)), 0.0);\n"
 	"      }\n"
 	"      if (G.tr.z > 0.0) E += gi_at(X, n).rgb * G.tr.z;\n" /* the bounces before */
 	"      res = vec4(alb.rgb * E, t);\n"
 	"    }\n"
 	"  }\n"
-	"  RB[u * G.n.x + r] = res;\n"
+	"  RB[idx] = res;\n"
 	"}\n"
 	"#else\n"
 	/*
@@ -12030,11 +12356,19 @@ static const char GI_KERNELS_GLSL[] =
 	"layout(std430, set = 0, binding = 5) readonly buffer RBB { vec4 RB[]; };\n"
 	"layout(set = 0, binding = 15, rgba16f) uniform image2D m;\n"
 	"shared vec4 tg[GI_TS * GI_TS];\n"
+	"shared vec4 s_rb[64];\n"
+	"shared vec3 s_rd[64];\n"
 	"void main() {\n"
 	"  const int N = GI_TS - 2;\n"
 	"  uvec2 tid = gl_LocalInvocationID.xy;\n"
 	"  uint u = gl_WorkGroupID.x, l = u * G.n.y + G.n.z;\n"
 	"  if (l >= uint(G.dims.w)) return;\n" /* (the whole group) */
+	"  uint li = tid.y * uint(GI_TS) + tid.x, nr = min(G.n.x, 64u);\n"
+	"  for (uint r = li; r < nr; r += uint(GI_TS * GI_TS)) {\n"
+	"    s_rb[r] = RB[u * G.n.x + r];\n"
+	"    s_rd[r] = gi_ray(r);\n"
+	"  }\n"
+	"  barrier();\n"
 	"  ivec3 s = ivec3(int(l) % G.dims.x, (int(l) / G.dims.x) % G.dims.y, int(l) / (G.dims.x * G.dims.y));\n"
 	"  ivec2 org = ivec2(s.x + G.dims.x * s.y, s.z) * GI_TS;\n"
 	"  bool fresh = (PS[l] & 1u) == 0u;\n"
@@ -12042,22 +12376,24 @@ static const char GI_KERNELS_GLSL[] =
 	"    vec3 dir = gi_unoct(((vec2(tid) - 0.5) / float(N)) * 2.0 - 1.0);\n"
 	"    vec4 sum = vec4(0.0);\n"
 	"    float ws = 0.0;\n"
-	"    for (uint r = 0u; r < G.n.x; ++r) {\n"
-	"      vec4 R = RB[u * G.n.x + r];\n"
-	"      float c = max(dot(dir, gi_ray(r)), 0.0);\n"
+	"    for (uint r = 0u; r < nr; ++r) {\n"
+	"      vec4 R = s_rb[r];\n"
 	"#if GI_DIS\n"
-	"      float w = pow(c, 50.0), dd = min(abs(R.w), G.tr.x);\n"
+	"      float c = max(dot(dir, s_rd[r]), 0.0);\n"
+	"      float c2 = c * c, c4 = c2 * c2, c8 = c4 * c4, c16 = c8 * c8, c32 = c16 * c16;\n"
+	"      float w = c32 * c16 * c2, dd = min(abs(R.w), G.tr.x);\n"
 	"      sum += vec4(dd, dd * dd, 0.0, 0.0) * w;\n"
 	"      ws += w;\n"
 	"#else\n"
 	"      if (R.w < 0.0) continue;\n" /* backfaces bring nothing */
+	"      float c = max(dot(dir, s_rd[r]), 0.0);\n"
 	"      sum += vec4(R.rgb, R.w >= 1e3 ? 1.0 : 0.0) * c;\n"
 	"      ws += c;\n"
 	"#endif\n"
 	"    }\n"
 	"    vec4 nv = ws > 1e-6 ? sum / ws : vec4(0.0);\n"
 	"    vec4 old = imageLoad(m, org + ivec2(tid));\n"
-	"    tg[tid.y * uint(GI_TS) + tid.x] = fresh ? nv : mix(nv, old, G.tr.y);\n"
+	"    tg[li] = fresh ? nv : mix(nv, old, G.tr.y);\n"
 	"  }\n"
 	"  barrier();\n"
 	"  uint x = tid.x, y = tid.y, e = uint(GI_TS - 1), sx = x, sy = y;\n"
@@ -12068,8 +12404,8 @@ static const char GI_KERNELS_GLSL[] =
 	"#if !GI_DIS\n"
 	"  if (x == 0u && y == 0u) {\n"
 	"    uint bf = 0u;\n"
-	"    for (uint r = 0u; r < G.n.x; ++r) bf += RB[u * G.n.x + r].w < 0.0 ? 1u : 0u;\n"
-	"    PS[l] = 1u | (bf * 4u > G.n.x ? 2u : 0u);\n"
+	"    for (uint r = 0u; r < nr; ++r) bf += s_rb[r].w < 0.0 ? 1u : 0u;\n"
+	"    PS[l] = 1u | (bf * 4u > nr ? 2u : 0u);\n"
 	"  }\n"
 	"#endif\n"
 	"}\n"
@@ -12254,6 +12590,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 	gi_drop();
 	g_gi.updated = 0;
 	g_gi.clear = 1; /* every probe afresh */
+	g_gi.scrolled = 0;
 	if (!z || !z->nitem || !gi_init())
 		return;
 	uint64_t t0 = gfx_now_ns();
@@ -12573,7 +12910,8 @@ static int gi_probes_make(uint32_t q)
 			q);
 		return 0;
 	}
-	g_gi.quality = q, g_gi.updated = 0, g_gi.phase = 0, g_gi.clear = 1;
+	g_gi.quality = q, g_gi.updated = 0, g_gi.phase = 0, g_gi.clear = 1,
+	g_gi.scrolled = 0;
 	fprintf(stderr,
 		"[recomp] gfx: scene bounce light: %dx%dx%d probes %.1f apart, %u rays, 1 in %u a frame, %.1f MB\n",
 		d[0], d[1], d[2], (double)sp, rays, stride,
@@ -12696,6 +13034,10 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		flush_pass();
 		gpu_sync();
 		VkCommandBuffer cb = g_cb;
+		int need_scroll =
+			g_gi.clear || !g_gi.scrolled ||
+			memcmp(g_gi.last_base, u->base, sizeof(g_gi.last_base));
+
 		if (g_gi.clear) {
 			vkCmdFillBuffer(cb, g_gi.ps.b, 0, VK_WHOLE_SIZE, 0);
 			vkCmdFillBuffer(cb, g_gi.pc.b, 0, VK_WHOLE_SIZE, 0);
@@ -12739,22 +13081,31 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		};
 		VkWriteDescriptorSetAccelerationStructureKHR wa;
 		VkWriteDescriptorSet w[GB_COUNT];
-		/* The cells new to the grid */
+		/* The cells new to the grid, skipped while the origin holds */
 		desc_write(&w[0], GB_GU, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 			   &ubi, NULL);
 		desc_write(&w[1], GB_PS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 			   &psbi, NULL);
-		desc_write(&w[2], GB_PC, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-			   &pcbi, NULL);
-		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE,
-				  g_gi.scroll);
-		gi_push(cb, w, 3);
-		vkCmdDispatch(cb, (np + 63) / 64, 1, 1);
-		mem_barrier2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-			     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-				     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+		if (need_scroll) {
+			VkPipelineStageFlags2 cs =
+				VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			VkAccessFlags2 rw =
+				VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+				VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+
+			desc_write(&w[2], GB_PC,
+				   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &pcbi,
+				   NULL);
+			vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE,
+					  g_gi.scroll);
+			gi_push(cb, w, 3);
+			vkCmdDispatch(cb, (np + 63) / 64, 1, 1);
+			mem_barrier2(cb, cs,
+				     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, cs,
+				     rw);
+			memcpy(g_gi.last_base, u->base, sizeof(g_gi.last_base));
+			g_gi.scrolled = 1;
+		}
 		/* The rays */
 		desc_write(&w[2], GB_ATTR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 			   &abi, NULL);
@@ -12777,20 +13128,64 @@ void gfx_gi_frame(const GfxGiFrame *f)
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE,
 				  g_gi.trace);
 		gi_push(cb, w, 10);
-		vkCmdDispatch(cb, (rays + 63) / 64, slots, 1);
-		mem_barrier2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-			     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-				     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-		tex_transition(cb, g_gi.dis, VK_IMAGE_LAYOUT_GENERAL,
-			       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			       VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-				       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-		tex_transition(cb, g_gi.irr, VK_IMAGE_LAYOUT_GENERAL,
-			       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			       VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-				       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+		vkCmdDispatch(cb, (slots * rays + 63) / 64, 1, 1);
+		{
+			VkPipelineStageFlags2 cs =
+				VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			VkAccessFlags2 rw =
+				VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+				VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+			VkMemoryBarrier2 mb = {
+				VK_STRUCTURE_TYPE_MEMORY_BARRIER_2
+			};
+			VkImageMemoryBarrier2 ib[2] = {
+				{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 },
+				{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 },
+			};
+			GfxTex *imgs[2] = { g_gi.dis, g_gi.irr };
+			VkDependencyInfo di = {
+				VK_STRUCTURE_TYPE_DEPENDENCY_INFO
+			};
+
+			VkPipelineStageFlags2 top =
+				VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+
+			mb.srcStageMask = cs;
+			mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+			mb.dstStageMask = cs;
+			mb.dstAccessMask = rw;
+			for (int k = 0; k < 2; ++k) {
+				GfxTex *t = imgs[k];
+
+				ib[k].srcStageMask =
+					t->last_stage ? t->last_stage : top;
+				ib[k].srcAccessMask =
+					(t->last_access & WRITE_ACCESS_BITS) ?
+						t->last_access :
+						0;
+				ib[k].dstStageMask = cs;
+				ib[k].dstAccessMask = rw;
+				ib[k].oldLayout = t->layout;
+				ib[k].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+				ib[k].srcQueueFamilyIndex =
+					VK_QUEUE_FAMILY_IGNORED;
+				ib[k].dstQueueFamilyIndex =
+					VK_QUEUE_FAMILY_IGNORED;
+				ib[k].image = t->img;
+				ib[k].subresourceRange =
+					(VkImageSubresourceRange){ t->aspect, 0,
+								   t->mips, 0,
+								   layers(t) };
+				t->layout = VK_IMAGE_LAYOUT_GENERAL;
+				t->last_stage = cs;
+				t->last_access = rw;
+			}
+			di.memoryBarrierCount = 1;
+			di.pMemoryBarriers = &mb;
+			di.imageMemoryBarrierCount = 2;
+			di.pImageMemoryBarriers = ib;
+			vkCmdPipelineBarrier2(cb, &di);
+		}
 		/*
 		 * The maps, distances first, because the irradiance pass marks
 		 * the probes traced
@@ -12812,36 +13207,71 @@ void gfx_gi_frame(const GfxGiFrame *f)
 					  bp[k]);
 			gi_push(cb, w, 4);
 			vkCmdDispatch(cb, slots, 1, 1);
-			if (k == 0) {
-				VkPipelineStageFlags2 cs =
-					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-				VkAccessFlags2 wr =
-					VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-				VkAccessFlags2 rw =
-					VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-					wr;
-
-				mem_barrier2(cb, cs, wr, cs, rw);
-			}
+			if (k == 0)
+				/* Execution barrier: birr writes PS after. */
+				mem_barrier2(
+					cb,
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					0,
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					0);
 		}
-		tex_transition(cb, g_gi.dis,
-			       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-			       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-				       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-				       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-		tex_transition(cb, g_gi.irr,
-			       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-			       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-				       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-				       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-		mem_barrier2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-			     VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-				     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-				     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-			     VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+		{
+			VkPipelineStageFlags2 cs =
+				VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			VkPipelineStageFlags2 dst_st =
+				VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+				VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | cs;
+			VkMemoryBarrier2 mb = {
+				VK_STRUCTURE_TYPE_MEMORY_BARRIER_2
+			};
+			VkImageMemoryBarrier2 ib[2] = {
+				{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 },
+				{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 },
+			};
+			GfxTex *imgs[2] = { g_gi.dis, g_gi.irr };
+			VkDependencyInfo di = {
+				VK_STRUCTURE_TYPE_DEPENDENCY_INFO
+			};
+
+			VkImageLayout ro =
+				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+			mb.srcStageMask = cs;
+			mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+			mb.dstStageMask = dst_st;
+			mb.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+			for (int k = 0; k < 2; ++k) {
+				GfxTex *t = imgs[k];
+
+				ib[k].srcStageMask = cs;
+				ib[k].srcAccessMask =
+					VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+				ib[k].dstStageMask = dst_st;
+				ib[k].dstAccessMask =
+					VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+				ib[k].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+				ib[k].newLayout = ro;
+				ib[k].srcQueueFamilyIndex =
+					VK_QUEUE_FAMILY_IGNORED;
+				ib[k].dstQueueFamilyIndex =
+					VK_QUEUE_FAMILY_IGNORED;
+				ib[k].image = t->img;
+				ib[k].subresourceRange =
+					(VkImageSubresourceRange){ t->aspect, 0,
+								   t->mips, 0,
+								   layers(t) };
+				t->layout = ro;
+				t->last_stage = dst_st;
+				t->last_access =
+					VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+			}
+			di.memoryBarrierCount = 1;
+			di.pMemoryBarriers = &mb;
+			di.imageMemoryBarrierCount = 2;
+			di.pImageMemoryBarriers = ib;
+			vkCmdPipelineBarrier2(cb, &di);
+		}
 		ts_end(cb, ts);
 		g_gi.irr->used = g_gi.dis->used = zm->used = g_serial;
 		g_gi.irr->rec = g_gi.dis->rec = zm->rec = g_cb_index;
@@ -13798,11 +14228,13 @@ static const char POST_GLSL[] =
 	"void main() { oc = texelFetch(t0, ivec2(gl_FragCoord.xy), 0); }\n"
 	"#elif defined(POST_HDR_TONE)\n"
 	"// the tonemap (the pixel as it was, from a copy): 0 neutral (clamped), 1 a highlight shoulder, 2 ACES, normalised to\n"
-	"// the white point; u.bloom: mode, exposure, white point, knee\n"
+	"// the white point; u.bloom: mode, exposure, white point, knee; u.aux.x: fused bloom scale (t1)\n"
 	"vec3 aces(vec3 x) { return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14); }\n"
 	"void main() {\n"
 	"  vec4 c = texelFetch(t0, ivec2(gl_FragCoord.xy), 0);\n"
-	"  vec3 v = max(c.rgb, 0.0);\n"
+	"  vec3 v = c.rgb;\n"
+	"  if (u.aux.x > 0.0) v += max(texture(t1, vuv).rgb * u.aux.x, 0.0);\n"
+	"  v = max(v, 0.0);\n"
 	"  if (u.bloom.x < 0.5) v = min(v, 1.0);\n"
 	"  else if (u.bloom.x < 1.5) {\n"
 	"    v *= u.bloom.y;\n"
@@ -13991,17 +14423,23 @@ static const char SHAFT_GLSL[] =
 	"  float ph = min(0.25 * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5), 1.0);\n"
 	"  float ray = 0.75 * (1.0 + mu * mu);\n"
 	"  float T = 1.0, L = 0.0, ls = 0.0, lin = 0.0, llast = 1.0, A = 0.0;\n"
+	"  int cur_c = 0, mat_c = -1;\n"
+	"  vec3 cam_c = vec3(0.0), dir_c = vec3(0.0);\n"
+	"  float inv_n = 1.0 / float(n), seg_k = 2.0 * dist * inv_n;\n"
 	"  for (int i = 0; i < n; ++i) {\n"
-	"    float f = (float(i) + j) / float(n), t = dist * f * f, seg = 2.0 * dist * f / float(n);\n"
-	"    vec3 x = u.cam.xyz + dir * t;\n"
-	"    float rho = u.p.x * exp(clamp(u.p.y * (x.y - u.cam.y), -10.0, 3.0)); // y down: above the camera thinner\n"
+	"    float f = (float(i) + j) * inv_n, t = dist * f * f, seg = seg_k * f;\n"
+	"    float rho = u.p.x * exp(clamp(u.p.y * (dir.y * t), -10.0, 3.0)); // y down: above the camera thinner\n"
 	"    float lit = 1.0, inr = 0.0;\n"
-	"    for (int c = 0; c < 4; ++c) {\n"
-	"      if (u.cas[c].w == 0.0 || t > u.cas[c].x) continue;\n"
-	"      vec4 h = u.m[c] * vec4(x, 1.0);\n"
+	"    while (cur_c < 4 && (u.cas[cur_c].w == 0.0 || t > u.cas[cur_c].x)) ++cur_c;\n"
+	"    if (cur_c < 4) {\n"
+	"      if (cur_c != mat_c) {\n"
+	"        cam_c = (u.m[cur_c] * vec4(u.cam.xyz, 1.0)).xyz;\n"
+	"        dir_c = mat3(u.m[cur_c]) * dir;\n"
+	"        mat_c = cur_c;\n"
+	"      }\n"
+	"      vec3 h = cam_c + dir_c * t;\n"
 	"      if (all(lessThan(abs(h.xy), vec2(0.995))) && h.z > 0.0 && h.z < 1.0)\n"
-	"        lit = texture(t1, vec4(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5, float(c), h.z - 2e-4)), inr = 1.0;\n"
-	"      break;\n"
+	"        lit = texture(t1, vec4(h.x * 0.5 + 0.5, 0.5 - h.y * 0.5, float(cur_c), h.z - 2e-4)), inr = 1.0;\n"
 	"    }\n"
 	"    ls += lit, lin += inr, llast = lit;\n"
 	"    float a = rho * seg;\n"
@@ -14065,8 +14503,15 @@ static const char SHAFT_GLSL[] =
 	"// alike in distance; t0 the scene's depth, t1 the resolved shafts, t2 what got through (the fog volume's)\n"
 	"void main() {\n"
 	"  vec2 fp = gl_FragCoord.xy;\n"
-	"  float dist;\n"
-	"  su_dir(fp, texelFetch(t0, ivec2(fp), 0).r, dist);\n"
+	"  float d0 = texelFetch(t0, ivec2(fp), 0).r, dist;\n"
+	"  bool sky = d0 >= 0.99999;\n"
+	"  if (sky) {\n"
+	"    dist = u.cam.w;\n"
+	"  } else {\n"
+	"    vec2 n = vec2((fp.x - u.vp.x) / u.vp.z * 2.0 - 1.0, 1.0 - (fp.y - u.vp.y) / u.vp.w * 2.0);\n"
+	"    vec4 w = u.ivp * vec4(n, d0, 1.0);\n"
+	"    dist = min(length(w.xyz / w.w), u.cam.w);\n"
+	"  }\n"
 	"  vec2 h = (fp - u.vp.xy) * (u.lo.xy / u.vp.zw) - 0.5;\n"
 	"  ivec2 b = ivec2(floor(h)), hi = ivec2(u.lo.xy) - 1;\n"
 	"  vec2 fr = h - vec2(b);\n"
@@ -14082,7 +14527,7 @@ static const char SHAFT_GLSL[] =
 	"  vec3 c = ws > 1e-6 ? sum / ws : vec3(0.0);\n"
 	"  if (u.hist.z != 0.0) { oc = vec4(clamp(c * abs(u.hist.z), 0.0, 1.0), 1.0); return; } // shafts_debug: the term alone\n"
 	"  if (u.wind.w > 0.5) { // the fog volume: the scene dimmed by the air, what it scatters added (premultiplied over)\n"
-	"    float a = texelFetch(t0, ivec2(fp), 0).r >= 0.99999 ? 0.0 : clamp(1.0 - (ws > 1e-6 ? tsum / ws : 1.0), 0.0, 1.0);\n"
+	"    float a = sky ? 0.0 : clamp(1.0 - (ws > 1e-6 ? tsum / ws : 1.0), 0.0, 1.0);\n"
 	"    float r = u.hist.w > 0.0 ? 0.0 : (fract(sin(dot(fp, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;\n"
 	"    oc = vec4(max(c + r, 0.0), a);\n"
 	"    return;\n"
@@ -14134,6 +14579,10 @@ static struct {
 		sh_pcam[3]; /* its view's turn times projection, its camera */
 	float focus; /* the focus distance (view z), eased */
 	uint64_t focus_ns;
+	/* Deferred HDR bloom fused into hdr_tone to skip a full-res F16 pass */
+	GfxTex *bloom_tex;
+	float bloom_scale;
+	uint64_t bloom_serial;
 } g_post;
 
 /*
@@ -15017,6 +15466,8 @@ static void post_release(int bloom, int dof, int shafts)
 				g_post.shist[1] = NULL;
 }
 
+static int hdr_active(const GfxTex *color);
+
 static void post_effects(GfxTex *color, const GfxScene *s)
 {
 	int bloom = g_fxs.post_bloom > 0.0f, dof = g_fxs.post_dof > 0.0f,
@@ -15024,6 +15475,9 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 	int glows = g_fxs.scene_lamps > 0.0f && g_fxs.scene_lamp_glow > 0.0f &&
 		    g_lamps.binned == g_serial;
 	int vol = fog_volume_on();
+
+	g_post.bloom_serial = 0;
+	g_post.bloom_tex = NULL;
 	post_release(
 		bloom, dof,
 		shafts ||
@@ -15186,16 +15640,23 @@ static void post_effects(GfxTex *color, const GfxScene *s)
 					  sizeof u, in, NULL,
 					  GFX_PASS_POST_BLOOM);
 			}
-			u.aux[3] = ct->vf == VK_FORMAT_R16G16B16A16_SFLOAT ?
-					   1.0f :
-					   0.0f;
-			GfxTex *in[3] = { g_post.lvl[0], NULL, NULL };
-			post_pass(ct, 1,
-				  fmt_pipe(ct->vf, u.aux[3] > 0.0f ?
-							   FP_BLOOM_ADD :
-							   FP_BLOOM_COMP),
-				  fv, &u, sizeof u, in, NULL,
-				  GFX_PASS_POST_BLOOM);
+			int f16 = ct->vf == VK_FORMAT_R16G16B16A16_SFLOAT;
+
+			if (hdr_active(color) && f16) {
+				g_post.bloom_tex = g_post.lvl[0];
+				g_post.bloom_scale = g_fxs.post_bloom * 1.5f /
+						     (float)POST_LEVELS;
+				g_post.bloom_serial = g_serial;
+			} else {
+				GfxTex *in[3] = { g_post.lvl[0], NULL, NULL };
+
+				u.aux[3] = f16 ? 1.0f : 0.0f;
+				post_pass(ct, 1,
+					  fmt_pipe(ct->vf, f16 ? FP_BLOOM_ADD :
+								 FP_BLOOM_COMP),
+					  fv, &u, sizeof(u), in, NULL,
+					  GFX_PASS_POST_BLOOM);
+			}
 		}
 	}
 	color->scene = 0; /* its mips are behind (scene_mips) */
@@ -15219,6 +15680,11 @@ static struct {
 	VkPipeline tone, tone_ldr;
 	GfxTex *src; /* spare for HDR tonemap without FXAA */
 } g_hdr;
+
+static int hdr_active(const GfxTex *color)
+{
+	return g_hdr.t == color;
+}
 
 static void hdr_swap(GfxTex *t, VkFormat vf)
 {
@@ -15312,8 +15778,13 @@ static GfxTex *hdr_tone(GfxTex *color, const GfxScene *s, int with_aa)
 	int whole;
 	PostU u;
 	VkSampler ns[3] = { g_near_samp, VK_NULL_HANDLE, VK_NULL_HANDLE };
+	GfxTex *bloom = g_post.bloom_serial == g_serial ? g_post.bloom_tex :
+							  NULL;
+	float bloom_scale = bloom ? g_post.bloom_scale : 0.0f;
 	float fv[4];
 
+	g_post.bloom_serial = 0;
+	g_post.bloom_tex = NULL;
 	if (g_hdr.t != color)
 		return NULL;
 	flush_pass();
@@ -15336,6 +15807,7 @@ static GfxTex *hdr_tone(GfxTex *color, const GfxScene *s, int with_aa)
 	u.dof[0] = g_fxs.fx != 0.0f ? g_fxs.grade : 0.0f;
 	u.dof[1] = g_fxs.sat;
 	u.dof[2] = g_fxs.contrast;
+	u.aux[0] = bloom_scale;
 	fv[0] = vx;
 	fv[1] = vy;
 	fv[2] = vw;
@@ -15347,7 +15819,7 @@ static GfxTex *hdr_tone(GfxTex *color, const GfxScene *s, int with_aa)
 		if (g_hdr.tone_ldr &&
 		    fx_tex(&g_fx.aa_src, VK_FORMAT_B8G8R8A8_UNORM, color->w,
 			   color->h, GFX_USE_RT, 1)) {
-			GfxTex *in[3] = { color, NULL, NULL };
+			GfxTex *in[3] = { color, bloom, NULL };
 
 			post_pass(g_fx.aa_src, 0, g_hdr.tone_ldr, fv, &u,
 				  sizeof(u), in, ns, GFX_PASS_HDR);
@@ -15363,14 +15835,14 @@ static GfxTex *hdr_tone(GfxTex *color, const GfxScene *s, int with_aa)
 		return NULL;
 	if (whole && !color->conv && !color->x8 &&
 	    fx_tex_like(&g_hdr.src, color)) {
-		GfxTex *in[3] = { color, NULL, NULL };
+		GfxTex *in[3] = { color, bloom, NULL };
 
 		post_pass(g_hdr.src, 0, g_hdr.tone, fv, &u, sizeof(u), in, ns,
 			  GFX_PASS_HDR);
 		swap_images(color, g_hdr.src);
 	} else {
 		VkImageCopy c = { 0 };
-		GfxTex *in[3] = { g_hdr.src, NULL, NULL };
+		GfxTex *in[3] = { NULL, bloom, NULL };
 		int ts;
 
 		if (!fx_tex(&g_hdr.src, VK_FORMAT_R16G16B16A16_SFLOAT, color->w,
@@ -15805,7 +16277,9 @@ static void scene_fx(GfxTex *color, const GfxScene *s)
 				g_fx.st_drawn_this = 1;
 				u.gi[0] *= g_fxs.gi * day;
 				if (day >= 0.25f)
-					g_sun_shown = g_serial;
+					atomic_store_explicit(
+						&g_sun_shown, g_serial,
+						memory_order_relaxed);
 			} else
 				u.gi[0] = 0.0f;
 			g_fx.tr_strength = u.smap[0], g_fx.tr_day = day;
@@ -16778,6 +17252,7 @@ static void frame_end(void)
 	g_frame_open = 0;
 	g_frame = (g_frame + 1) % FRAMES;
 	g_serial++;
+	atomic_store_explicit(&g_serial_pub, g_serial, memory_order_relaxed);
 }
 
 void gfx_present(GfxTex *bb)
@@ -16999,6 +17474,32 @@ static GfxTex *dummy_texture(int type)
 	GfxTex *t = tex_create(type, F_A8R8G8B8, 1, 1, 1, GFX_USE_SAMPLE,
 			       VK_FORMAT_UNDEFINED, 1);
 	return t; /* cleared to zeros at creation */
+}
+
+static GfxTex *white_texture(void)
+{
+	GfxTex *t = tex_create(GFX_TEX_2D, F_A8R8G8B8, 1, 1, 1, GFX_USE_SAMPLE,
+			       VK_FORMAT_UNDEFINED, 1);
+
+	if (t) {
+		VkCommandBuffer cb = upcmd();
+		VkClearColorValue c = { { 1.0f, 1.0f, 1.0f, 1.0f } };
+		VkImageSubresourceRange rng = { t->aspect, 0, 1, 0, 1 };
+
+		tex_transition(cb, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+			       VK_ACCESS_2_TRANSFER_WRITE_BIT);
+		vkCmdClearColorImage(cb, t->img,
+				     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c,
+				     1, &rng);
+		tex_transition(cb, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+				       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+				       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+			       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+		t->filled = 1u;
+	}
+	return t;
 }
 
 int gfx_init(void *window, int vsync)
@@ -17446,6 +17947,7 @@ int gfx_init(void *window, int vsync)
 	host_buffer(256, STATIC_USAGE, 0, &g_dummy, &g_dummy_mem, &p);
 	memset(p, 0, 256);
 	g_dummy2d = dummy_texture(GFX_TEX_2D);
+	g_white2d = white_texture();
 	g_dummycube = dummy_texture(GFX_TEX_CUBE);
 	/*
 	 * The fixed samplers, clamped: linear (present, effects), nearest, and
@@ -17478,6 +17980,7 @@ int gfx_init(void *window, int vsync)
 
 	const char *prof = getenv("FFXI_PROFILE");
 	gfx_profiling = prof && prof[0] && prof[0] != '0';
+	atomic_store_explicit(&g_dev_ready, 1, memory_order_release);
 	fx_config();
 	const char *show = getenv("FFXI_FPS");
 	if (show && show[0] == '0')
@@ -17503,3 +18006,12 @@ int gfx_init(void *window, int vsync)
 		g_has_rt ? " (ray queries)" : "");
 	return 1;
 }
+
+#if defined(GFX_QUEUE)
+void gfx_tex_read_then(GfxTex *t, uint32_t face, uint32_t level, void *dst,
+		       uint32_t pitch, GfxqCall *call)
+{
+	gfx_tex_read(t, face, level, dst, pitch);
+	gfxq_call_done(call);
+}
+#endif

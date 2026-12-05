@@ -60,7 +60,16 @@ void gfxq_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 		const uint32_t vp[6]);
 void gfxq_draw(const GfxDraw *d);
 void gfxq_scene_done(GfxTex *color, const GfxScene *s);
+int gfxq_world_draw(const GfxWorldFrame *f);
 void gfxq_chars_draw(const GfxCharFrame *f);
+void gfxq_lamps(const GfxWorldLight *l, uint32_t n);
+void gfxq_shadow_begin(const GfxShadowFrame *f);
+void gfxq_set_fixed_light(int fixed);
+void gfxq_set_weather(int weather);
+void gfxq_gi_zone(const GfxGiZone *z);
+void gfxq_gi_frame(const GfxGiFrame *f);
+void gfxq_world_time(int pass);
+int gfxq_rt_supported(void);
 void gfxq_fx_set(const char *key, float v);
 void gfxq_present(GfxTex *backbuffer);
 void gfxq_finish(void);
@@ -132,6 +141,15 @@ void gfxq_call_result(GfxqCall *call, int result);
 #define gfx_set_moghouse gfxq_set_moghouse
 #define gfx_trace_dump gfxq_trace_dump
 #define gfx_chars_draw(f) (gfxq_chars_draw(f), (int)((f)->nitem > 0))
+#define gfx_world_draw gfxq_world_draw
+#define gfx_lamps gfxq_lamps
+#define gfx_shadow_begin gfxq_shadow_begin
+#define gfx_set_fixed_light gfxq_set_fixed_light
+#define gfx_set_weather gfxq_set_weather
+#define gfx_gi_zone gfxq_gi_zone
+#define gfx_gi_frame gfxq_gi_frame
+#define gfx_world_time gfxq_world_time
+#define gfx_rt_supported gfxq_rt_supported
 /*
  * gfx_fx_get, gfx_sun_shadows_shown and gfx_sun_prime read the back end's CPU
  * state, so they stay direct calls from the game thread.

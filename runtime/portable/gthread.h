@@ -33,9 +33,9 @@ void gt_init(void);
 void gt_lock(void);
 void gt_unlock(void);
 int gt_holds(void);
-#ifdef FFXI_WII
 /* Whether this is the game's thread (the one that called gt_init). */
 int gt_is_game(void);
+#ifdef FFXI_WII
 /*
  * The game thread's Sleep calls since the start, in microseconds asleep and
  * waiting for the guest lock after. 32-bit: read differences. The loading

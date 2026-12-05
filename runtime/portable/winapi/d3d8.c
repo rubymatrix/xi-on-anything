@@ -953,6 +953,10 @@ static uint32_t obj_addref(uint32_t p)
 		return 0;
 	if (o->container)
 		return obj_addref(o->container);
+	if (!g_w.threaded) {
+		o->refs++;
+		return (uint32_t)o->refs;
+	}
 	/* (atomic: the worker binds and unbinds while the game's thread adds and drops its own references) */
 	return plat_atomic_add32((volatile uint32_t *)&o->refs, 1) + 1;
 }
@@ -978,6 +982,16 @@ static uint32_t obj_release(uint32_t p)
 		return 0;
 	if (o->container)
 		return obj_release(o->container);
+	if (!g_w.threaded) {
+		uint32_t r = (uint32_t)o->refs;
+
+		if (r)
+			o->refs = (int)(r - 1);
+		if (r <= 1 && !o->implicit && o->kind != O_DEVICE &&
+		    o->kind != O_D3D && !o->refs)
+			obj_destroy(o);
+		return (uint32_t)o->refs;
+	}
 	/* whether this release took the last reference: from the exchange itself, not a second read of refs (the game's
      * thread and the worker may each drop one at once, and both would read 0 after) */
 	uint32_t r;
@@ -1766,6 +1780,20 @@ typedef struct Mask {
 typedef struct Block {
 	State s;
 	Mask m;
+	/* Compiled sparse index lists built once at End/CreateStateBlock. */
+	uint16_t rs_idx[256];
+	uint16_t tss_idx[256];
+	uint16_t xf_idx[NXF];
+	uint16_t vsc_idx[NVSC];
+	uint8_t light_idx[MAX_LIGHTS];
+	uint8_t lighten_idx[MAX_LIGHTS];
+	uint16_t n_rs, n_tss, n_xf, n_vsc;
+	uint16_t stream_mask;
+	uint8_t n_light, n_lighten;
+	uint8_t tex_mask, clip_mask, psc_mask;
+	uint8_t has_vp, has_mat, has_ib, has_vs, has_ps;
+	uint8_t all_rs, all_tss, all_xf, all_lights, all_vsc;
+	uint8_t has_other;
 	/*
 	 * Game thread, set at the block's first ApplyStateBlock
 	 * (block_front_list). The states in its mask that the front follows:
@@ -1919,7 +1947,7 @@ static void xform(float *out, const float *v, float w, const float *m);
  * generations: the slot's (bumped when a store changes the geometry words) and
  * the VIEW's (bumped when a store changes the matrix), and a draw copies them
  * instead of an xform, a sqrt and two cos a light. Every store into the
- * device's own state goes through lc_light_store / lc_xf_store / state_copy /
+ * device's own state goes through lc_light_store / lc_xf_store / block_copy /
  * state_load, and the dry check (FFXI_LIGHTCACHE_DRY=1: both ways every light
  * of every draw, the GfxLight bytes compared) says if one is missed. On by
  * default on desktop (FFXI_LIGHTCACHE=0 disables); off by default on Wii.
@@ -1955,20 +1983,99 @@ static inline int lc_enabled(void)
 }
 
 /*
- * Generation counters for the 3D UP auto-batcher and build_draw transform
- * cache, bumped only when the corresponding device state actually changes.
+ * Generation counters for the 3D auto-batcher, build_draw transform cache,
+ * GfxDraw.u_gen, and GfxDraw.pipe_gen. Bumped when device state changes.
  */
 static uint32_t g_pb_sgen = 1, g_xf_world_gen = 1, g_xf_vp_gen = 1,
 		g_pb_lit_gen = 1;
+static uint64_t g_u_gen = 1, g_pipe_gen = 1;
+static uint64_t g_build_u_gen;
+static uint8_t g_build_nlights;
+static uint8_t g_build_light_type[GFX_NLIGHTS];
+static uint32_t g_last_pipe_tex_sig;
+static int32_t g_last_u_vofs;
+static int32_t g_last_u_stride[GFX_NSTREAMS];
+static int g_u_mutated;
+
+enum {
+	GEN_U = 1,
+	GEN_PIPE = 2,
+};
+
+static const uint8_t k_rs_gen[256] = {
+	[8] = GEN_PIPE,	  [9] = GEN_PIPE,   [15] = GEN_PIPE,
+	[19] = GEN_PIPE,  [20] = GEN_PIPE,  [24] = GEN_U,
+	[25] = GEN_PIPE,  [27] = GEN_PIPE,  [28] = GEN_PIPE,
+	[29] = GEN_PIPE,  [34] = GEN_U,	    [35] = GEN_PIPE,
+	[36] = GEN_U,	  [37] = GEN_U,	    [38] = GEN_U,
+	[48] = GEN_PIPE,  [60] = GEN_U,	    [137] = GEN_U | GEN_PIPE,
+	[139] = GEN_U,	  [140] = GEN_PIPE, [141] = GEN_PIPE,
+	[142] = GEN_PIPE, [143] = GEN_PIPE, [145] = GEN_PIPE,
+	[146] = GEN_PIPE, [147] = GEN_PIPE, [148] = GEN_PIPE,
+	[168] = GEN_PIPE, [171] = GEN_PIPE,
+};
+
+static const uint8_t k_tss_gen[32] = {
+	[1] = GEN_PIPE,	 [2] = GEN_PIPE,  [3] = GEN_PIPE,  [4] = GEN_PIPE,
+	[5] = GEN_PIPE,	 [6] = GEN_PIPE,  [11] = GEN_PIPE, [24] = GEN_PIPE,
+	[26] = GEN_PIPE, [27] = GEN_PIPE, [28] = GEN_PIPE,
+};
+
+static inline int eq_u64n(const void *a, const void *b, size_t n64)
+{
+	const uint8_t *pa = (const uint8_t *)a;
+	const uint8_t *pb = (const uint8_t *)b;
+
+	for (size_t k = 0; k < n64; ++k) {
+		uint64_t va, vb;
+
+		memcpy(&va, pa + k * 8, 8);
+		memcpy(&vb, pb + k * 8, 8);
+		if (va != vb)
+			return 0;
+	}
+	return 1;
+}
+
+static inline int eq_16(const void *a, const void *b)
+{
+	return eq_u64n(a, b, 2);
+}
+
+static inline int eq_24(const void *a, const void *b)
+{
+	return eq_u64n(a, b, 3);
+}
+
+static inline int eq_64(const void *a, const void *b)
+{
+	return eq_u64n(a, b, 8);
+}
+
+static inline int eq_68(const void *a, const void *b)
+{
+	uint32_t ta, tb;
+
+	if (!eq_u64n(a, b, 8))
+		return 0;
+	memcpy(&ta, (const uint8_t *)a + 64, 4);
+	memcpy(&tb, (const uint8_t *)b + 64, 4);
+	return ta == tb;
+}
+
+static inline int eq_104(const void *a, const void *b)
+{
+	return eq_u64n(a, b, 13);
+}
 
 /*
  * the words that make the derived numbers: Type, Position, Direction, Theta,
  * Phi
  */
-static int lc_geom_differs(const uint32_t *a, const uint32_t *b)
+static inline int lc_geom_differs(const uint32_t *a, const uint32_t *b)
 {
-	return a[0] != b[0] || memcmp(a + 13, b + 13, 6 * sizeof(*a)) != 0 ||
-	       a[24] != b[24] || a[25] != b[25];
+	return a[0] != b[0] || !eq_24(a + 13, b + 13) || a[24] != b[24] ||
+	       a[25] != b[25];
 }
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -2118,23 +2225,30 @@ static void lc_light_store(const State *s, uint32_t i, uint32_t *dst,
 			   const uint32_t *words)
 {
 	if (s == &g_dev.cur) {
-		if (lc_geom_differs(dst, words))
-			g_lc_light_gen[i]++;
-		if (memcmp(dst, words, 104) != 0) {
+		if (!eq_104(dst, words)) {
+			if (lc_geom_differs(dst, words))
+				g_lc_light_gen[i]++;
 			g_pb_lit_gen++;
+			g_u_gen++;
+			if (dst[0] != words[0]) {
+				g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-			if (dst[0] != words[0])
 				g_lgen++;
+#endif
+			}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_lval++;
 #endif
+			memcpy(dst, words, 104);
 		}
+		return;
 	}
 	memcpy(dst, words, 104);
 }
 
 static int lc_xf_store(const State *s, int i, float *dst, const void *m)
 {
-	int changed = memcmp(dst, m, 64) != 0;
+	int changed = !eq_64(dst, m);
 
 	if (s == &g_dev.cur && changed) {
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -2144,16 +2258,21 @@ static int lc_xf_store(const State *s, int i, float *dst, const void *m)
 		if (i == 2) {
 			g_lc_view_gen++;
 			g_xf_vp_gen++;
+			g_u_gen++;
 		} else if (i == 3) {
 			g_xf_vp_gen++;
+			g_u_gen++;
 		} else if (i == 24) {
 			g_xf_world_gen++;
+			g_u_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_world_gen++;
 #endif
 		} else {
-			if (i >= 16 && i < 24)
+			if (i >= 16 && i < 24) {
 				g_pb_sgen++;
+				g_u_gen++;
+			}
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			i >= 16 && i < 20 ? R_BUMP() : R_BUMP_NZ();
 #endif
@@ -2200,6 +2319,7 @@ int d3d8_lightcache_set(int on)
 	g_lightcache_dry = dry && *dry == '1';
 	/* (the stores bump the generations whether it is on or not) */
 	g_lightcache = on != 0 || g_lightcache_dry;
+	g_build_u_gen = 0;
 	zseg_forget();
 	return 0;
 }
@@ -2219,7 +2339,10 @@ void d3d8_lightcache_stats(uint64_t out[3])
 }
 void d3d8_lightcache_reset(void)
 {
-	memset(&g_lc_stats, 0, sizeof(g_lc_stats)), g_lc_epoch++, zseg_forget();
+	memset(&g_lc_stats, 0, sizeof(g_lc_stats));
+	g_lc_epoch++;
+	g_build_u_gen = 0;
+	zseg_forget();
 }
 void (*d3d8_lightcache_extra)(
 	uint64_t out[3]); /* (the device's, where it has one: gfx_gx.c) */
@@ -2272,6 +2395,9 @@ static void state_defaults(State *s, uint32_t w, uint32_t h, int zbuffer)
 	g_xf_world_gen++;
 	g_xf_vp_gen++;
 	g_pb_lit_gen++;
+	g_u_gen++;
+	g_pipe_gen++;
+	g_build_u_gen = 0;
 	memset(s, 0, sizeof *s);
 	g_lc_epoch++; /* (the device's own state starts over) */
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -2337,6 +2463,8 @@ static void (*g_state_touch)(
 static void (*g_call_trace)(
 	int kind, uint32_t a, uint32_t b, uint32_t c,
 	uint32_t esp); /* d3d8_set_call_trace (host/kzdraw.c's dry check) */
+static void (*g_up_trace)(uint32_t prim, uint32_t count, uint32_t data,
+			  uint32_t stride); /* d3d8_set_up_trace */
 
 static inline int state_fast_ok(void)
 {
@@ -2376,6 +2504,12 @@ static State *target(Mask **m)
 static inline void st_rs(State *s, uint32_t i, uint32_t v)
 {
 	if (s == &g_dev.cur && s->rs[i] != v) {
+		uint8_t gf = k_rs_gen[i];
+
+		if (gf & GEN_U)
+			g_u_gen++;
+		if (gf & GEN_PIPE)
+			g_pipe_gen++;
 		if (i == 139)
 			g_pb_lit_gen++;
 		else
@@ -2396,6 +2530,11 @@ static inline void st_rs(State *s, uint32_t i, uint32_t v)
 static inline void st_tss(State *s, uint32_t stage, uint32_t type, uint32_t v)
 {
 	if (s == &g_dev.cur && s->tss[stage][type] != v) {
+		if (k_tss_gen[type] & GEN_PIPE)
+			g_pipe_gen++;
+		if ((type == 11 && (s->tss[stage][11] >> 16) != (v >> 16)) ||
+		    (type == 1 && (s->tss[stage][11] >> 16)))
+			g_u_gen++;
 		g_pb_sgen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (tss_is_r(stage, type) && !(g_hoist_mut & 32u))
@@ -2431,84 +2570,301 @@ static inline void st_stream(State *s, uint32_t st, uint32_t vb,
 	s->stride[st] = stride;
 }
 
-/* to[i] = from[i] where m[i] (0 or 1), eight at a time: a group with none set is skipped, one with
- * all set is one copy. n is a multiple of 8. */
-static void copy_masked(uint32_t *to, const uint32_t *from, const uint8_t *m,
-			int n)
+static void block_compile(Block *b)
 {
-	for (int i = 0; i < n; i += 8) {
-		uint64_t group;
-		memcpy(&group, m + i, 8);
-		if (group == 0x0101010101010101ull)
-			memcpy(to + i, from + i, 32);
-		else if (group)
-			for (int j = i; j < i + 8; ++j)
-				if (m[j])
-					to[j] = from[j];
+	const Mask *m = &b->m;
+
+	b->n_rs = 0;
+	b->n_tss = 0;
+	b->n_xf = 0;
+	b->n_vsc = 0;
+	b->n_light = 0;
+	b->n_lighten = 0;
+	b->tex_mask = 0;
+	b->stream_mask = 0;
+	b->clip_mask = 0;
+	b->psc_mask = 0;
+	if (!b->all_rs) {
+		for (uint32_t i = 0; i < 256; ++i)
+			if (m->rs[i])
+				b->rs_idx[b->n_rs++] = (uint16_t)i;
 	}
+	if (!b->all_tss) {
+		for (uint32_t t = 0; t < 8; ++t)
+			for (uint32_t k = 0; k < 32; ++k)
+				if (m->tss[t][k])
+					b->tss_idx[b->n_tss++] =
+						(uint16_t)((t << 5) | k);
+	}
+	for (uint32_t t = 0; t < 8; ++t)
+		if (m->tex[t])
+			b->tex_mask |= (uint8_t)(1u << t);
+	if (!b->all_xf) {
+		for (uint32_t i = 0; i < NXF; ++i)
+			if (m->xf[i])
+				b->xf_idx[b->n_xf++] = (uint16_t)i;
+	}
+	b->has_vp = m->vp != 0;
+	b->has_mat = m->mat != 0;
+	if (!b->all_lights) {
+		for (uint32_t i = 0; i < MAX_LIGHTS; ++i) {
+			if (m->light[i])
+				b->light_idx[b->n_light++] = (uint8_t)i;
+			if (m->lighten[i])
+				b->lighten_idx[b->n_lighten++] = (uint8_t)i;
+		}
+	}
+	for (uint32_t i = 0; i < 6; ++i)
+		if (m->clip[i])
+			b->clip_mask |= (uint8_t)(1u << i);
+	for (uint32_t i = 0; i < NSTREAMS; ++i)
+		if (m->stream[i])
+			b->stream_mask |= (uint16_t)(1u << i);
+	b->has_ib = m->ib != 0;
+	b->has_vs = m->vs != 0;
+	b->has_ps = m->ps != 0;
+	if (!b->all_vsc) {
+		for (uint32_t i = 0; i < NVSC; ++i)
+			if (m->vsc[i])
+				b->vsc_idx[b->n_vsc++] = (uint16_t)i;
+	}
+	for (uint32_t i = 0; i < NPSC; ++i)
+		if (m->psc[i])
+			b->psc_mask |= (uint8_t)(1u << i);
+	b->has_other = b->tex_mask || b->all_xf || b->n_xf || b->has_vp ||
+		       b->has_mat || b->all_lights || b->n_light ||
+		       b->n_lighten || b->clip_mask || b->stream_mask ||
+		       b->has_ib || b->has_vs || b->has_ps || b->all_vsc ||
+		       b->n_vsc || b->psc_mask;
 }
 
-/* Copies the masked entries from `from` to `to` (Apply: block -> device; Capture: device -> block). */
-static void state_copy(State *to, const State *from, const Mask *m)
+/* Copies a compiled block's entries from `from` to `to` (Apply or Capture). */
+static void block_copy(State *to, const State *from, const Block *b)
 {
-	copy_masked(to->rs, from->rs, m->rs, 256);
-	for (int t = 0; t < 8; ++t) {
-		copy_masked(to->tss[t], from->tss[t], m->tss[t], 32);
-		if (m->tex[t])
-			bind(&to->tex[t], from->tex[t]);
+	int to_dev = to == &g_dev.cur;
+
+	if (b->all_rs) {
+		memcpy(to->rs, from->rs, sizeof(to->rs));
+		if (to_dev) {
+			g_pb_sgen++;
+			g_pb_lit_gen++;
+			g_u_gen++;
+			g_pipe_gen++;
+		}
+	} else if (b->n_rs) {
+		if (to_dev) {
+			for (uint32_t k = 0; k < b->n_rs; ++k) {
+				uint32_t idx = b->rs_idx[k];
+				uint32_t v = from->rs[idx];
+
+				if (to->rs[idx] != v)
+					st_rs(to, idx, v);
+			}
+		} else {
+			for (uint32_t k = 0; k < b->n_rs; ++k) {
+				uint32_t idx = b->rs_idx[k];
+
+				to->rs[idx] = from->rs[idx];
+			}
+		}
 	}
-	for (int i = 0; i < g_xf_top; ++i)
-		if (m->xf[i]) {
+	if (b->all_tss) {
+		memcpy(to->tss, from->tss, sizeof(to->tss));
+		if (to_dev) {
+			g_pb_sgen++;
+			g_u_gen++;
+			g_pipe_gen++;
+		}
+	} else if (b->n_tss) {
+		if (to_dev) {
+			for (uint32_t k = 0; k < b->n_tss; ++k) {
+				uint32_t idx = b->tss_idx[k];
+				uint32_t st = idx >> 5;
+				uint32_t ty = idx & 31u;
+				uint32_t v = from->tss[st][ty];
+
+				if (to->tss[st][ty] != v)
+					st_tss(to, st, ty, v);
+			}
+		} else {
+			uint32_t *td = &to->tss[0][0];
+			const uint32_t *ts = &from->tss[0][0];
+
+			for (uint32_t k = 0; k < b->n_tss; ++k) {
+				uint32_t idx = b->tss_idx[k];
+
+				td[idx] = ts[idx];
+			}
+		}
+	}
+	if (!b->has_other)
+		goto done;
+	if (b->tex_mask) {
+		uint8_t tm = b->tex_mask;
+
+		while (tm) {
+			uint32_t t = (uint32_t)__builtin_ctz(tm);
+
+			tm &= (uint8_t)(tm - 1);
+			if (to_dev) {
+				if (to->tex[t] != from->tex[t])
+					st_texture(to, t, from->tex[t]);
+			} else {
+				bind(&to->tex[t], from->tex[t]);
+			}
+		}
+	}
+	if (b->all_xf) {
+		for (int i = 0; i < g_xf_top; ++i) {
 			int changed =
 				lc_xf_store(to, i, to->xf[i], from->xf[i]);
-			if (i >= 16 && i < 24 && (changed || to != &g_dev.cur))
+
+			if (i >= 16 && i < 24 && (changed || !to_dev))
 				to->ver_texm = state_ver();
 		}
-	if (m->vp)
-		memcpy(to->vp, from->vp, sizeof to->vp);
-	if (m->mat)
-		memcpy(to->mat, from->mat, sizeof to->mat);
-	for (int i = 0; i < g_light_top; ++i) {
-		if (m->light[i])
+	} else if (b->n_xf) {
+		for (uint32_t k = 0; k < b->n_xf; ++k) {
+			int i = (int)b->xf_idx[k];
+			int changed =
+				lc_xf_store(to, i, to->xf[i], from->xf[i]);
+
+			if (i >= 16 && i < 24 && (changed || !to_dev))
+				to->ver_texm = state_ver();
+		}
+	}
+	if (b->has_vp) {
+		if (!to_dev) {
+			memcpy(to->vp, from->vp, sizeof(to->vp));
+		} else if (!eq_24(to->vp, from->vp)) {
+			memcpy(to->vp, from->vp, sizeof(to->vp));
+			g_pb_sgen++;
+			g_u_gen++;
+		}
+	}
+	if (b->has_mat) {
+		if (!to_dev) {
+			memcpy(to->mat, from->mat, sizeof(to->mat));
+		} else if (!eq_68(to->mat, from->mat)) {
+			memcpy(to->mat, from->mat, sizeof(to->mat));
+			g_pb_lit_gen++;
+			g_u_gen++;
+		}
+	}
+	if (b->all_lights) {
+		for (int i = 0; i < g_light_top; ++i) {
 			lc_light_store(to, (uint32_t)i, to->light[i].v,
 				       from->light[i].v);
-		if (m->lighten[i])
-			to->light[i].enabled = from->light[i].enabled;
+			if (to->light[i].enabled != from->light[i].enabled) {
+				to->light[i].enabled = from->light[i].enabled;
+				if (to_dev) {
+					g_pb_lit_gen++;
+					g_u_gen++;
+					g_pipe_gen++;
+				}
+			}
+		}
+	} else {
+		for (uint32_t k = 0; k < b->n_light; ++k) {
+			uint32_t i = b->light_idx[k];
+
+			lc_light_store(to, i, to->light[i].v, from->light[i].v);
+		}
+		for (uint32_t k = 0; k < b->n_lighten; ++k) {
+			uint32_t i = b->lighten_idx[k];
+
+			if (to->light[i].enabled != from->light[i].enabled) {
+				to->light[i].enabled = from->light[i].enabled;
+				if (to_dev) {
+					g_pb_lit_gen++;
+					g_u_gen++;
+					g_pipe_gen++;
+				}
+			}
+		}
 	}
-	for (int i = 0; i < 6; ++i)
-		if (m->clip[i])
-			memcpy(to->clip[i], from->clip[i], 16);
-	for (int i = 0; i < NSTREAMS; ++i)
-		if (m->stream[i]) {
+	if (b->clip_mask) {
+		uint8_t cm = b->clip_mask;
+
+		while (cm) {
+			uint32_t i = (uint32_t)__builtin_ctz(cm);
+
+			cm &= (uint8_t)(cm - 1);
+			if (!to_dev) {
+				memcpy(to->clip[i], from->clip[i], 16);
+			} else if (!eq_16(to->clip[i], from->clip[i])) {
+				memcpy(to->clip[i], from->clip[i], 16);
+				g_pb_sgen++;
+			}
+		}
+	}
+	if (b->stream_mask) {
+		uint16_t sm = b->stream_mask;
+
+		while (sm) {
+			uint32_t i = (uint32_t)__builtin_ctz(sm);
+
+			sm &= (uint16_t)(sm - 1);
 			bind(&to->stream[i], from->stream[i]);
 			to->stride[i] = from->stride[i];
 		}
-	if (m->ib) {
+	}
+	if (b->has_ib) {
 		bind(&to->ib, from->ib);
 		to->base_vertex = from->base_vertex;
 	}
-	if (m->vs)
+	if (b->has_vs) {
+		if (to_dev && to->vs != from->vs) {
+			g_pb_sgen++;
+			g_u_gen++;
+			g_pipe_gen++;
+		}
 		to->vs = from->vs;
-	if (m->ps)
-		to->ps = from->ps;
-	for (int i = 0; i < g_vsc_top; ++i)
-		if (m->vsc[i])
-			memcpy(to->vsc[i], from->vsc[i], 16), to->ver_vsc = 0;
-	for (int i = 0; i < NPSC; ++i)
-		if (m->psc[i])
-			memcpy(to->psc[i], from->psc[i], 16), to->ver_psc = 0;
-	if (!to->ver_vsc)
-		to->ver_vsc = state_ver();
-	if (!to->ver_psc)
-		to->ver_psc = state_ver();
-	if (to == &g_dev.cur) {
-		g_pb_sgen++;
-		g_pb_lit_gen++;
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-		if (!(g_hoist_mut & 2u))
-			R_BUMP(), g_lgen++, g_world_gen++, g_lval++, CG_BUMP();
-#endif
 	}
+	if (b->has_ps) {
+		if (to_dev && to->ps != from->ps) {
+			g_pb_sgen++;
+			g_u_gen++;
+			g_pipe_gen++;
+		}
+		to->ps = from->ps;
+	}
+	if (b->all_vsc) {
+		if (g_vsc_top > 0) {
+			memcpy(to->vsc, from->vsc, (size_t)g_vsc_top * 16);
+			to->ver_vsc = state_ver();
+			if (to_dev)
+				g_u_gen++;
+		}
+	} else if (b->n_vsc) {
+		for (uint32_t k = 0; k < b->n_vsc; ++k) {
+			uint32_t i = b->vsc_idx[k];
+
+			memcpy(to->vsc[i], from->vsc[i], 16);
+		}
+		to->ver_vsc = state_ver();
+		if (to_dev)
+			g_u_gen++;
+	}
+	if (b->psc_mask) {
+		uint8_t pm = b->psc_mask;
+
+		while (pm) {
+			uint32_t i = (uint32_t)__builtin_ctz(pm);
+
+			pm &= (uint8_t)(pm - 1);
+			memcpy(to->psc[i], from->psc[i], 16);
+		}
+		to->ver_psc = state_ver();
+		if (to_dev)
+			g_u_gen++;
+	}
+done:
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	if (to_dev && !(g_hoist_mut & 2u))
+		R_BUMP(), g_lgen++, g_world_gen++, g_lval++, CG_BUMP();
+#else
+	(void)0;
+#endif
 }
 
 static void block_free(Block *b)
@@ -2949,12 +3305,13 @@ static int probe_forced(void)
 	return forced;
 }
 
-/* The game's occlusion test of a character's screen rectangle (host64.c wraps it where the build is known): it
- * draws the rectangle black and then white where the scene's depth is behind the character, into a 4096x4096
- * scratch target, samples that into 16x16 and reads the copy back to decide whether the name is drawn. Occlusion
- * 0 answers that read fully visible without the GPU (lock_rect), so while it runs its draws, clears and copies
- * are dropped: up to 12 a frame, each two quads of as much as 3,000x3,000 pixels. The game's code still runs,
- * its state and answer as before. Not the sun flare's probe (character 0), whose answer is read. */
+/*
+ * Character occlusion probe (FFXiMain 0x1006c110, __thiscall, ret 0x24).
+ * When occlusion is 0, reads always report visible without GPU work. If the
+ * scratch texture (arg4) has no unread fading character waiting to composite,
+ * short-circuit the probe directly and restore RS[7]/RS[14]. Otherwise run
+ * orig with g_gpu_skip set. Sun flare probes (character 0) always run.
+ */
 void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 {
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -2962,6 +3319,7 @@ void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 #endif
 	g_probe_wrapped = 1;
 	int skip = character && g_occlusion == 0 && !probe_forced();
+
 	if (defer_on()) {
 		/* (the draws it is for are run later, on the worker: the flag goes with them) */
 		memcpy(d3dw_rec(W_GPU_SKIP, sizeof skip), &skip, sizeof skip),
@@ -2971,6 +3329,74 @@ void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 		memcpy(d3dw_rec(W_GPU_SKIP, sizeof skip), &skip, sizeof skip),
 			d3dw_done();
 		return;
+	}
+	if (skip && !g_dev.rec && !g_probe_sky && !g_cap && !g_state_touch &&
+	    !g_call_trace && !g_up_trace && !g_ui_trace &&
+	    d3d8_probe_draws <= 0) {
+		Obj *rt = cur_rt();
+		Obj *st = obj(rd32(g->esp + 20));
+		uint32_t rect_ptr = rd32(g->esp + 4);
+		int32_t max_w = (int32_t)(g_dev.cur.vp[2] ?
+						  g_dev.cur.vp[2] :
+						  (rt ? rt->width : 0));
+		int32_t max_h = (int32_t)(g_dev.cur.vp[3] ?
+						  g_dev.cur.vp[3] :
+						  (rt ? rt->height : 0));
+
+		if (st && st->container_obj)
+			st = st->container_obj;
+		if (max_w > 0 && max_h > 0 && st && !st->unread && rect_ptr) {
+			float fx0 = u2f(rd32(rect_ptr));
+			float fy0 = u2f(rd32(rect_ptr + 4));
+			float fx1 = u2f(rd32(rect_ptr + 8));
+			float fy1 = u2f(rd32(rect_ptr + 12));
+
+			if (fx0 > -1e9f && fx0 < 1e9f && fy0 > -1e9f &&
+			    fy0 < 1e9f && fx1 > -1e9f && fx1 < 1e9f &&
+			    fy1 > -1e9f && fy1 < 1e9f) {
+				int32_t x0 = (int32_t)fx0;
+				int32_t y0 = (int32_t)fy0;
+				int32_t x1 = (int32_t)fx1;
+				int32_t y1 = (int32_t)fy1;
+
+				if (x0 > x1) {
+					int32_t tmp = x0;
+
+					x0 = x1;
+					x1 = tmp;
+				}
+				if (y0 > y1) {
+					int32_t tmp = y0;
+
+					y0 = y1;
+					y1 = tmp;
+				}
+				if (x0 < 0)
+					x0 = 0;
+				if (y0 < 0)
+					y0 = 0;
+				if (x1 > max_w)
+					x1 = max_w;
+				if (y1 > max_h)
+					y1 = max_h;
+				if (x1 - x0 <= 0 || y1 - y0 <= 0) {
+					g->eax = 0;
+					g->esp += 40;
+					return;
+				}
+				if (g_dev.cur.rs[7] != 1) {
+					st_rs(&g_dev.cur, 7, 1);
+					g_ub_sgen++;
+				}
+				if (g_dev.cur.rs[14] != 1) {
+					st_rs(&g_dev.cur, 14, 1);
+					g_ub_sgen++;
+				}
+				g->eax = 256;
+				g->esp += 40;
+				return;
+			}
+		}
 	}
 	g_gpu_skip = skip;
 	g_gpu_skip_seen = 0;
@@ -4395,6 +4821,8 @@ static void IDirect3DDevice8_SetRenderTarget(Guest *g)
 	WORLD_FLUSH();
 	water_flush();
 	g_pb_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	R_BUMP(),
 		/* (the render target and the depth surface are in R) */
@@ -4557,19 +4985,19 @@ static void IDirect3DDevice8_SetTransform(Guest *g)
 	float t[16];
 
 	words_in(t, ARGP(2), 64);
-	if (state_fast_ok() && i < g_xf_top &&
-	    memcmp(g_dev.cur.xf[i], t, 64) == 0)
+	if (state_fast_ok() && i < g_xf_top && eq_64(g_dev.cur.xf[i], t))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target_q(&m);
 	int changed = lc_xf_store(s, i, s->xf[i], t);
 #else
-	if (state_fast_ok() && i < g_xf_top &&
-	    memcmp(g_dev.cur.xf[i], ARGP(2), 64) == 0)
+	const void *src = ARGP(2);
+
+	if (state_fast_ok() && i < g_xf_top && eq_64(g_dev.cur.xf[i], src))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target_q(&m);
-	int changed = lc_xf_store(s, i, s->xf[i], ARGP(2));
+	int changed = lc_xf_store(s, i, s->xf[i], src);
 #endif
 	if (i >= 16 && i < 24 && (changed || s != &g_dev.cur))
 		s->ver_texm = state_ver();
@@ -4629,23 +5057,29 @@ static void IDirect3DDevice8_SetViewport(Guest *g)
 	uint32_t v[6];
 
 	words_in(v, ARGP(1), 24);
-	if (state_fast_ok() && memcmp(g_dev.cur.vp, v, 24) == 0)
+	if (state_fast_ok() && eq_24(g_dev.cur.vp, v))
 		RET(D3D_OK, 2);
 	Mask *m;
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->vp, v, 24) != 0)
+	if (s == &g_dev.cur && !eq_24(s->vp, v)) {
 		g_pb_sgen++;
+		g_u_gen++;
+	}
 	memcpy(s->vp, v, 24);
 #else
-	if (state_fast_ok() && memcmp(g_dev.cur.vp, ARGP(1), 24) == 0)
+	const void *src = ARGP(1);
+
+	if (state_fast_ok() && eq_24(g_dev.cur.vp, src))
 		RET(D3D_OK, 2);
 	Mask *m;
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->vp, ARGP(1), 24) != 0)
+	if (s == &g_dev.cur && !eq_24(s->vp, src)) {
 		g_pb_sgen++;
-	memcpy(s->vp, ARGP(1), 24);
+		g_u_gen++;
+	}
+	memcpy(s->vp, src, 24);
 #endif
 	if (m)
 		m->vp = 1;
@@ -4670,25 +5104,30 @@ static void IDirect3DDevice8_SetMaterial(Guest *g)
 	uint32_t v[17];
 
 	words_in(v, ARGP(1), 68);
-	if (state_fast_ok() && memcmp(g_dev.cur.mat, v, 68) == 0)
+	if (state_fast_ok() && eq_68(g_dev.cur.mat, v))
 		RET(D3D_OK, 2);
 	Mask *m;
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->mat, v, 68) != 0) {
+	if (s == &g_dev.cur && !eq_68(s->mat, v)) {
 		g_pb_lit_gen++;
+		g_u_gen++;
 		g_lval++; /* (the light set's) */
 	}
 	memcpy(s->mat, v, 68);
 #else
-	if (state_fast_ok() && memcmp(g_dev.cur.mat, ARGP(1), 68) == 0)
+	const void *src = ARGP(1);
+
+	if (state_fast_ok() && eq_68(g_dev.cur.mat, src))
 		RET(D3D_OK, 2);
 	Mask *m;
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->mat, ARGP(1), 68) != 0)
+	if (s == &g_dev.cur && !eq_68(s->mat, src)) {
 		g_pb_lit_gen++;
-	memcpy(s->mat, ARGP(1), 68);
+		g_u_gen++;
+	}
+	memcpy(s->mat, src, 68);
 #endif
 	if (m)
 		m->mat = 1;
@@ -4717,20 +5156,22 @@ static void IDirect3DDevice8_SetLight(Guest *g)
 
 	words_in(t, ARGP(2), 104);
 	if (state_fast_ok() && (int)i < g_light_top &&
-	    memcmp(g_dev.cur.light[i].v, t, 104) == 0)
+	    eq_104(g_dev.cur.light[i].v, t))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target_q(&m);
 
 	lc_light_store(s, i, s->light[i].v, t);
 #else
+	const uint32_t *src = (const uint32_t *)ARGP(2);
+
 	if (state_fast_ok() && (int)i < g_light_top &&
-	    memcmp(g_dev.cur.light[i].v, ARGP(2), 104) == 0)
+	    eq_104(g_dev.cur.light[i].v, src))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target_q(&m);
 
-	lc_light_store(s, i, s->light[i].v, (const uint32_t *)ARGP(2));
+	lc_light_store(s, i, s->light[i].v, src);
 #endif
 	raise_top(&g_light_top, i + 1);
 	if (m)
@@ -4770,6 +5211,8 @@ static void IDirect3DDevice8_LightEnable(Guest *g)
 		if (s == &g_dev.cur) {
 			g_lc_light_gen[i]++;
 			g_pb_lit_gen++;
+			g_u_gen++;
+			g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_lgen++, g_lval++;
 #endif
@@ -4779,6 +5222,8 @@ static void IDirect3DDevice8_LightEnable(Guest *g)
 	}
 	if (s == &g_dev.cur && s->light[i].enabled != on) {
 		g_pb_lit_gen++;
+		g_u_gen++;
+		g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (!(g_hoist_mut & 64u))
 			g_lgen++, g_lval++;
@@ -4807,23 +5252,25 @@ static void IDirect3DDevice8_SetClipPlane(Guest *g)
 	uint32_t v[4];
 
 	words_in(v, ARGP(2), 16);
-	if (state_fast_ok() && memcmp(g_dev.cur.clip[ARG(1)], v, 16) == 0)
+	if (state_fast_ok() && eq_16(g_dev.cur.clip[ARG(1)], v))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target(&m);
 
-	if (s == &g_dev.cur && memcmp(s->clip[ARG(1)], v, 16) != 0)
+	if (s == &g_dev.cur && !eq_16(s->clip[ARG(1)], v))
 		g_pb_sgen++;
 	memcpy(s->clip[ARG(1)], v, 16);
 #else
-	if (state_fast_ok() && memcmp(g_dev.cur.clip[ARG(1)], ARGP(2), 16) == 0)
+	const void *src = ARGP(2);
+
+	if (state_fast_ok() && eq_16(g_dev.cur.clip[ARG(1)], src))
 		RET(D3D_OK, 3);
 	Mask *m;
 	State *s = target(&m);
 
-	if (s == &g_dev.cur && memcmp(s->clip[ARG(1)], ARGP(2), 16) != 0)
+	if (s == &g_dev.cur && !eq_16(s->clip[ARG(1)], src))
 		g_pb_sgen++;
-	memcpy(s->clip[ARG(1)], ARGP(2), 16);
+	memcpy(s->clip[ARG(1)], src, 16);
 #endif
 	if (m)
 		m->clip[ARG(1)] = 1;
@@ -4874,6 +5321,7 @@ static void IDirect3DDevice8_EndStateBlock(Guest *g)
 {
 	if (!g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 2);
+	block_compile(g_dev.rec);
 	wr32(ARG(1), block_token(g_dev.rec));
 	g_dev.rec = NULL;
 	RET(D3D_OK, 2);
@@ -4885,7 +5333,7 @@ static void IDirect3DDevice8_ApplyStateBlock(Guest *g)
 	if (!b || g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 2);
 	g_ub_sgen++;
-	state_copy(&g_dev.cur, &b->s, &b->m);
+	block_copy(&g_dev.cur, &b->s, b);
 	RET(D3D_OK, 2);
 }
 
@@ -4894,7 +5342,7 @@ static void IDirect3DDevice8_CaptureStateBlock(Guest *g)
 	Block *b = block_of(ARG(1));
 	if (!b || g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 2);
-	state_copy(&b->s, &g_dev.cur, &b->m);
+	block_copy(&b->s, &g_dev.cur, b);
 	RET(D3D_OK, 2);
 }
 
@@ -4917,9 +5365,11 @@ static void IDirect3DDevice8_CreateStateBlock(Guest *g)
 	if (type < 1 || type > 3 || g_dev.rec)
 		RET(D3DERR_INVALIDCALL, 3);
 	Block *b = (Block *)calloc(1, sizeof(Block));
-	/* state_copy stops at the high-water marks (g_xf_top, g_light_top, g_vsc_top): past them the block
-     * starts as the device is (identity transforms, lights off, zero constants), so one applied after
-     * the game first sets such an entry puts its default back, not zeros */
+	/*
+	 * block_copy stops at g_xf_top, g_light_top, and g_vsc_top. Past those
+	 * marks the block starts with device defaults so applying it after new
+	 * entries are set restores defaults rather than zeros.
+	 */
 	memcpy(b->s.xf, g_dev.cur.xf, sizeof b->s.xf);
 	memcpy(b->s.light, g_dev.cur.light, sizeof b->s.light);
 	memcpy(b->s.vsc, g_dev.cur.vsc, sizeof b->s.vsc);
@@ -4928,6 +5378,8 @@ static void IDirect3DDevice8_CreateStateBlock(Guest *g)
 	Mask *m = &b->m;
 	memset(m->rs, 1, sizeof m->rs);
 	memset(m->tss, 1, sizeof m->tss);
+	b->all_rs = 1;
+	b->all_tss = 1;
 	if (type == 1 || type == 2) {
 		m->ps = 1;
 		memset(m->psc, 1, sizeof m->psc);
@@ -4937,6 +5389,8 @@ static void IDirect3DDevice8_CreateStateBlock(Guest *g)
 		memset(m->vsc, 1, sizeof m->vsc);
 		memset(m->light, 1, sizeof m->light);
 		memset(m->lighten, 1, sizeof m->lighten);
+		b->all_vsc = 1;
+		b->all_lights = 1;
 	}
 	if (type == 1) {
 		memset(m->tex, 1, sizeof m->tex);
@@ -4944,8 +5398,10 @@ static void IDirect3DDevice8_CreateStateBlock(Guest *g)
 		memset(m->clip, 1, sizeof m->clip);
 		memset(m->stream, 1, sizeof m->stream);
 		m->vp = m->mat = m->ib = 1;
+		b->all_xf = 1;
 	}
-	state_copy(&b->s, &g_dev.cur, m);
+	block_compile(b);
+	block_copy(&b->s, &g_dev.cur, b);
 	wr32(ARG(2), block_token(b));
 	RET(D3D_OK, 3);
 }
@@ -5228,6 +5684,8 @@ static void water_load(State *s, const struct WaterState *w)
 	g_xf_world_gen++;
 	g_xf_vp_gen++;
 	g_lc_view_gen++;
+	g_u_gen++;
+	g_pipe_gen++;
 }
 
 /* Held ripple draw: DrawPrimitive arguments, zone flag, and saved state. */
@@ -5566,11 +6024,17 @@ static int shine_draw(uint32_t prim, uint32_t count, uint32_t indices,
 			       "[recomp] d3d8: shine: sphere-mapped shine drawn as on the PS2 (fix_shine)\n" :
 			       "[recomp] d3d8: shine: the light's highlight drawn as on the PS2 (fix_shine)\n");
 	s->ver_texm = state_ver();
+	g_pb_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 	draw(prim, count, 0, indices, isize, 0, 0);
 	memcpy(s->tss[1], keep, sizeof keep);
 	memcpy(s->xf[17], keep_m, sizeof keep_m);
 	s->ver_texm = state_ver();
 	s->rs[60] = tf, s->tex[1] = tex1;
+	g_pb_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 	return 1;
 }
 
@@ -6241,6 +6705,8 @@ static void dis_draw_haze(const float *V, const float *P, uint64_t now)
 	memcpy(s->xf[2], id, sizeof id);
 	g_xf_vp_gen++;
 	g_pb_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 	s->rs[27] = 1, s->rs[19] = 5,
 	s->rs[20] = 6; /* ALPHABLENDENABLE, SRCALPHA, INVSRCALPHA */
 	s->tss[0][1] = 2, s->tss[0][2] = 2; /* SELECTARG1 TEXTURE */
@@ -6321,6 +6787,8 @@ static void dis_before_draw(void)
 	g_xf_vp_gen++;
 	g_pb_sgen++;
 	g_ub_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 	/* one draw a run of the same texture (they come part by part) */
 	uint32_t buf =
 		dis_vbuf(3u * (g_dis.npieces < 4096 ? g_dis.npieces : 4096));
@@ -6378,6 +6846,8 @@ static void dis_before_draw(void)
 	g_xf_vp_gen++;
 	g_pb_sgen++;
 	g_ub_sgen++;
+	g_u_gen++;
+	g_pipe_gen++;
 }
 
 /* this frame's button shadows: black quads, alpha blended, for button_body to find a body's own */
@@ -6856,16 +7326,20 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 
 		/* the full-size silhouette in place of its copy */
 		g_dev.cur.tex[0] = g_halo_src;
+		g_pipe_gen++;
 		draw(prim, count, 0, 0, 0, halo, stride);
 		g_dev.cur.tex[0] = t;
+		g_pipe_gen++;
 	} else if (g_fix_buttons && t0 && s->rs[27] == 1 && s->rs[19] == 5 &&
 		   (s->rs[20] == 6 || (s->rs[20] == 2 && g_btn_shadows)) &&
 		   button_body(prim, count, src, stride)) {
 		uint32_t dst = g_dev.cur.rs[20];
 
 		g_dev.cur.rs[20] = 6; /* DESTBLEND INVSRCALPHA */
+		g_pipe_gen++;
 		draw(prim, count, 0, 0, 0, data, stride);
 		g_dev.cur.rs[20] = dst;
+		g_pipe_gen++;
 	} else {
 		draw(prim, count, 0, 0, 0, data, stride);
 	}
@@ -6874,8 +7348,6 @@ static void draw_up(uint32_t prim, uint32_t count, uint32_t data,
 	g_dev.cur.stride[0] = 0;
 }
 
-static void (*g_up_trace)(uint32_t prim, uint32_t count, uint32_t data,
-			  uint32_t stride); /* d3d8_set_up_trace */
 static void IDirect3DDevice8_DrawPrimitiveUP(Guest *g)
 {
 	if (g_up_trace)
@@ -7109,13 +7581,18 @@ static void IDirect3DDevice8_SetVertexShader(Guest *g)
 	 */
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && s->vs != ARG(1))
+	if (s == &g_dev.cur && s->vs != ARG(1)) {
 		g_pb_sgen++;
+		g_u_gen++;
+		g_pipe_gen++;
+	}
 	s->vs = ARG(1);
 	if (m)
 		m->vs = 1;
 	if (!sh || !sh->has_const)
 		RET(D3D_OK, 2);
+	if (s == &g_dev.cur)
+		g_u_gen++;
 	/* D3DVSD_CONST in the declaration: constants loaded with the shader */
 	for (uint32_t i = 0; i < sh->ndecl && sh->decl[i] != 0xFFFFFFFFu; ++i) {
 		uint32_t tok = sh->decl[i];
@@ -7154,6 +7631,8 @@ static void IDirect3DDevice8_DeleteVertexShader(Guest *g)
 	memset(s, 0, sizeof *s);
 	if (g_dev.cur.vs == ARG(1))
 		g_dev.cur.vs = 0;
+	g_u_gen++;
+	g_pipe_gen++;
 	RET(D3D_OK, 2);
 }
 
@@ -7176,6 +7655,8 @@ static void IDirect3DDevice8_SetVertexShaderConstant(Guest *g)
 	memcpy(s->vsc[r], ARGP(2), 16 * n);
 #endif
 	s->ver_vsc = state_ver();
+	if (s == &g_dev.cur)
+		g_u_gen++;
 	raise_top(&g_vsc_top, r + n);
 	if (m)
 		memset(&m->vsc[r], 1, n);
@@ -7273,6 +7754,8 @@ static void IDirect3DDevice8_SetPixelShader(Guest *g)
 
 	if (s == &g_dev.cur && s->ps != ARG(1)) {
 		g_pb_sgen++;
+		g_u_gen++;
+		g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		CG_BUMP();
 #endif
@@ -7298,6 +7781,8 @@ static void IDirect3DDevice8_DeletePixelShader(Guest *g)
 	memset(&g_dev.ps[i], 0, sizeof(Shader));
 	if (g_dev.cur.ps == ARG(1))
 		g_dev.cur.ps = 0;
+	g_u_gen++;
+	g_pipe_gen++;
 	RET(D3D_OK, 2);
 }
 
@@ -7318,6 +7803,8 @@ static void IDirect3DDevice8_SetPixelShaderConstant(Guest *g)
 	memcpy(s->psc[r], ARGP(2), 16 * n);
 #endif
 	s->ver_psc = state_ver();
+	if (s == &g_dev.cur)
+		g_u_gen++;
 	if (m)
 		memset(&m->psc[r], 1, n);
 	RET(D3D_OK, 4);
@@ -7571,6 +8058,8 @@ static void water_lift(GfxDraw *d, const State *s)
 		r[j] = o[0] * vp[j] + o[1] * vp[4 + j] + o[2] * vp[8 + j];
 	for (int j = 0; j < 4; ++j)
 		d->u.wvp[12 + j] += r[j];
+	if (d == &g_draw)
+		g_build_u_gen = 0;
 }
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -7776,6 +8265,23 @@ static void fill_lights(GfxDraw *d, const State *s)
 	d->vs.nlights = (uint8_t)n;
 }
 
+static int build_need_wvit(const State *s, const GfxDraw *d, const Layout *lay)
+{
+	if (d->vs.prog || !lay->el[GFX_R_NORMAL].used)
+		return 0;
+	if (s->rs[137])
+		return 1;
+	int lim = d->fs.prog ? 4 : 8;
+
+	for (int i = 0; i < lim && (d->fs.prog || s->tss[i][1] != 1); ++i) {
+		uint32_t tg = s->tss[i][11] >> 16;
+
+		if (tg == 1 || tg == 3)
+			return 1;
+	}
+	return 0;
+}
+
 static uint16_t g_lay_stream_mask;
 
 static int build_draw(GfxDraw *d)
@@ -7790,8 +8296,6 @@ static int build_draw(GfxDraw *d)
 	if (d != &g_draw)
 		memset(have, 0, sizeof have);
 	memset(d, 0, offsetof(GfxDraw, u));
-	/* (wvp, wv, wvit and texm are written below where needed) */
-	memset(d->u.mat_d, 0, offsetof(GfxU, light) - offsetof(GfxU, mat_d));
 	memset(d->tex, 0, sizeof(GfxDraw) - offsetof(GfxDraw, tex));
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	d->chars = g_chars_scope > 0;
@@ -7807,6 +8311,8 @@ static int build_draw(GfxDraw *d)
 	} else {
 		lay = fvf_layout_cached(s->vs);
 	}
+	if (!lay->el[GFX_R_POSITION].used && !(vs && vs->func))
+		return gfx_prof_skip(GFX_SKIP_NO_POSITION), 0;
 	g_lay_stream_mask = lay->stream_mask;
 	/*
 	 * D3D8 has 16 streams, the back ends GFX_NSTREAMS. A layout that reads
@@ -7814,9 +8320,21 @@ static int build_draw(GfxDraw *d)
 	 * into one stream by set_streams using g_merge.
 	 */
 	g_merge.on = lay->needs_merge;
+	int u_reuse = d == &g_draw && g_build_u_gen &&
+		      g_u_gen == g_build_u_gen && !g_merge.on &&
+		      !g_lightcache_dry;
+
+	if (!u_reuse)
+		memset(d->u.mat_d, 0,
+		       offsetof(GfxU, light) - offsetof(GfxU, mat_d));
+	else {
+		d->u.vofs = 0;
+		memset(d->u.stride, 0, sizeof(d->u.stride));
+	}
 	if (!g_merge.on) {
 		memcpy(d->vs.el, lay->el, sizeof(d->vs.el));
-		memcpy(d->u.offset, lay->offset, sizeof(d->u.offset));
+		if (!u_reuse)
+			memcpy(d->u.offset, lay->offset, sizeof(d->u.offset));
 		g_merge.stride = 0;
 	} else {
 		uint32_t merged = 0;
@@ -7835,14 +8353,13 @@ static int build_draw(GfxDraw *d)
 		}
 		g_merge.stride = merged;
 	}
-	if (!lay->el[GFX_R_POSITION].used && !(vs && vs->func))
-		return gfx_prof_skip(GFX_SKIP_NO_POSITION), 0;
 	d->vs.rhw = lay->rhw;
 	if (vs && vs->func) {
 		d->vs.prog = vs->hash;
 		d->vs_tokens = vs->func;
 		d->vs_token_count = vs->nfunc;
-		if (!s->ver_vsc || have[GFX_UV_VSC] != s->ver_vsc) {
+		if (!u_reuse &&
+		    (!s->ver_vsc || have[GFX_UV_VSC] != s->ver_vsc)) {
 			memcpy(d->u.vsc, s->vsc, sizeof d->u.vsc);
 			have[GFX_UV_VSC] = s->ver_vsc;
 		}
@@ -7853,7 +8370,8 @@ static int build_draw(GfxDraw *d)
 			d->fs.prog = g_dev.ps[i].hash;
 			d->ps_tokens = g_dev.ps[i].func;
 			d->ps_token_count = g_dev.ps[i].nfunc;
-			if (!s->ver_psc || have[GFX_UV_PSC] != s->ver_psc) {
+			if (!u_reuse &&
+			    (!s->ver_psc || have[GFX_UV_PSC] != s->ver_psc)) {
 				memcpy(d->u.psc, s->psc, sizeof d->u.psc);
 				have[GFX_UV_PSC] = s->ver_psc;
 			}
@@ -7862,75 +8380,60 @@ static int build_draw(GfxDraw *d)
 
 	/* WORLD is D3DTS_WORLDMATRIX(0), index 24; skipped for XYZRHW. */
 	if (!lay->rhw) {
-		static struct {
-			uint32_t wgen, vpgen;
-			float wv[16], wvp[16], wvit[16];
-			int ok, wvit_ok;
-		} xc;
-		int need_wvit = 0;
+		if (!u_reuse) {
+			static struct {
+				uint32_t wgen, vpgen;
+				float wv[16], wvp[16], wvit[16];
+				int ok, wvit_ok;
+			} xc;
 
-		if (!xc.ok || xc.wgen != g_xf_world_gen ||
-		    xc.vpgen != g_xf_vp_gen) {
-			xc.wgen = g_xf_world_gen;
-			xc.vpgen = g_xf_vp_gen;
-			mat_mul(xc.wv, s->xf[24], s->xf[2]);
-			mat_mul(xc.wvp, xc.wv, s->xf[3]);
-			xc.ok = 1;
-			xc.wvit_ok = 0;
-		}
-		memcpy(d->u.wvp, xc.wvp, 64);
-		memcpy(d->u.wv, xc.wv, 64);
-		if (!d->vs.prog && lay->el[GFX_R_NORMAL].used) {
-			if (rs[137]) {
-				need_wvit = 1;
-			} else {
-				int lim = d->fs.prog ? 4 : 8;
-
-				for (int i = 0; i < lim && (d->fs.prog ||
-							    s->tss[i][1] != 1);
-				     ++i) {
-					uint32_t tg = s->tss[i][11] >> 16;
-
-					if (tg == 1 || tg == 3) {
-						need_wvit = 1;
-						break;
-					}
+			if (!xc.ok || xc.wgen != g_xf_world_gen ||
+			    xc.vpgen != g_xf_vp_gen) {
+				xc.wgen = g_xf_world_gen;
+				xc.vpgen = g_xf_vp_gen;
+				mat_mul(xc.wv, s->xf[24], s->xf[2]);
+				mat_mul(xc.wvp, xc.wv, s->xf[3]);
+				xc.ok = 1;
+				xc.wvit_ok = 0;
+			}
+			memcpy(d->u.wvp, xc.wvp, 64);
+			memcpy(d->u.wv, xc.wv, 64);
+			if (build_need_wvit(s, d, lay)) {
+				if (!xc.wvit_ok) {
+					normal_matrix(xc.wvit, xc.wv);
+					xc.wvit_ok = 1;
 				}
+				memcpy(d->u.wvit, xc.wvit, 64);
 			}
-		}
-		if (need_wvit) {
-			if (!xc.wvit_ok) {
-				normal_matrix(xc.wvit, xc.wv);
-				xc.wvit_ok = 1;
-			}
-			memcpy(d->u.wvit, xc.wvit, 64);
 		}
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		memcpy(d->proj, s->xf[3], 64);
 #endif
 	}
-	if (!s->ver_texm || have[GFX_UV_TEXM] != s->ver_texm) {
+	if (!u_reuse && (!s->ver_texm || have[GFX_UV_TEXM] != s->ver_texm)) {
 		for (int i = 0; i < 8; ++i)
 			memcpy(d->u.texm[i], s->xf[16 + i], 64);
 		have[GFX_UV_TEXM] = s->ver_texm;
 	}
 	memcpy(d->u_ver, have, sizeof d->u_ver);
 
-	/* D3DMATERIAL8: Diffuse, Ambient, Specular, Emissive, Power */
-	memcpy(d->u.mat_d, &s->mat[0], 16);
-	memcpy(d->u.mat_a, &s->mat[4], 16);
-	memcpy(d->u.mat_s, &s->mat[8], 16);
-	memcpy(d->u.mat_e, &s->mat[12], 16);
-	d->u.params[0] = u2f(s->mat[16]);
-	d->u.params[1] = (float)(rs[24] & 255); /* ALPHAREF */
-	d->u.params[2] = u2f(rs[36]); /* FOGSTART */
-	d->u.params[3] = u2f(rs[37]); /* FOGEND */
-	d->u.params2[0] = u2f(rs[38]); /* FOGDENSITY */
-	color4(d->u.ambient, rs[139]);
-	color4(d->u.tfactor, rs[60]);
-	color4(d->u.fogcolor, rs[34]);
-	for (int i = 0; i < 4; ++i)
-		d->u.vp[i] = (float)s->vp[i];
+	if (!u_reuse) {
+		/* D3DMATERIAL8: Diffuse, Ambient, Specular, Emissive, Power */
+		memcpy(d->u.mat_d, &s->mat[0], 16);
+		memcpy(d->u.mat_a, &s->mat[4], 16);
+		memcpy(d->u.mat_s, &s->mat[8], 16);
+		memcpy(d->u.mat_e, &s->mat[12], 16);
+		d->u.params[0] = u2f(s->mat[16]);
+		d->u.params[1] = (float)(rs[24] & 255); /* ALPHAREF */
+		d->u.params[2] = u2f(rs[36]); /* FOGSTART */
+		d->u.params[3] = u2f(rs[37]); /* FOGEND */
+		d->u.params2[0] = u2f(rs[38]); /* FOGDENSITY */
+		color4(d->u.ambient, rs[139]);
+		color4(d->u.tfactor, rs[60]);
+		color4(d->u.fogcolor, rs[34]);
+		for (int i = 0; i < 4; ++i)
+			d->u.vp[i] = (float)s->vp[i];
+	}
 	memcpy(d->vp, s->vp, sizeof d->vp);
 	scale_to_target(
 		d->vp, NULL,
@@ -7950,7 +8453,29 @@ static int build_draw(GfxDraw *d)
 			d->vs.src_ambient = (uint8_t)rs[147],
 			d->vs.src_emissive = (uint8_t)rs[148];
 		}
-		fill_lights(d, s);
+		if (u_reuse) {
+			d->vs.nlights = g_build_nlights;
+			if (g_build_nlights)
+				memcpy(d->vs.light_type, g_build_light_type,
+				       g_build_nlights);
+			if (lc_enabled()) {
+				g_lc_stats.lights += g_build_nlights;
+				g_lc_stats.hits += g_build_nlights;
+			}
+		} else {
+			fill_lights(d, s);
+		}
+	}
+	if (!u_reuse && d == &g_draw) {
+		if (!g_merge.on) {
+			g_build_u_gen = g_u_gen;
+			g_build_nlights = d->vs.nlights;
+			if (d->vs.nlights)
+				memcpy(g_build_light_type, d->vs.light_type,
+				       d->vs.nlights);
+		} else {
+			g_build_u_gen = 0;
+		}
 	}
 
 	if (rs[28]) /* FOGENABLE: table (pixel) fog, else vertex fog, else the vertices' specular alpha */
@@ -7972,6 +8497,8 @@ static int build_draw(GfxDraw *d)
 			nst++;
 	d->fs.nstages = (uint8_t)nst;
 	int nused = d->fs.prog ? 4 : nst, repl0 = 0;
+	uint32_t tex_sig = 0;
+
 	d->vs.ntex = (uint8_t)(d->vs.prog || d->fs.prog ? 8 : nst);
 	for (int i = 0; i < nused; ++i) {
 		const uint32_t *t = s->tss[i];
@@ -7983,6 +8510,7 @@ static int build_draw(GfxDraw *d)
 		if (tex) {
 			d->tex[i] = tex;
 			st->tex = (uint8_t)kind;
+			tex_sig |= (uint32_t)kind << (i * 3);
 			uint32_t maxlevel = t[20] > to->lod ? t[20] : to->lod;
 			d->samp[i] = (GfxSampler){ (uint8_t)t[13],
 						   (uint8_t)t[14],
@@ -8026,6 +8554,12 @@ static int build_draw(GfxDraw *d)
 			d->vs.ttf[i] =
 				(uint8_t)(count | ((ttf & 256) ? 0x80 : 0));
 		}
+	}
+	if (repl0)
+		tex_sig |= 1u << 24;
+	if (tex_sig != g_last_pipe_tex_sig) {
+		g_last_pipe_tex_sig = tex_sig;
+		g_pipe_gen++;
 	}
 	d->fs.alpha_func = (uint8_t)(rs[15] ? rs[25] : 0);
 	d->fs.specular_add = !d->fs.prog && rs[29];
@@ -8246,6 +8780,9 @@ static void ui_map_axis(GfxDraw *d, int i, float a, float b)
 	/* what rounding the clip took off, given back to the mapping so the draw lands where asked */
 	d->u.vp[i] = x0 + ((float)d->vp[i] / k - (a + b * x0)) / b;
 	d->u.vp[i + 2] = (float)d->vp[i + 2] / k / b;
+	g_u_mutated = 1;
+	if (d == &g_draw)
+		g_build_u_gen = 0;
 }
 
 static void ui_map(GfxDraw *d, float a, float b)
@@ -9267,8 +9804,9 @@ static void edge_note_draw(const GfxDraw *d)
 /*
  * A draw: from `start` (non-indexed), through guest indices, or from ...UP
  * memory. An interface quad may join the pending FFXI_UI_BATCH batch (ub_join)
- * or start one (draw_packet); a 3D particle DrawPrimitiveUP may join or start
- * FFXI_PARTICLE_BATCH (pb_join/pb_begin); anything else flushes first.
+ * or start one (draw_packet); a 3D particle DrawPrimitiveUP or DrawPrimitive
+ * may join or start FFXI_PARTICLE_BATCH (pb_join/pb_begin); anything else
+ * flushes first.
  */
 static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		 uint32_t indices, uint32_t index_size, uint32_t up_data,
@@ -9282,12 +9820,18 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
 	int half = -1;
 	int pb = 0;
+	uint32_t pb_data = up_data, pb_stride = up_stride;
 
-	if (up_data && !indices) {
-		if (ub_on())
-			half = ub_quad(prim, count, up_data, up_stride);
-		if (half < 0 && pb_on())
-			pb = pb_cand(prim, count, up_stride);
+	if (!indices) {
+		if (up_data) {
+			if (ub_on())
+				half = ub_quad(prim, count, up_data, up_stride);
+			if (half < 0 && pb_on())
+				pb = pb_cand(prim, count, up_stride);
+		} else if (pb_on() && !g_draw_zone) {
+			pb = pb_cand_dp(prim, start, count, &pb_data,
+					&pb_stride);
+		}
 	}
 	if (half >= 0) {
 		PB_FLUSH();
@@ -9300,9 +9844,11 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		}
 	} else if (pb) {
 		UI_FLUSH(D3D8_UB_DRAW);
-		if (!pb_join(prim, count, up_data, up_stride, pb)) {
+		if (!pb_join(prim, count, pb_data, pb_stride, pb)) {
 			PB_FLUSH();
 			g_pb_cand = pb;
+			g_pb_src = pb_data;
+			g_pb_src_stride = pb_stride;
 			draw_packet(prim, count, start, indices, index_size,
 				    up_data, up_stride, n);
 			g_pb_cand = 0;
@@ -9872,6 +10418,7 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	if (g_cap)
 #endif
 		cap_draw(d, prim, count, first, nverts, up_data, up_stride);
+	g_u_mutated = 0;
 	if (d->vs.rhw &&
 	    (g_dev.rt == g_dev.backbuffer || menu_target(cur_rt()))) {
 		if (g_ui_squeezed) {
@@ -9982,13 +10529,23 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	}
 	d->native = native ? native : zone;
 #endif
+	if (d->u.vofs != g_last_u_vofs ||
+	    !eq_16(d->u.stride, g_last_u_stride)) {
+		g_last_u_vofs = d->u.vofs;
+		memcpy(g_last_u_stride, d->u.stride, sizeof(g_last_u_stride));
+		g_u_gen++;
+		if (g_build_u_gen && d == &g_draw && !d->water && !g_u_mutated)
+			g_build_u_gen = g_u_gen;
+	}
+	d->u_gen = (d->water || g_u_mutated) ? 0 : g_u_gen;
+	d->pipe_gen = g_pipe_gen;
 	if (g_ub_cand >= 0) {
 		ub_begin(d, up_data, g_ub_cand);
 		/* (FFXI_UI_BATCH: drawn with the quads that join it) */
 		g_ubc.quads++;
-	} else if (g_pb_cand &&
-		   pb_begin(d, prim, count, up_data, up_stride, g_pb_cand)) {
-		/* FFXI_PARTICLE_BATCH: drawn with the 3D UP draws that join. */
+	} else if (g_pb_cand && pb_begin(d, prim, count, g_pb_src,
+					 g_pb_src_stride, g_pb_cand)) {
+		/* FFXI_PARTICLE_BATCH: drawn with the 3D draws that join. */
 	} else {
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		z3_census(d, !native && !indices && !up_data &&
@@ -11112,7 +11669,10 @@ static void F_ApplyStateBlock(Guest *g)
 		g_ws.applies++;
 		if (b->forget)
 			memset(&g_fm, 0, sizeof g_fm), g_ws.applies_forget++;
-		/* what it sets, as the worker's ApplyStateBlock will (state_copy): known on the game's thread from here */
+		/*
+		 * What it sets, as the worker's ApplyStateBlock will
+		 * (block_copy): known on the game's thread from here.
+		 */
 		for (uint32_t k = 0; k < b->nfl; ++k) {
 			uint32_t e = b->fl[k], i = e & 0xFFFu;
 			switch (e >> 12) {

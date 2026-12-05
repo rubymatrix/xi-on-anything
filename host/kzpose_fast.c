@@ -42,6 +42,7 @@
  */
 #include "kzpose_core.h"
 
+#pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -487,6 +488,15 @@ static void mat_mul_ps(float *T, const float *A, const float *B)
 #define KZF_HAVE_PS 1
 static int g_ps; /* set by kzpose_fast_ps_set once the self-test passed */
 #elif defined(KZF_HAVE_SSE2)
+static inline __m128 kzf_mul_ps(__m128 a, __m128 b)
+{
+	__m128 p = _mm_mul_ps(a, b);
+#if defined(__GNUC__) || defined(__clang__)
+	__asm__("" : "+x"(p));
+#endif
+	return p;
+}
+
 static void mat_mul_sse2(float *T, const float *A, const float *B)
 {
 	__m128 b0 = _mm_loadu_ps(B);
@@ -496,11 +506,11 @@ static void mat_mul_sse2(float *T, const float *A, const float *B)
 
 	for (int r = 0; r < 4; ++r) {
 		const float *ar = A + 4 * r;
-		__m128 v = _mm_mul_ps(b0, _mm_set1_ps(ar[0]));
+		__m128 v = kzf_mul_ps(b0, _mm_set1_ps(ar[0]));
 
-		v = _mm_add_ps(_mm_mul_ps(b1, _mm_set1_ps(ar[1])), v);
-		v = _mm_add_ps(_mm_mul_ps(b2, _mm_set1_ps(ar[2])), v);
-		v = _mm_add_ps(_mm_mul_ps(b3, _mm_set1_ps(ar[3])), v);
+		v = _mm_add_ps(kzf_mul_ps(b1, _mm_set1_ps(ar[1])), v);
+		v = _mm_add_ps(kzf_mul_ps(b2, _mm_set1_ps(ar[2])), v);
+		v = _mm_add_ps(kzf_mul_ps(b3, _mm_set1_ps(ar[3])), v);
 		_mm_storeu_ps(T + 4 * r, v);
 	}
 }

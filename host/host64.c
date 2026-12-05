@@ -1226,24 +1226,29 @@ static int cull_site(uint32_t ret)
 	return -1;
 }
 
+static void cull_prime_log_flush(void)
+{
+	if (!g_prime_log ||
+	    !(g_prime_count[0][1] | g_prime_count[1][1] | g_prime_count[2][1] |
+	      g_prime_count[3][1] | g_prime_count[4][1] | g_prime_count[5][1] |
+	      g_prime_count[6][1]))
+		return;
+	char line[256];
+	int n = 0;
+
+	for (int i = 0; i < 7; ++i)
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " %u/%u",
+			      g_prime_count[i][0], g_prime_count[i][1]);
+	rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
+	       line);
+	memset(g_prime_count, 0, sizeof(g_prime_count));
+}
+
 static void cull_test(Guest *g)
 {
 	float c[3], r = gfx_sun_prime(c);
 	if (r <= 0.0f) {
-		if (g_prime_log && (g_prime_count[0][1] | g_prime_count[1][1] |
-				    g_prime_count[2][1] | g_prime_count[3][1] |
-				    g_prime_count[4][1] | g_prime_count[5][1] |
-				    g_prime_count[6][1])) {
-			char line[256];
-			int n = 0;
-			for (int i = 0; i < 7; ++i)
-				n += snprintf(line + n, sizeof line - (size_t)n,
-					      " %u/%u", g_prime_count[i][0],
-					      g_prime_count[i][1]);
-			rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
-			       line);
-			memset(g_prime_count, 0, sizeof g_prime_count);
-		}
+		cull_prime_log_flush();
 		return;
 	}
 	int site = cull_site(rd32(g->esp) - RD);
@@ -1287,6 +1292,28 @@ static void cull_test(Guest *g)
 }
 #endif
 
+static void cull_prime_frame(void)
+{
+#ifdef HAVE_CULL_PRIME
+	if (!g_cull_pass)
+		return;
+	float c[3];
+
+	/*
+	 * Keep both cull hooks cleared when the back end is not asking to
+	 * prime out-of-view casters, avoiding hook traffic on every box test.
+	 */
+	if (gfx_sun_prime(c) > 0.0f) {
+		rt_hook_cull_test = cull_test;
+		rt_hook_cull_test2 = cull_test;
+	} else if (rt_hook_cull_test || rt_hook_cull_test2) {
+		rt_hook_cull_test = NULL;
+		rt_hook_cull_test2 = NULL;
+		cull_prime_log_flush();
+	}
+#endif
+}
+
 static void setup_cull_prime(void)
 {
 #ifdef HAVE_CULL_PRIME
@@ -1303,8 +1330,8 @@ static void setup_cull_prime(void)
 	uint32_t bits;
 	memcpy(&bits, &one, 4);
 	wr32(g_cull_pass + 0x3c, bits);
-	rt_hook_cull_test = cull_test;
-	rt_hook_cull_test2 = cull_test;
+	rt_hook_cull_test = NULL;
+	rt_hook_cull_test2 = NULL;
 #else
 	rt_log("[recomp] shadows: build %s has no map culling hook; what is behind the camera casts once seen\n",
 	       FFXI_BUILD);
@@ -1883,6 +1910,7 @@ static void present_hook(void)
 	fix_aspect();
 	fix_draw_distance();
 	lod_frame();
+	cull_prime_frame();
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);

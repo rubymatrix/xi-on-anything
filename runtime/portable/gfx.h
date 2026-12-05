@@ -326,6 +326,12 @@ typedef struct GfxDraw {
      * each content of them a number of its own, 0 for one not known; the queue then compares and copies a block
      * only when its version isn't the one the render thread already has */
 	uint32_t u_ver[GFX_NUV];
+	/*
+	 * Monotonic generations from the D3D8 front end (0 when unversioned).
+	 * u_gen bumps on any GfxU change; pipe_gen bumps on vs, fs, or pipe.
+	 */
+	uint64_t u_gen;
+	uint64_t pipe_gen;
 	GfxU u;
 	GfxTex *tex[8];
 	GfxSampler samp[8];

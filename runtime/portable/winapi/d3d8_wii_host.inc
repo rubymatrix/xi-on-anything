@@ -27,14 +27,15 @@ void d3d8_host_rs(uint32_t i, uint32_t v)
 void d3d8_host_material(const uint32_t words[17])
 {
 	host_sync_worker();
-	if (state_fast_ok() && memcmp(g_dev.cur.mat, words, 68) == 0)
+	if (state_fast_ok() && eq_68(g_dev.cur.mat, words))
 		return;
 	Mask *m;
 	/* (the material is the light set's: not in the hoisted key) */
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->mat, words, 68) != 0) {
+	if (s == &g_dev.cur && !eq_68(s->mat, words)) {
 		g_pb_lit_gen++;
+		g_u_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		g_lval++;
 #endif
@@ -95,8 +96,7 @@ int d3d8_host_light_held(uint32_t i, const uint32_t words[26])
 {
 	host_sync_worker();
 	return i < MAX_LIGHTS && !g_dev.rec && !g_state_touch &&
-	       g_light_top > (int)i &&
-	       memcmp(g_dev.cur.light[i].v, words, 104) == 0;
+	       g_light_top > (int)i && eq_104(g_dev.cur.light[i].v, words);
 }
 
 void d3d8_host_light(uint32_t i, const uint32_t words[26])
@@ -105,7 +105,7 @@ void d3d8_host_light(uint32_t i, const uint32_t words[26])
 		return;
 	host_sync_worker();
 	if (state_fast_ok() && (int)i < g_light_top &&
-	    memcmp(g_dev.cur.light[i].v, words, 104) == 0)
+	    eq_104(g_dev.cur.light[i].v, words))
 		return;
 	Mask *m;
 	State *s = target_q(&m);
@@ -123,8 +123,7 @@ void d3d8_host_transform(uint32_t ts, const uint32_t words[16])
 	if (i < 0)
 		return;
 	host_sync_worker();
-	if (state_fast_ok() && i < g_xf_top &&
-	    memcmp(g_dev.cur.xf[i], words, 64) == 0)
+	if (state_fast_ok() && i < g_xf_top && eq_64(g_dev.cur.xf[i], words))
 		return;
 	Mask *m;
 	State *s = target_q(&m);
@@ -236,8 +235,11 @@ void d3d8_host_vs(uint32_t handle)
 	Mask *m;
 	State *s = target_q(&m); /* (V, by value) */
 
-	if (s == &g_dev.cur && s->vs != handle)
+	if (s == &g_dev.cur && s->vs != handle) {
 		g_pb_sgen++;
+		g_u_gen++;
+		g_pipe_gen++;
+	}
 	s->vs = handle;
 
 	if (m)
@@ -261,6 +263,8 @@ void d3d8_host_vs(uint32_t handle)
 				memcpy(s->vsc[reg + k],
 				       &sh->decl[i + 1 + 4 * k], 16);
 				s->ver_vsc = state_ver();
+				if (s == &g_dev.cur)
+					g_u_gen++;
 				raise_top(&g_vsc_top, reg + k + 1);
 				if (m)
 					m->vsc[reg + k] = 1;
@@ -297,6 +301,8 @@ void d3d8_host_light_enable(uint32_t i, int on)
 		if (s == &g_dev.cur) {
 			g_lc_light_gen[i]++;
 			g_pb_lit_gen++;
+			g_u_gen++;
+			g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 			g_lgen++, g_lval++;
 #endif
@@ -306,6 +312,8 @@ void d3d8_host_light_enable(uint32_t i, int on)
 	}
 	if (s == &g_dev.cur && s->light[i].enabled != (uint32_t)(on != 0)) {
 		g_pb_lit_gen++;
+		g_u_gen++;
+		g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		if (!(g_hoist_mut & 64u))
 			g_lgen++, g_lval++;
@@ -327,6 +335,8 @@ void d3d8_host_ps(uint32_t handle)
 
 	if (s == &g_dev.cur && s->ps != handle) {
 		g_pb_sgen++;
+		g_u_gen++;
+		g_pipe_gen++;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		CG_BUMP();
 #endif
@@ -803,6 +813,7 @@ int d3d8_zgx_open(struct D3d8ZgxSeg *seg)
 	host_draw_enter();
 	WORLD_FLUSH();
 	UI_FLUSH(D3D8_UB_DRAW);
+	PB_FLUSH();
 	g_draw_zone = 0;
 	{
 		const int menus = z4h_menus_pre();
@@ -1445,6 +1456,7 @@ int d3d8_native_group(const struct GfxNative *gr, uint32_t draws,
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
 
 	UI_FLUSH(D3D8_UB_DRAW);
+	PB_FLUSH();
 	g_ub_cand = -1;
 	int drawn = 0;
 
@@ -2321,6 +2333,7 @@ int d3d8_chars_group(const struct GfxNative *gr, uint32_t draws, uint32_t verts,
 		gfx_world_time(g_draw_zone), g_world_timing = g_draw_zone;
 	WORLD_FLUSH();
 	UI_FLUSH(D3D8_UB_DRAW);
+	PB_FLUSH();
 	g_ub_cand = -1;
 	struct D3d8CpktWays *ws = (struct D3d8CpktWays *)*ways_pp;
 
@@ -2659,6 +2672,7 @@ int d3d8_native_shadow(struct GfxNative *gr)
 	uint64_t t0 = gfx_profiling ? gfx_now_ns() : 0;
 
 	UI_FLUSH(D3D8_UB_DRAW);
+	PB_FLUSH();
 	g_ub_cand = -1;
 	struct GfxShadowRec *rec = (struct GfxShadowRec *)(uintptr_t)gr->srec;
 	uint32_t tris = 0;
@@ -2790,6 +2804,9 @@ void d3d8_state_load(const void *in)
 	g_xf_world_gen++;
 	g_xf_vp_gen++;
 	g_pb_lit_gen++;
+	g_u_gen++;
+	g_pipe_gen++;
+	g_build_u_gen = 0;
 	memcpy(s->rs, v->rs, sizeof(v->rs));
 	memcpy(s->tss, v->tss, sizeof(v->tss));
 	for (int i = 0; i < 8; ++i)

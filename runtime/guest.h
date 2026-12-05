@@ -46,6 +46,14 @@ extern RT_HOT_GLOBAL unsigned char *rt_guest_base;
 #define RT_INLINE static inline
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
+#define RT_LIKELY(x) __builtin_expect(!!(x), 1)
+#define RT_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define RT_LIKELY(x) (x)
+#define RT_UNLIKELY(x) (x)
+#endif
+
 /* The accessors take the window's base as an argument, RT_GB: the global, except in translated code built with
  * RT_LOCAL_BASE (the end of this file), where it is a copy each function makes on entry (REGS_DECL). The base
  * never changes once the window is reserved, and a store into guest memory (a char store, which may alias
@@ -1110,3 +1118,92 @@ RT_INLINE void wrf80(uint32_t a, double v)
 
 /* native versions of hot game loops the translation calls (recomp/native_loops.py) */
 #include "native_skin.h"
+
+/*
+ * 4-way set-associative indirect-call cache for 64-bit guest-window builds.
+ * Translated code runs under the global guest lock, so one hidden table serves
+ * all threads without TLS or generation checks; rt_set_image and rt_add_module
+ * zero it.
+ */
+#if (defined(RT_FAST_INDIRECT) || defined(RT_RUNTIME_IMPL)) && \
+	defined(RT_GUEST_WINDOW) && !defined(FFXI_WII)
+#define RT_IC_BITS 10u
+#define RT_IC_SETS (1u << RT_IC_BITS)
+
+struct rt_ic_set {
+	uint32_t target[4];
+	GuestFn fn[4];
+	uint32_t next;
+	uint32_t pad[3];
+};
+
+extern RT_HOT_GLOBAL struct rt_ic_set rt_ic_cache[RT_IC_SETS];
+extern RT_HOT_GLOBAL int (*rt_native_fn)(Guest *g, uint32_t target);
+RT_HOT_GLOBAL void rt_call_indirect_slow(Guest *g, uint32_t target);
+
+RT_INLINE uint32_t rt_ic_index(uint32_t target)
+{
+	return (target * 2654435761u) >> (32u - RT_IC_BITS);
+}
+
+/* Caller guarantees target != 0 (empty slots hold 0). */
+RT_INLINE GuestFn rt_ic_probe(uint32_t target)
+{
+	const struct rt_ic_set *s = &rt_ic_cache[rt_ic_index(target)];
+#if defined(__SSE2__) || defined(_M_X64)
+	__m128i keys = _mm_load_si128((const __m128i *)s->target);
+	__m128i cmp = _mm_cmpeq_epi32(keys, _mm_set1_epi32((int)target));
+	uint32_t mask = (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(cmp));
+
+	if (RT_LIKELY(mask != 0u))
+		return s->fn[rt_bsf32(mask)];
+	return NULL;
+#else
+	if (RT_LIKELY(s->target[0] == target))
+		return s->fn[0];
+	if (s->target[1] == target)
+		return s->fn[1];
+	if (s->target[2] == target)
+		return s->fn[2];
+	if (s->target[3] == target)
+		return s->fn[3];
+	return NULL;
+#endif
+}
+
+#if defined(RT_FAST_INDIRECT) && !defined(RT_WATERMARK) && \
+	!defined(RT_RUNTIME_IMPL)
+RT_INLINE void rt_call_indirect_fast(Guest *g, uint32_t target)
+{
+	if (RT_LIKELY((uint32_t)(target - 1u) < 0xFFEFFFFFu)) {
+		const struct rt_ic_set *s = &rt_ic_cache[rt_ic_index(target)];
+#if defined(__SSE2__) || defined(_M_X64)
+		__m128i keys = _mm_load_si128((const __m128i *)s->target);
+		__m128i cmp =
+			_mm_cmpeq_epi32(keys, _mm_set1_epi32((int)target));
+		uint32_t mask =
+			(uint32_t)_mm_movemask_ps(_mm_castsi128_ps(cmp));
+
+		if (RT_LIKELY(mask != 0u)) {
+			s->fn[rt_bsf32(mask)](g);
+			return;
+		}
+#else
+		GuestFn fn = rt_ic_probe(target);
+
+		if (RT_LIKELY(fn != NULL)) {
+			fn(g);
+			return;
+		}
+#endif
+	} else if (RT_LIKELY(target != 0u)) {
+		int (*nat)(Guest *g, uint32_t target) = rt_native_fn;
+
+		if (RT_LIKELY(nat != NULL && nat(g, target) != 0))
+			return;
+	}
+	rt_call_indirect_slow(g, target);
+}
+#define rt_call_indirect(g, target) rt_call_indirect_fast((g), (target))
+#endif
+#endif

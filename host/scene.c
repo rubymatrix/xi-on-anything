@@ -11,9 +11,10 @@
  * environment, point lights) and return model 0, so the game draws none of it.
  * The batch is drawn before the next piece of work (d3d8_set_world_flush), so
  * the game's doors, characters and effects still land after it in the same
- * target and depth. Morphing (kind 2) models, and submeshes without a
- * texture or buffer, stay the game's. A bump-mapped model (kind 3, the game's
- * Bump Mapping setting) is taken like kind 1.
+ * target and depth. Morphing (kind 2) models stay the game's. Submeshes
+ * without a texture draw white, and submeshes without a vertex buffer are
+ * skipped as the game does. A bump-mapped model (kind 3, the game's Bump
+ * Mapping setting) is taken like kind 1.
  *
  * Lighting comes from the same places as the game's fixed-function draw
  * (1017c9c0): the environment's sun and moon, ambient and fog through
@@ -100,6 +101,7 @@ enum {
 	INST_ENV = 0xe0,
 	INST_LIGHTS = 0xe4, /* 4 handles, 1-based into the light list */
 	MODEL_KIND = 0x1c, /* 0 list, 1 strip, 2 morphing, 3 bump */
+	MODEL_STRIDE = 0x24,
 	MODEL_PRIM = 0x2c,
 	MODEL_NGROUPS = 0x44,
 	MODEL_GROUPS = 0x60,
@@ -149,6 +151,8 @@ static GfxWorldLight *g_lights;
 static uint32_t g_capinst, g_caplights;
 static struct {
 	uint32_t picks, left, items, culled, flushes, fx_calls, frames;
+	uint32_t left_kind, left_prim, left_tex, left_vb, left_size, left_cap,
+		left_anim;
 } g_count;
 
 static void list_reserve(List *l, uint32_t need)
@@ -209,6 +213,20 @@ static void mat_mul(float *out, const float *a, const float *b)
 				       a[i * 4 + 3] * b[12 + j];
 	memcpy(out, r, sizeof r);
 #endif
+}
+
+static int mat_eq(const float a[16], const float b[16])
+{
+	uint32_t diff = 0;
+
+	for (int i = 0; i < 16; ++i) {
+		uint32_t ua, ub;
+
+		memcpy(&ua, &a[i], 4);
+		memcpy(&ub, &b[i], 4);
+		diff |= ua ^ ub;
+	}
+	return diff == 0;
 }
 
 static void
@@ -296,6 +314,18 @@ enum {
 	ZMODEL_MASK = ZMODEL_SLOTS - 1,
 	ZTEX_SLOTS = 256,
 	ZTEX_MASK = ZTEX_SLOTS - 1,
+	ZONE_MAX_GROUPS = 4096,
+	ZONE_MAX_SUBS = 16384,
+};
+
+enum {
+	ZLEFT_NONE = 0,
+	ZLEFT_KIND,
+	ZLEFT_PRIM,
+	ZLEFT_TEX,
+	ZLEFT_VB,
+	ZLEFT_SIZE,
+	ZLEFT_CAP,
 };
 
 struct sub_box {
@@ -318,7 +348,7 @@ struct zone_model {
 	uint32_t g0_nsub, g0_subs;
 	uint32_t sub_at, nsub;
 	uint32_t res_batch;
-	uint8_t batch_ok;
+	uint8_t batch_ok, fail_why;
 };
 
 struct zone_tex_slot {
@@ -333,6 +363,9 @@ static struct zone_model *g_zmodels;
 static uint32_t g_nzmodels;
 static struct zone_sub *g_zsubs;
 static uint32_t g_nzsubs, g_capzsubs;
+static struct zone_sub *g_zsub_tmp;
+static uint32_t g_zsub_tmp_cap;
+static GfxTex *g_zone_white;
 static struct zone_tex_slot g_ztex[ZTEX_SLOTS];
 static uint32_t g_zm_zone_key;
 static uint32_t g_batch_no = 1;
@@ -360,6 +393,61 @@ static void batch_advance(void)
 			for (uint32_t i = 0; i < ZMODEL_SLOTS; ++i)
 				g_zmodels[i].res_batch = 0;
 		g_pick_batch = 0;
+	}
+}
+
+static void zone_default_sampler(GfxSampler *s)
+{
+	memset(s, 0, sizeof(*s));
+	s->addr_u = 1;
+	s->addr_v = 1;
+	s->addr_w = 1;
+	s->mag = 2;
+	s->min = 2;
+}
+
+static GfxTex *zone_white_tex(void)
+{
+	if (!g_zone_white) {
+		GfxTex *t =
+			gfx_tex_create(GFX_TEX_2D, 21, 1, 1, 1, GFX_USE_SAMPLE);
+
+		if (t) {
+			uint32_t px = 0xffffffffu;
+
+			gfx_tex_upload(t, 0, 0, &px, 4);
+			g_zone_white = t;
+		}
+	}
+	return g_zone_white;
+}
+
+static void zone_left_note(int why, int anim)
+{
+	++g_count.left;
+	if (anim)
+		++g_count.left_anim;
+	switch (why) {
+	case ZLEFT_KIND:
+		++g_count.left_kind;
+		break;
+	case ZLEFT_PRIM:
+		++g_count.left_prim;
+		break;
+	case ZLEFT_TEX:
+		++g_count.left_tex;
+		break;
+	case ZLEFT_VB:
+		++g_count.left_vb;
+		break;
+	case ZLEFT_SIZE:
+		++g_count.left_size;
+		break;
+	case ZLEFT_CAP:
+		++g_count.left_cap;
+		break;
+	default:
+		break;
 	}
 }
 
@@ -562,10 +650,161 @@ static int frustum_outside(const float pl[6][4], const float apl[6][3],
 	return 0;
 }
 
+static int zone_sub_tmp_grow(uint32_t need)
+{
+	if (need <= g_zsub_tmp_cap)
+		return 1;
+	uint32_t cap = g_zsub_tmp_cap ? g_zsub_tmp_cap * 2 : 256;
+
+	while (cap < need)
+		cap *= 2;
+	struct zone_sub *nt =
+		(struct zone_sub *)realloc(g_zsub_tmp, cap * sizeof(*nt));
+
+	if (!nt)
+		return 0;
+	g_zsub_tmp = nt;
+	g_zsub_tmp_cap = cap;
+	return 1;
+}
+
+static int zone_collect_subs(uint32_t prim, uint32_t ngroups, uint32_t groups,
+			     uint32_t *out_n, int *out_why)
+{
+	uint32_t n = 0;
+
+	for (uint32_t gi = 0; gi < ngroups; ++gi) {
+		uint32_t g = groups + gi * 0x24;
+		uint32_t nsub = rd32(g), subs = rd32(g + 4);
+
+		if ((int32_t)nsub <= 0 || !subs)
+			continue;
+		if (nsub > ZONE_MAX_SUBS) {
+			*out_why = ZLEFT_CAP;
+			return 0;
+		}
+		for (uint32_t si = 0; si < nsub; ++si) {
+			uint32_t s = subs + si * 0xc0;
+			uint32_t count = rd32(s + SUB_PRIMS);
+			uint32_t vb = rd32(s + SUB_VB);
+
+			if (!count || !vb)
+				continue;
+			uint64_t nverts = prim == GFX_TRIANGLESTRIP ?
+						  (uint64_t)count + 2u :
+						  (uint64_t)count * 3u;
+			uint64_t need64 = nverts * 36u;
+			uint32_t size = 0;
+			GfxBuf *b = d3d8_world_vbuf(vb, &size);
+
+			if (!b) {
+				*out_why = ZLEFT_VB;
+				return 0;
+			}
+			if (need64 > size) {
+				*out_why = ZLEFT_SIZE;
+				return 0;
+			}
+			uint32_t texo = rd32(s + SUB_TEX);
+			uint32_t iface = texo ? rd32(texo + 0x40) : 0;
+
+			if (texo && !iface)
+				iface = rd32(texo + 0x44);
+			GfxSampler samp;
+			GfxTex *t;
+
+			if (iface) {
+				t = zone_tex_resolve(iface, &samp);
+				if (!t) {
+					*out_why = ZLEFT_TEX;
+					return 0;
+				}
+			} else {
+				/*
+				 * The game calls SetTexture(0, NULL) here; a
+				 * 1x1 white texture gives the same vertex-only
+				 * result on every back end.
+				 */
+				t = zone_white_tex();
+				zone_default_sampler(&samp);
+			}
+			if (n == ZONE_MAX_SUBS || !zone_sub_tmp_grow(n + 1)) {
+				*out_why = ZLEFT_CAP;
+				return 0;
+			}
+			struct zone_sub *sub = &g_zsub_tmp[n++];
+
+			sub->texo = texo;
+			sub->vb = vb;
+			sub->count = count;
+			sub->need = (uint32_t)need64;
+			sub->blend = rd16(s + SUB_BLEND) != 0;
+			sub->twosided = rd16(s + SUB_TWOSIDED) != 0;
+			sub->has_box = (uint8_t)sub_box_get(
+				vb, prim, count, sub->center, sub->extent);
+			sub->tex = t;
+			sub->buf = b;
+			sub->samp = samp;
+		}
+	}
+	*out_n = n;
+	return 1;
+}
+
+static void zone_model_refresh(struct zone_model *zm)
+{
+	int ok = 1, why = ZLEFT_NONE;
+	struct zone_sub *subs = g_zsubs + zm->sub_at;
+
+	for (uint32_t i = 0; i < zm->nsub; ++i) {
+		struct zone_sub *sub = &subs[i];
+		uint32_t size = 0;
+		GfxBuf *b = d3d8_world_vbuf(sub->vb, &size);
+
+		if (!b) {
+			why = ZLEFT_VB;
+			ok = 0;
+			break;
+		}
+		if (size < sub->need) {
+			why = ZLEFT_SIZE;
+			ok = 0;
+			break;
+		}
+		sub->buf = b;
+		if (!sub->texo) {
+			if (!sub->tex)
+				sub->tex = zone_white_tex();
+			continue;
+		}
+		uint32_t iface = rd32(sub->texo + 0x40);
+
+		if (!iface)
+			iface = rd32(sub->texo + 0x44);
+		if (!iface) {
+			sub->tex = zone_white_tex();
+			zone_default_sampler(&sub->samp);
+			continue;
+		}
+		GfxTex *t = zone_tex_resolve(iface, &sub->samp);
+
+		if (!t) {
+			why = ZLEFT_TEX;
+			ok = 0;
+			break;
+		}
+		sub->tex = t;
+	}
+	zm->batch_ok = (uint8_t)ok;
+	zm->fail_why = (uint8_t)why;
+	zm->res_batch = g_batch_no;
+}
+
 static struct zone_model *zone_model_get(uint32_t model, uint32_t kind,
 					 uint32_t prim, uint32_t ngroups,
-					 uint32_t groups)
+					 uint32_t groups, int *out_why)
 {
+	*out_why = ZLEFT_CAP;
 	if (!g_zmodels) {
 		g_zmodels = (struct zone_model *)calloc(ZMODEL_SLOTS,
 							sizeof(*g_zmodels));
@@ -589,90 +828,21 @@ static struct zone_model *zone_model_get(uint32_t model, uint32_t kind,
 				zm = &g_zmodels[h];
 				goto build;
 			}
-			if (zm->res_batch != g_batch_no) {
-				int ok = 1;
-				struct zone_sub *subs = g_zsubs + zm->sub_at;
-
-				for (uint32_t i = 0; i < zm->nsub; ++i) {
-					struct zone_sub *sub = &subs[i];
-					uint32_t iface =
-						sub->texo ?
-							rd32(sub->texo + 0x40) :
-							0;
-
-					if (sub->texo && !iface)
-						iface = rd32(sub->texo + 0x44);
-					GfxTex *t = zone_tex_resolve(
-						iface, &sub->samp);
-					uint32_t size = 0;
-					GfxBuf *b =
-						sub->vb ?
-							d3d8_world_vbuf(sub->vb,
-									&size) :
-							NULL;
-
-					if (!t || !b || size < sub->need) {
-						ok = 0;
-						break;
-					}
-					sub->tex = t;
-					sub->buf = b;
-				}
-				zm->batch_ok = (uint8_t)ok;
-				zm->res_batch = g_batch_no;
+			if (zm->res_batch != g_batch_no)
+				zone_model_refresh(zm);
+			if (!zm->batch_ok) {
+				*out_why = zm->fail_why;
+				return NULL;
 			}
-			return zm->batch_ok ? zm : NULL;
+			return zm;
 		}
 		if (zm->model)
 			continue;
 build:;
-		struct zone_sub tmp[256];
 		uint32_t n = 0;
 
-		for (uint32_t gi = 0; gi < ngroups; ++gi) {
-			uint32_t g = groups + gi * 0x24;
-			uint32_t nsub = rd32(g), subs = rd32(g + 4);
-
-			for (uint32_t si = 0; si < nsub && subs; ++si) {
-				uint32_t s = subs + si * 0xc0;
-				uint32_t texo = rd32(s + SUB_TEX);
-				uint32_t vb = rd32(s + SUB_VB);
-				uint32_t count = rd32(s + SUB_PRIMS);
-
-				if (!count)
-					continue;
-				uint32_t iface = texo ? rd32(texo + 0x40) : 0;
-
-				if (texo && !iface)
-					iface = rd32(texo + 0x44);
-				GfxSampler samp;
-				GfxTex *t = zone_tex_resolve(iface, &samp);
-				uint32_t size = 0;
-				GfxBuf *b = vb ? d3d8_world_vbuf(vb, &size) :
-						 NULL;
-				uint32_t need = (prim == GFX_TRIANGLESTRIP ?
-							 count + 2u :
-							 count * 3u) *
-						36u;
-
-				if (!t || !b || size < need || n == 256)
-					return NULL;
-				struct zone_sub *sub = &tmp[n++];
-
-				sub->texo = texo;
-				sub->vb = vb;
-				sub->count = count;
-				sub->need = need;
-				sub->blend = rd16(s + SUB_BLEND) != 0;
-				sub->twosided = rd16(s + SUB_TWOSIDED) != 0;
-				sub->has_box = (uint8_t)sub_box_get(
-					vb, prim, count, sub->center,
-					sub->extent);
-				sub->tex = t;
-				sub->buf = b;
-				sub->samp = samp;
-			}
-		}
+		if (!zone_collect_subs(prim, ngroups, groups, &n, out_why))
+			return NULL;
 		if (g_nzsubs + n > g_capzsubs) {
 			uint32_t cap = g_capzsubs ? g_capzsubs * 2 : 1024;
 
@@ -681,13 +851,16 @@ build:;
 			struct zone_sub *ns = (struct zone_sub *)realloc(
 				g_zsubs, cap * sizeof(*g_zsubs));
 
-			if (!ns)
+			if (!ns) {
+				*out_why = ZLEFT_CAP;
 				return NULL;
+			}
 			g_zsubs = ns;
 			g_capzsubs = cap;
 		}
 		if (n)
-			memcpy(g_zsubs + g_nzsubs, tmp, n * sizeof(*g_zsubs));
+			memcpy(g_zsubs + g_nzsubs, g_zsub_tmp,
+			       n * sizeof(*g_zsubs));
 		zm->model = model;
 		zm->kind = kind;
 		zm->prim = prim;
@@ -699,6 +872,7 @@ build:;
 		zm->nsub = n;
 		zm->res_batch = g_batch_no;
 		zm->batch_ok = 1;
+		zm->fail_why = ZLEFT_NONE;
 		g_nzsubs += n;
 		++g_nzmodels;
 		return zm;
@@ -770,17 +944,8 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 			}
 		}
 		pick_vp_load(mgr);
-	} else if (!g_pending) {
-		uint32_t mgr = rd32(FFXI_SCENE_MGR);
-		float v[16], pr[16];
-
-		if (mgr) {
-			read_mat(v, mgr + MGR_VIEW);
-			read_mat(pr, mgr + MGR_PROJ);
-			if (!g_pick_vp_ok || memcmp(v, g_pick_view, 64) ||
-			    memcmp(pr, g_pick_proj, 64))
-				pick_vp_load(mgr);
-		}
+	} else if (!g_pick_vp_ok) {
+		pick_vp_load(rd32(FFXI_SCENE_MGR));
 	}
 	int deferred = rd8(inst + INST_DEFERRED) != 0;
 	Pick p;
@@ -797,10 +962,22 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	 * the one its shaders read, so it is taken as a strip. Morphing models
 	 * stay the game's.
 	 */
-	if (kind == 2 || kind > 3 ||
-	    (prim != GFX_TRIANGLELIST && prim != GFX_TRIANGLESTRIP) ||
-	    !groups || ngroups > 64) {
-		++g_count.left;
+	if (kind == 2 || kind > 3) {
+		zone_left_note(ZLEFT_KIND, 0);
+		return model;
+	}
+	if (prim != GFX_TRIANGLELIST && prim != GFX_TRIANGLESTRIP) {
+		zone_left_note(ZLEFT_PRIM, 0);
+		return model;
+	}
+	if (rd32(model + MODEL_STRIDE) != 36) {
+		zone_left_note(ZLEFT_SIZE, 0);
+		return model;
+	}
+	if ((int32_t)ngroups <= 0)
+		return 0;
+	if (!groups || ngroups > ZONE_MAX_GROUPS) {
+		zone_left_note(ZLEFT_CAP, 0);
 		return model;
 	}
 	uint16_t mirrored = rd16(inst + INST_MIRRORED),
@@ -811,68 +988,30 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 		(mode == 2 ? GFX_WORLD_CLAMP : 0) |
 		(rd8(inst + INST_NORMALIZE) ? GFX_WORLD_NORMALIZE : 0);
 	uint32_t anim = rd32(model + MODEL_ANIM);
-	struct zone_model *zm = NULL;
-	GfxWorldItem items[256];
+	const struct zone_sub *subs = NULL;
 	uint32_t n = 0;
+	int why = ZLEFT_NONE;
 
 	/*
 	 * Every submesh must be drawable before the game is told to skip the
 	 * instance. Static models reuse their cached submesh list and AABBs.
 	 */
 	if (!anim) {
-		zm = zone_model_get(model, kind, prim, ngroups, groups);
+		struct zone_model *zm = zone_model_get(model, kind, prim,
+						       ngroups, groups, &why);
+
 		if (!zm) {
-			++g_count.left;
+			zone_left_note(why, 0);
 			return model;
 		}
+		subs = g_zsubs + zm->sub_at;
 		n = zm->nsub;
 	} else {
-		for (uint32_t gi = 0; gi < ngroups; ++gi) {
-			uint32_t g = groups + gi * 0x24, nsub = rd32(g),
-				 subs = rd32(g + 4);
-			for (uint32_t si = 0; si < nsub && subs; ++si) {
-				uint32_t s = subs + si * 0xc0,
-					 texo = rd32(s + SUB_TEX),
-					 vb = rd32(s + SUB_VB),
-					 count = rd32(s + SUB_PRIMS);
-				if (!count)
-					continue;
-				uint32_t iface = texo ? rd32(texo + 0x40) : 0;
-
-				if (texo && !iface)
-					iface = rd32(texo + 0x44);
-				GfxSampler samp;
-				GfxTex *t = zone_tex_resolve(iface, &samp);
-				uint32_t size = 0;
-				GfxBuf *b = vb ? d3d8_world_vbuf(vb, &size) :
-						 NULL;
-				uint32_t need = (prim == GFX_TRIANGLESTRIP ?
-							 count + 2u :
-							 count * 3u) *
-						36u;
-
-				if (!t || !b || size < need || n == 256) {
-					++g_count.left;
-					return model;
-				}
-				GfxWorldItem *it = &items[n++];
-
-				it->vb = b;
-				it->tex = t;
-				it->first = 0;
-				it->count = count;
-				it->prim = prim;
-				it->inst = g_npicks;
-				it->samp = samp;
-				it->flags = (rd16(s + SUB_BLEND) ?
-						     GFX_WORLD_BLEND :
-						     0) |
-					    (rd16(s + SUB_TWOSIDED) ?
-						     GFX_WORLD_TWOSIDED :
-						     0) |
-					    inst_flags;
-			}
+		if (!zone_collect_subs(prim, ngroups, groups, &n, &why)) {
+			zone_left_note(why, 1);
+			return model;
 		}
+		subs = g_zsub_tmp;
 	}
 	if (!n)
 		return 0;
@@ -887,57 +1026,40 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 		mat_inv(p.inv, p.world);
 	}
 	uint32_t vis = 0;
+	float pl[6][4], apl[6][3];
+	int do_cull = g_cull && !moving && g_pick_vp_ok;
 
-	if (zm) {
-		float pl[6][4], apl[6][3];
-		int do_cull = g_cull && !moving && g_pick_vp_ok;
+	if (g_pick_vp_ok) {
+		mat_mul(p.wvp, p.world, g_pick_vp);
+		p.has_wvp = 1;
+		if (do_cull)
+			frustum_planes(p.wvp, pl, apl);
+	}
+	for (uint32_t i = 0; i < n; ++i) {
+		const struct zone_sub *sub = &subs[i];
 
-		if (g_pick_vp_ok) {
-			mat_mul(p.wvp, p.world, g_pick_vp);
-			p.has_wvp = 1;
-			if (do_cull)
-				frustum_planes(p.wvp, pl, apl);
+		if (do_cull && sub->has_box &&
+		    frustum_outside(pl, apl, sub->center, sub->extent)) {
+			++g_count.culled;
+			continue;
 		}
-		const struct zone_sub *subs = g_zsubs + zm->sub_at;
+		GfxWorldItem it;
 
-		for (uint32_t i = 0; i < n; ++i) {
-			const struct zone_sub *sub = &subs[i];
-
-			if (do_cull && sub->has_box &&
-			    frustum_outside(pl, apl, sub->center,
-					    sub->extent)) {
-				++g_count.culled;
-				continue;
-			}
-			GfxWorldItem it;
-
-			it.vb = sub->buf;
-			it.tex = sub->tex;
-			it.first = 0;
-			it.count = sub->count;
-			it.prim = prim;
-			it.inst = g_npicks;
-			it.samp = sub->samp;
-			it.flags = (sub->blend ? GFX_WORLD_BLEND : 0) |
-				   (sub->twosided ? GFX_WORLD_TWOSIDED : 0) |
-				   inst_flags;
-			list_add(deferred   ? &g_late :
-				 sub->blend ? &g_blend :
-					      &g_opaque,
-				 &it);
-			++vis;
-		}
-	} else {
-		if (g_pick_vp_ok) {
-			mat_mul(p.wvp, p.world, g_pick_vp);
-			p.has_wvp = 1;
-		}
-		for (uint32_t i = 0; i < n; ++i)
-			list_add(deferred			    ? &g_late :
-				 (items[i].flags & GFX_WORLD_BLEND) ? &g_blend :
-								      &g_opaque,
-				 &items[i]);
-		vis = n;
+		it.vb = sub->buf;
+		it.tex = sub->tex;
+		it.first = 0;
+		it.count = sub->count;
+		it.prim = prim;
+		it.inst = g_npicks;
+		it.samp = sub->samp;
+		it.flags = (sub->blend ? GFX_WORLD_BLEND : 0) |
+			   (sub->twosided ? GFX_WORLD_TWOSIDED : 0) |
+			   inst_flags;
+		list_add(deferred   ? &g_late :
+			 sub->blend ? &g_blend :
+				      &g_opaque,
+			 &it);
+		++vis;
 	}
 	if (!vis)
 		return 0;
@@ -1008,17 +1130,35 @@ typedef struct EnvLight {
 static float scene_day(void)
 {
 #ifdef FFXI_SCENE_ENV
+	static uint32_t cached_frame = ~0u, cached_env;
+	static float cached_day = 1.0f;
+	static int last_fixed = -1;
 	uint32_t env = rd32(FFXI_SCENE_ENV);
+
 	if (!env)
 		return 1.0f;
+	if (cached_frame == g_frame_no && cached_env == env)
+		return cached_day;
 	uint32_t rec = rd32(env + 0x18);
-	gfx_set_fixed_light(rec && (rd8(rec) & 1));
-	if (rec && (rd8(rec) & 1))
-		return 1.0f;
-	float y = sky_sun_y(env);
-	float t = (y + 0.05f) / 0.25f;
-	t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-	return t * t * (3.0f - 2.0f * t);
+	int fixed = rec && (rd8(rec) & 1);
+
+	if (fixed != last_fixed) {
+		gfx_set_fixed_light(fixed);
+		last_fixed = fixed;
+	}
+	float day = 1.0f;
+
+	if (!fixed) {
+		float y = sky_sun_y(env);
+		float t = (y + 0.05f) / 0.25f;
+
+		t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+		day = t * t * (3.0f - 2.0f * t);
+	}
+	cached_frame = g_frame_no;
+	cached_env = env;
+	cached_day = day;
+	return day;
 #else
 	return 1.0f;
 #endif
@@ -1031,8 +1171,16 @@ static float scene_day(void)
  */
 static void night_grade(float *c, float day)
 {
-	float k = gfx_fx_get("night_exposure"), tint = gfx_fx_get("night_tint");
-	k = k <= 0.0f ? 1.0f : k;
+	static uint32_t night_at = ~0u;
+	static float cached_k = 1.0f, cached_tint;
+
+	if (night_at != g_frame_no) {
+		night_at = g_frame_no;
+		cached_k = gfx_fx_get("night_exposure");
+		cached_tint = gfx_fx_get("night_tint");
+	}
+	float k = cached_k <= 0.0f ? 1.0f : cached_k;
+	float tint = cached_tint;
 	float n = 1.0f - day, e = 1.0f + (k - 1.0f) * n,
 	      w = (tint > 1.0f ? 1.0f :
 		   tint < 0.0f ? 0.0f :
@@ -1405,10 +1553,12 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 				 prim = rd32(model + MODEL_PRIM);
 			uint32_t ngroups = rd32(model + MODEL_NGROUPS),
 				 groups = rd32(model + MODEL_GROUPS);
-			if (kind == 2 ||
+			if (kind == 2 || kind > 3 ||
 			    (prim != GFX_TRIANGLELIST &&
 			     prim != GFX_TRIANGLESTRIP) ||
-			    !groups || ngroups > 64)
+			    rd32(model + MODEL_STRIDE) != 36 ||
+			    (int32_t)ngroups <= 0 || !groups ||
+			    ngroups > ZONE_MAX_GROUPS)
 				continue;
 			int atest = rd16(inst + INST_MODE) == 1, added = 0;
 			for (uint32_t gi = 0; gi < ngroups; ++gi) {
@@ -2120,8 +2270,8 @@ static void flush(void)
 
 	read_mat(f_view, mgr + MGR_VIEW);
 	read_mat(f_proj, mgr + MGR_PROJ);
-	int same_vp = g_pick_vp_ok && !memcmp(f_view, g_pick_view, 64) &&
-		      !memcmp(f_proj, g_pick_proj, 64);
+	int same_vp = g_pick_vp_ok && mat_eq(f_view, g_pick_view) &&
+		      mat_eq(f_proj, g_pick_proj);
 
 	if (!same_vp)
 		mat_mul(vp_mat, f_view, f_proj);
@@ -2292,6 +2442,10 @@ static uint32_t g_ncenv, g_capcenv;
 static float *g_pal;
 static uint32_t g_ncitems, g_capcitems, g_ncstates, g_capcstates, g_npal,
 	g_cappal; /* g_npal in bones */
+static uint32_t g_char_last_model, g_char_last_head, g_char_last_part,
+	g_char_last_mesh, g_char_last_pal, g_char_last_nb;
+static float g_char_v[16], g_char_p[16], g_char_vp[16];
+static int g_char_vp_valid;
 static float g_wf
 	[3]; /* the windowed brightness factor per channel this frame (1000be50), 0 when it is off */
 static struct {
@@ -2804,6 +2958,29 @@ static int self_on(void)
 #endif
 }
 
+static uint32_t char_env_push(const float wv[16], uint32_t env_xf, int cur_env,
+			      int front, uint32_t env_iface,
+			      const GfxSampler *base_samp, GfxSampler *out_samp)
+{
+	if (g_ncenv == g_capcenv) {
+		g_capcenv = g_capcenv ? g_capcenv * 2 : 64;
+		g_cenv = (GfxCharEnv *)realloc(g_cenv,
+					       g_capcenv * sizeof(*g_cenv));
+	}
+	GfxCharEnv *e = &g_cenv[g_ncenv++];
+
+	memcpy(e->wv, wv, sizeof(e->wv));
+	memcpy(e->tex, GUEST_PTR(env_xf), sizeof(e->tex));
+	e->kind[0] = (float)cur_env;
+	e->kind[1] = 0.0f;
+	e->kind[2] = 0.0f;
+	e->kind[3] = 0.0f;
+	*out_samp = *base_samp;
+	if (!front)
+		d3d8_world_sampler(env_iface, out_samp);
+	return g_ncenv;
+}
+
 /*
  * Takes one mesh draw. Returns 1 when taken and its draw items recorded, 0 when
  * left to the game. An environment-mapped mesh left to the game still has its
@@ -2958,17 +3135,50 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	 * another actor.
 	 */
 	uint32_t pal = 0, nb = 0;
-	for (uint32_t part = rd32(model + 0x44), k = 0; part && k < 16 && !pal;
-	     part = rd32(part + 4), ++k)
-		for (uint32_t m = rd32(part + 0x20), j = 0; m && j < 256;
-		     m = rd32(m + 4), ++j)
-			if (m == g->ecx) {
-				uint32_t h = rd32(part + 0xc),
-					 sk2 = h ? rd32(h) : 0;
-				pal = rd32(part + 0x14),
-				nb = sk2 ? rd16(sk2 + 0x32) : 0;
-				break;
+	uint32_t head = rd32(model + 0x44);
+
+	if (model == g_char_last_model && head == g_char_last_head &&
+	    g_char_last_part) {
+		if (g_char_last_mesh && rd32(g_char_last_mesh + 4) == g->ecx) {
+			g_char_last_mesh = g->ecx;
+			pal = g_char_last_pal;
+			nb = g_char_last_nb;
+		} else {
+			for (uint32_t m = rd32(g_char_last_part + 0x20), j = 0;
+			     m && j < 256; m = rd32(m + 4), ++j) {
+				if (m == g->ecx) {
+					g_char_last_mesh = m;
+					pal = g_char_last_pal;
+					nb = g_char_last_nb;
+					break;
+				}
 			}
+		}
+	}
+	if (!pal) {
+		for (uint32_t part = head, k = 0; part && k < 16 && !pal;
+		     part = rd32(part + 4), ++k) {
+			for (uint32_t m = rd32(part + 0x20), j = 0;
+			     m && j < 256; m = rd32(m + 4), ++j) {
+				if (m == g->ecx) {
+					uint32_t h = rd32(part + 0xc);
+					uint32_t sk2 = h ? rd32(h) : 0;
+
+					pal = rd32(part + 0x14);
+					nb = sk2 ? rd16(sk2 + 0x32) : 0;
+					if (pal) {
+						g_char_last_model = model;
+						g_char_last_head = head;
+						g_char_last_part = part;
+						g_char_last_mesh = m;
+						g_char_last_pal = pal;
+						g_char_last_nb = nb;
+					}
+					break;
+				}
+			}
+		}
+	}
 	if (!pal || !nb)
 		pal = rd32(FFXI_SCENE_PALETTE),
 		nb = rd32(FFXI_SCENE_BONES) & 0xff;
@@ -3018,8 +3228,18 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	if (!d3d8_get_transform(256, W) || !d3d8_get_transform(2, V) ||
 	    !d3d8_get_transform(3, P))
 		return 0;
-	mat_mul(WV, W, V);
-	mat_mul(WVP, WV, P);
+	if (!g_char_vp_valid || !mat_eq(V, g_char_v) || !mat_eq(P, g_char_p)) {
+		memcpy(g_char_v, V, sizeof(g_char_v));
+		memcpy(g_char_p, P, sizeof(g_char_p));
+		mat_mul(g_char_vp, V, P);
+		g_char_vp_valid = 1;
+	}
+	if (env_mats) {
+		mat_mul(WV, W, V);
+		mat_mul(WVP, WV, P);
+	} else {
+		mat_mul(WVP, W, g_char_vp);
+	}
 	uint32_t fog_on = 0, fog_col = 0, fs = 0, fe = 0;
 	d3d8_get_render_state(28, &fog_on), d3d8_get_render_state(34, &fog_col),
 		d3d8_get_render_state(36, &fs), d3d8_get_render_state(37, &fe);
@@ -3030,8 +3250,14 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 	uint32_t cur_state = ~0u, drawn = 0;
 	uint32_t max_idx = ibsize / isize;
 	GfxTex *tex = NULL;
-	uint32_t tex_iface = 0;
+	uint32_t tex_iface = 0, last_tex_iface = 0;
+	GfxSampler tex_samp, front_samp, env_samp;
+	int front_samp_ok = 0;
 	int hidden = 0;
+
+	memset(&tex_samp, 0, sizeof(tex_samp));
+	memset(&front_samp, 0, sizeof(front_samp));
+	memset(&env_samp, 0, sizeof(env_samp));
 	/*
 	 * The material's environment layer (env_of_op): its kind, texture,
 	 * D3DTS_TEXTURE1 and factor alpha. Made at its first draw.
@@ -3077,9 +3303,21 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 				tex_iface = rd32(o + 0x40);
 				if (!tex_iface)
 					tex_iface = rd32(o + 0x44);
-				tex = !tex_iface ? NULL :
-				      front ? (GfxTex *)(uintptr_t)tex_iface :
-					      d3d8_world_texture(tex_iface);
+				if (!tex_iface) {
+					tex = NULL;
+					last_tex_iface = 0;
+				} else if (front) {
+					tex = (GfxTex *)(uintptr_t)tex_iface;
+				} else if (tex_iface != last_tex_iface) {
+					tex = d3d8_world_texture(tex_iface);
+					last_tex_iface = tex_iface;
+					if (tex) {
+						memset(&tex_samp, 0,
+						       sizeof(tex_samp));
+						d3d8_world_sampler(tex_iface,
+								   &tex_samp);
+					}
+				}
 			}
 			continue;
 		}
@@ -3087,6 +3325,10 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 		uint32_t idx = co->a, n = co->b, nidx = co->nidx;
 
 		if (!hidden && tex && idx + nidx <= max_idx) {
+			if (front && !front_samp_ok) {
+				d3d8_world_sampler_front(&front_samp);
+				front_samp_ok = 1;
+			}
 			if (cur_state == ~0u) {
 				cur_state = char_state(W, WVP, amb, mat, tint,
 						       fog_on, fog_col, fs, fe);
@@ -3115,28 +3357,13 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 								env_iface :
 							d3d8_world_texture_any(
 								env_iface);
-					if (env_tex) {
-						if (g_ncenv == g_capcenv)
-							g_capcenv =
-								g_capcenv ?
-									g_capcenv *
-										2 :
-									64,
-							g_cenv = (GfxCharEnv *)realloc(
-								g_cenv,
-								g_capcenv *
-									sizeof *g_cenv);
-						GfxCharEnv *e =
-							&g_cenv[g_ncenv++];
-						memcpy(e->wv, WV, sizeof e->wv);
-						memcpy(e->tex,
-						       GUEST_PTR(env_xf),
-						       sizeof e->tex);
-						e->kind[0] = (float)cur_env,
-						e->kind[1] = e->kind[2] =
-							e->kind[3] = 0.0f;
-						env_index = g_ncenv;
-					}
+					if (env_tex)
+						env_index = char_env_push(
+							WV, env_xf, cur_env,
+							front, env_iface,
+							front ? &front_samp :
+								&tex_samp,
+							&env_samp);
 				}
 			}
 			for (int m = 0; m <= mirror; ++m) {
@@ -3164,21 +3391,11 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 				it->state = cur_state;
 				it->mirror = (uint32_t)m;
 				it->tex = tex;
-				if (front)
-					/* Texture part runs on the worker. */
-					d3d8_world_sampler_front(&it->samp);
-				else
-					d3d8_world_sampler(tex_iface,
-							   &it->samp);
+				it->samp = front ? front_samp : tex_samp;
 				it->env = env_index;
 				it->env_tex = env_index ? env_tex : NULL;
-				if (env_index) {
-					it->env_samp = it->samp;
-					if (!front)
-						d3d8_world_sampler(
-							env_iface,
-							&it->env_samp);
-				}
+				if (env_index)
+					it->env_samp = env_samp;
 				++g_ccount.items;
 			}
 		}
@@ -3443,6 +3660,8 @@ static void mesh_draw(Guest *g)
 static void chars_reset(void)
 {
 	g_ncitems = g_nsoitems = g_ncstates = g_npal = g_ncenv = 0;
+	g_char_last_model = 0;
+	g_char_vp_valid = 0;
 }
 
 /*
@@ -3944,10 +4163,12 @@ void scene_frame(void)
 #endif
 	++g_count.frames;
 	if (g_log && g_count.frames >= 120) {
-		rt_log("[recomp] scene: %u frames: %.0f instances taken, %.0f left to the game, %.0f submeshes (%.0f culled), %.1f batches, %.0f effect draws a frame\n",
+		rt_log("[recomp] scene: %u frames: %.0f instances taken, %.0f left to the game (kind %u, prim %u, tex %u, vb %u, size %u, cap %u, anim %u), %.0f submeshes (%.0f culled), %.1f batches, %.0f effect draws a frame\n",
 		       g_count.frames,
 		       (double)(g_count.picks - g_count.left) / g_count.frames,
-		       (double)g_count.left / g_count.frames,
+		       (double)g_count.left / g_count.frames, g_count.left_kind,
+		       g_count.left_prim, g_count.left_tex, g_count.left_vb,
+		       g_count.left_size, g_count.left_cap, g_count.left_anim,
 		       (double)g_count.items / g_count.frames,
 		       (double)g_count.culled / g_count.frames,
 		       (double)g_count.flushes / g_count.frames,
@@ -3966,14 +4187,15 @@ void scene_frame(void)
 						    0.0);
 		memset(&g_sh.count, 0, sizeof g_sh.count);
 #ifdef HAVE_CHARS
-		rt_log("[recomp] scene: characters: %u mesh draws taken, %u left to the game (kind %u, buffers %u, state %u, stream %u, "
+		rt_log("[recomp] scene: characters: %u mesh draws taken, %u left to the game (kind %u, buffers %u [%u/%u/%u], state %u, stream %u, "
 		       "vb %u, uv %u, ib %u, palette %u), %u draw items, %u meshes built, %u drawn with their own palette where the "
 		       "game's current one was another actor's\n",
 		       g_ccount.meshes - g_ccount.left, g_ccount.left,
-		       g_ccount.why[0], g_ccount.why[1], g_ccount.why[2],
-		       g_ccount.why[3], g_ccount.why[4], g_ccount.why[5],
-		       g_ccount.why[6], g_ccount.why[7], g_ccount.items,
-		       g_ccount.built, g_ccount.stale);
+		       g_ccount.why[0], g_ccount.why[1], g_ccount.buf_why[0],
+		       g_ccount.buf_why[1], g_ccount.buf_why[2],
+		       g_ccount.why[2], g_ccount.why[3], g_ccount.why[4],
+		       g_ccount.why[5], g_ccount.why[6], g_ccount.why[7],
+		       g_ccount.items, g_ccount.built, g_ccount.stale);
 		memset(&g_ccount, 0, sizeof g_ccount);
 #endif
 	}

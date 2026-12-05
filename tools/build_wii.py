@@ -742,13 +742,11 @@ GAME_WII = [
     for f in ('main_wii.c', 'pads_wii.c', 'sdl_wii.c', 'net_wii.c',
               'mbedtls_wii.c', 'fastsqrt.c', 'tests/wii_pager_test.c')
 ] + ['runtime/portable/memsites.c', 'runtime/portable/codesets.c']
-# The Wii's native versions of hot game functions and its GX drawing of the
-# zone and the characters (host/*.inc come in through host64.c).
+# Wii-only GX drawing of the zone and the characters (host/*.inc come in
+# through host64.c). Portable native helpers live in build_posix.HOST_SOURCES.
 GAME_HOST = [
-    f'host/{f}.c' for f in ('calclight', 'envfast', 'ftol', 'gxchars',
-                            'gxchars_core', 'gxworld', 'gxzone', 'gxzone_core',
-                            'kzdraw', 'kzpose', 'kzpose_core', 'kzpose_fast',
-                            'kzpose_trace', 'mathfast', 'uifast', 'uipkt')
+    f'host/{f}.c'
+    for f in ('gxchars', 'gxchars_core', 'gxworld', 'gxzone', 'gxzone_core')
 ]
 # The GX graphics back end and what it reads the game's frames with.
 GAME_GFX = [
@@ -855,8 +853,9 @@ def host(a):
             for p in (ROOT / 'runtime/portable/gfx').glob('gfx_gx_*.c')
         })
     gfx = [s for s in gfx if (ROOT / s).exists()]
-    hosts = [s for s in bp.HOST_SOURCES if s not in skip
-            ] + gfx + GAME_HOST + ['host/addons_none.c']
+    hosts = list(
+        dict.fromkeys([s for s in bp.HOST_SOURCES if s not in skip] + gfx +
+                      GAME_HOST + ['host/addons_none.c']))
     # Ours first: their errors show in seconds, the translation's take a while.
     objs = compile_many(bp.PORTABLE + hosts, 'host' + tag,
                         incs + tls + xiwl_inc() + ['-Dmain=xi_host_main'] + fpx,
