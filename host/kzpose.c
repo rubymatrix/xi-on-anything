@@ -48,7 +48,7 @@ static struct kzpose_env g_env;
 static struct kzpose_stats g_st, g_st0;
 /* the build's constants are the ones kzpose_core.c uses (-1 not checked yet) */
 static int g_ok = -1;
-static int g_on, g_dry;
+static int g_on, g_dry, g_log;
 static int g_fast; /* level 2 (FFXI_KZPOSE=2, the kzposefast lever) */
 /*
  * the kzpose lever set to 0: the game's translation, whatever kzposefast says
@@ -763,7 +763,9 @@ static void dry(Guest *g)
 /* the wrap */
 static void kzp_wrap(Guest *g)
 {
-	if (!kzpose_fcw_ok(g->fcw)) {
+	int fast = g_dry ? (g_dry == 2) : g_fast;
+
+	if (!fast && !kzpose_fcw_ok(g->fcw)) {
 		g_fcw_game++;
 		rt_orig_kz_pose(g);
 		return;
@@ -802,14 +804,21 @@ void kzpose_setup(void)
 {
 	const char *on = getenv("FFXI_KZPOSE");
 	const char *dr = getenv("FFXI_KZPOSE_DRY");
-#if defined(FFXI_WII)
+#if !defined(XI_WII_HOST_TEST)
 	/*
-	 * Level 2 by default on the Wii: its dry check found no integer word
-	 * different, the pictures match the PC's, and crowds pose about 9 %
-	 * faster. FFXI_KZPOSE=0 the game's, 1 level 1.
+	 * Level 2 (single precision) by default. FFXI_KZPOSE=0 uses the
+	 * game's translation, 1 uses level 1 (double precision).
 	 */
 	if (!on || !*on)
 		on = "2";
+#endif
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_KZPOSE_LOG");
+
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
 #endif
 	g_on = on && (on[0] == '1' || on[0] == '2'),
 	g_dry = dr && dr[0] == '1' ? 1 :
@@ -897,6 +906,8 @@ void kzpose_dry_counts(uint32_t *compared, uint32_t *different,
 
 void kzpose_frame(void)
 {
+	if (!g_dry && !g_log)
+		return;
 	if (!rt_wrap_kz_pose && g_st.calls == g_st0.calls)
 		return;
 	g_frames++;

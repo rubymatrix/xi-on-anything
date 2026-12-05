@@ -1,6 +1,6 @@
 /*
- * Included by d3d8.c on the Wii: the characters', ground shadow's and zone's
- * draws made from the host, and the characters' packet runtime.
+ * Included by d3d8.c: host-side state setters, ground shadow and zone draw
+ * helpers, state save/diff, and (on the Wii) native draw groups.
  */
 
 /*
@@ -13,6 +13,9 @@ void d3d8_host_rs(uint32_t i, uint32_t v)
 {
 	if (i >= 256)
 		return;
+	host_sync_worker();
+	if (state_fast_ok() && g_dev.cur.rs[i] == v)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
@@ -23,12 +26,19 @@ void d3d8_host_rs(uint32_t i, uint32_t v)
 
 void d3d8_host_material(const uint32_t words[17])
 {
+	host_sync_worker();
+	if (state_fast_ok() && memcmp(g_dev.cur.mat, words, 68) == 0)
+		return;
 	Mask *m;
 	/* (the material is the light set's: not in the hoisted key) */
 	State *s = target_q(&m);
 
-	if (s == &g_dev.cur && memcmp(s->mat, words, 68) != 0)
+	if (s == &g_dev.cur && memcmp(s->mat, words, 68) != 0) {
+		g_pb_lit_gen++;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		g_lval++;
+#endif
+	}
 	memcpy(s->mat, words, 68);
 	if (m)
 		m->mat = 1;
@@ -44,6 +54,9 @@ void d3d8_host_tss(uint32_t stage, uint32_t type, uint32_t v)
 {
 	if (stage >= 8 || type >= 32)
 		return;
+	host_sync_worker();
+	if (state_fast_ok() && g_dev.cur.tss[stage][type] == v)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
@@ -56,10 +69,15 @@ void d3d8_host_texture(uint32_t stage, uint32_t iface)
 {
 	if (stage >= 8)
 		return;
+	host_sync_worker();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (stage == 0 && zd_on() && zd_texture(iface))
 		return;
 	if (stage == 0 && g_zd.tex_owed)
 		zd_settle();
+#endif
+	if (state_fast_ok() && g_dev.cur.tex[stage] == iface)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
@@ -75,6 +93,7 @@ void d3d8_host_texture(uint32_t stage, uint32_t iface)
  */
 int d3d8_host_light_held(uint32_t i, const uint32_t words[26])
 {
+	host_sync_worker();
 	return i < MAX_LIGHTS && !g_dev.rec && !g_state_touch &&
 	       g_light_top > (int)i &&
 	       memcmp(g_dev.cur.light[i].v, words, 104) == 0;
@@ -83,6 +102,10 @@ int d3d8_host_light_held(uint32_t i, const uint32_t words[26])
 void d3d8_host_light(uint32_t i, const uint32_t words[26])
 {
 	if (i >= MAX_LIGHTS)
+		return;
+	host_sync_worker();
+	if (state_fast_ok() && (int)i < g_light_top &&
+	    memcmp(g_dev.cur.light[i].v, words, 104) == 0)
 		return;
 	Mask *m;
 	State *s = target_q(&m);
@@ -99,11 +122,15 @@ void d3d8_host_transform(uint32_t ts, const uint32_t words[16])
 
 	if (i < 0)
 		return;
+	host_sync_worker();
+	if (state_fast_ok() && i < g_xf_top &&
+	    memcmp(g_dev.cur.xf[i], words, 64) == 0)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
+	int changed = lc_xf_store(s, i, s->xf[i], words);
 
-	lc_xf_store(s, i, s->xf[i], words);
-	if (i >= 16 && i < 24)
+	if (i >= 16 && i < 24 && (changed || s != &g_dev.cur))
 		s->ver_texm = state_ver();
 	raise_top(&g_xf_top, (uint32_t)i + 1);
 	if (m)
@@ -114,23 +141,35 @@ void d3d8_host_stream(uint32_t st, uint32_t vb, uint32_t stride)
 {
 	if (st >= NSTREAMS)
 		return;
+	host_sync_worker();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (st == 0 && zd_on() && zd_stream(vb, stride))
 		return;
 	if (st == 0 && g_zd.vb_owed)
 		zd_settle();
+#endif
+	if (state_fast_ok() && g_dev.cur.stream[st] == vb &&
+	    g_dev.cur.stride[st] == stride)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
 	st_stream(s, st, vb, stride);
 	if (m)
 		m->stream[st] = 1;
+	host_sync_fs();
 }
 
 void d3d8_host_indices(uint32_t ib, uint32_t base)
 {
+	host_sync_worker();
+	if (state_fast_ok() && g_dev.cur.ib == ib &&
+	    g_dev.cur.base_vertex == base)
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (s == &g_dev.cur)
 		/*
 		 * (target's, but the characters' read set's: the index buffer
@@ -139,10 +178,12 @@ void d3d8_host_indices(uint32_t ib, uint32_t base)
 		 * again at every group, 146 a frame)
 		 */
 		R_BUMP();
+#endif
 	bind(&s->ib, ib);
 	s->base_vertex = base;
 	if (m)
 		m->ib = 1;
+	host_sync_fs();
 }
 
 /* --- the ground shadow's walk from the host ----- */
@@ -152,6 +193,7 @@ void d3d8_host_get_transform(uint32_t ts, uint32_t words[16])
 
 	if (i < 0)
 		return;
+	host_sync_worker();
 	/* GetTransform reads the device's own, never a state block's */
 	memcpy(words, g_dev.cur.xf[i], 64);
 }
@@ -169,10 +211,12 @@ uint32_t d3d8_host_zone_vb(uint32_t iface)
 void d3d8_host_draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		       uint32_t stride, uint32_t esp)
 {
+	host_sync_worker();
 	zq_entry_hook();
 	if (esp)
 		g_cap_esp = esp;
 	draw_up(prim, count, data, stride);
+	host_sync_fs();
 }
 
 void d3d8_set_up_trace(void (*fn)(uint32_t prim, uint32_t count, uint32_t data,
@@ -183,21 +227,29 @@ void d3d8_set_up_trace(void (*fn)(uint32_t prim, uint32_t count, uint32_t data,
 
 void d3d8_host_vs(uint32_t handle)
 {
+	host_sync_worker();
+	Shader *sh = vs_of(handle);
+
+	if (state_fast_ok() && g_dev.cur.vs == handle &&
+	    (!sh || !sh->has_const))
+		return;
 	Mask *m;
 	State *s = target_q(&m); /* (V, by value) */
 
+	if (s == &g_dev.cur && s->vs != handle)
+		g_pb_sgen++;
 	s->vs = handle;
 
 	if (m)
 		m->vs = 1;
+	host_sync_fs();
+	if (!sh || !sh->has_const)
+		return;
 	/*
 	 * D3DVSD_CONST in the declaration: constants loaded with the shader (as
 	 * IDirect3DDevice8_SetVertexShader)
 	 */
-	Shader *sh = vs_of(handle);
-
-	for (uint32_t i = 0; sh && i < sh->ndecl && sh->decl[i] != 0xFFFFFFFFu;
-	     ++i) {
+	for (uint32_t i = 0; i < sh->ndecl && sh->decl[i] != 0xFFFFFFFFu; ++i) {
 		uint32_t tok = sh->decl[i];
 
 		if (tok >> 29 == 4) {
@@ -227,6 +279,11 @@ void d3d8_host_light_enable(uint32_t i, int on)
 {
 	if (i >= MAX_LIGHTS)
 		return;
+	host_sync_worker();
+	if (state_fast_ok() && (int)i < g_light_top &&
+	    g_dev.cur.light[i].v[0] &&
+	    g_dev.cur.light[i].enabled == (uint32_t)(on != 0))
+		return;
 	Mask *m;
 	State *s = target_q(&m);
 
@@ -237,14 +294,23 @@ void d3d8_host_light_enable(uint32_t i, int on)
 		      */
 		     .v[0]) {
 		default_light(&s->light[i]);
-		if (s == &g_dev.cur)
-			g_lc_light_gen[i]++, g_lgen++, g_lval++;
+		if (s == &g_dev.cur) {
+			g_lc_light_gen[i]++;
+			g_pb_lit_gen++;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+			g_lgen++, g_lval++;
+#endif
+		}
 		if (m)
 			m->light[i] = 1;
 	}
-	if (s == &g_dev.cur && s->light[i].enabled != (on != 0) &&
-	    !(g_hoist_mut & 64u))
-		g_lgen++, g_lval++;
+	if (s == &g_dev.cur && s->light[i].enabled != (uint32_t)(on != 0)) {
+		g_pb_lit_gen++;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+		if (!(g_hoist_mut & 64u))
+			g_lgen++, g_lval++;
+#endif
+	}
 	s->light[i].enabled = on != 0;
 	raise_top(&g_light_top, i + 1);
 	if (m)
@@ -253,11 +319,18 @@ void d3d8_host_light_enable(uint32_t i, int on)
 
 void d3d8_host_ps(uint32_t handle)
 {
+	host_sync_worker();
+	if (state_fast_ok() && g_dev.cur.ps == handle)
+		return;
 	Mask *m;
 	State *s = target_q(&m); /* (V, by value) */
 
-	if (s == &g_dev.cur && s->ps != handle)
+	if (s == &g_dev.cur && s->ps != handle) {
+		g_pb_sgen++;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		CG_BUMP();
+#endif
+	}
 	s->ps = handle;
 	if (m)
 		m->ps = 1;
@@ -271,16 +344,19 @@ void d3d8_host_draw(uint32_t prim, uint32_t start, uint32_t count)
 	 * timed as one; no guest stack to read a site from: g_cap_esp 0, the
 	 * site d3d8_set_host_site's)
 	 */
+	host_sync_worker();
 	zq_entry_hook();
 	host_draw_enter();
 	if (g_state_touch)
 		g_state_touch();
 	draw(prim, count, start, 0, 0, 0, 0);
 	g_draw_zone = 0;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_z4h.dry_now)
 		z4h_dry_finish();
 	g_z4h.pend_valid = 0;
 	g_z4h.pre.valid = 0;
+#endif
 }
 
 #if defined(NUI_BUILT)
@@ -1257,7 +1333,7 @@ int d3d8_shadow_cull_exact(const char **why)
 	const uint32_t *rs = g_dev.cur.rs;
 	const uint32_t *t0 = g_dev.cur.tss[0];
 	const char *w = NULL;
-	Obj *tx = obj(g_dev.cur.tex[0]);
+	Obj *tx = cur_tex(0);
 	int edge = 0, clamps = 0;
 
 	do {
@@ -1340,6 +1416,7 @@ uint32_t d3d8_world_index_size(uint32_t iface)
 		       0u;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * a stage B group marked to be sent whole (struct GfxNative.resend) that gave
  * no packet (a game shadow hidden, a shape refused, the target skipped): its
@@ -2658,6 +2735,7 @@ int d3d8_native_shadow(struct GfxNative *gr)
 		gfx_prof_front(gfx_now_ns() - t0);
 	return handled;
 }
+#endif
 
 /*
  * (the B dry check) what of the device's state a draw is made from, saved and
@@ -2678,6 +2756,7 @@ uint32_t d3d8_state_bytes(void)
 
 void d3d8_state_save(void *out)
 {
+	host_sync_worker();
 	zd_settle();
 	struct D3d8Saved *v = (struct D3d8Saved *)out;
 	const State *s = &g_dev.cur;
@@ -2698,12 +2777,19 @@ void d3d8_state_save(void *out)
 
 void d3d8_state_load(const void *in)
 {
+	host_sync_worker();
+	UI_FLUSH(D3D8_UB_OTHER);
+	PB_FLUSH();
 	zseg_forget();
 	zd_settle();
 	const struct D3d8Saved *v = (const struct D3d8Saved *)in;
 	State *s = &g_dev.cur;
 
 	g_ub_sgen++;
+	g_pb_sgen++;
+	g_xf_world_gen++;
+	g_xf_vp_gen++;
+	g_pb_lit_gen++;
 	memcpy(s->rs, v->rs, sizeof(v->rs));
 	memcpy(s->tss, v->tss, sizeof(v->tss));
 	for (int i = 0; i < 8; ++i)
@@ -2714,7 +2800,9 @@ void d3d8_state_load(const void *in)
 	memcpy(s->mat, v->mat, sizeof(v->mat));
 	memcpy(s->light, v->light, sizeof(v->light));
 	g_lc_epoch++; /* (d3d8_state_load: the whole of it at once) */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	R_BUMP(), g_lgen++, g_world_gen++, g_lval++, CG_BUMP();
+#endif
 	memcpy(s->clip, v->clip, sizeof(v->clip));
 	for (int i = 0; i < 4; ++i) {
 		bind(&s->stream[i], v->stream[i]);
@@ -2722,10 +2810,12 @@ void d3d8_state_load(const void *in)
 	}
 	bind(&s->ib, v->ib);
 	s->base_vertex = v->base_vertex, s->vs = v->vs, s->ps = v->ps;
+	host_sync_fs();
 }
 
 void d3d8_state_hold(const void *in, int hold)
 {
+	host_sync_worker();
 	zseg_forget();
 	zd_settle();
 	const struct D3d8Saved *v = (const struct D3d8Saved *)in;

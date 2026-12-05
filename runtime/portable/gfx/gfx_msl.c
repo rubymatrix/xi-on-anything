@@ -1689,11 +1689,18 @@ static char *glsl_generate(int dialect, const GfxVsKey *vk, const GfxFsKey *fk,
 			   const uint32_t *vs_tokens, const uint32_t *ps_tokens)
 {
 	Sb b = { 0 };
+	uint32_t smask = 0;
+
 	b.glsl = dialect;
 	sb_printf(&b, "%s", GLSL_PRELUDE);
 	emit_vout(&b, vk);
 	sb_printf(&b, "#ifdef GFX_VS\n");
+	for (int r = 0; r < GFX_NREGS; ++r)
+		if (vk->el[r].used)
+			smask |= 1u << vk->el[r].stream;
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
+		if (dialect == 1 && !(smask & (1u << s)))
+			continue;
 		if (dialect >=
 		    3) /* GL and deko3d: texture buffers (texel loads; Ryubing has no generic loads, which Mesa makes of storage buffers) */
 			sb_printf(

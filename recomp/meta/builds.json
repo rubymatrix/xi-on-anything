@@ -884,7 +884,18 @@
         "scene_clock": "0x10627d74",
         "scene_light_pool": "0x105fd298",
         "particle_world_pos": "0x10044a50",
-        "particle_emit": "0x10049500"
+        "particle_emit": "0x10049500",
+        "d3dx_fpu_cw": "0x1097d88c",
+        "scene_env_cube": "0x10454f44",
+        "scene_env_cube_xf": "0x10454fe8",
+        "scene_env_normal": "0x104552ac",
+        "scene_env_normal_xf": "0x10454f58"
+      },
+      "offsets": {
+        "km_table": "0x9860",
+        "km_table1": "0x988c",
+        "km_sizes": "0x19889",
+        "km_serial": "0x198c0"
       },
       "hooks": {
         "nameplate_scale": "0x100861e6",
@@ -998,7 +1009,11 @@
         "frame_net": "0x100f9d70",
         "frame_net_wait": "0x100eda90",
         "mesh_draw": "0x10029e10",
-        "probe_test": "0x1006c110"
+        "probe_test": "0x1006c110",
+        "d3dx_load_surface": "0x102d06a8",
+        "dxt_encode_bc2": "0x102f15d4",
+        "dxt_encode_rgb": "0x102f0abb",
+        "tex_normal_map": "0x1001deb0"
       },
       "geometry": {
         "layout": 1,

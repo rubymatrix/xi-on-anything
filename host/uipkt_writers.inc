@@ -178,7 +178,7 @@ static void W_(build_draw)(uint32_t self, uint32_t blend, uint32_t W)
  * ADDRESSU/V CLAMP
  */
 static void W_(n_build)(uint32_t self, const uint32_t *a, uint32_t W,
-			struct Out *o)
+			unsigned int fcw, struct Out *o)
 {
 	O_TEX(0, tex_of(rd32(self + 0x4c)));
 	O_TSS(0, 13, 1);
@@ -192,82 +192,82 @@ static void W_(n_build)(uint32_t self, const uint32_t *a, uint32_t W,
 		sv[k] = rd32(v + 0x18);
 		wr32(v + 0x10, modulate(sc[k], a[4]));
 		double x = (double)(int16_t)rd16(self + 0xc0 + 2 * k);
-		x = x * (double)u2f(a[2]);
-		x = x + (double)fx;
-		x = x - 0.5;
+		x = fr_cw(fcw, x * (double)u2f(a[2]));
+		x = fr_cw(fcw, x + (double)fx);
+		x = fr_cw(fcw, x - 0.5);
 		st(v, x);
 		double y = (double)(int16_t)rd16(self + 0xc8 + 2 * k);
-		y = y * (double)u2f(a[3]);
-		y = y + (double)fy;
-		y = y - 0.5;
+		y = fr_cw(fcw, y * (double)u2f(a[3]));
+		y = fr_cw(fcw, y + (double)fy);
+		y = fr_cw(fcw, y - 0.5);
 		st(v + 4, y);
 	}
 	const int16_t cw = (int16_t)(uint16_t)(rd16(A_(FFXI_UIPKT_CLIP) + 4) -
 					       rd16(A_(FFXI_UIPKT_CLIP)));
 	const int16_t ch = (int16_t)(uint16_t)(rd16(A_(FFXI_UIPKT_CLIP) + 6) -
 					       rd16(A_(FFXI_UIPKT_CLIP) + 2));
-	const float maxx = (float)((double)cw - 1.0),
-		    maxy = (float)((double)ch - 1.0);
+	const float maxx = (float)fr_cw(fcw, (double)cw - 1.0),
+		    maxy = (float)fr_cw(fcw, (double)ch - 1.0);
 	const uint32_t S = self;
 	double d, t, m;
 	/* the left edge: v0, v2 */
 	if (ld(S + 0x50) < 0.0) {
-		d = ld(S + 0x6c) - ld(S + 0x50);
+		d = fr_cw(fcw, ld(S + 0x6c) - ld(S + 0x50));
 		if ((d < 0.0 ? -d : d) < 1.0)
 			goto skip;
-		t = ld(S + 0x6c) - (double)-0.5f;
+		t = fr_cw(fcw, ld(S + 0x6c) - (double)-0.5f);
 		wr32(S + 0x50, 0xbf000000u);
 		wr32(S + 0x88, 0xbf000000u);
-		t = t / d;
-		m = ld(S + 0x80) - ld(S + 0x64);
-		m = t * m;
-		st(S + 0x64, ld(S + 0x80) - m);
-		st(S + 0x9c, ld(S + 0xb8) - m);
+		t = fr_cw(fcw, t / d);
+		m = fr_cw(fcw, ld(S + 0x80) - ld(S + 0x64));
+		m = fr_cw(fcw, t * m);
+		st(S + 0x64, fr_cw(fcw, ld(S + 0x80) - m));
+		st(S + 0x9c, fr_cw(fcw, ld(S + 0xb8) - m));
 	}
 	/* the right edge: v1, v3 */
 	if (MUT(3) ? ld(S + 0x6c) >= (double)maxx :
 		     ld(S + 0x6c) > (double)maxx) {
-		d = ld(S + 0x6c) - ld(S + 0x50);
+		d = fr_cw(fcw, ld(S + 0x6c) - ld(S + 0x50));
 		if ((d < 0.0 ? -d : d) < 1.0)
 			goto skip;
-		const double n = (double)maxx - 0.5;
+		const double n = fr_cw(fcw, (double)maxx - 0.5);
 		st(S + 0x6c, n);
 		st(S + 0xa4, n);
-		t = n - ld(S + 0x50);
-		t = t / d;
-		m = ld(S + 0x80) - ld(S + 0x64);
-		m = t * m;
-		m = m + ld(S + 0x64);
+		t = fr_cw(fcw, n - ld(S + 0x50));
+		t = fr_cw(fcw, t / d);
+		m = fr_cw(fcw, ld(S + 0x80) - ld(S + 0x64));
+		m = fr_cw(fcw, t * m);
+		m = fr_cw(fcw, m + ld(S + 0x64));
 		st(S + 0x80, m);
 		st(S + 0xb8, m);
 	}
 	/* the top: v0, v1 */
 	if (ld(S + 0x54) < 0.0) {
-		d = ld(S + 0x8c) - ld(S + 0x54);
+		d = fr_cw(fcw, ld(S + 0x8c) - ld(S + 0x54));
 		if ((d < 0.0 ? -d : d) < 1.0)
 			goto skip;
-		t = ld(S + 0x8c) - (double)-0.5f;
+		t = fr_cw(fcw, ld(S + 0x8c) - (double)-0.5f);
 		wr32(S + 0x54, 0xbf000000u);
 		wr32(S + 0x70, 0xbf000000u);
-		t = t / d;
-		m = ld(S + 0xa0) - ld(S + 0x68);
-		m = t * m;
-		st(S + 0x68, ld(S + 0xa0) - m);
-		st(S + 0x84, ld(S + 0xbc) - m);
+		t = fr_cw(fcw, t / d);
+		m = fr_cw(fcw, ld(S + 0xa0) - ld(S + 0x68));
+		m = fr_cw(fcw, t * m);
+		st(S + 0x68, fr_cw(fcw, ld(S + 0xa0) - m));
+		st(S + 0x84, fr_cw(fcw, ld(S + 0xbc) - m));
 	}
 	/* the bottom: v2, v3 */
 	if (ld(S + 0x8c) > (double)maxy) {
-		d = ld(S + 0x8c) - ld(S + 0x54);
+		d = fr_cw(fcw, ld(S + 0x8c) - ld(S + 0x54));
 		if ((d < 0.0 ? -d : d) < 1.0)
 			goto skip;
-		const double n = (double)maxy - 0.5;
+		const double n = fr_cw(fcw, (double)maxy - 0.5);
 		st(S + 0x8c, n);
 		st(S + 0xa8, n);
-		t = n - ld(S + 0x54);
-		t = t / d;
-		m = ld(S + 0xa0) - ld(S + 0x68);
-		m = t * m;
-		m = m + ld(S + 0x68);
+		t = fr_cw(fcw, n - ld(S + 0x54));
+		t = fr_cw(fcw, t / d);
+		m = fr_cw(fcw, ld(S + 0xa0) - ld(S + 0x68));
+		m = fr_cw(fcw, t * m);
+		m = fr_cw(fcw, m + ld(S + 0x68));
 		st(S + 0xa0, m);
 		st(S + 0xbc, m);
 	}
@@ -294,7 +294,7 @@ skip:
  * draw, the colours, u and v put back, ADDRESSU/V CLAMP
  */
 static void W_(n_build2)(uint32_t self, const uint32_t *a, uint32_t W,
-			 struct Out *o)
+			 unsigned int fcw, struct Out *o)
 {
 	const uint32_t S = self;
 	O_TSS(0, 13, 1);
@@ -302,10 +302,10 @@ static void W_(n_build2)(uint32_t self, const uint32_t *a, uint32_t W,
 	O_TEX(0, tex_of(rd32(S + 0x4c)));
 	const float fa2 = (float)(double)(int32_t)a[2];
 	const double A4 = (double)(int64_t)(uint64_t)a[4];
-	const float A4f = (float)A4, X1 = (float)(A4 + (double)fa2);
+	const float A4f = (float)A4, X1 = (float)fr_cw(fcw, A4 + (double)fa2);
 	const float fa3 = (float)(double)(int32_t)a[3];
 	const double A5 = (double)(int64_t)(uint64_t)a[5];
-	const float A5f = (float)A5, Y1 = (float)(A5 + (double)fa3);
+	const float A5f = (float)A5, Y1 = (float)fr_cw(fcw, A5 + (double)fa3);
 	uint32_t sc[4], su[4], sv[4];
 	for (uint32_t k = 0; k < 4; ++k) {
 		const uint32_t v = S + 0x60 + 0x1c * k;
@@ -321,43 +321,43 @@ static void W_(n_build2)(uint32_t self, const uint32_t *a, uint32_t W,
 	const uint8_t own = (uint8_t)a[10];
 	double U1, Vn;
 	if (!own)
-		U1 = (double)A4f / w, U1 = U1 + (double)u2f(u0),
-		Vn = (double)A5f;
+		U1 = fr_cw(fcw, (double)A4f / w),
+		U1 = fr_cw(fcw, U1 + (double)u2f(u0)), Vn = (double)A5f;
 	else
-		U1 = (double)(int32_t)(int16_t)rd16(S + 8) / w,
-		U1 = U1 + (double)u2f(u0),
+		U1 = fr_cw(fcw, (double)(int32_t)(int16_t)rd16(S + 8) / w),
+		U1 = fr_cw(fcw, U1 + (double)u2f(u0)),
 		Vn = (double)(int32_t)(int16_t)rd16(S + 0xa);
-	double V1 = Vn / (double)hf;
-	V1 = V1 + v0v;
+	double V1 = fr_cw(fcw, Vn / (double)hf);
+	V1 = fr_cw(fcw, V1 + v0v);
 	const float V1f = (float)V1;
 	const uint8_t sides = rd8(S + 0x1c);
 	const double a0 = (double)(int32_t)a[0], a1 = (double)(int32_t)a[1];
 	const double kx = (double)u2f(a[6]), ky = (double)u2f(a[7]);
-	double x = (double)fa2 * kx;
-	x = x + a0;
-	x = x - 0.5;
+	double x = fr_cw(fcw, (double)fa2 * kx);
+	x = fr_cw(fcw, x + a0);
+	x = fr_cw(fcw, x - 0.5);
 	st(S + 0x50, x);
-	double x1 = (double)X1 * kx;
-	x1 = x1 + a0;
-	x1 = x1 - 0.5;
+	double x1 = fr_cw(fcw, (double)X1 * kx);
+	x1 = fr_cw(fcw, x1 + a0);
+	x1 = fr_cw(fcw, x1 - 0.5);
 	st(S + 0x6c, x1);
 	st(S + 0x88, x);
-	x1 = (double)X1 * kx;
-	x1 = x1 + a0;
-	x1 = x1 - 0.5;
+	x1 = fr_cw(fcw, (double)X1 * kx);
+	x1 = fr_cw(fcw, x1 + a0);
+	x1 = fr_cw(fcw, x1 - 0.5);
 	st(S + 0xa4, x1);
-	double y = (double)fa3 * ky;
-	y = y + a1;
-	y = y - 0.5;
+	double y = fr_cw(fcw, (double)fa3 * ky);
+	y = fr_cw(fcw, y + a1);
+	y = fr_cw(fcw, y - 0.5);
 	st(S + 0x54, y);
 	st(S + 0x70, y);
-	double y1 = (double)Y1 * ky;
-	y1 = y1 + a1;
-	y1 = y1 - 0.5;
+	double y1 = fr_cw(fcw, (double)Y1 * ky);
+	y1 = fr_cw(fcw, y1 + a1);
+	y1 = fr_cw(fcw, y1 - 0.5);
 	st(S + 0x8c, y1);
-	y1 = (double)Y1 * ky;
-	y1 = y1 + a1;
-	y1 = y1 - 0.5;
+	y1 = fr_cw(fcw, (double)Y1 * ky);
+	y1 = fr_cw(fcw, y1 + a1);
+	y1 = fr_cw(fcw, y1 - 0.5);
 	st(S + 0xa8, y1);
 	if (!(sides & 1)) {
 		st(S + 0x80, U1);
@@ -395,43 +395,44 @@ static void W_(n_build2)(uint32_t self, const uint32_t *a, uint32_t W,
  * v from the code's column and row in a 64 x 128 sheet, the colours modulated,
  * the draw (FVF 0x144), the colours put back
  */
-static void W_(n_glyph)(uint32_t self, const uint32_t *a, struct Out *o)
+static void W_(n_glyph)(uint32_t self, const uint32_t *a, unsigned int fcw,
+			struct Out *o)
 {
 	const uint32_t S = self, at = a[1];
 	double x = (double)(int32_t)rd32(at);
-	x = x - 0.5;
+	x = fr_cw(fcw, x - 0.5);
 	st(S + 0x38, x);
 	st(S, x);
-	x = (double)u2f(a[3]) * 16.0;
-	x = x + (double)(int32_t)rd32(at);
-	x = x - 0.5;
+	x = fr_cw(fcw, (double)u2f(a[3]) * 16.0);
+	x = fr_cw(fcw, x + (double)(int32_t)rd32(at));
+	x = fr_cw(fcw, x - 0.5);
 	st(S + 0x54, x);
 	st(S + 0x1c, x);
 	double y = (double)(int32_t)rd32(at + 4);
-	y = y - 0.5;
+	y = fr_cw(fcw, y - 0.5);
 	st(S + 0x20, y);
 	st(S + 4, y);
-	y = (double)u2f(a[4]) * 16.0;
-	y = y + (double)(int32_t)rd32(at + 4);
-	y = y - 0.5;
+	y = fr_cw(fcw, (double)u2f(a[4]) * 16.0);
+	y = fr_cw(fcw, y + (double)(int32_t)rd32(at + 4));
+	y = fr_cw(fcw, y - 0.5);
 	st(S + 0x58, y);
 	st(S + 0x3c, y);
 	const int32_t code = (int16_t)(uint16_t)a[0], col = code % 64,
 		      row = code / 64;
 	const double dc = (double)col;
-	double u = 0.015625 * dc;
+	double u = fr_cw(fcw, 0.015625 * dc);
 	st(S + 0x4c, u);
 	st(S + 0x14, u);
-	u = dc + 1.0;
-	u = u * 0.015625;
+	u = fr_cw(fcw, dc + 1.0);
+	u = fr_cw(fcw, u * 0.015625);
 	st(S + 0x68, u);
 	st(S + 0x30, u);
 	const float rf = (float)(double)row;
-	double v = (double)rf * 0.0078125;
+	double v = fr_cw(fcw, (double)rf * 0.0078125);
 	st(S + 0x34, v);
 	st(S + 0x18, v);
-	v = (double)rf + 1.0;
-	v = v * 0.0078125;
+	v = fr_cw(fcw, (double)rf + 1.0);
+	v = fr_cw(fcw, v * 0.0078125);
 	st(S + 0x6c, v);
 	st(S + 0x50, v);
 	uint32_t c[4];
@@ -482,14 +483,15 @@ static void W_(n_scaled)(Guest *g, uint32_t self, const uint32_t *a, uint32_t W,
 		O_RS(24, 0x60);
 	}
 	rec = rd32(S + 8);
+	const unsigned int fcw = g->fcw;
 	const double w = (double)(int32_t)(uint32_t)rd16(rec + 0x24),
 		     h = (double)(int32_t)(uint32_t)rd16(rec + 0x26);
-	const float wf = (float)(w * sc);
-	const double hs = h * sc;
-	const double xm = (double)(int32_t)a[0] - 0.5;
-	const float ym = (float)((double)(int32_t)a[1] - 0.5);
+	const float wf = (float)fr_cw(fcw, w * sc);
+	const double hs = fr_cw(fcw, h * sc);
+	const double xm = fr_cw(fcw, (double)(int32_t)a[0] - 0.5);
+	const float ym = (float)fr_cw(fcw, (double)(int32_t)a[1] - 0.5);
 	st(S + 0xc, xm);
-	double x1 = (double)wf + xm;
+	double x1 = fr_cw(fcw, (double)wf + xm);
 	wrf32(S + 0x10, ym);
 	wrf32(S + 0x2c, ym);
 	wr32(S + 0x1c, a[3]);
@@ -499,7 +501,7 @@ static void W_(n_scaled)(Guest *g, uint32_t self, const uint32_t *a, uint32_t W,
 	wr32(S + 0x54, a[3]);
 	wr32(S + 0x70, a[3]);
 	st(S + 0x60, x1);
-	const double y1 = hs + (double)ym;
+	const double y1 = fr_cw(fcw, hs + (double)ym);
 	st(S + 0x48, y1);
 	st(S + 0x64, y1);
 	O_VS(0x144);

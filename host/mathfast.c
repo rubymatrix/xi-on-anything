@@ -26,6 +26,14 @@
  * line counts the calls compared, the different ones (those that differ only in
  * a NaN's payload apart), and names the first.
  */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
+
 #include "mathfast.h"
 
 #include <stdio.h>
@@ -57,7 +65,7 @@ struct mf_stats {
 	uint32_t dry_n[MF_N], dry_diff[MF_N], dry_nan[MF_N];
 };
 static struct mf_stats g_st, g_st0;
-static int g_on, g_dry;
+static int g_on, g_dry, g_log;
 static uint64_t g_since;
 static uint32_t g_frames;
 static uint32_t g_dry_total, g_dry_total_diff, g_dry_total_nan;
@@ -83,9 +91,14 @@ static inline uint32_t asu(float f)
 }
 
 /* one float of guest memory as a double (fld dword) */
-static __attribute__((always_inline)) inline double LD(uint32_t a)
+MF_INLINE double LD(uint32_t a)
 {
 	return (double)asf(rd32(a));
+}
+
+MF_INLINE float LDF(uint32_t a)
+{
+	return asf(rd32(a));
 }
 
 static inline int ranges(uint32_t a, uint32_t an, uint32_t b, uint32_t bn)
@@ -113,13 +126,11 @@ static uint32_t nans_in(uint32_t a, unsigned int n)
  * T = A x B (guest addresses) stored over A; eax, edx as the game's copy leaves
  * them. bd is B as host doubles, or NULL.
  */
-static __attribute__((always_inline)) inline void
-mul_at(struct Guest *g, uint32_t A, uint32_t B, double *bd)
+MF_INLINE void mul_at(struct Guest *g, uint32_t A, uint32_t B, double *bd)
 {
 	double a[16];
 	float T[16];
 
-#pragma GCC unroll 16
 	for (int i = 0; i < 16; ++i)
 		a[i] = LD(A + 4u * (uint32_t)i);
 	if (bd)
@@ -133,7 +144,26 @@ mul_at(struct Guest *g, uint32_t A, uint32_t B, double *bd)
 		mf_mul_col(a, LD(B + 12), LD(B + 28), LD(B + 44), LD(B + 60), T,
 			   3);
 	}
-#pragma GCC unroll 16
+	for (int i = 0; i < 16; ++i)
+		wr32(A + 4u * (uint32_t)i, asu(T[i]));
+	g->eax = asu(T[15]);
+	g->edx = asu(T[14]);
+}
+
+MF_INLINE void mul_at_f32(struct Guest *g, uint32_t A, uint32_t B,
+			  const float *bf)
+{
+	float a[16], b[16], T[16];
+
+	for (int i = 0; i < 16; ++i)
+		a[i] = LDF(A + 4u * (uint32_t)i);
+	if (bf) {
+		mf_mul_f32(a, bf, T);
+	} else {
+		for (int i = 0; i < 16; ++i)
+			b[i] = LDF(B + 4u * (uint32_t)i);
+		mf_mul_f32(a, b, T);
+	}
 	for (int i = 0; i < 16; ++i)
 		wr32(A + 4u * (uint32_t)i, asu(T[i]));
 	g->eax = asu(T[15]);
@@ -146,7 +176,10 @@ static void nat_mul(Guest *g)
 
 	if (ranges(A, 64, B, 64))
 		g_st.in_place[MF_MUL]++;
-	mul_at(g, A, B, NULL);
+	if (((g->fcw >> 8) & 3u) == 0)
+		mul_at_f32(g, A, B, NULL);
+	else
+		mul_at(g, A, B, NULL);
 	g->esp = esp + 8u;
 }
 
@@ -154,13 +187,21 @@ static void nat_rot(int k, Guest *g)
 {
 	uint32_t esp = g->esp, A = g->ecx;
 	float ang = asf(rd32(esp + 4u));
-	double R[16];
 
 	if (ang == 0.0f)
 		g_st.zero_angle++;
-	mf_turn_matrix(k - MF_ROTX, ang, R);
 	g->c2 = 0;
-	mul_at(g, A, 0, R);
+	if (((g->fcw >> 8) & 3u) == 0) {
+		float R[16];
+
+		mf_turn_matrix_f32(k - MF_ROTX, ang, R);
+		mul_at_f32(g, A, 0, R);
+	} else {
+		double R[16];
+
+		mf_turn_matrix(k - MF_ROTX, ang, R);
+		mul_at(g, A, 0, R);
+	}
 	g->esp = esp + 8u;
 }
 
@@ -168,39 +209,64 @@ static void nat_xform(Guest *g)
 {
 	uint32_t esp = g->esp, M = g->ecx, out = rd32(esp + 4u),
 		 v = rd32(esp + 8u);
-	double m[16], vd[4];
+	int overlap = ranges(out, 16, v, 16) || ranges(out, 16, M, 64);
 
-	if (ranges(out, 16, v, 16) || ranges(out, 16, M, 64))
+	if (overlap)
 		g_st.in_place[MF_XFORM]++;
-	if ((ranges(out, 16, v, 16) || ranges(out, 16, M, 64)) && !mf_mut(3)) {
-		/*
-		 * (out over an input: the game stores element by element and a
-		 * later element loads what an earlier one stored: the inputs
-		 * are loaded again for each)
-		 */
-		for (int j = 0; j < 4; ++j) {
+	if (((g->fcw >> 8) & 3u) == 0) {
+		float mf[16], vf[4], tf[4];
+
+		if (overlap && !mf_mut(3)) {
+			for (int j = 0; j < 4; ++j) {
+				for (int i = 0; i < 16; ++i)
+					mf[i] = LDF(M + 4u * (uint32_t)i);
+				for (int i = 0; i < 4; ++i)
+					vf[i] = LDF(v + 4u * (uint32_t)i);
+				wr32(out + 4u * (uint32_t)j,
+				     asu(mf_xform_elem_f32(j, mf, vf)));
+			}
+		} else {
+			for (int i = 0; i < 16; ++i)
+				mf[i] = LDF(M + 4u * (uint32_t)i);
+			for (int i = 0; i < 4; ++i)
+				vf[i] = LDF(v + 4u * (uint32_t)i);
+			mf_xform_f32(mf, vf, tf);
+			wr32(out, asu(tf[0]));
+			wr32(out + 4u, asu(tf[1]));
+			wr32(out + 8u, asu(tf[2]));
+			wr32(out + 12u, asu(tf[3]));
+		}
+	} else {
+		double m[16], vd[4];
+
+		if (overlap && !mf_mut(3)) {
+			/*
+			 * (out over an input: the game stores element by
+			 * element and a later element loads what an earlier
+			 * one stored: the inputs are loaded again for each)
+			 */
+			for (int j = 0; j < 4; ++j) {
+				for (int i = 0; i < 16; ++i)
+					m[i] = LD(M + 4u * (uint32_t)i);
+				for (int i = 0; i < 4; ++i)
+					vd[i] = LD(v + 4u * (uint32_t)i);
+				wr32(out + 4u * (uint32_t)j,
+				     asu((float)mf_xform_elem(j, m, vd)));
+			}
+		} else {
 			for (int i = 0; i < 16; ++i)
 				m[i] = LD(M + 4u * (uint32_t)i);
 			for (int i = 0; i < 4; ++i)
 				vd[i] = LD(v + 4u * (uint32_t)i);
-			wr32(out + 4u * (uint32_t)j,
-			     asu((float)mf_xform_elem(j, m, vd)));
+			float t0 = (float)mf_xform_elem(0, m, vd),
+			      t1 = (float)mf_xform_elem(1, m, vd);
+			float t2 = (float)mf_xform_elem(2, m, vd),
+			      t3 = (float)mf_xform_elem(3, m, vd);
+			wr32(out, asu(t0));
+			wr32(out + 4u, asu(t1));
+			wr32(out + 8u, asu(t2));
+			wr32(out + 12u, asu(t3));
 		}
-	} else {
-#pragma GCC unroll 16
-		for (int i = 0; i < 16; ++i)
-			m[i] = LD(M + 4u * (uint32_t)i);
-#pragma GCC unroll 16
-		for (int i = 0; i < 4; ++i)
-			vd[i] = LD(v + 4u * (uint32_t)i);
-		float t0 = (float)mf_xform_elem(0, m, vd),
-		      t1 = (float)mf_xform_elem(1, m, vd);
-		float t2 = (float)mf_xform_elem(2, m, vd),
-		      t3 = (float)mf_xform_elem(3, m, vd);
-		wr32(out, asu(t0));
-		wr32(out + 4u, asu(t1));
-		wr32(out + 8u, asu(t2));
-		wr32(out + 12u, asu(t3));
 	}
 	g->eax = v;
 	g->edx = out;
@@ -321,11 +387,8 @@ static void dry(int k, Guest *g)
 /* the wraps */
 static inline void wrap(int k, Guest *g)
 {
-	if (((g->fcw >> 8) & 3u) == 0) {
+	if (((g->fcw >> 8) & 3u) == 0)
 		g_st.fcw_game++;
-		(*k_orig[k])(g);
-		return;
-	}
 	g_st.calls[k]++;
 	if (g_dry)
 		dry(k, g);
@@ -373,10 +436,18 @@ void mathfast_setup(void)
 {
 	const char *on = getenv("FFXI_MATHFAST");
 	const char *dr = getenv("FFXI_MATHFAST_DRY");
-#if defined(FFXI_WII)
-	/* On by default on the Wii. FFXI_MATHFAST=0 turns it off. */
+#if !defined(XI_WII_HOST_TEST)
+	/* On by default. FFXI_MATHFAST=0 turns it off. */
 	if (!on || !*on)
 		on = "1";
+#endif
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_MATHFAST_LOG");
+
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
 #endif
 	g_on = on && on[0] == '1';
 	g_dry = dr && dr[0] == '1';
@@ -422,6 +493,8 @@ void mathfast_dry_counts(uint32_t *compared, uint32_t *different,
 
 void mathfast_frame(void)
 {
+	if (!g_dry && !g_log)
+		return;
 	uint32_t calls = 0;
 
 	for (int k = 0; k < MF_N; ++k)

@@ -51,23 +51,63 @@ CFLAGS64 = ['/nologo', '/O2', '/MT', '/W3', '/std:c11',
             '/experimental:c11atomics', '/bigobj', '/DRT_GUEST_WINDOW',
             '/I', 'runtime', '/I', 'runtime\\portable', '/I', 'generated']
 
-# Struct offsets the runtime reads, as every build since 2025 has them; a build's "offsets" in
-# recomp/meta/builds.json overrides them (2010-03-16's character list sits 0x970 earlier).
-OFFSETS = {'chars_table': 0x13820}
+# Struct offsets the runtime reads, as 2026 builds have them; a build's
+# "offsets" in recomp/meta/builds.json overrides them.
+OFFSETS = {
+    'chars_table': 0x13820,
+    'km_table': 0x9868,
+    'km_table1': 0x9894,
+    'km_sizes': 0x19891,
+    'km_serial': 0x198c8,
+}
 
-# The Wii's own addresses, hooks and wraps, for its translation alone.
+# Wii-originated addresses, hooks and wraps. Desktop loads the portable
+# fast-path subset; XI_TRANSLATE_WII=1 loads all of them.
 WII_META = os.path.join(ROOT, 'recomp', 'meta', 'wii.json')
+PORTABLE_WII_WRAPS = frozenset({
+    'calc_light', 'env_clip', 'env_dist', 'env_fog', 'env_light', 'ftol',
+    'km_proc', 'kz_draw', 'kz_pose', 'mat_mul', 'mat_rot_x', 'mat_rot_y',
+    'mat_rot_z', 'name2_line', 'pose', 'shadow_ground', 'ui_build', 'ui_build2',
+    'ui_glyph', 'ui_scaled', 'ui_sprite', 'vec_xform',
+})
+PORTABLE_WII_HOOKS = frozenset({'name2_draw'})
+PORTABLE_WII_ADDR_PREFIXES = (
+    'calclight_', 'env_', 'km_', 'kz_', 'kzdraw_', 'name2_',
+    'shadow_ground_', 'uipkt_',
+)
+PORTABLE_WII_ADDRS = frozenset({
+    'chars_b_double', 'chars_b_env_xf', 'chars_b_half', 'chars_b_prims',
+    'chars_b_project', 'chars_b_reflect_xf', 'pose_camera', 'ui_rect',
+})
 
 
 def section(name):
-    """BUILD[name], with recomp/meta/wii.json's entries when translating
-    for the Wii (XI_TRANSLATE_WII=1). Other ports never see them."""
+    """Returns BUILD[name] merged with recomp/meta/wii.json entries.
+
+    XI_TRANSLATE_WII=1 gets every Wii entry. Desktop builds get only the
+    portable native fast-path subset.
+    """
     items = BUILD.get(name, {})
-    if os.environ.get('XI_TRANSLATE_WII', '0') != '1':
+    with open(WII_META, encoding='utf-8') as f:
+        wii = json.load(f)['builds'].get(BUILD['build'], {}).get(name, {})
+    if not wii:
         return items
-    with open(WII_META) as f:
-        wii = json.load(f)['builds'].get(BUILD['build'], {})
-    return dict(items, **wii.get(name, {}))
+    if os.environ.get('XI_TRANSLATE_WII', '0') == '1':
+        return dict(items, **wii)
+    if name == 'wraps':
+        extra = {k: v for k, v in wii.items() if k in PORTABLE_WII_WRAPS}
+    elif name == 'hooks':
+        extra = {k: v for k, v in wii.items() if k in PORTABLE_WII_HOOKS}
+    elif name == 'addresses':
+        extra = {
+            k: v
+            for k, v in wii.items()
+            if k in PORTABLE_WII_ADDRS
+            or k.startswith(PORTABLE_WII_ADDR_PREFIXES)
+        }
+    else:
+        extra = {}
+    return dict(items, **extra)
 
 
 def wii_cut_defines():
@@ -386,7 +426,11 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\signin\\lsb_login.c', 'host\\ui\\datui.c', 'host\\ui\\uidraw.c', 'host\\modern.c', 'host\\padmap.c', 'host\\cexi.c', 'host\\discord.c', 'host\\frame.c', 'host\\scene.c', 'host\\ps2fix.c', 'host\\texload.c', 'host\\texcache.c', 'host\\signin\\signin.c', 'host\\sewave.c', 'host\\ui\\ui_art.c', 'host\\ui\\vicons.c',
              'host\\signin\\keychain.c', 'host\\appdefaults.c', 'runtime\\portable\\sampler_win.c',
              'runtime\\portable\\geometry\\geometry_hooks.c',
-             'host\\frametrace.c', 'host\\pace.c']
+             'host\\frametrace.c', 'host\\pace.c',
+             'host\\kzpose.c', 'host\\kzpose_core.c', 'host\\kzpose_fast.c',
+             'host\\kzpose_trace.c', 'host\\calclight.c', 'host\\envfast.c',
+             'host\\mathfast.c', 'host\\ftol.c', 'host\\uifast.c',
+             'host\\uipkt.c', 'host\\kzdraw.c']
 HOST_SOURCES = HOST_BASE + GFX_SOURCES
 # the sign-in screen's: stb_image
 HOST_INCLUDES = ['/I', 'third_party\\stb']

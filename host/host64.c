@@ -163,23 +163,23 @@ __attribute__((weak)) int sampler_start(const char *path)
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
 #include "scene.h"
-#ifdef FFXI_WII
-#include "wii_wide.h"
 #include "calclight.h"
 #include "envfast.h"
-#include "fastsqrt.h"
 #include "ftol.h"
+#include "kzdraw.h"
+#include "kzpose.h"
+#include "mathfast.h"
+#include "uifast.h"
+#include "uipkt.h"
+#ifdef FFXI_WII
+#include "wii_wide.h"
+#include "fastsqrt.h"
 #include "gxchars.h"
 #include "gxchars_core.h"
 #include "gxworld.h"
 #include "gxzone.h"
 #include "host_wii.h"
-#include "kzdraw.h"
-#include "kzpose.h"
-#include "mathfast.h"
 #include "memsites.h"
-#include "uifast.h"
-#include "uipkt.h"
 void codesets_frame(void); /* runtime/portable/codesets.c */
 #endif
 #include "ps2fix.h"
@@ -1311,8 +1311,9 @@ static void setup_cull_prime(void)
 #endif
 }
 #ifdef FFXI_WII
-
 #include "ps2limits.inc"
+#else
+#include "gxshadow.inc"
 #endif
 
 /*
@@ -1885,10 +1886,7 @@ static void present_hook(void)
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
-#ifdef FFXI_WII
-	gxzone_frame();
 	kzpose_frame();
-	dispobj_frame();
 	mathfast_frame();
 	kzdraw_frame();
 	calclight_frame();
@@ -1896,9 +1894,12 @@ static void present_hook(void)
 	uifast_frame();
 	uipkt_frame();
 	envfast_frame();
+	gxshadow_frame();
+#ifdef FFXI_WII
+	gxzone_frame();
+	dispobj_frame();
 	fastsqrt_frame();
 	gxworld_frame();
-	gxshadow_frame();
 #endif
 	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
 	modern_frame();
@@ -3097,8 +3098,6 @@ int main(int argc, char **argv)
 	texload_setup();
 	texcache_setup(data_dir);
 	scene_setup();
-#ifdef FFXI_WII
-	gxzone_setup();
 	kzpose_setup();
 	mathfast_setup();
 	kzdraw_setup();
@@ -3107,6 +3106,8 @@ int main(int argc, char **argv)
 	uifast_setup();
 	uipkt_setup();
 	envfast_setup();
+#ifdef FFXI_WII
+	gxzone_setup();
 	{
 		/* rt_lookup_any keeps the thunks' targets. */
 		const char *ln = getenv("FFXI_LOOKUP_NEG");
@@ -3121,6 +3122,8 @@ int main(int argc, char **argv)
 	setup_cull_prime();
 #ifdef FFXI_WII
 	setup_ps2_heap();
+#else
+	gxshadow_setup();
 #endif
 	cexi_init(cexi, game);
 	addons_packet_tap(moghouse_tap);

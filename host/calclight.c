@@ -24,8 +24,13 @@
  * wrote, restores the state, runs the native body without the render states and
  * compares words and registers. The game keeps its result.
  */
-#pragma GCC optimize( \
-	"fp-contract=off") /* (the x87 rounds each operation: no fused multiply-add) */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
 #include "calclight.h"
 
 #include <math.h>
@@ -34,7 +39,7 @@
 #include <string.h>
 
 #include "build.h"
-#include "d3d8.h"
+#include "../runtime/portable/winapi/d3d8.h"
 #include "ftol_core.h"
 #include "runtime.h"
 
@@ -89,7 +94,7 @@ struct Stats {
 	uint32_t dry_n, dry_diff, dry_nan;
 };
 static struct Stats g_st, g_st0;
-static int g_on, g_dry, g_checked, g_bad;
+static int g_on, g_dry, g_log, g_checked, g_bad;
 static uint32_t g_frames;
 static uint64_t g_since;
 static char g_first[200];
@@ -779,12 +784,20 @@ void calclight_setup(void)
 	const char *v = getenv("FFXI_CALCLIGHT");
 
 	g_on = g_dry = 0;
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_CALCLIGHT_LOG");
+
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
+#endif
 	if (dry && dry[0] == '1')
 		g_dry = 1;
 	else if (v && v[0] == '1')
 		g_on = 1;
-#if defined(FFXI_WII)
-	/* On by default on the Wii; FFXI_CALCLIGHT=0 turns it off. */
+#if !defined(XI_WII_HOST_TEST)
+	/* On by default; FFXI_CALCLIGHT=0 turns it off. */
 	else if (!v || !*v)
 		g_on = 1;
 #endif
@@ -820,6 +833,8 @@ void calclight_dry_counts(uint32_t *compared, uint32_t *different)
 
 void calclight_frame(void)
 {
+	if (!g_dry && !g_log)
+		return;
 	if (!rt_wrap_calc_light)
 		return;
 	g_frames++;

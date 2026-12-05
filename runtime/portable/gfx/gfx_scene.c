@@ -9,6 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #include "../gfx.h"
 #include "gfx_fx.h"
@@ -418,6 +421,34 @@ int gfx_mat_inverse(float *out, const float *m)
 
 void gfx_mat_mul(float *o, const float *a, const float *b)
 {
+#ifdef __SSE2__
+	__m128 b0 = _mm_loadu_ps(b);
+	__m128 b1 = _mm_loadu_ps(b + 4);
+	__m128 b2 = _mm_loadu_ps(b + 8);
+	__m128 b3 = _mm_loadu_ps(b + 12);
+	__m128 r0, r1, r2, r3;
+
+	r0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[0]), b0),
+				   _mm_mul_ps(_mm_set1_ps(a[1]), b1)),
+			_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[2]), b2),
+				   _mm_mul_ps(_mm_set1_ps(a[3]), b3)));
+	r1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[4]), b0),
+				   _mm_mul_ps(_mm_set1_ps(a[5]), b1)),
+			_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[6]), b2),
+				   _mm_mul_ps(_mm_set1_ps(a[7]), b3)));
+	r2 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[8]), b0),
+				   _mm_mul_ps(_mm_set1_ps(a[9]), b1)),
+			_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[10]), b2),
+				   _mm_mul_ps(_mm_set1_ps(a[11]), b3)));
+	r3 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[12]), b0),
+				   _mm_mul_ps(_mm_set1_ps(a[13]), b1)),
+			_mm_add_ps(_mm_mul_ps(_mm_set1_ps(a[14]), b2),
+				   _mm_mul_ps(_mm_set1_ps(a[15]), b3)));
+	_mm_storeu_ps(o, r0);
+	_mm_storeu_ps(o + 4, r1);
+	_mm_storeu_ps(o + 8, r2);
+	_mm_storeu_ps(o + 12, r3);
+#else
 	float t[16];
 	for (int i = 0; i < 4; ++i)
 		for (int j = 0; j < 4; ++j)
@@ -426,6 +457,7 @@ void gfx_mat_mul(float *o, const float *a, const float *b)
 				       a[i * 4 + 2] * b[8 + j] +
 				       a[i * 4 + 3] * b[12 + j];
 	memcpy(o, t, sizeof t);
+#endif
 }
 
 /* row vector p (x, y, z, w) through a row-major matrix */

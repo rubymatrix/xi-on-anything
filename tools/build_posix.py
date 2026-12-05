@@ -80,8 +80,11 @@ CFLAGS += shlex.split(os.environ.get('XI_CFLAGS', ''))  # e.g. -DRT_WATERMARK
 CFLAGS += thirdparty.PIE
 PIE_LINK = ['-pie'] if thirdparty.PIE else []  # host64 above 4 GB (thirdparty.PIE)
 # the generated C: every label and local is emitted whether used or not
-GEN_WARNINGS = ['-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-unused-function',
-                '-Wno-parentheses-equality', '-Wno-unreachable-code']
+GEN_WARNINGS = [
+    '-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable',
+    '-Wno-unused-function', '-Wno-unused-value', '-Wno-parentheses-equality',
+    '-Wno-unreachable-code',
+]
 # Keep generated f_* functions out of .dynsym (-rdynamic) so intra-binary
 # calls avoid PLT indirection while host/runtime FFI exports stay visible.
 GEN_CFLAGS = ['-fvisibility=hidden']
@@ -153,7 +156,11 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'runtime/portable/winapi/input.c', 'runtime/portable/winapi/dinput.c', 'runtime/portable/winapi/ws2.c', 'host/host64.c',
                 'host/signin/lsb_login.c', 'host/ui/datui.c', 'host/ui/uidraw.c', 'host/modern.c', 'host/padmap.c', 'host/cexi.c', 'host/discord.c', 'host/frame.c', 'host/scene.c', 'host/ps2fix.c', 'host/texload.c', 'host/texcache.c', 'host/signin/signin.c', 'host/sewave.c', 'host/ui/ui_art.c', 'host/ui/vicons.c', 'host/signin/keychain.c', 'host/appdefaults.c',
                 'runtime/portable/geometry/geometry_hooks.c',
-                'host/frametrace.c', 'host/pace.c'] + GFX_SOURCES
+                'host/frametrace.c', 'host/pace.c',
+                'host/kzpose.c', 'host/kzpose_core.c', 'host/kzpose_fast.c',
+                'host/kzpose_trace.c', 'host/calclight.c', 'host/envfast.c',
+                'host/mathfast.c', 'host/ftol.c', 'host/uifast.c',
+                'host/uipkt.c', 'host/kzdraw.c'] + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 ADDON_SOURCES = sorted('host/addons/' + f for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'host', 'addons'))
                        if f.endswith('.c') or f.endswith('.cpp')) + ['generated/addons_lua.c']

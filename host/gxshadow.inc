@@ -43,12 +43,14 @@
 #else
 #define GS_FP_NOTE ""
 #endif
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * (the back end's counters of the packet, gfx_gx.c; a weak reference: the other
  * back ends have none)
  */
 extern void gfx_gx_shadow_stats(uint64_t out[7], uint32_t why[8])
 	__attribute__((weak));
+#endif
 extern GuestFn rt_wrap_shadow_ground;
 extern const GuestFn rt_orig_shadow_ground;
 
@@ -74,10 +76,12 @@ static int g_gs_mode, g_gs_merge, g_gs_dry, g_gs_log, g_gs_armed, g_gs_bad,
 static int g_gs_box, g_gs_boxdry;
 /* the lever shadowz1: an actor's meshes one chain (1), or a draw a mesh */
 static int g_gs_z1;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /* the chain's records, and its vertices as GX's words (six a vertex) */
 static struct GfxShadowRec *g_gs_recs;
 static uint32_t *g_gs_stage;
 static uint32_t g_gs_stage_cap; /* (vertices) */
+#endif
 /* the footprint gate's last answer (gs_foot) and its reason */
 static int g_gs_foot = -1;
 static char g_gs_foot_why[64];
@@ -251,6 +255,7 @@ static void gs_flush(struct GsRun *r)
 	r->mn = 0;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * shadowz1: the walk's meshes kept as records and drawn as one external
  * draw of the device. The vertices are GX's words (the game's x, y, z, the
@@ -390,6 +395,7 @@ static void gs_chain_draw(struct GsRun *r, uint32_t count, uint32_t inst,
 	}
 	r->nvert += nv;
 }
+#endif
 
 /*
  * f_1000cd00(D3DPT_TRIANGLELIST, count, verts, 24); merged: the mesh's
@@ -409,10 +415,12 @@ static void gs_draw(void *u, uint32_t count, uint32_t inst, int cw)
 						   GS_VERT_BYTES });
 		return;
 	}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (r->chain) {
 		gs_chain_draw(r, count, inst, cw);
 		return;
 	}
+#endif
 	if (!r->merge) {
 		g_gs.dev_draws++;
 		d3d8_host_draw_up(4, count, verts, GS_VERT_BYTES, r->esp);
@@ -446,6 +454,7 @@ static void gs_draw(void *u, uint32_t count, uint32_t inst, int cw)
 static void gs_end(void *u)
 {
 	struct GsRun *r = (struct GsRun *)u;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (r->chain) {
 		gs_chain_flush(r);
 		if (r->last_inst) {
@@ -456,6 +465,7 @@ static void gs_end(void *u)
 		}
 		return;
 	}
+#endif
 	if (!r->merge)
 		return;
 	gs_flush(r);
@@ -784,6 +794,12 @@ static void gs_wrap(Guest *g)
 		gs_dry(g);
 		return;
 	}
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	if (gfx_fx_get("scene_shadows") > 0.0f) {
+		rt_orig_shadow_ground(g);
+		return;
+	}
+#endif
 	const uint32_t wrapper = rd32(FFXI_SCENE_DEV + RD);
 	if (!wrapper || g_gs_bad) {
 		g_gs.refused++;
@@ -813,6 +829,7 @@ static void gs_wrap(Guest *g)
 		if (run.twice)
 			run.merge = 0;
 	}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	run.chain = g_gs_z1 && g_gs_recs && g_gs_stage && !run.twice;
 	if (run.chain)
 		/*
@@ -820,6 +837,7 @@ static void gs_wrap(Guest *g)
 		 * world-space batch is the other form)
 		 */
 		run.merge = 0;
+#endif
 	const struct GsOps ops = {
 		&run,	     gs_rs,   gs_tss,	gs_tex,	 gs_vs,	 gs_proj_get,
 		gs_proj_set, gs_near, gs_world, gs_draw, gs_end, gs_foot
@@ -846,6 +864,13 @@ static void gs_install(int on)
 		(on || g_gs_z1 || g_gs_dry) && !g_gs_bad ? gs_wrap : NULL;
 }
 
+static int gs_batch(void)
+{
+	if (!g_gs_mbuf)
+		g_gs_mbuf = gheap_alloc(GS_MERGE_VERTS * GS_VERT_BYTES, 0);
+	return g_gs_mbuf != 0;
+}
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * the lever shadowrx: 1 the wrap installed, 0 the game's (-1 not armed at boot)
  */
@@ -856,16 +881,6 @@ static int gxshadow_set(int on)
 	g_gs_mode = on != 0;
 	gs_install(g_gs_mode && !g_gs_bad);
 	return 0;
-}
-/*
- * the actor's batch (110 KB of the guest's heap), had when the merge is first
- * asked for
- */
-static int gs_batch(void)
-{
-	if (!g_gs_mbuf)
-		g_gs_mbuf = gheap_alloc(GS_MERGE_VERTS * GS_VERT_BYTES, 0);
-	return g_gs_mbuf != 0;
 }
 /*
  * the lever shadowrxmerge: 0 set, -1 not armed at boot, -2 no memory for the
@@ -923,30 +938,36 @@ static int gxshadow_merge_on(void)
 {
 	return g_gs_merge && g_gs_mbuf;
 }
+#endif
 
 static void gxshadow_setup(void)
 {
-	/*
-	 * the Wii's defaults: shadowrx, shadowz1 and shadowbox 2 on;
-	 * FFXI_GX_SHADOWRX=0, FFXI_GX_SHADOWZ1=0 or FFXI_GX_SHADOWBOX=0 each
-	 * turn its own off. Every other port: off unless set.
-	 */
 #if defined(FFXI_WII)
 	/* shadowbox 3: the PS2's CheckShadowAreaBBX rule */
 	const char *const rx_def = "1", *const z1_def = "1",
-			  *const box_def = "3";
+			  *const merge_def = "0", *const box_def = "3";
+#elif !defined(XI_WII_HOST_TEST)
+	const char *const rx_def = "1", *const z1_def = "0",
+			  *const merge_def = "1", *const box_def = "3";
 #else
 	const char *const rx_def = "0", *const z1_def = "0",
-			  *const box_def = "0";
+			  *const merge_def = "0", *const box_def = "0";
 #endif
-	const char *e = getenv("FFXI_GX_SHADOWRX");
+	const char *e = getenv("FFXI_SHADOWRX");
+	if (!e || !*e)
+		e = getenv("FFXI_GX_SHADOWRX");
 	g_gs_mode = atoi(e && *e ? e : rx_def) > 0;
 	e = getenv("FFXI_GX_SHADOWRX_MERGE");
-	g_gs_merge = e && atoi(e) > 0;
+	g_gs_merge = atoi(e && *e ? e : merge_def) > 0;
 	e = getenv("FFXI_GX_SHADOWRX_DRY");
 	g_gs_dry = e && atoi(e) > 0;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	e = getenv("FFXI_GX_SHADOWZ1");
 	g_gs_z1 = atoi(e && *e ? e : z1_def) > 0;
+#else
+	(void)z1_def;
+	g_gs_z1 = 0;
+#endif
 	e = getenv("FFXI_GX_SHADOWBOX");
 	e = e && *e ? e : box_def;
 	g_gs_box = atoi(e) < 0 ? 0 : atoi(e) > 3 ? 3 : atoi(e);
@@ -954,8 +975,14 @@ static void gxshadow_setup(void)
 	g_gs_boxdry = e && atoi(e) > 0;
 	e = getenv("FFXI_GX_SHADOWRX_LOG");
 	g_gs_log = (e && atoi(e) > 0) || g_gs_dry || g_gs_boxdry;
+	e = getenv("FFXI_SHADOWRX_LOG");
+	g_gs_log |= e && atoi(e) > 0;
 	e = getenv("FFXI_GX_SHADOWZ1_LOG");
 	g_gs_log |= e && atoi(e) > 0;
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	e = getenv("FFXI_PROFILE");
+	g_gs_log |= e && e[0] == '1';
+#endif
 	if (g_gs_dry && g_gs_mode)
 		rt_log("[gxshadow] FFXI_GX_SHADOWRX_DRY=1 with FFXI_GX_SHADOWRX=1: the dry check alone (the game draws)\n"),
 			g_gs_mode = 0;
@@ -965,9 +992,11 @@ static void gxshadow_setup(void)
 	if (!g_gs_mode && !g_gs_dry && !g_gs_z1)
 		return;
 	g_gs_armed = 1;
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_gs_z1 && !gs_z1_alloc())
 		g_gs_z1 = 0,
 		rt_log("[gxshadow] no memory for the shadow's chain: a draw a mesh\n");
+#endif
 	if (g_gs_merge && !gs_batch())
 		g_gs_merge = 0,
 		rt_log("[gxshadow] no guest memory for the merge's batch: a draw a mesh\n");
@@ -1024,6 +1053,7 @@ static void gxshadow_frame(void)
 		       g_gs_frame ? (double)g_gs.ns / 1e6 / g_gs_frame : 0.0,
 		       g_gs.fcw, g_gs_box, g_gs.st.boxed, g_gs.st.rejected,
 		       g_gs.st.rej_tris, g_gs.st.foot_yes, g_gs.st.foot_no);
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_gs_z1) {
 		uint64_t st[7] = { 0 };
 		uint32_t why[8] = { 0 };
@@ -1045,6 +1075,7 @@ static void gxshadow_frame(void)
 		       g_gs_box == 3  ? "level 2 always" :
 					"not asked yet");
 	}
+#endif
 	{
 		/*
 		 * the calls the footprint gate refused at stage 0's colour, by
@@ -1085,6 +1116,7 @@ static void gxshadow_frame(void)
 	g_gs_frame = 0;
 }
 #else
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static int gxshadow_set(int on)
 {
 	return (void)on, -1;
@@ -1101,6 +1133,7 @@ static int gxshadow_z1_set(int on)
 {
 	return (void)on, -1;
 }
+#endif
 static void gxshadow_setup(void)
 {
 	const char *e = getenv("FFXI_GX_SHADOWRX");

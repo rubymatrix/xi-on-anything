@@ -19,7 +19,7 @@
 static uint32_t g_fast, g_exact; /* calls by path */
 static uint32_t g_fast0, g_exact0;
 static uint64_t g_since;
-static int g_on;
+static int g_on, g_log;
 
 static void ftol_wrap(Guest *g)
 {
@@ -38,7 +38,18 @@ static void ftol_wrap(Guest *g)
 void ftol_setup(void)
 {
 	const char *on = getenv("FFXI_FTOL");
+#if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+	if (!on || !*on)
+		on = "1";
+#endif
+#if !defined(FFXI_WII)
+	const char *pr = getenv("FFXI_PROFILE");
+	const char *lg = getenv("FFXI_FTOL_LOG");
 
+	g_log = (pr && pr[0] == '1') || (lg && lg[0] == '1');
+#else
+	g_log = 1;
+#endif
 	if (on && on[0] == '1')
 		ftol_set(1);
 }
@@ -62,6 +73,8 @@ int ftol_get(void)
 
 void ftol_frame(void)
 {
+	if (!g_log)
+		return;
 	if (!g_on && g_fast == g_fast0 && g_exact == g_exact0)
 		return;
 	uint64_t now = rt_monotonic_ns();
